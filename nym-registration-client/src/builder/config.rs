@@ -223,6 +223,7 @@ fn mixnet_client_storage_paths(
         .with_key_secret(keys_secret))
 }
 
+// r[impl delay.named-settings]
 fn two_hop_debug_config(mixnet_client_config: &MixnetClientConfig) -> DebugConfig {
     let mut debug_config = DebugConfig::default();
 

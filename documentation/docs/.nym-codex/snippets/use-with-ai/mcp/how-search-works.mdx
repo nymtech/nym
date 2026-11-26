@@ -24,3 +24,5 @@ The code index uses a model trained on source rather than prose. That is why `se
 Query and index must come from the same model. A query embedded with one model and scored against an index built with another returns neighbours that are not meaningfully related.
 
 A search costs one embedding call for your query and one similarity scan of the index. Your query text goes to the embedding provider (Voyage AI) to make its vector. Nothing else about the request does.
+
+For what the index holds, how the server ranks results and how current the index is, see [How the MCP server finds an answer](snippet:nym/use-with-ai/finding-an-answer/intro).

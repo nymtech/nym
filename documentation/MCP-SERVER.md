@@ -138,12 +138,7 @@ generate-index.mjs ─► public/docs-index.json ─► write-store.mts ─► n
 
 The MCP sees a snippet only as text inside a page section. A snippet has no row of its own, and a hit is always a page section with the page URL and the heading anchor. The snippet records (`lib/snippets/records.mts`) feed the codex push, the `ci-codex-snippets` checks and `benchmark.mts`; the MCP does not read them. `generate-page-markdown.mjs` inlines the snippets in the same way for the Markdown copy of each page.
 
-The chunker must get four things right:
-
-- **Fences.** A `## comment` inside a bash example is not a heading. The MDX strip and the heading split both track fences.
-- **Anchor de-duplication.** CLI pages repeat "Options" and "Usage" once for each subcommand. The chunker adds `-1`, `-2` suffixes to repeated slugs, as Nextra does, so each deep link opens the section that the chunk quotes.
-- **A hard character cap.** `MAX_CHARS` (2,400) splits a long section into `id~0`, `id~1` parts. The generated Fig completion pages are skipped.
-- **Deep links.** Each chunk has the URL of its own section, so a citation opens the section, not the page.
+The package's chunker owns the rules for fences, repeated heading anchors, the 2,400-character cap and the `id~n` parts: see [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.0/docs/how-it-works.md) in `nymtech/retrieval-indexer`.
 
 ### Code: the source tree
 
@@ -152,7 +147,8 @@ documentation/indexed-sources.mjs  ROOTS
   ▼
 collectSourceFiles: skips build output, dependencies and files over the size cap
 chunkCodeFile:      tree-sitter for Rust, TypeScript, JavaScript, Go and Python
-                    (one chunk for each top-level item); a line rule for Kotlin and Swift
+                    (one chunk for each top-level item); a line rule for Kotlin and Swift;
+                    a file header of only imports gives no chunk
 assertNoSilentDrops, assertRootsYieldChunks: the run fails on an unknown
                     language or on a root that gives no chunks
   ▼
@@ -187,7 +183,7 @@ REQUEST (/docs/api/mcp on Vercel)                   │
   SQL in the store: cosine over the modality, top K │
 ```
 
-The embed text of a chunk is its title, heading and text. It holds no git ref, so a new commit re-embeds only the chunks whose text changed. Anything that moves chunk boundaries (`MAX_CHARS`, the splitting rules) changes most hashes, so expect a long first run after chunker work. The cache key holds the model and the dimension, so a model change does not mix two vector spaces.
+The embed text of a chunk is its title, heading and text, with no git ref, so a new commit re-embeds only the chunks whose text changed. A change to the chunk boundaries changes most hashes, so expect a long first run after a package bump that changes the chunker. The package docs describe the cache key, the batching and the retries: [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.0/docs/how-it-works.md).
 
 Two kinds of text leave the Nym side: each changed chunk of the public docs and code at write time, and the query text of each search. The live tools call the Nym API directly and use no index.
 
@@ -229,9 +225,7 @@ The package defines the schema, as node-pg-migrate SQL files in its `migrations/
 - `shards` has one row for each (repository, modality): the model, the vector dimension, the source revision and the time of the last run.
 - `chunks` has one row for each chunk: the text, the deep link, the shard, a content hash and the vector.
 
-A run (`indexShards`) writes one or more shards of one modality in one transaction. It embeds only the chunks whose content hash changed, deletes the chunks that left each shard, and leaves other shards alone. A store-wide advisory lock serialises the transactions. A run embeds before it takes the lock, and then checks that no other run changed its shard meanwhile. If one did, the run fails with "another run changed it while this one was embedding; run again". A shrink guard refuses a run that would delete a large part of a shard, unless the run allows it. All shards of a modality must use one model.
-
-A chunk that gets a new id is embedded again, even with the same text, because the store compares hashes by id.
+A run writes a shard in one transaction: it embeds only the chunks whose content hash changed and deletes the chunks that left the shard. A run fails with "another run changed it while this one was embedding; run again" when two runs overlap, and a shrink guard refuses a run that would delete more than 20% of a shard unless the dispatch sets `allow_shrink`. The package docs describe the transaction, the lock, the guards and the API: [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.0/docs/how-it-works.md) and [API](https://github.com/nymtech/retrieval-indexer/blob/v0.6.0/docs/api.md).
 
 ### Size and query cost
 
@@ -245,7 +239,7 @@ All paths are under `documentation/`.
 
 | File | What it does | Test |
 |---|---|---|
-| `indexed-sources.mjs` | `ROOTS`: the source trees that the code index reads | `docs/lib/retrieval/index-coverage.test.ts`: each root has a `path` probe, and each probe is under a root |
+| `indexed-sources.mjs` | `ROOTS`: the source trees that the code index reads | `docs/lib/retrieval/index-coverage.test.ts`: each root has a `path` probe, each probe is under a root, and the probe file's `store.roots` equals `ROOTS` |
 | `scripts/next-scripts/generate-index.mjs` | Writes `public/docs-index.json`: walks the pages, chunks them, embeds the changed chunks | `docs/lib/retrieval/coverage.test.ts` |
 | `scripts/next-scripts/generate-code-index.mjs` | Writes `public/code-index.json` from `ROOTS` with the tree-sitter chunker | `index-coverage.test.ts`; the run fails on a root with no chunks or an unknown language |
 | `docs/lib/retrieval/pages-source.mjs` | The page walk: reads the content tree in `_meta.js` order, inlines the snippets, strips MDX, makes root links absolute, gives one record for each page | `pages-source.test.ts`, `coverage.test.ts` |
@@ -273,7 +267,7 @@ All paths are under `documentation/`.
 | File | What it does |
 |---|---|
 | `mcp-probes/server.json` | Probes for the tool list, config validation, the live tools and the error cases |
-| `mcp-probes/retrieval.json` | Probes for what the store serves: docs retrieval, a `get_section` round trip, code search, and a `path` probe for each root |
+| `mcp-probes/retrieval.json` | Probes for what the store serves: docs retrieval, a `get_section` round trip, code search, and a `path` probe for each root. Its `store` block declares what nym writes: the shards track the develop head, and `roots` lists `ROOTS`. The `mcp-checks` workflow of `nymtech/retrieval-indexer` reads it each day to check that the nym shards are built from the develop head and that each root holds chunks |
 | `scripts/check-mcp-server.sh` | Runs both probe files against a deployment with `retrieval-mcp-check` from the package |
 | `scripts/next-scripts/check-retrieval-scores.mjs` | Prints the scores of on-topic and off-topic queries against a local `docs-index.json` |
 | `docs/lib/snippets/benchmark.mts` | hit@k and MRR of a labelled query set |

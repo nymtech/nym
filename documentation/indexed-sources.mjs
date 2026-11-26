@@ -21,10 +21,11 @@
 // skipped rather than failing the build, so a branch that predates a crate still
 // builds.
 //
-// Each root needs a `path` probe in `mcp-probes/retrieval.json`;
-// `lib/retrieval/index-coverage.test.ts` fails until it has one. After the next
-// store write, `scripts/check-mcp-server.sh <deployment>` asserts that every root
-// here is citable.
+// Each root needs a `path` probe in `mcp-probes/retrieval.json`, and the same
+// list in that file's `store.roots`; `lib/retrieval/index-coverage.test.ts` fails
+// until both match. After the next store write, `scripts/check-mcp-server.sh
+// <deployment>` asserts that every root here is citable, and the store checks of
+// retrieval-indexer's mcp-checks count the chunks under each root.
 
 export const ROOTS = [
   // Standalone crates

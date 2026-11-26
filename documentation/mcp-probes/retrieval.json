@@ -1,6 +1,35 @@
 {
   "version": 1,
   "name": "nym-retrieval",
+  "store": {
+    "repo": "nym",
+    "github": "nymtech/nym",
+    "tracks": {
+      "branch": "develop"
+    },
+    "roots": [
+      "smolmix",
+      "smoldvpn",
+      "sdk/rust",
+      "sdk/typescript/packages",
+      "sdk/typescript/examples",
+      "sdk/ffi",
+      "wasm/smolmix",
+      "wasm/client",
+      "wasm/zknym-lib",
+      "common/nymsphinx",
+      "common/smol-core",
+      "common/client-core",
+      "common/client-libs",
+      "clients/native",
+      "clients/socks5",
+      "service-providers/ip-packet-router",
+      "service-providers/network-requester",
+      "common/gateway-requests",
+      "common/credentials",
+      "nym-node"
+    ]
+  },
   "probes": [
     {
       "group": "Retrieval",

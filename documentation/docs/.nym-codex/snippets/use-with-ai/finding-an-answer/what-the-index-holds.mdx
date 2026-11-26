@@ -6,11 +6,11 @@ The index holds chunks. A chunk is a short piece of text with a link to the plac
 |---|---|---|
 | Nym docs pages | The text under one heading. The indexer splits a section over about 2,400 characters into parts at paragraph breaks | The section's anchor on the docs page |
 | NymVPN client Markdown | The text under one heading, split the same way | The file on GitHub at the release tag |
-| Source code | One top-level item: a function, a type, an `impl` block, a class. The item's doc comments and attributes stay with it. The indexer splits an item over about 2,400 characters at line breaks | The first line of the item on GitHub |
+| Source code | One top-level item: a function, a type, an `impl` block, a class. The item's doc comments and attributes stay with it. The indexer splits an item over about 2,400 characters at line breaks | The chunk's first line on GitHub: the item's first doc line, or the start of a part |
 
 Some text does not go into the code index:
 
-- The start of a file when it holds only package and import lines and a licence comment. A file comment that is documentation, such as a Rust `//!` comment, stays in the index.
+- The start of a file when it holds only package and import lines and a licence comment. A file that holds only imports or re-exports gives no chunk. A file comment that is documentation, such as a Rust `//!` comment, stays in the index.
 - Files in languages that the indexer cannot split into items, such as C and shell scripts.
 
-Test code goes into the index with a flag. See [How results are ranked](snippet:nym/use-with-ai/finding-an-answer/how-results-are-ranked).
+Test code goes into the index with a flag. See [How the server ranks results](snippet:nym/use-with-ai/finding-an-answer/how-the-server-ranks-results).

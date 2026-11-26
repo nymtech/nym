@@ -4,9 +4,9 @@ Each repository writes its own part of the index from its own CI.
 
 | Repository | Written | Links point at |
 |---|---|---|
-| Nym docs and source | After each change to the development branch | The development branch |
+| Nym docs and source | After each change to the development branch | Docs: the docs site. Code: GitHub at the development branch |
 | NymVPN client | After each release | That release's tag |
 
 A write embeds only the chunks that changed, and removes the chunks of deleted text.
 
-The [retrieval-indexer](https://github.com/nymtech/retrieval-indexer) repository runs checks against this server each day. A fixed set of queries must find their expected pages and files. Each part of the index must be built from the commit that its repository tracks, and each indexed source folder must hold chunks. A failure opens an issue in that repository.
+The [retrieval-indexer](https://github.com/nymtech/retrieval-indexer) repository runs checks against this server each day. A fixed set of queries must find their expected pages and files. Each part of the index must be built from the commit that its repository tracks, and each indexed source folder must hold chunks. A failure opens an issue in the retrieval-indexer repository.

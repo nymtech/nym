@@ -248,6 +248,7 @@ export function SpeedTestSection({ mods, activeConfig, otherBusy, setSpeedTestBu
         for (let i = 0; i < count && !stopReason.current; i++) {
           // Each send time comes from the step start, so timer drift does not build up.
           await sleep(stepStart + i * intervalMs - performance.now());
+          if (stopReason.current) break;
           const probe: Probe = { step: k, sentAt: performance.now() - stepStart, rttMs: null };
           stepProbes.push(probe);
           probes.push(probe);
@@ -473,6 +474,14 @@ function RampVerdict({ label, steps }: { label: string; steps: StepSummary[] }) 
     base !== null && Number.isFinite(base)
       ? ` The TCP window allows about ${windowLimitKBps(base).toFixed(0)} KB/s at the base RTT of ${base.toFixed(0)} ms.`
       : '';
+  const last = steps[steps.length - 1];
+  if (knee === null && last.lost > last.sent / 2) {
+    return (
+      <div style={{ fontSize: 13, margin: '0.4rem 0' }}>
+        <strong>{label}:</strong> no knee found, but more than half of the echoes at {last.offeredKBps} KB/s were lost, so there are too few observations to judge that step.{windowNote}
+      </div>
+    );
+  }
   if (knee === null) {
     return (
       <div style={{ fontSize: 13, margin: '0.4rem 0' }}>
@@ -582,7 +591,7 @@ function HistogramChart({ run, bins }: { run: { label: string; poisson: boolean;
         ))}
         <path d={curve} fill="none" stroke={SERIES[1]} strokeWidth={2} pointerEvents="none" />
         <BinTargets count={counts.length} left={(i) => x(bins.start + i * bins.width)} width={barW + 2} frame={frame} onHover={setHover} />
-        {hover !== null && (
+        {hover !== null && hover < counts.length && (
           <Tooltip
             x={x(bins.start + (hover + 0.5) * bins.width)}
             y={y(counts[hover])}

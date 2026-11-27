@@ -92,6 +92,9 @@ export function MixPlayground() {
   const [burstMin, setBurstMin] = useState(64);
   const [burstMax, setBurstMax] = useState(1024);
   const [burstBusy, setBurstBusy] = useState(false);
+  const [dnsBusy, setDnsBusy] = useState(false);
+  const [getBusy, setGetBusy] = useState(false);
+  const [wsConnectBusy, setWsConnectBusy] = useState(false);
   const [stressCount, setStressCount] = useState(10);
   const [stressMode, setStressMode] = useState<'uniform' | 'mixed' | 'drip'>('mixed');
   const [stressUrl, setStressUrl] = useState('https://jsonplaceholder.typicode.com/posts/');
@@ -259,11 +262,14 @@ export function MixPlayground() {
     if (!h) return log('dns', 'Hostname is required', 'red');
     log('dns', `tunnel resolve ${h}`);
     const t0 = performance.now();
+    setDnsBusy(true);
     try {
       const ip = await mods.mixDNS(h);
       log('dns', `tunnel ${h} => ${ip} (${(performance.now() - t0).toFixed(0)} ms)`, 'green');
     } catch (e) {
       log('dns', `tunnel resolve failed: ${e}`, 'red');
+    } finally {
+      setDnsBusy(false);
     }
   }
 
@@ -292,11 +298,14 @@ export function MixPlayground() {
     if (!u) return log('get', 'URL is required', 'red');
     log('get', `tunnel GET ${u}`);
     const t0 = performance.now();
+    setGetBusy(true);
     try {
       const resp = await mods.mixFetch(u, {});
       log('get', `tunnel ${resp.status} ${resp.statusText} (${(performance.now() - t0).toFixed(0)} ms)`, 'green');
     } catch (e) {
       log('get', `tunnel GET failed: ${e}`, 'red');
+    } finally {
+      setGetBusy(false);
     }
   }
 
@@ -372,6 +381,7 @@ export function MixPlayground() {
       setWsStatus({ text: 'Error', colour: 'red' });
     });
 
+    setWsConnectBusy(true);
     try {
       await ws.opened();
       const ms = (performance.now() - t0).toFixed(0);
@@ -382,6 +392,8 @@ export function MixPlayground() {
     } catch (e) {
       log('ws', `connect failed: ${e}`, 'red');
       setWsStatus({ text: 'Error', colour: 'red' });
+    } finally {
+      setWsConnectBusy(false);
     }
   }
 
@@ -779,7 +791,7 @@ export function MixPlayground() {
       <SpeedTestSection
         mods={connected ? mods : null}
         activeConfig={connected ? activeConfig : null}
-        otherBusy={busy || burstBusy || stressBusy || textBusy || pdfBusy}
+        otherBusy={busy || burstBusy || stressBusy || textBusy || pdfBusy || dnsBusy || getBusy || wsConnectBusy}
         setSpeedTestBusy={setSpeedTestBusy}
         log={log}
         lines={lines}

@@ -60,14 +60,15 @@ read -rs VOYAGE_API_KEY && export VOYAGE_API_KEY
 REQUIRE_EMBEDDINGS=1 node ../scripts/next-scripts/generate-index.mjs
 REQUIRE_EMBEDDINGS=1 node ../scripts/next-scripts/generate-code-index.mjs
 set -a && . ~/.retrieval-store-dev.env && set +a
-node lib/retrieval/write-store.mts
+node lib/retrieval/write-store.mts docs
+node lib/retrieval/write-store.mts code
 ```
 
 1. `read -rs` reads the key without showing it and without putting it in your shell history.
 2. The two generators write `public/docs-index.json` and `public/code-index.json` with vectors. `REQUIRE_EMBEDDINGS=1` makes them fail instead of writing files without vectors, which the writer refuses.
-3. `write-store.mts` writes the `nym/docs` and `nym/code` shards with the vectors from those files. It embeds nothing itself.
+3. `write-store.mts docs` and `write-store.mts code` write the `nym/docs` and `nym/code` shards with the vectors from those files. They embed nothing themselves. Locally, both shards come from your checkout and the code links point at develop. CI writes the code shard from the newest release instead.
 
-Expected result: one line for each shard, for example `nym/docs (voyage-3-large): 2039 chunks, 2039 changed, 0 unchanged, 0 deleted`. A second run prints `0 changed`.
+Expected result: one line for each shard, for example `nym/docs (voyage-3-large) at no revision: 2039 chunks, 2039 changed, 0 unchanged, 0 deleted`. A second run prints `0 changed`.
 
 ## 5. Run the site on the store
 

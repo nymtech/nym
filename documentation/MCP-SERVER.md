@@ -265,13 +265,13 @@ All paths are under `documentation/`.
 |---|---|---|
 | `indexed-sources.mjs` | `ROOTS`: the source trees that the code index reads | `docs/lib/retrieval/index-coverage.test.ts`: each root has a `path` probe, each probe is under a root, and the probe file's `store.roots` equals `ROOTS` |
 | `scripts/next-scripts/generate-index.mjs` | Writes `public/docs-index.json`: walks the pages, chunks them, embeds the changed chunks | `docs/lib/retrieval/coverage.test.ts` |
-| `scripts/next-scripts/generate-code-index.mjs` | Writes `public/code-index.json` from `ROOTS` with the tree-sitter chunker | `index-coverage.test.ts`; the run fails on a root with no chunks or an unknown language |
+| `scripts/next-scripts/generate-code-index.mjs` | Writes `public/code-index.json` from `ROOTS` with the tree-sitter chunker. It walks `RETRIEVAL_SOURCE_DIR` and links at `RETRIEVAL_SOURCE_REF` when they are set, and this checkout at develop when they are not | `index-coverage.test.ts`; the run fails on a root with no chunks or an unknown language |
 | `docs/lib/retrieval/pages-source.mjs` | The page walk: reads the content tree in `_meta.js` order, inlines the snippets, strips MDX, makes root links absolute, gives one record for each page | `pages-source.test.ts`, `coverage.test.ts` |
 | `docs/lib/retrieval/projections.mjs` | Turns component-rendered content (the threat-model actors, vectors and scenarios) into text | `projections.test.ts` |
 | `docs/lib/retrieval/ts-data.mjs` | Loads a TypeScript data module (`lib/privacy-model/*.ts`) from a plain Node script | `projections.test.ts` |
 | `docs/lib/retrieval/embed-key.mts` | The nym rule for the Voyage key: a run with `REQUIRE_EMBEDDINGS` or on Vercel fails without it; elsewhere the generators warn and write no vectors | |
 | `docs/lib/retrieval/indexer.mts` | Re-exports the package for the scripts outside `documentation/docs` | |
-| `docs/lib/retrieval/write-store.mts` | Writes the `nym/docs` and `nym/code` shards from the two index files | `write-store.test.ts` |
+| `docs/lib/retrieval/write-store.mts` | Writes one shard, `docs` or `code`, from its index file, with `RETRIEVAL_SOURCE_REV` (or `GITHUB_SHA`) as its source revision | `write-store.test.ts` |
 | `../.github/workflows/cd-retrieval-store.yml` | The nym producer (see "The nym write") | Its post-write check |
 
 ### Request side

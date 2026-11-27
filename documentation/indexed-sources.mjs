@@ -12,14 +12,14 @@
 // A crate missing from here fails silently in both directions: no error, just
 // answers that quietly do not mention it.
 //
-// Widening is cheap to write and not cheap to run. Both index files are traced
-// into the /api/mcp lambda (see outputFileTracingIncludes in next.config.js) and
-// parsed at every cold start, and a cold build re-embeds every newly covered
-// file. Add a root because the documentation describes it, not because it exists.
+// Widening is cheap to write and not cheap to run: the next store write embeds
+// every newly covered file, and every `search_code` query scans the code shard.
+// Add a root because the documentation describes it, not because it exists.
 //
-// Paths are repo-relative. A root that does not exist on a given checkout is
-// skipped rather than failing the build, so a branch that predates a crate still
-// builds.
+// Paths are repo-relative. The store write walks these roots in the newest
+// release's checkout, so a new root has chunks only from the first release that
+// holds it; until then the coverage checks fail for it. A root that does not
+// exist on a given checkout is skipped rather than failing the walk.
 //
 // Each root needs a `path` probe in `mcp-probes/retrieval.json`, and the same
 // list in that file's `store.roots`; `lib/retrieval/index-coverage.test.ts` fails

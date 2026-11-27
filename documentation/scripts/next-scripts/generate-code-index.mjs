@@ -9,6 +9,11 @@
  * Scope is `documentation/indexed-sources.mjs`, the canonical list of source
  * trees the docs are indexed against.
  *
+ * By default it walks this checkout and links at develop. The store write walks
+ * a release instead: RETRIEVAL_SOURCE_DIR is that release's checkout, and
+ * RETRIEVAL_SOURCE_REF its tag, which the links point at. The roots always come
+ * from this checkout, so they match the probe file's `store.roots`.
+ *
  * Run from documentation/docs/:
  *   VOYAGE_API_KEY=xxx node ../scripts/next-scripts/generate-code-index.mjs
  */
@@ -32,7 +37,10 @@ import { resolveEmbedKey } from "../../docs/lib/retrieval/embed-key.mts";
 import { PUBLIC_DIR } from "../../docs/lib/retrieval/pages-source.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(__dirname, "../../.."); // repo root
+const REPO = process.env.RETRIEVAL_SOURCE_DIR
+  ? path.resolve(process.env.RETRIEVAL_SOURCE_DIR)
+  : path.resolve(__dirname, "../../.."); // repo root
+const REF = process.env.RETRIEVAL_SOURCE_REF || "develop";
 // The same directory as the docs index (DOCS_PUBLIC_DIR), where write-store.mts reads both.
 const OUTPUT_FILE = path.join(PUBLIC_DIR, "code-index.json");
 // Under node_modules/.cache so Vercel (and CI via actions/cache) persist it
@@ -44,7 +52,7 @@ const CACHE_FILE = path.resolve(
 const CODE_MODEL = "voyage-code-3";
 const SHARD = {
   source: "nym-code",
-  github: "https://github.com/nymtech/nym/blob/develop",
+  github: `https://github.com/nymtech/nym/blob/${REF}`,
 };
 
 // The canonical scope lives at the root of documentation/ rather than here, so
@@ -55,7 +63,7 @@ assertNoSilentDrops(dropped);
 const accepted = Object.entries(dropped).map(([ext, f]) => `.${ext} ${f.length}`);
 if (accepted.length) console.log(`Not chunked, accepted: ${accepted.join(", ")}`);
 console.log(
-  `Scanning ${ROOTS.length} roots (documentation/indexed-sources.mjs) -> ${files.length} source files ...`,
+  `Scanning ${ROOTS.length} roots (documentation/indexed-sources.mjs) at ${REF} -> ${files.length} source files ...`,
 );
 if (oversized.length) {
   console.log(

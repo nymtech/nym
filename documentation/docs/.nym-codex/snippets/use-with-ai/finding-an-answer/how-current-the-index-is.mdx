@@ -2,10 +2,13 @@
 
 Each repository writes its own part of the index from its own CI.
 
-| Repository | Written | Links point at |
+| Part of the index | Written | Links point at |
 |---|---|---|
-| Nym docs and source | After each change to the development branch | Docs: the docs site. Code: GitHub at the development branch |
-| NymVPN client | After each release | That release's tag |
+| Nym docs | After each merge to the `develop` branch, which the docs site is built from | The docs site |
+| Nym source code | After each Nym binaries release | GitHub at that release's tag |
+| NymVPN client docs and source code | After each NymVPN release | GitHub at that release's tag |
+
+The Nym docs can describe a change that is merged but not yet released. Until the next release, `search_code` returns the code of the last release.
 
 A write embeds only the chunks that changed, and removes the chunks of deleted text.
 

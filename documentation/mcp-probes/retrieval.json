@@ -5,7 +5,12 @@
     "repo": "nym",
     "github": "nymtech/nym",
     "tracks": {
-      "branch": "develop"
+      "docs": {
+        "branch": "develop"
+      },
+      "code": {
+        "release": "latest"
+      }
     },
     "roots": [
       "smolmix",
@@ -142,6 +147,16 @@
         "topK": 5
       },
       "match": "NetworkRequesterSelector"
+    },
+    {
+      "group": "Code search",
+      "label": "nym code links point at a release tag",
+      "tool": "search_code",
+      "args": {
+        "query": "MixnetClient connect_new",
+        "topK": 3
+      },
+      "match": "github\\.com/nymtech/nym/blob/nym-binaries-v[0-9]"
     },
     {
       "group": "Index coverage",

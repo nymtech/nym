@@ -2,7 +2,7 @@
 
 `search_docs` and `search_code` are semantic rather than keyword. Both sides of a comparison have to become vectors before similarity means anything, so the embedding happens in two places.
 
-Each indexed Nym repository embeds its documentation sections and source files in its own CI and writes them to a shared index: the Nym docs and source on each change to the development branch, and the NymVPN client at each release. At call time, your query is embedded with the same model, and the server ranks the index against that vector by cosine similarity.
+Each indexed Nym repository embeds its documentation sections and source files in its own CI and writes them to a shared index: the Nym docs on each merge to `develop`, and the Nym source code and the NymVPN client at each release. At call time, your query is embedded with the same model, and the server ranks the index against that vector by cosine similarity.
 
 ```text
 your agent ──JSON-RPC──▶ /docs/api/mcp ──▶ embed the query

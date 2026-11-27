@@ -2,36 +2,55 @@ name: cd-retrieval-store
 
 # Writes the nym docs and code shards to the public retrieval store that the
 # docs MCP route reads (documentation/MCP-SERVER.md, "The nym write").
+#
+# The docs shard follows develop, because Vercel builds nym.com/docs from
+# develop. The code shard follows the newest published nym-binaries-v* release,
+# with links at its tag: users run releases, and a tag link does not move.
+#
+# A release event runs this file as it is at the tagged commit, so a release
+# whose commit does not hold this file starts no code write: dispatch one from
+# develop with shard "code". The store checks of retrieval-indexer's mcp-checks
+# report a release that is not written.
 on:
   push:
     branches: [develop]
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
+      shard:
+        description: The shards to write. docs is develop's head, code is the newest release
+        type: choice
+        options: [both, docs, code]
+        default: both
       allow_shrink:
         description: Let a shard lose more than 20% of its rows in this run (an intended removal)
         type: boolean
         default: false
-
-# Two runs on one shard must not overlap: the second fails with "another run
-# changed it while this one was embedding". This queues a new run behind the one
-# in progress, and a newer pending run replaces an older pending one.
-concurrency:
-  group: retrieval-store
-  cancel-in-progress: false
 
 # The job reads the repo and writes only to the store, with its own secret.
 permissions:
   contents: read
 
 jobs:
-  write:
+  docs:
     # Only develop writes, because Vercel builds the production docs from develop:
     # a run from another branch would put unmerged content in the public index.
     # The repository variable turns writes on. A job-level `if` can read
     # variables, not secrets.
-    if: github.ref == 'refs/heads/develop' && vars.RETRIEVAL_STORE_ENABLED == '1'
+    if: >-
+      vars.RETRIEVAL_STORE_ENABLED == '1' && github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.shard != 'code'))
     runs-on: arc-linux-latest
-    # A hang anywhere (a generator, the store) frees the concurrency slot after this.
+    # Two runs on one shard must not overlap: the second fails with "another run
+    # changed it while this one was embedding". This queues a new run behind the
+    # one in progress, and a newer pending run replaces an older pending one. The
+    # code shard has its own group, so a docs push cannot replace a pending
+    # release write.
+    concurrency:
+      group: retrieval-store-docs
+      cancel-in-progress: false
+    # A hang anywhere (the generator, the store) frees the concurrency slot after this.
     timeout-minutes: 45
     defaults:
       run:
@@ -52,31 +71,28 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: documentation/docs/node_modules/.cache/nym-docs
-          key: nym-embed-store-${{ github.sha }}
-          restore-keys: nym-embed-
-      # Each secret is set only on the step that uses it, not on
-      # the job, so it is not in the environment of `pnpm i` or the third-party
-      # actions, which run code from outside this repo. REQUIRE_EMBEDDINGS makes
-      # the generators fail rather than write files without vectors.
+          key: nym-embed-docs-${{ github.sha }}
+          restore-keys: |
+            nym-embed-docs-
+            nym-embed-
+      # Each secret is set only on the step that uses it, not on the job, so it
+      # is not in the environment of `pnpm i` or the third-party actions, which
+      # run code from outside this repo. REQUIRE_EMBEDDINGS makes the generator
+      # fail rather than write a file without vectors.
       - name: Build the docs index
         run: node ../scripts/next-scripts/generate-index.mjs
         env:
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
           REQUIRE_EMBEDDINGS: "1"
-      - name: Build the code index
-        run: node ../scripts/next-scripts/generate-code-index.mjs
-        env:
-          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
-          REQUIRE_EMBEDDINGS: "1"
-      # Saved before the write, and also when a generator fails partway (it
-      # checkpoints its cache), so a failed run does not throw away the embeddings
-      # it paid for. The attempt number lets a re-run save under a new key.
+      # Saved before the write, and also when the generator fails partway (it
+      # checkpoints its cache), so a failed run does not throw away the
+      # embeddings it paid for. The attempt number lets a re-run save under a new key.
       - name: Save embedding cache
         if: ${{ !cancelled() }}
         uses: actions/cache/save@v4
         with:
           path: documentation/docs/node_modules/.cache/nym-docs
-          key: nym-embed-store-${{ github.sha }}-${{ github.run_attempt }}
+          key: nym-embed-docs-${{ github.sha }}-${{ github.run_attempt }}
       # A re-run of an older develop run would write older content over newer
       # content. Write only when this commit is still develop's head: a newer push
       # has its own run, queued or done.
@@ -94,7 +110,7 @@ jobs:
           fi
       - name: Write the store
         if: steps.head.outputs.stale != '1'
-        run: node lib/retrieval/write-store.mts
+        run: node lib/retrieval/write-store.mts docs
         env:
           RETRIEVAL_STORE_WRITE_URL: ${{ secrets.RETRIEVAL_STORE_WRITE_URL }}
           RETRIEVAL_STORE_CA_CERT: ${{ secrets.RETRIEVAL_STORE_CA_CERT }}
@@ -104,4 +120,97 @@ jobs:
       # A failure here turns this run red and blocks nothing else.
       - name: Check that production serves the shards
         if: steps.head.outputs.stale != '1'
+        run: node_modules/.bin/retrieval-mcp-check https://nym.com/docs/api/mcp ../mcp-probes/retrieval.json
+
+  code:
+    # A published nym-binaries-v* release, or a dispatch from develop. Pre-releases
+    # and other release series do not write.
+    if: >-
+      vars.RETRIEVAL_STORE_ENABLED == '1' && (
+      (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'nym-binaries-v') && !github.event.release.prerelease) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.shard != 'docs'))
+    runs-on: arc-linux-latest
+    concurrency:
+      group: retrieval-store-code
+      cancel-in-progress: false
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: documentation/docs
+    steps:
+      # The indexer, the roots and the probe file come from the workflow's own
+      # ref; the code it indexes comes from the release checkout below.
+      - uses: actions/checkout@v6
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.0.9
+        with:
+          version: 11.1.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # A late run of an older release would write older code over newer code.
+      - name: Check that the tag is the newest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          node --input-type=module -e '
+            const res = await fetch(`${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/releases/latest`, {
+              headers: { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: "application/vnd.github+json" },
+            });
+            if (!res.ok) throw new Error(`could not read the latest release: HTTP ${res.status}`);
+            const latest = (await res.json()).tag_name;
+            const tag = process.env.TAG || latest;
+            const out = [`tag=${tag}`];
+            if (!tag.startsWith("nym-binaries-v")) throw new Error(`${tag} is not a nym-binaries-v* release`);
+            if (tag !== latest) {
+              console.log(`::notice::${tag} is not the newest release (${latest}), so this run does not write the store.`);
+              out.push("stale=1");
+            }
+            (await import("node:fs")).appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n");
+          '
+      - uses: actions/checkout@v6
+        if: steps.release.outputs.stale != '1'
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          path: source
+          persist-credentials: false
+      - name: Install project dependencies
+        if: steps.release.outputs.stale != '1'
+        run: pnpm i
+      # The vectors are keyed by chunk text, not by ref, so the cache of a develop
+      # run serves the unchanged chunks of a release.
+      - name: Restore embedding cache
+        if: steps.release.outputs.stale != '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: documentation/docs/node_modules/.cache/nym-docs
+          key: nym-embed-code-${{ steps.release.outputs.tag }}
+          restore-keys: |
+            nym-embed-code-
+            nym-embed-
+      - name: Build the code index
+        if: steps.release.outputs.stale != '1'
+        run: node ../scripts/next-scripts/generate-code-index.mjs
+        env:
+          RETRIEVAL_SOURCE_DIR: ${{ github.workspace }}/source
+          RETRIEVAL_SOURCE_REF: ${{ steps.release.outputs.tag }}
+          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+          REQUIRE_EMBEDDINGS: "1"
+      - name: Save embedding cache
+        if: ${{ !cancelled() && steps.release.outputs.stale != '1' }}
+        uses: actions/cache/save@v4
+        with:
+          path: documentation/docs/node_modules/.cache/nym-docs
+          key: nym-embed-code-${{ steps.release.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Write the store
+        if: steps.release.outputs.stale != '1'
+        run: RETRIEVAL_SOURCE_REV="$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" node lib/retrieval/write-store.mts code
+        env:
+          RETRIEVAL_STORE_WRITE_URL: ${{ secrets.RETRIEVAL_STORE_WRITE_URL }}
+          RETRIEVAL_STORE_CA_CERT: ${{ secrets.RETRIEVAL_STORE_CA_CERT }}
+          ALLOW_SHRINK: ${{ inputs.allow_shrink && '1' || '' }}
+      - name: Check that production serves the shards
+        if: steps.release.outputs.stale != '1'
         run: node_modules/.bin/retrieval-mcp-check https://nym.com/docs/api/mcp ../mcp-probes/retrieval.json

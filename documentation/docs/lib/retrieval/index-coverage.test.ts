@@ -27,8 +27,8 @@ describe('code index coverage probes', () => {
     expect(() => parseProbeFile(PROBE_TEXT, 'retrieval.json')).not.toThrow();
   });
 
-  it('the store block names the shards that write-store.mts writes: repo nym, from the develop head', () => {
-    expect(store).toMatchObject({ repo: 'nym', github: 'nymtech/nym', tracks: { branch: 'develop' } });
+  it('the store block names the shards that cd-retrieval-store writes: docs from the develop head, code from the newest release', () => {
+    expect(store).toMatchObject({ repo: 'nym', github: 'nymtech/nym', tracks: { docs: { branch: 'develop' }, code: { release: 'latest' } } });
   });
 
   it('the store block lists exactly the roots in ROOTS', () => {

@@ -12,4 +12,4 @@ The Nym docs can describe a change that is merged but not yet released. Until th
 
 A write embeds only the chunks that changed, and removes the chunks of deleted text.
 
-The [retrieval-indexer](https://github.com/nymtech/retrieval-indexer) repository runs checks against this server each day. A fixed set of queries must find their expected pages and files. Each part of the index must be built from the commit that its repository tracks, and each indexed source folder must hold chunks. A failure opens an issue in the retrieval-indexer repository.
+The [retrieval-indexer](https://github.com/nymtech/retrieval-indexer) repository runs checks against this server each day. A fixed set of queries must find their expected pages and files. Each part of the index must be built from the commit that its repository tracks, and each indexed source folder must hold chunks. A failure opens an issue in the retrieval-indexer repository. Its [README](https://github.com/nymtech/retrieval-indexer#readme) explains how the index is built and checked.

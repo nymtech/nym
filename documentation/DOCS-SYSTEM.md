@@ -158,6 +158,6 @@ Some facts have a generator, so they need no checker:
 | Runbook lint and anchor check | `documentation/docs/lib/archetypes/` |
 | Threat model data | `documentation/docs/lib/privacy-model/` |
 | Retrieval and MCP | `documentation/docs/lib/retrieval/`, `documentation/docs/lib/mcp/`, `documentation/docs/pages/api/mcp.ts` |
-| The shared indexer package | [`nymtech/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer) |
+| The shared indexer package | [`nymtech/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer): its [README](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/README.md) at the pinned version |
 | Design of the snippets, the store and the coverage gate | `openspec/changes/` |
 | Writing style | `documentation/docs/STE-STYLE.md` |

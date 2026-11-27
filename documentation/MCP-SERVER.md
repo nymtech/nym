@@ -45,6 +45,16 @@ cd-retrieval-store.yml                   cd-retrieval-store.yml
 
 The shared package [`@nymproject/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer) holds the chunkers, the embedder and its cache, the store schema, the write transaction and the search queries. This repository holds the nym side: the page walk, the nym content rules, the nym producer workflow, the route and the tools. The docs build does not embed and holds no index.
 
+The package's own documentation, at the version this repository pins:
+
+| Document | Covers |
+|---|---|
+| [README](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/README.md) | Install, the modules, the store set-up, the probe-file format, the store checks, the producers, and how to index a new repository |
+| [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/how-it-works.md) | The walk, the chunkers, the embed text and cache key, the store write, search and the checks |
+| [API](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/api.md) | Each export |
+
+When you bump the pin in `docs/package.json`, change the version in these links too.
+
 The reasons for a store, and not an index in the function bundle:
 
 1. **More than one repository produces the index.** A bundle holds only what its own build made. With a store, each repository writes its own shard at its own cadence, and the route reads all of them.

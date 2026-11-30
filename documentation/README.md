@@ -52,7 +52,7 @@ The build first builds the threat-model records (see [The threat-model step of t
 
 ## Snippets and records
 
-The text of most pages is in snippets, not in the page files. A page file holds its title, its frontmatter, and a list of imports. The other sites (codex, and the MCP search index) read the same snippets, so you change a section in one file and each site that shows it gets the change.
+The text of most pages is in snippets, not in the page files. A page file holds its title, its frontmatter, and a list of imports. codex (the archive) and the MCP search index read the same snippets, so you change a section in one file and each reader gets the change.
 
 ### The structure
 

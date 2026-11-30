@@ -205,7 +205,7 @@ export function buildRecords(repo: Repo, { code = new Map(), failed = new Set(),
     for (const l of lines) {
       for (const [, target = '', attrs = ''] of l.line.matchAll(CITATION)) {
         if (!own(target)) {
-          warnings.push(`${where}:${l.n}: cites ${target} from another repository; the codex build checks it`);
+          warnings.push(`${where}:${l.n}: cites ${target} from another repository; the codex checks resolve it`);
           refs.push({ id: target, rel: 'cites' });
           continue;
         }
@@ -218,7 +218,7 @@ export function buildRecords(repo: Repo, { code = new Map(), failed = new Set(),
         }
       }
       for (const [, target = ''] of l.line.matchAll(LINK)) {
-        if (!own(target)) warnings.push(`${where}:${l.n}: snippet:${target} is in another repository; the codex build checks it`);
+        if (!own(target)) warnings.push(`${where}:${l.n}: snippet:${target} is in another repository; the codex checks resolve it`);
         else if (kinds.get(target) === 'diagram') errors.push(`${where}:${l.n}: snippet:${target} names a diagram; a link names a prose snippet`);
         else if (!kinds.has(target)) errors.push(`${where}:${l.n}: snippet:${target} has no snippet`);
         refs.push({ id: target, rel: 'relates-to' });
@@ -318,7 +318,7 @@ function checkPages(repo: Repo, { kinds, info, errors, warnings }: PageCheckInpu
       // that is not split yet, not a fault. A page under CODEX_DIR is always checked.
       if (imports.length === 0 && !conf.pages.startsWith(`${CODEX_DIR}/`)) continue;
       const own = imports.filter((i) => i.id.startsWith(`${repo.repo}/`));
-      for (const i of imports) if (!own.includes(i)) warnings.push(`${where}:${i.line}: ${i.id} is from another repository; the codex build checks it`);
+      for (const i of imports) if (!own.includes(i)) warnings.push(`${where}:${i.line}: ${i.id} is from another repository; the codex checks resolve it`);
       const names = new Map<string, SnippetImport>();
       for (const i of imports) {
         if (names.has(i.name)) errors.push(`${where}:${i.line}: the import name ${i.name} is used twice`);

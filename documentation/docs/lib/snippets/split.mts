@@ -4,7 +4,7 @@
 //   node lib/snippets/split.mts --site docs --dir network,developers [--out <repo root>]
 //
 // Example:
-//   node lib/snippets/split.mts --from ../../../codex/content \
+//   node lib/snippets/split.mts --from ../../../codex \
 //     --dir specifications/nym-network/technical-details/discovery-urls
 //
 // Each page is cut at its `##` to `####` headings (outside code fences). The text

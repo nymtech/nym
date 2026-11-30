@@ -153,7 +153,7 @@ No committed file and no record holds the source commit. The push job writes it 
 
 ### D8: The push replaces the repository's paths in full
 
-The push job runs the extractor at the merged commit, builds the records, and writes the commit to `snippets/<repo>/manifest.json`. It replaces `snippets/<repo>/` in codex with the snippet files, the records, and the link map. It writes no other path: codex holds no pages (D20). Git computes the diff. An append-only push leaves deleted and renamed snippets behind.
+The push job runs the extractor at the merged commit, builds the records, and writes the commit to `snippets/<repo>/manifest.json`. It replaces `snippets/<repo>/` in codex with the snippet files, the records, and the link map, and `openspec/<repo>/specs/` with the repository's OpenSpec specifications as they are. It writes no other path: codex holds no pages (D20). Git computes the diff. An append-only push leaves deleted and renamed snippets behind.
 
 Records in codex are JSON Lines: `prose.jsonl`, `code.jsonl`, `diagram.jsonl`, `model.jsonl`, one record on each line, sorted by id. A changed snippet is a one-line diff, and `JSON.parse` on each line is the whole loader. Limit: one file holds all prose for a repository, a few megabytes at the present size. Split by top-level directory if a file passes about 20 MB.
 
@@ -414,14 +414,15 @@ snippets/<repo>/
   prose.jsonl code.jsonl diagram.jsonl model.jsonl   the records; the edges are in refs
   pages.json                                     snippet id to page path and anchor on the producer's site
   **/<name>.mdx | <name>.mmd                     the snippet files, for a site that imports them
+openspec/<repo>/specs/<spec>/spec.md             the producer's OpenSpec specifications, as they are
 viewpoints/<viewpoint>.json                      stakeholder, concerns, selections, template (D16)
 views/<viewpoint>/**/<page>.md                   generated views (D16)
 .github/snippet-owners.json                      each owned path, its owner, and visibility: public
 ```
 
-`snippet-owners.json` gives `snippets/<repo>/` to each public producer, and `viewpoints/` and `views/` to the owner of the view generator (P27). It is the one list of public repositories (D11).
+`snippet-owners.json` gives `snippets/<repo>/` and `openspec/<repo>/` to each public producer, and `viewpoints/` and `views/` to the owner of the view generator (P27). It is the one list of public repositories (D11). A path with no entry belongs to codex: no push can change it, and people change it with a pull request.
 
-codex holds no pages. A split page is part of the site that shows it: the pages of this repository are the docs site pages (D18). The Nym network specification pages that codex holds today move to the docs site page root when they are split (tasks 3.1 and 13.1). Content in codex that no producer pushes, for example papers and summary data, stays as data files. This change does not move it.
+codex holds no pages. A split page is part of the site that shows it: the pages of this repository are the docs site pages (D18). The Nym network specification pages that codex holds today move to the docs site page root when they are split (tasks 3.1 and 13.1). Content that the monorepo holds reaches codex only through the push, and codex holds no second copy of it. Content that no repository holds stays in codex as codex-owned data, for example the NymVPN OpenSpec specifications (`openspec/nym-vpn-client/`), the specification pages that no producer has split yet, the NymVPN threat model, the system map and the papers. This change does not move it.
 
 Checks replace the site build. On each push branch and on the default branch, codex CI checks that:
 
@@ -434,6 +435,7 @@ Checks replace the site build. On each push branch and on the default branch, co
 | Edges | An edge to an id that no `snippets/*/` provides (task 6c.3) |
 | Link map | A `pages.json` entry for an id with no record |
 | Manifest | A manifest with no source commit |
+| Specifications | An `openspec/<repo>/specs/<spec>/spec.md` with no `## Requirements` section or no `### Requirement:` block |
 
 The checks are a small toolchain with no app. The design rejects a codex site next to the archive. Such a site is a second rendering of content that the docs site already shows, and a site build is a weak check of data: it fails on a missing import, but it passes a record with a wrong id prefix or an edge to nothing.
 

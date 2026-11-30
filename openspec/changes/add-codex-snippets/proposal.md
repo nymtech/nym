@@ -34,8 +34,8 @@ This change defines one unit, the snippet, and one typed record format. It defin
 
 In codex (a separate repository, listed here because the format is its contract):
 
-- Add `snippets/<repo>/` with the snippet files, `{prose,code,diagram,model}.jsonl`, the link map, and the manifest. codex holds no pages of the repository.
-- Remove the Nextra app, its copy of the threat-model data, and the older view components. Keep the data files that no producer pushes, such as papers and summary data (task 13.5).
+- Add `snippets/<repo>/` with the snippet files, `{prose,code,diagram,model}.jsonl`, the link map, and the manifest, and `openspec/<repo>/specs/` with the repository's OpenSpec specifications. codex holds no pages of the repository.
+- Remove the Nextra app, its copy of the threat-model data, and the older view components. Keep the content that no repository holds as codex-owned data, which changes by pull request (task 13.5).
 - Add checks next to `check-push-paths` that replace the site build: owned paths, public repositories only, view inputs, records, edges, link map, and manifest. `.github/snippet-owners.json` is the one list of public repositories.
 
 ## Capabilities

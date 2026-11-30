@@ -448,7 +448,7 @@ impl BandwidthTicketProvider for DisabledCredentials {
         &self,
         _metadata: PreparedCredentialMetadata,
     ) -> Result<bool, BandwidthControllerError> {
-        Ok(false)
+        Ok(true)
     }
 
     async fn close(&self) {}

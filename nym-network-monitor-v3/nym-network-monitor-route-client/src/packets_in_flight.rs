@@ -11,9 +11,12 @@ use time::OffsetDateTime;
 /// The session's table of packets in flight: one record per packet in the order sent, found by the identifier its packet carries.
 #[derive(Debug, Default)]
 pub(crate) struct PacketsInFlight {
+    /// The records in the order sent, which is the order the batch states them in.
+    // kept apart from the lookup below: a map by identifier has no order, and sorting by send time
+    // could not restore it, since packets sent within the same millisecond tie
     records: Vec<Record>,
 
-    /// Each packet's place in `records`, by its identifier.
+    /// Where each packet's record sits in `records`, by the identifier a returning payload or ack carries.
     indices: HashMap<SerializedFragmentIdentifier, usize>,
 
     /// Payloads and SURB-acks sent and not back yet.

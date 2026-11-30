@@ -249,6 +249,7 @@ EOF
   # restarts nginx, so leave the new config in place and hand over
   if [[ "${HTTPS_PORT}" == "443" ]] && grep -q '"nym-bridge"' <<< "$(ss -ltnpH 'sport = :443' 2>/dev/null || true)"; then
     echo "Port 443 is held by nym-bridge. Config written; to hand 443 back to nginx run:"
+    echo "  curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/quic_bridge_deployment.sh -o quic_bridge_deployment.sh && chmod +x quic_bridge_deployment.sh"
     echo "  HTTPS_PORT=443 ./quic_bridge_deployment.sh"
     echo "It releases 443 and restarts nginx."
     exit 3

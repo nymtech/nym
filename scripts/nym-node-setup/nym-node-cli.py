@@ -1135,6 +1135,11 @@ class NodeSetupCLI:
         if getattr(args, "https_port", None):
             os.environ["HTTPS_PORT"] = str(args.https_port)
             self._upsert_env_vars({"HTTPS_PORT": str(args.https_port)})
+        elif not os.environ.get("HTTPS_PORT"):
+            # a port saved by an earlier run: ufw (below) must open what nginx will use
+            saved = self._read_env_file(Path("env.sh")).get("HTTPS_PORT")
+            if saved:
+                os.environ["HTTPS_PORT"] = saved
         # Pass uplink override to all helper scripts if provided
         # NETWORK_DEVICE remains the backward-compatible override for both families
         uplink_updates = {}
@@ -1183,8 +1188,10 @@ class NodeSetupCLI:
         if getattr(self, "https_443_handover_pending", False):
             ss = subprocess.run(["ss", "-ltnpH", "sport = :443"], capture_output=True, text=True).stdout
             if '"nginx"' not in ss:
+                url = self._return_script_url("quic_bridge_deployment.sh")
                 print(
                     "\n[WARN] nginx does not hold port 443 yet, so HTTPS on 443 is not active. Hand it over with:\n"
+                    f"  curl -fsSL {url} -o quic_bridge_deployment.sh && chmod +x quic_bridge_deployment.sh\n"
                     "  HTTPS_PORT=443 ./quic_bridge_deployment.sh\n"
                     "It releases 443 and restarts nginx."
                 )

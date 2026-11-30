@@ -26,7 +26,7 @@ NONINTERACTIVE=1 NODE_CFG=/root/.nym/nym-nodes/default-nym-node/config/config.to
 ```
 - To keep QUIC only (no TLS/SSH entry transports), add `--no-tls-ssh`. To skip `443`/`2222`, add `--no-extra-ports`.
 - To keep your landing page on `443`, run with `HTTPS_PORT=443`: the bridge then leaves `443` to nginx.
-- Bridge on its own IP (opt-in): add `--bridge-ip=<IP>`.
+- Bridge on its own IP (opt-in): add `--bridge-ip=<PUBLIC_IP>` with the second IP of your server.
 
 ### Follow the prompts [#follow-the-prompts]
 - Confirm the path to your `nym-node` `config.toml` — don't accept the default if your setup differs.

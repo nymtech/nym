@@ -52,12 +52,13 @@ jobs:
         with:
           tool: cargo-hack
 
-      # The nym-sdk gate itself: every feature combination up to pairs, across all
+      # The nym-sdk gate itself: every feature combination up to triples, across all
       # targets so the feature-gated examples are compiled under the combos that
       # enable them. nym-sdk does not compile without a TLS provider feature, so each
-      # combination includes one.
+      # combination includes one. Depth 3 keeps every pair of non-TLS features checked
+      # alongside a provider; at depth 2 the provider takes one of the two slots.
       - name: nym-sdk feature powerset
-        run: cargo hack check -p nym-sdk --feature-powerset --depth 2 --all-targets --at-least-one-of tls-ring,tls-aws-lc-rs
+        run: cargo hack check -p nym-sdk --feature-powerset --depth 3 --all-targets --at-least-one-of tls-ring,tls-aws-lc-rs
 
       # The upstream crates whose sqlx dependency is now optional.
       - name: nym-credential-storage feature powerset
@@ -95,9 +96,10 @@ jobs:
       # everything that depends on sqlx; with no default features that set must be empty.
       - name: Assert sqlx is absent from an ephemeral nym-sdk
         run: |
-          if cargo tree -p nym-sdk --no-default-features -e normal -i sqlx 2>/dev/null | grep -q '^sqlx'; then
+          tree=$(cargo tree -p nym-sdk --no-default-features -e normal -i sqlx)
+          if grep -q '^sqlx' <<< "$tree"; then
             echo "::error::sqlx is linked into an ephemeral (default-features = false) nym-sdk"
-            cargo tree -p nym-sdk --no-default-features -e normal -i sqlx
+            echo "$tree"
             exit 1
           fi
           echo "ok: sqlx is not in the ephemeral nym-sdk dependency tree"
@@ -107,9 +109,10 @@ jobs:
       - name: Assert ring is absent from a tls-aws-lc-rs nym-sdk
         run: |
           features=fs-storage,socks5,ipr,stream,tcp-proxy,client-pool,cli,tls-aws-lc-rs
-          if cargo tree -p nym-sdk --no-default-features --features "$features" -e normal,build --target all -i ring 2>/dev/null | grep -q '^ring'; then
+          tree=$(cargo tree -p nym-sdk --no-default-features --features "$features" -e normal,build --target all -i ring)
+          if grep -q '^ring' <<< "$tree"; then
             echo "::error::ring is linked into nym-sdk with tls-aws-lc-rs and without credentials"
-            cargo tree -p nym-sdk --no-default-features --features "$features" -e normal,build --target all -i ring
+            echo "$tree"
             exit 1
           fi
           echo "ok: ring is not in the tls-aws-lc-rs nym-sdk dependency tree"

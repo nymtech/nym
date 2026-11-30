@@ -17,7 +17,7 @@ ansible-playbook deploy.yml -t nginx,ntm,quic
 - WireGuard gateways move HTTPS to `8443`, get TLS on `443` and SSH on `2222`, and NTM opens the ports. With `nginx_https_port: 443`, HTTPS stays on `443` and the bridge keeps TLS on `4443`. Use `-l` to limit the run to some nodes.
 
 ###### Open the ports at your provider [#bridge-upgrade-ansible-open-the-ports-at-your-provider]
-- Allow `tcp/443`, `tcp/2222` and `tcp/8443` in your provider's firewall / security group.
+- In case of suspicion that your provider blocks these ports, open a ticket to allow `tcp/443`, `tcp/2222` and `tcp/8443` in your provider's firewall / security group.
 
 ###### Validate [#bridge-upgrade-ansible-validate]
 ```sh
@@ -28,4 +28,4 @@ ansible all -m shell -a "ss -lntup | grep -E 'nym-bridge|nginx'"
 - If something else already uses `tcp/2222` (e.g. your SSH), the bridge skips it
 </Steps>
 
-To keep the landing page on `https://<HOSTNAME>/`, set `nginx_https_port: 443` in your `group_vars` (or per host in the inventory) before running the playbook. The bridge then keeps TLS on `4443`.
+To keep the landing page on `https://<HOSTNAME>/`, set `nginx_https_port: 443` in your `group_vars` (or per host in the inventory) before running the playbook. The bridge then keeps TLS on `4443`. 

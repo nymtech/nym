@@ -8,7 +8,7 @@ All paths are under `documentation/docs/`.
 
 | Path | Content |
 |------|---------|
-| `content/` | The pages, one `.mdx` or `.md` file each: `network/` (key concepts, cryptosystems, architecture), `developers/` (SDKs, clients, tools), `operators/` (node setup and maintenance guides), `apis/` (API reference), and `use-with-ai.mdx`. The sidebar order is in the `_meta.js` file of each directory. |
+| `content/` | The pages, one `.mdx` or `.md` file each: `network/` (key concepts, cryptosystems, architecture), `developers/` (SDKs, clients, tools), `operators/` (node setup and maintenance guides), `apis/` (API reference), `use-with-ai/` (the guide for AI tools and the MCP server page), and `about/` (how the docs are checked). The sidebar order is in the `_meta.js` file of each directory. |
 | `.nym-codex/snippets/` | Snippets: the sections that pages import (see [Snippets and records](#snippets-and-records)). |
 | `.nym-codex/manifest.json` | The sites that import snippets, with the page root and the components of each. |
 | `components/` | React components, and the `.mdx` partials that pages import (operator partials are in `components/operators/snippets/`). `components/outputs/` holds generated files: do not edit them. |
@@ -103,11 +103,11 @@ A snippet does not import components or data. It cites a record, and the site re
 
 `components/snippet.tsx` reads `model.jsonl` at build time, so a page does not import the model modules, and the text of the tables is in the static HTML that Pagefind indexes. To change a table, a diagram, or a verdict, edit the data in `lib/privacy-model/`, not a page.
 
-The procedures (change a section, add a section, split a page) are in [`docs/.nym-codex/README.md`](docs/.nym-codex/README.md). The design is in `documentation/NYM-CODEX-SNIPPETS-PLAN.md`.
+The procedures (change a section, add a section, split a page) are in [`docs/.nym-codex/README.md`](docs/.nym-codex/README.md). The design is the OpenSpec change `openspec/changes/add-codex-snippets/`.
 
 ### Requirements and the threat model
 
-Each OpenSpec requirement is a record too. An edge in `.nym-codex/edges.json` links it to the threat-model property or vector it serves, and a `realises` edge links code to it. `node lib/snippets/coverage.mts` reports, for each requirement, its threat-model links and the code that realises it, and counts the complete chains from code to the threat model. The branch `max/mixnet-core-specs` drafts the specs for the Sphinx packet format, cover traffic and the mix-node delay, with proposed edges, and extends the records with what backs a claim. [`NYM-CODEX-AFTER-MERGE.md`](NYM-CODEX-AFTER-MERGE.md) explains it, with the other work that follows this change.
+Each OpenSpec requirement is a record too. An edge in `.nym-codex/edges.json` links it to the threat-model property or vector it serves, and a `realises` edge links code to it. `node lib/snippets/coverage.mts` reports, for each requirement, its threat-model links and the code that realises it, and counts the complete chains from code to the threat model. The branch `max/mixnet-core-specs` drafts the specs for the Sphinx packet format, cover traffic and the mix-node delay, with proposed edges, and extends the records with what backs a claim.
 
 ### The threat-model step of the build
 
@@ -266,9 +266,11 @@ NEXT_PUBLIC_SITE_URL=https://nym.com/docs
 
 The docs are built for AI agents and LLMs as well as for people. There is an MCP server at `/docs/api/mcp` for coding agents, a Markdown copy of each page (add `.md` to any docs URL), and generated `llms.txt` and `llms-full.txt`. The **Use with AI** button on each page shows how to connect an agent to the server.
 
-[MCP-SERVER.md](MCP-SERVER.md) documents all of it: the retrieval pipeline, chunking and the embedding cache, how the route serves from a static index with no vector database, where to set the API key, each tunable, and how to test a deployment. Read it before you change anything under `docs/lib/retrieval/`, `docs/lib/mcp/`, `docs/pages/api/`, or `scripts/next-scripts/generate-*`.
+[MCP-SERVER.md](MCP-SERVER.md) documents all of it: what goes into the retrieval index, how producers write it to the public store, how the route answers a call, where to set the API key, each tunable, and how to test a deployment. Read it before you change anything under `docs/lib/retrieval/`, `docs/lib/mcp/`, `docs/pages/api/`, or `scripts/next-scripts/generate-*`.
 
-For readers rather than contributors: `/docs/developers/mcp` is the tool catalogue and client setup, and `/docs/use-with-ai` is the guide for users.
+For readers rather than contributors: `/docs/use-with-ai/mcp` is the tool catalogue and client setup, `/docs/use-with-ai` is the guide for users, and `/docs/about/how-these-docs-are-checked` explains the checks.
+
+[`DOCS-SYSTEM.md`](DOCS-SYSTEM.md) explains how the parts of the docs system fit together, and the checks that keep them true to their sources.
 
 ## Licensing and copyright information
 This is a monorepo and components that make up Nym as a system are licensed individually, so for accurate information, please check individual files.

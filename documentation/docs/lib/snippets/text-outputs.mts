@@ -1,4 +1,4 @@
-// Acceptance check for a docs split (D18 item 6, task 10.4.6): the text outputs
+// Acceptance check for a docs split: the text outputs
 // of the docs site before and after a split must be the same.
 //
 //   node lib/snippets/text-outputs.mts --save <dir>        run the three generators, keep the outputs
@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fenceTracker } from '../retrieval/mdx.mjs';
+import { fenceTracker } from '@nymproject/retrieval-indexer/mdx';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = path.resolve(HERE, '../../../scripts/next-scripts');

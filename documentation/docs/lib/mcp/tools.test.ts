@@ -1,17 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { createTools } from './tools';
 import type { ToolDeps } from './tools';
-import type { DocIndex, EmbeddedChunk } from '../retrieval/types';
+import type { RetrievalSource, RetrievedChunk } from '../retrieval/retrieval-source';
 
-function chunk(id: string, vector: number[], text: string): EmbeddedChunk {
-  return { id, source: 'nym-docs', title: 'Quick Start', heading: id, url: `https://nym.com/docs/${id}`, text, tokensEst: 1, vector };
+function chunk(id: string, text: string): RetrievedChunk {
+  return { id, title: 'Quick Start', heading: id, url: `https://nym.com/docs/${id}`, text };
 }
 
-const index: DocIndex = {
-  schema: 1,
-  generated: null,
-  embedding: { provider: 'mock', model: 'mock', dim: 2 },
-  chunks: [chunk('install', [1, 0], 'run npm i @nymproject/sdk'), chunk('other', [0, 1], 'unrelated')],
+// Two chunks in score order, as the store returns them.
+const chunks = [chunk('install', 'run npm i @nymproject/sdk'), chunk('other', 'unrelated')];
+const fakeRetrieval: RetrievalSource = {
+  searchDocs: async (_vector, topK) => chunks.slice(0, topK).map((c, i) => ({ chunk: c, score: 1 - i })),
+  getSection: async (ref) => chunks.find((c) => c.id === ref) ?? null,
 };
 
 const fakeNym = {
@@ -36,7 +36,7 @@ const fakeNym = {
   getGateway: async (identity: string) => ({ gateway_identity_key: identity, bonded: true, performance: 97, routing_score: 0, config_score: 0 }),
 };
 
-const deps: ToolDeps = { index, embedQuery: async () => [1, 0], nym: fakeNym };
+const deps: ToolDeps = { retrieval: fakeRetrieval, embedQuery: async () => [1, 0], nym: fakeNym };
 const tools = createTools(deps);
 const tool = (name: string) => tools.find((t) => t.name === name)!;
 const runText = async (name: string, args: Record<string, any> = {}) => (await tool(name).handler(args)).content[0].text;
@@ -56,12 +56,38 @@ describe('tool registry', () => {
   });
 });
 
+describe('search tools and their source', () => {
+  // A source that records the topK each search receives.
+  function recordingSource(withCode: boolean) {
+    const topKs: number[] = [];
+    const hits = async (_v: number[], topK: number) => (topKs.push(topK), []);
+    const retrieval = { searchDocs: hits, getSection: async () => null, ...(withCode ? { searchCode: hits } : {}) };
+    return { retrieval, topKs };
+  }
+
+  it('exposes search_code only when the source can search code and a code embedder is given', () => {
+    const names = (withCode: boolean, embedCode?: () => Promise<number[]>) =>
+      createTools({ ...deps, retrieval: recordingSource(withCode).retrieval, embedCode }).map((t) => t.name);
+    const embedCode = async () => [1, 0];
+    expect(names(true, embedCode)).toContain('search_code');
+    expect(names(false, embedCode)).not.toContain('search_code');
+    expect(names(true)).not.toContain('search_code');
+  });
+
+  it('passes topK as a whole number from 1 to 20, and 6 when it is missing or unusable', async () => {
+    const { retrieval, topKs } = recordingSource(true);
+    const search = createTools({ ...deps, retrieval, embedCode: async () => [1, 0] }).find((t) => t.name === 'search_docs')!;
+    for (const topK of [3, 2.7, 500, 0, -1, 'x', undefined]) await search.handler({ query: 'q', topK });
+    expect(topKs).toEqual([3, 2, 20, 6, 6, 6, 6]);
+  });
+});
+
 describe('retrieval tools', () => {
   it('search_docs embeds the query and returns the top hit with its url', async () => {
     const out = await runText('search_docs', { query: 'how to install', topK: 1 });
     expect(out).toContain('https://nym.com/docs/install');
     expect(out).toContain('run npm i');
-    expect(out).not.toContain('unrelated'); // orthogonal chunk ranked out at topK=1
+    expect(out).not.toContain('unrelated'); // the second chunk is cut at topK=1
   });
 
   it('get_section resolves a section by id', async () => {

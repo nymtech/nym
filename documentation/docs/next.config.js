@@ -51,14 +51,9 @@ const config = {
     },
   },
   // Pin the trace root to this directory. Otherwise Next picks the nearest parent
-  // lockfile (the monorepo root) as the root, and the MCP tracing paths below, plus
-  // the Vercel function bundle, resolve against the wrong base.
+  // lockfile (the monorepo root) as the root, and the Vercel function bundle
+  // resolves against the wrong base.
   outputFileTracingRoot: __dirname,
-  // The MCP route reads public/docs-index.json at runtime. On Vercel, public/ is
-  // not in the serverless function's filesystem unless traced in explicitly.
-  outputFileTracingIncludes: {
-    "/api/mcp": ["./public/docs-index.json", "./public/code-index.json"],
-  },
   async redirects() {
     return [
       // network docs
@@ -1263,6 +1258,26 @@ const config = {
       {
         source: "/docs/developers/network/concepts/anonymous-replies",
         destination: "/docs/network/mixnet-mode/anonymous-replies",
+        permanent: true,
+        basePath: false,
+      },
+      // The About tab has no index page.
+      {
+        source: "/docs/about",
+        destination: "/docs/about/how-these-docs-are-checked",
+        permanent: false,
+        basePath: false,
+      },
+      // The MCP server page moved to the Use with AI tab (2026-11).
+      {
+        source: "/docs/developers/mcp",
+        destination: "/docs/use-with-ai/mcp",
+        permanent: true,
+        basePath: false,
+      },
+      {
+        source: "/docs/developers/mcp.md",
+        destination: "/docs/use-with-ai/mcp.md",
         permanent: true,
         basePath: false,
       },

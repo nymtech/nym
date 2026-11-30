@@ -83,7 +83,7 @@ npx next dev -p 3999
 bash scripts/check-mcp-server.sh http://localhost:3999
 ```
 
-Expected result: `0 failed` on the last line.
+Expected result: `1 failed` on the last line. The failed probe is "nym code links point at a release tag": the local code shard links at `develop`, and the probe expects a `nym-binaries-v*` tag. To make it pass, set `RETRIEVAL_SOURCE_DIR` to a checkout of a release tag and `RETRIEVAL_SOURCE_REF` to that tag when you run `generate-code-index.mjs` in step 4.
 
 ## Stop or remove the store
 

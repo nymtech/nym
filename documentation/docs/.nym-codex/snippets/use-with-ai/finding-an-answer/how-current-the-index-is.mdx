@@ -8,7 +8,7 @@ Each repository writes its own part of the index from its own CI.
 | Nym source code | After each Nym binaries release | GitHub at that release's tag |
 | NymVPN client docs and source code | After each NymVPN release | GitHub at that release's tag |
 
-The Nym docs can describe a change that is merged but not yet released. Until the next release, `search_code` returns the code of the last release.
+The Nym docs can describe a change that is merged but not yet released. `search_code` returns the code of the last release that was written to the index. A release is in the index only after its write succeeds, so the indexed release can be older than the newest release.
 
 A write embeds only the chunks that changed, and removes the chunks of deleted text.
 

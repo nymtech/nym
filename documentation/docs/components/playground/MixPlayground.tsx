@@ -95,6 +95,7 @@ export function MixPlayground() {
   const [dnsBusy, setDnsBusy] = useState(false);
   const [getBusy, setGetBusy] = useState(false);
   const [wsConnectBusy, setWsConnectBusy] = useState(false);
+  const [wsSendBusy, setWsSendBusy] = useState(false);
   const [stressCount, setStressCount] = useState(10);
   const [stressMode, setStressMode] = useState<'uniform' | 'mixed' | 'drip'>('mixed');
   const [stressUrl, setStressUrl] = useState('https://jsonplaceholder.typicode.com/posts/');
@@ -140,7 +141,7 @@ export function MixPlayground() {
     setDisablePoisson(stored.pending.disablePoissonTraffic);
     setDisableCover(stored.pending.disableCoverTraffic);
     setPendingBanner(stored.pending);
-    speedStorage.save({ ...stored, pending: null });
+    // Pending is cleared only once setup succeeds, so a failed setup can retry after a reload.
   }, []);
 
   // Revoke the previous object URL when the download changes or on unmount.
@@ -223,6 +224,8 @@ export function MixPlayground() {
       setConnected(true);
       setActiveConfig({ disablePoissonTraffic: disablePoisson, disableCoverTraffic: disableCover });
       setPendingBanner(null);
+      const stored = speedStorage.load();
+      if (stored?.pending) speedStorage.save({ ...stored, pending: null });
       setTunnelStatus({ text: 'Connected', colour: 'green' });
     } catch (e) {
       const msg = String(e);
@@ -375,6 +378,7 @@ export function MixPlayground() {
       setWsStatus({ text: 'Closed', colour: 'gray' });
       setWsConnected(false);
       wsRef.current = null;
+      burstRef.current?.resolve(); // release a burst still waiting for echoes
     });
     ws.addEventListener('error', () => {
       log('ws', 'error', 'red');
@@ -401,8 +405,13 @@ export function MixPlayground() {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== 1) return;
     wsSendQueue.current.push(performance.now());
-    await ws.send(wsMessage);
-    log('ws', `send: ${wsMessage}`);
+    setWsSendBusy(true);
+    try {
+      await ws.send(wsMessage);
+      log('ws', `send: ${wsMessage}`);
+    } finally {
+      setWsSendBusy(false);
+    }
   }
 
   async function wsClose() {
@@ -434,14 +443,21 @@ export function MixPlayground() {
       burstRef.current = { payloads, received: 0, verified: 0, mismatches: 0, rtts: [], expected: burstCount, resolve };
     });
     const t0 = performance.now();
-    for (let i = 0; i < burstCount; i++) {
-      wsSendQueue.current.push(performance.now());
-      ws.send(payloads[i]); // fire in order; Comlink preserves FIFO to the worker
+    let totalMs: number;
+    let b: NonNullable<typeof burstRef.current>;
+    try {
+      for (let i = 0; i < burstCount; i++) {
+        wsSendQueue.current.push(performance.now());
+        ws.send(payloads[i]); // fire in order; Comlink preserves FIFO to the worker
+      }
+      await done;
+      totalMs = performance.now() - t0;
+      b = burstRef.current!;
+    } finally {
+      burstRef.current = null;
+      setBurstBusy(false);
     }
-    await done;
-    const totalMs = performance.now() - t0;
-    const b = burstRef.current!;
-    burstRef.current = null;
+    if (b.received < burstCount) log('ws', `socket closed after ${b.received}/${burstCount} echoes`, 'red');
 
     const rtts = b.rtts.slice().sort((a, c) => a - c);
     const pick = (q: number) => (rtts.length ? rtts[Math.min(rtts.length - 1, Math.floor(rtts.length * q))].toFixed(0) : 'n/a');
@@ -451,7 +467,6 @@ export function MixPlayground() {
     log('ws', `burst done: ${burstCount} msgs in ${(totalMs / 1000).toFixed(2)}s (${msgPerSec} msg/s, ${formatRate(totalBytes, totalMs)})`, 'green');
     log('ws', `verify: ${b.verified}/${burstCount} OK${b.mismatches ? `, ${b.mismatches} MISMATCH` : ''}`, b.mismatches === 0 ? 'green' : 'red');
     log('ws', `RTT: min=${pick(0)} avg=${avg} p50=${pick(0.5)} p95=${pick(0.95)} max=${pick(1)} ms`);
-    setBurstBusy(false);
   }
 
   // Stress -----------------------------------------------------------------
@@ -762,7 +777,7 @@ export function MixPlayground() {
           <Button onClick={fetchFile} disabled={!connected || pdfBusy || speedTestBusy}>Fetch file</Button>
           <Button onClick={savePdf} disabled={!pdfInfo}>Save</Button>
           <Button onClick={() => filePreview && window.open(filePreview.url, '_blank')} disabled={!filePreview}>Open in new tab</Button>
-          <Button onClick={runBoth} disabled={!connected || speedTestBusy}>Run both</Button>
+          <Button onClick={runBoth} disabled={!connected || textBusy || pdfBusy || speedTestBusy}>Run both</Button>
           {pdfBusy ? <Spinner label="downloading... see the browser console for progress" /> : <StatusText status={bothStatus} />}
         </div>
         {pdfInfo && (
@@ -791,7 +806,7 @@ export function MixPlayground() {
       <SpeedTestSection
         mods={connected ? mods : null}
         activeConfig={connected ? activeConfig : null}
-        otherBusy={busy || burstBusy || stressBusy || textBusy || pdfBusy || dnsBusy || getBusy || wsConnectBusy}
+        otherBusy={busy || burstBusy || stressBusy || textBusy || pdfBusy || dnsBusy || getBusy || wsConnectBusy || wsSendBusy}
         setSpeedTestBusy={setSpeedTestBusy}
         log={log}
         lines={lines}

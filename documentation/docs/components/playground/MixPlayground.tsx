@@ -652,7 +652,7 @@ export function MixPlayground() {
         <div style={legend}>DNS resolve: tunnel vs clearnet</div>
         <div style={row}>
           <input style={input} value={dnsHost} onChange={(e) => setDnsHost(e.target.value)} placeholder="example.com" />
-          <Button onClick={dnsTunnel} disabled={!connected || speedTestBusy}>via tunnel (IPR)</Button>
+          <Button onClick={dnsTunnel} disabled={!connected || dnsBusy || speedTestBusy}>via tunnel (IPR)</Button>
           <Button onClick={dnsClearnet}>via DoH (clearnet)</Button>
         </div>
         <div style={sub}>The clearnet DoH query appears in DevTools Network; the tunnel resolution does not.</div>
@@ -665,7 +665,7 @@ export function MixPlayground() {
         <div style={legend}>GET: tunnel vs clearnet</div>
         <div style={row}>
           <input style={input} value={getUrl} onChange={(e) => setGetUrl(e.target.value)} placeholder="https://..." />
-          <Button onClick={getTunnel} disabled={!connected || speedTestBusy}>via tunnel</Button>
+          <Button onClick={getTunnel} disabled={!connected || getBusy || speedTestBusy}>via tunnel</Button>
           <Button onClick={getClearnet}>via window.fetch</Button>
         </div>
         <div style={sub}>Both buttons request the same URL, but the clearnet one reaches the server from your own IP and the tunnel one from the IPR's exit gateway.</div>
@@ -679,7 +679,7 @@ export function MixPlayground() {
         <div style={legend}>WebSocket</div>
         <div style={row}>
           <input style={input} value={wsUrl} onChange={(e) => setWsUrl(e.target.value)} placeholder="wss://..." />
-          <Button onClick={wsConnect} disabled={!connected || wsConnected || speedTestBusy}>Connect</Button>
+          <Button onClick={wsConnect} disabled={!connected || wsConnected || wsConnectBusy || speedTestBusy}>Connect</Button>
           <Button onClick={wsClose} disabled={!wsConnected || speedTestBusy}>Close</Button>
           <StatusText status={wsStatus} />
         </div>

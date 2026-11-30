@@ -17,6 +17,7 @@
     # needs `hostname` (DNS pointing to the node) and `email` for the certificate;
     # skipped when no hostname is set
     - role: nginx
+      tags: nginx
       when: (nginx_enabled | default(mode != 'mixnode') | bool) and (hostname | default('') | length > 0)
     # NTM runs on exit gateways and WireGuard entry gateways and owns their firewall
     # A non-WireGuard entry-gateway is ufw-managed (see roles/nym/tasks/main.yml)

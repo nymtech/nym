@@ -487,4 +487,4 @@ READERS OF THE ARCHIVE (pinned commit, records chosen through a viewpoint)
 - `add-shared-retrieval-index` Q4 option 2 has the MCP server read the edges from `prose.jsonl`. D21 forbids an MCP read of the archive, so that change resolves Q4 with the edges in each store (option 1) or changes D21.
 - Viewpoints after the first one.
 - The missing L2 assessment in the `end-to-end` scenario, and the 16 verdicts that the per-actor assessments do not state.
-- The 10 NymVPN threat diagrams in `codex/lib/privacy-model/nymvpn-diagrams.ts`. `nym-vpn-client` owns them. Each states its claim in a code comment today, so the claim needs a data field before a tool can project it.
+- The 10 NymVPN threat diagrams, codex-owned data in `threat-model/diagrams/nymvpn-diagrams.ts` and drawn as Mermaid in the codex threat-model pages until `nym-vpn-client` holds and pushes them. Each states its claim in a code comment today, so the claim needs a data field before a tool can project it.

@@ -318,7 +318,7 @@ function checkPages(repo: Repo, { kinds, info, errors, warnings }: PageCheckInpu
       // that is not split yet, not a fault. A page under CODEX_DIR is always checked.
       if (imports.length === 0 && !conf.pages.startsWith(`${CODEX_DIR}/`)) continue;
       const own = imports.filter((i) => i.id.startsWith(`${repo.repo}/`));
-      for (const i of imports) if (!own.includes(i)) warnings.push(`${where}:${i.line}: ${i.id} is from another repository; the codex checks resolve it`);
+      for (const i of imports) if (!own.includes(i)) warnings.push(`${where}:${i.line}: ${i.id} is from another repository; no check resolves a page import across repositories`);
       const names = new Map<string, SnippetImport>();
       for (const i of imports) {
         if (names.has(i.name)) errors.push(`${where}:${i.line}: the import name ${i.name} is used twice`);

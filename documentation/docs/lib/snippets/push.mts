@@ -22,11 +22,20 @@ const git = (root: string, ...args: string[]): string => execFileSync('git', ['-
 
 const jsonl = (records: Snippet[]): string => records.map((r) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : '');
 
-/** Copy each <spec>/spec.md under `from` to `to`, and return the spec names. */
+/**
+ * Copy each <spec>/spec.md under `from` to `to`, and return the spec names.
+ * Fails on a spec that the codex checks would refuse: one with no Requirements
+ * section or no requirement.
+ */
 function copySpecs(from: string, to: string): string[] {
   const specs = fs.existsSync(from)
     ? fs.readdirSync(from, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(from, e.name, 'spec.md'))).map((e) => e.name).sort()
     : [];
+  const empty = specs.filter((spec) => {
+    const text = fs.readFileSync(path.join(from, spec, 'spec.md'), 'utf-8');
+    return !/^## Requirements\s*$/m.test(text) || !/^### Requirement:/m.test(text);
+  });
+  if (empty.length) throw new Error(`these specs have no "## Requirements" section or no "### Requirement:" block, so codex would refuse them: ${empty.join(', ')}`);
   for (const spec of specs) {
     fs.mkdirSync(path.join(to, spec), { recursive: true });
     fs.copyFileSync(path.join(from, spec, 'spec.md'), path.join(to, spec, 'spec.md'));
@@ -41,6 +50,10 @@ async function main(argv: string[]): Promise<void> {
   const target = path.resolve(targetArg);
   const root = at('root');
   const repo = openRepo(root ? path.resolve(root) : undefined);
+
+  // The manifest names HEAD, so the pushed files must be the files of HEAD.
+  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), 'openspec/specs');
+  if (dirty) throw new Error(`commit or remove these changes first, or the push will not match HEAD:\n${dirty}`);
 
   const built = await buildAll(repo);
   const { errors } = built;

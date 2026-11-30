@@ -348,7 +348,8 @@ class NodeSetupCLI:
         #   * a non-WireGuard entry-gateway serves entry traffic only
         #
         # From that:
-        #   needs_quic       -> any gateway (entry or exit) runs a QUIC bridge
+        #   needs_quic       -> WireGuard gateways run the bridge (it forwards into
+        #                       the node's WireGuard; useless without it)
         #   needs_nginx      -> any gateway (entry or exit): landing page,
         #                       reverse proxy and WSS; runs only with a hostname
         #   needs_exit_setup -> exit-gateway OR any WireGuard node
@@ -359,7 +360,7 @@ class NodeSetupCLI:
         is_entry = self.mode == "entry-gateway"
         is_exit = self.mode == "exit-gateway"
 
-        self.needs_quic = is_entry or is_exit
+        self.needs_quic = (is_entry or is_exit) and self.wg_enabled
         self.needs_nginx = is_entry or is_exit
         self.needs_exit_setup = is_exit or (is_entry and self.wg_enabled)
         self.needs_ufw = is_mix or (is_entry and not self.wg_enabled)
@@ -848,11 +849,8 @@ class NodeSetupCLI:
         if self.mode == "entry-gateway":
             rules.append("9001/tcp")  # WSS
 
-        # A non-WireGuard entry-gateway runs the QUIC bridge but is NOT managed by
-        # NTM, so ufw must open the bridge ports itself (TLS/SSH/QUIC). On exit and
-        # WireGuard gateways these are opened by complete_networking_configuration.
-        if self.needs_quic:
-            rules += ["4443/tcp", "4443/udp", "4422/tcp"]  # bridge TLS / QUIC / SSH
+        # No bridge ports here: bridges run on WireGuard gateways only, where NTM
+        # owns the firewall (complete_networking_configuration).
 
         # Lewes Protocol (registration + data); NTM opens these on exit/WG gateways.
         if self.mode == "entry-gateway":
@@ -1108,6 +1106,11 @@ class NodeSetupCLI:
             print("\n[WARN] No email set - skipping nginx reverse proxy and WSS setup (needed for the certificate).")
             return
         rc = self.run_script(self.nginx_proxy_wss_sh)
+        if rc == 3:
+            # HTTPS back on 443 while the bridge still holds 443: the bridge step later in
+            # this install releases 443 and restarts nginx
+            print("\n[INFO] Port 443 is still held by the bridge; the bridge setup below hands it back to nginx.")
+            return
         if rc != 0:
             url = self._return_script_url("setup-nginx-proxy-wss.sh")
             print(
@@ -1120,6 +1123,12 @@ class NodeSetupCLI:
     def run_node_installation(self,args):
         """Main function called by argparser command install running full node install flow"""
         self.ensure_env_values(args)
+        # HTTPS port of the landing page / API (nginx). Unset: the scripts default to 8443
+        # on WireGuard gateways (443 goes to the bridge) and 443 elsewhere. --https-port 443
+        # keeps the landing page on https://<hostname>/. Saved to env.sh for later reruns.
+        if getattr(args, "https_port", None):
+            os.environ["HTTPS_PORT"] = str(args.https_port)
+            self._upsert_env_vars({"HTTPS_PORT": str(args.https_port)})
         # Pass uplink override to all helper scripts if provided
         # NETWORK_DEVICE remains the backward-compatible override for both families
         uplink_updates = {}
@@ -1214,6 +1223,11 @@ class ArgParser:
             help="Node physical country: ISO 3166 alpha-2 (CH), alpha-3 (CHE), numeric (756) or name (Switzerland)",
         )
         install_parser.add_argument("--email", help="Contact email for the node operator")
+        install_parser.add_argument(
+            "--https-port", type=int, choices=[443, 8443],
+            help="HTTPS port of the landing page / API. Default: 8443 on WireGuard gateways "
+                 "(the bridge uses 443), 443 elsewhere. Use 443 to keep https://<hostname>/",
+        )
         install_parser.add_argument("--moniker", help="Public moniker displayed in explorer & NymVPN app")
         install_parser.add_argument("--description", help="Short public description of the node")
         install_parser.add_argument("--public-ip", help="External IPv4 address (autodetected if omitted)")

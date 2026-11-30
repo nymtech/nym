@@ -23,6 +23,6 @@
     # Mixnodes never run NTM, even if wireguard_enabled is set
     - role: tunnel
       when: mode == 'exit-gateway' or (mode == 'entry-gateway' and (wireguard_enabled | default(false) | bool))
-    # QUIC bridge runs on every gateway (entry and exit)
+    # Bridge runs on WireGuard gateways only: it forwards into the node's WireGuard
     - role: quic
-      when: mode != 'mixnode'
+      when: mode != 'mixnode' and (wireguard_enabled | default(false) | bool)

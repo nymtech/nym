@@ -71,8 +71,20 @@ ADD_TLS_SSH="${ADD_TLS_SSH:-1}"
 # or live with: systemctl edit nym-bridge. Only applied to the script-generated unit.
 BRIDGE_LOG="${BRIDGE_LOG:-info}"
 
-# Entry transports introduced in 0.3.0: "<transport_type>:<tcp_port>"
-NEW_TRANSPORTS=("tls_plain:4443" "ssh_plain:4422")
+# Entry transports introduced in 0.3.0. Ports used when a transport is newly added
+# (--tls-port= / --ssh-port=); a transport already in bridges.toml keeps its port.
+TLS_PORT=4443
+SSH_PORT=4422
+# Extra listeners on standard ports, next to the ones above: TLS on 443 looks like web traffic,
+# SSH on 2222 like an admin SSH port. 443 is only used when nginx doesn't want it (see
+# nginx_wants_443); 2222 is skipped when something else holds it. --no-extra-ports skips both.
+EXTRA_TLS_PORT=443
+EXTRA_SSH_PORT=2222
+ADD_EXTRA=1
+# Opt-in: publish the bridge on its own IP(s) instead of the node's (--bridge-ip=IP[,IP]);
+# --bridge-ip=auto goes back to the node's IPs
+BRIDGE_IP=""
+RELEASED_443=0
 
 # Paths
 NYM_ETC_DIR="/etc/nym"
@@ -92,6 +104,7 @@ NODE_CFG="${NODE_CFG:-}"
 BAK=""                  # /etc/nym backup dir (upgrade only)
 BIN_BAK=""              # /usr/bin binary backup dir (upgrade only)
 QUIC_BEFORE=""
+TARGET_VERSION=""
 LAST_BACKUP_FILE=""
 SUCCESS=0
 
@@ -111,6 +124,10 @@ for arg in "$@"; do
     --no-tls-ssh)      ADD_TLS_SSH=0 ;;
     --tls-ssh)         ADD_TLS_SSH=1 ;;
     --tag=*)           BRIDGE_TAG="${arg#*=}" ;;
+    --tls-port=*)      TLS_PORT="${arg#*=}" ;;
+    --no-extra-ports)  ADD_EXTRA=0 ;;
+    --bridge-ip=*)     BRIDGE_IP="${arg#*=}" ;;
+    --ssh-port=*)      SSH_PORT="${arg#*=}" ;;
     --tag)             expect_tag=1 ;;
     v[0-9]*)           BRIDGE_TAG="$arg" ;;   # bare tag, matches orchestrator/PR convention
     -h|--help|help)    COMMAND="help" ;;
@@ -120,6 +137,11 @@ for arg in "$@"; do
 done
 [[ "$expect_tag" -eq 0 ]] || { err "--tag needs a value, e.g. --tag v0.3.0"; exit 1; }
 COMMAND="${COMMAND:-full_bridge_setup}"
+for p in "$TLS_PORT" "$SSH_PORT"; do
+  if [[ ! "$p" =~ ^[0-9]+$ ]] || (( 10#$p < 1 || 10#$p > 65535 )); then err "invalid port: $p"; exit 1; fi
+done
+[[ "$TLS_PORT" != "$SSH_PORT" ]] || { err "--tls-port and --ssh-port must differ (both $TLS_PORT)"; exit 1; }
+NEW_TRANSPORTS=("tls_plain:$TLS_PORT" "ssh_plain:$SSH_PORT")
 
 # --------------------------------------------------------------------------------------
 # Preflight: binary-only means an unsupported host is a hard stop (no compile fallback)
@@ -227,6 +249,15 @@ install_bridge_binary() {
   info "downloading: $url"
   tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:-}"' RETURN
   curl -fL -o "$tmp/nym-bridge.deb" "$url"
+  TARGET_VERSION="$(dpkg-deb -f "$tmp/nym-bridge.deb" Version)"
+  info "package version: $TARGET_VERSION"
+  # the version inside the .deb decides, not the tag text: an rc of 0.4.0 already expects a plain IP
+  if [[ -f "$CONF" ]] && dpkg --compare-versions "${TARGET_VERSION%%[-~]*}" ge 0.4.0; then
+    if grep -qE '^[[:space:]]*"?block"?[[:space:]]*=' "$CONF"; then
+      migrate_block_field "$CONF"
+      ok "block entries in $CONF migrated to plain IPs (0.4.0+ format)"
+    fi
+  fi
 
   # An older install may run the service from /usr/local/bin. Preserve that path on the new binary.
   local b
@@ -285,6 +316,16 @@ tcp_ports() {
   done < <(list_ports)
 }
 
+# 0.4.0 made `block` a plain IP instead of a socket address; a port on it makes the new binary
+# (and bridge-cfg) refuse the config. Strip it in place. Same rules as nym-bridges'
+# scripts/upgrade-nym-bridge.sh: both TOML quote styles, bare or quoted key, IPv6 and IPv4.
+migrate_block_field() {
+  sed -i -E \
+    -e "s/^([[:space:]]*\"?block\"?[[:space:]]*=[[:space:]]*)([\"'])\[([^]]+)\]:[0-9]+\2/\1\2\3\2/" \
+    -e "s/^([[:space:]]*\"?block\"?[[:space:]]*=[[:space:]]*)([\"'])([0-9.]+):[0-9]+\2/\1\2\3\2/" \
+    "$1"
+}
+
 harden_perms() {
   mkdir -p "$NYM_ETC_DIR" "$NYM_ETC_KEYS_DIR"
   chgrp nym "$NYM_ETC_DIR" 2>/dev/null || true
@@ -314,7 +355,7 @@ add_entry_transports() {
       info "$name already present in bridges.toml, leaving as is"
       continue
     fi
-    if ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
+    if grep -q LISTEN <<< "$(ss -ltn "sport = :$port" 2>/dev/null || true)"; then
       warn "TCP $port already in use on this host; NOT adding $name"
       continue
     fi
@@ -328,6 +369,156 @@ add_entry_transports() {
   "$BRIDGE_CFG_BIN" --gen -i "$CONF" -n "$NODE_CFG" -d "$NYM_ETC_DIR" -o "$CONF"
   harden_perms
   [[ "$added" -eq 1 ]] && ok "entry transports added" || info "no new transports needed"
+}
+
+# 0 when the transport type is already configured on that port
+# (no `cmd | grep -q` pipes in here: with pipefail, grep -q exiting early fails the pipeline)
+has_transport() {
+  grep -qx "$1 $2" <<< "$(list_ports)"
+}
+
+# who listens on a TCP port: "" (free), "nym-bridge" or the other process' name
+tcp_port_holder() {
+  local line
+  line="$(ss -ltnpH "sport = :$1" 2>/dev/null || true)"
+  line="${line%%$'\n'*}"
+  [[ -n "$line" ]] || { echo ""; return; }
+  grep -q '"nym-bridge"' <<< "$line" && { echo "nym-bridge"; return; }
+  line="$(sed -nE 's/.*users:\(\("([^"]+)".*/\1/p' <<< "$line")"
+  echo "${line:-another process}"
+}
+
+# the HTTPS port nginx should use: HTTPS_PORT, else the one saved in env.sh ($ENV_FILE)
+configured_https_port() {
+  local p="${HTTPS_PORT:-}"
+  if [[ -z "$p" && -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
+    p="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?HTTPS_PORT=[\"']?([0-9]+).*/\2/p" "$ENV_FILE" | tail -1)"
+  fi
+  echo "$p"
+}
+
+# Only nginx decides who holds 443: true when nginx is set to (or configured to) listen on 443.
+# Without HTTPS_PORT, nginx's own config decides, so hand-made setups on 443 are left alone.
+nginx_wants_443() {
+  local p
+  p="$(configured_https_port)"
+  if [[ -n "$p" ]]; then [[ "$p" == "443" ]]; return; fi
+  command -v nginx >/dev/null 2>&1 || return 1
+  # nginx -T prints the whole active config; if it fails (e.g. a broken config), read the
+  # enabled files directly
+  local cfg
+  cfg="$(nginx -T 2>/dev/null || cat /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf /etc/nginx/sites-enabled/* 2>/dev/null || true)"
+  grep -qE '^[[:space:]]*listen[[:space:]]+([^;[:space:]]*:)?443([^0-9]|$)' <<< "$cfg"
+}
+
+append_transport() {
+  printf '\n[[transports]]\ntransport_type = "%s"\n[transports.args]\nlisten = "[::]:%s"\n' "$1" "$2" >> "$CONF"
+}
+
+# drop the [[transports]] block of that type on that port (its [transports.args] included)
+remove_transport() {
+  local tmp
+  tmp="$(mktemp)"
+  awk -v want_t="$1" -v want_p="$2" '
+    function flush() { if (blk != "" && !(t == want_t && p == want_p)) printf "%s", blk; blk=""; t=""; p=""; inb=0 }
+    /^\[\[transports\]\]/ { flush(); inb=1 }
+    /^\[/ && !/^\[\[transports\]\]/ && !/^\[transports\./ { flush() }
+    inb {
+      blk = blk $0 "\n"
+      if ($0 ~ /^[[:space:]]*transport_type[[:space:]]*=/) { split($0, a, /["\047]/); t = a[2] }
+      if ($0 ~ /^[[:space:]]*listen[[:space:]]*=/) { split($0, a, /["\047]/); n = split(a[2], b, ":"); p = b[n] }
+      next
+    }
+    { print }
+    END { flush() }
+  ' "$CONF" > "$tmp"
+  cat "$tmp" > "$CONF"; rm -f "$tmp"
+}
+
+# TLS on 443 and SSH on 2222 as additional listeners; gives 443 back when nginx wants it
+manage_extra_ports() {
+  [[ "$ADD_TLS_SSH" -eq 1 ]] || return 0
+  if [[ "$ADD_EXTRA" -ne 1 ]]; then info "--no-extra-ports: not adding TLS/$EXTRA_TLS_PORT and SSH/$EXTRA_SSH_PORT"; return 0; fi
+  title "Extra listeners: TLS/$EXTRA_TLS_PORT, SSH/$EXTRA_SSH_PORT"
+
+  local changed=0 holder
+  if nginx_wants_443; then
+    if has_transport tls_plain "$EXTRA_TLS_PORT"; then
+      remove_transport tls_plain "$EXTRA_TLS_PORT"
+      RELEASED_443=1; changed=1
+      warn "nginx is set to use port $EXTRA_TLS_PORT: removed the bridge's TLS listener there (TLS stays on $TLS_PORT)"
+    else
+      info "nginx uses port $EXTRA_TLS_PORT, so bridge TLS stays on $TLS_PORT only"
+    fi
+  elif has_transport tls_plain "$EXTRA_TLS_PORT"; then
+    info "tls_plain on $EXTRA_TLS_PORT already present"
+  else
+    holder="$(tcp_port_holder "$EXTRA_TLS_PORT")"
+    if [[ -n "$holder" && "$holder" != "nym-bridge" ]]; then
+      warn "TCP $EXTRA_TLS_PORT is in use by $holder; NOT adding tls_plain there. To give it to the bridge, move nginx HTTPS to 8443 (HTTPS_PORT=8443) and rerun"
+    else
+      append_transport tls_plain "$EXTRA_TLS_PORT"; changed=1
+      ok "added tls_plain on tcp/$EXTRA_TLS_PORT"
+    fi
+  fi
+
+  if has_transport ssh_plain "$EXTRA_SSH_PORT"; then
+    info "ssh_plain on $EXTRA_SSH_PORT already present"
+  else
+    holder="$(tcp_port_holder "$EXTRA_SSH_PORT")"
+    if [[ -n "$holder" && "$holder" != "nym-bridge" ]]; then
+      warn "TCP $EXTRA_SSH_PORT is in use by $holder (e.g. your SSH); NOT adding ssh_plain there"
+    else
+      append_transport ssh_plain "$EXTRA_SSH_PORT"; changed=1
+      ok "added ssh_plain on tcp/$EXTRA_SSH_PORT"
+    fi
+  fi
+
+  if [[ "$changed" -eq 1 ]]; then
+    "$BRIDGE_CFG_BIN" --gen -i "$CONF" -n "$NODE_CFG" -d "$NYM_ETC_DIR" -o "$CONF"
+    harden_perms
+  fi
+}
+
+# set a top-level key (before the first [table]) in bridges.toml, adding it if missing
+set_top_key() {
+  local tmp
+  tmp="$(mktemp)"
+  awk -v k="$1" -v v="$2" '
+    !done && /^\[/ { print k " = " v; done=1 }
+    !done && $0 ~ "^[[:space:]]*" k "[[:space:]]*=" { print k " = " v; done=1; next }
+    { print }
+    END { if (!done) print k " = " v }
+  ' "$CONF" > "$tmp"
+  cat "$tmp" > "$CONF"; rm -f "$tmp"
+}
+
+# opt-in: publish the bridge on its own IP(s); "auto" goes back to the node's IPs
+apply_bridge_ip() {
+  [[ -n "$BRIDGE_IP" ]] || return 0
+  if [[ "$BRIDGE_IP" == "auto" ]]; then
+    set_top_key public_ips_source '"auto"'
+    ok "bridge IPs: back to the node's IPs (public_ips_source = auto)"
+    return 0
+  fi
+  local ip list=""
+  IFS=',' read -ra ips <<< "$BRIDGE_IP"
+  for ip in "${ips[@]}"; do
+    [[ "$ip" =~ ^[0-9a-fA-F.:]+$ && "$ip" == *[.:]* ]] || { err "--bridge-ip: not an IP address: $ip"; return 1; }
+    list+="${list:+, }\"$ip\""
+  done
+  set_top_key public_ips "[$list]"
+  set_top_key public_ips_source '"static"'
+  ok "bridge published on its own IP(s): $BRIDGE_IP (public_ips_source = static)"
+  warn "the bridge IP(s) must be assigned to this host and reachable; rotate with --bridge-ip=NEW_IP"
+}
+
+# always pick up the installed binary's current client params (e.g. the disguise-host SNI pool
+# 0.4.0 publishes), whether or not transports were added. No keys are touched.
+refresh_client_params() {
+  info "running: bridge-cfg --refresh -i \"$CONF\" -n \"$NODE_CFG\" -d \"$NYM_ETC_DIR\" -o \"$CONF\""
+  "$BRIDGE_CFG_BIN" --refresh -i "$CONF" -n "$NODE_CFG" -d "$NYM_ETC_DIR" -o "$CONF"
+  harden_perms
 }
 
 verify_quic_key() {
@@ -347,7 +538,7 @@ verify_quic_key() {
 # --------------------------------------------------------------------------------------
 create_bridge_service() {
   title "Configuring $SERVICE"
-  if systemctl list-unit-files 2>/dev/null | grep -q "^$SERVICE"; then
+  if grep -q "^$SERVICE" <<< "$(systemctl list-unit-files 2>/dev/null || true)"; then
     warn "existing $SERVICE detected (package-provided); not overwriting"
     systemctl daemon-reload || true
     if systemctl enable "$SERVICE" >/dev/null; then
@@ -439,9 +630,9 @@ restart_and_verify() {
       # only the socket bound to :port, with a word boundary so :4443 != :44430
       onport="$(grep -E ":$port([[:space:]]|$)" <<< "$listening" || true)"
       if [[ -n "$bpid" && "$bpid" != 0 ]]; then
-        grep -q "pid=$bpid," <<< "$onport" || missing="bridge (pid ${bpid}) not listening on $t port $port"
+        grep -q "pid=$bpid," <<< "$onport" || missing+="${missing:+; }bridge (pid ${bpid}) not listening on $t port $port"
       else
-        [[ -n "$onport" ]] || missing="not listening on $t port $port"
+        [[ -n "$onport" ]] || missing+="${missing:+; }not listening on $t port $port"
       fi
     done < <(list_ports)
     [[ -z "$missing" ]] && break
@@ -450,6 +641,12 @@ restart_and_verify() {
 
   verify_quic_key || return 1
   ok "service active and listening on all configured ports"
+
+  # the bridge just let go of 443 for nginx: start nginx on it now
+  if [[ "$RELEASED_443" -eq 1 ]] && systemctl list-unit-files nginx.service >/dev/null 2>&1; then
+    if systemctl restart nginx; then ok "nginx restarted and can use port $EXTRA_TLS_PORT"
+    else warn "nginx did not restart; check: nginx -t && systemctl status nginx"; fi
+  fi
 }
 
 # --------------------------------------------------------------------------------------
@@ -489,6 +686,9 @@ full_bridge_setup() {
     # upgrade: binary is new; only add transports if requested, preserving QUIC key
     add_entry_transports
   fi
+  manage_extra_ports
+  apply_bridge_ip
+  refresh_client_params
 
   verify_quic_key
   create_bridge_service
@@ -534,7 +734,7 @@ finalize_summary() {
 print_help() {
   cat <<EOF
 
-Usage: $0 [full_bridge_setup] [TAG] [--no-tls-ssh]
+Usage: $0 [full_bridge_setup] [TAG] [--no-tls-ssh] [--tls-port=PORT] [--ssh-port=PORT] [--no-extra-ports] [--bridge-ip=IP[,IP]]
 
 Runs setup on a fresh host and in-place upgrade on an existing bridge (auto-detected).
 Installs the release .deb (no source build). Makes NO firewall changes: it prints the exact
@@ -545,6 +745,14 @@ Arguments / flags:
   vX.Y.Z[-rc.N]         pin a specific release (default: latest stable); e.g. v0.3.0
   --tag <tag>           same as above
   --no-tls-ssh          upgrade/install binaries + QUIC only; do not add TLS/SSH
+  --tls-port=PORT       TCP port when TLS is newly added (default: 4443)
+  --ssh-port=PORT       TCP port when SSH is newly added (default: 4422)
+  --no-extra-ports      do not add the extra listeners TLS/443 and SSH/2222
+  --bridge-ip=IP[,IP]   opt-in: publish the bridge on its own IP(s); --bridge-ip=auto reverts
+
+Extra listeners: TLS on 443 is added unless nginx wants 443 (HTTPS_PORT=443, the HTTPS_PORT
+saved in env.sh, or nginx configured on 443); when nginx wants it back, the bridge releases
+443 and restarts nginx. SSH on 2222 is added unless the port is taken.
 
 Environment:
   BRIDGE_TAG            release to install: 'latest' (default) or a pinned vX.Y.Z

@@ -41,6 +41,27 @@
 
 # render every template once before anything is changed: a missing or broken
 # (custom) template stops the role here, not after HTTPS/WSS have been disabled
+# Going back to HTTPS on 443 while the bridge holds 443: let the bridge script release it
+# first (it removes its TLS/443 listener), otherwise nginx can't bind 443.
+- name: Check whether the bridge holds port 443
+  shell: "ss -ltnpH 'sport = :443' | grep -q '\"nym-bridge\"'"
+  register: bridge_on_443
+  changed_when: false
+  failed_when: false
+  when: nginx_https_port | int == 443
+
+- name: Release port 443 from the bridge
+  command:
+    argv:
+      - "{{ nym_install_dir }}/quic_bridge_deployment.sh"
+      - full_bridge_setup
+  environment:
+    NONINTERACTIVE: "1"
+    HTTPS_PORT: "443"
+  when:
+    - nginx_https_port | int == 443
+    - bridge_on_443.rc | default(1) == 0
+
 - name: Check nginx templates render
   template:
     src: "{{ item }}"

@@ -43,7 +43,8 @@ pin-project = { workspace = true }
 # from the provisioning facade.
 nym-http-api-client = { workspace = true }
 nym-credentials-interface = { workspace = true }
-nym-wireguard-private-metadata-client = { workspace = true }
+# declared directly so default features (tls-ring) stay off under aws-lc-rs
+nym-wireguard-private-metadata-client = { version = "3.0.1", path = "../common/wireguard-private-metadata/client", default-features = false }
 nym-wireguard-private-metadata-shared = { workspace = true }
 # In-tunnel metadata client: the top-up HTTP requests are dialled through the
 # tunnel's own `TunnelConnector` (hyper) rather than the host network, so a

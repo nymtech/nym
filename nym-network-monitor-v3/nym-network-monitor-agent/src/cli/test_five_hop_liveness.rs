@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::env::vars::*;
-use crate::agent::helpers::bandwidth_controller_without_tickets;
 use crate::cli::five_hop_mixnet::FiveHopMixnetArgs;
 use anyhow::{Context, bail};
 use nym_bin_common::output_format::OutputFormat;
 use nym_network_monitor_route_client::config::RouteNodeSelection;
 use nym_network_monitor_route_client::session::{SessionGateway, SessionOutcome, run_sessions};
-use nym_network_monitor_route_records::NodeId;
 use nym_network_monitor_route_records::batch::Batch;
 use nym_network_monitor_route_records::scoring::{FailSequenceRule, ScoringStrategy};
 use nym_network_monitor_route_records::test_message::{SessionTestMessages, merge_in_send_order};
 use nym_task::ShutdownToken;
+use nym_validator_client::client::NodeId;
 use nym_validator_client::nym_api::NymApiClientExt;
 use rand::seq::IndexedRandom;
 use serde::Serialize;
@@ -158,7 +157,6 @@ pub(crate) async fn execute(args: Args) -> anyhow::Result<()> {
     let outcomes = run_sessions(
         &config.session,
         gateways,
-        &bandwidth_controller_without_tickets(),
         // a manual run IS the whole process, so its run is the root
         &ShutdownToken::new(),
         config.timeout,

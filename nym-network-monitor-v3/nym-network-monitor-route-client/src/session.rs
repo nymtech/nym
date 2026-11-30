@@ -5,10 +5,14 @@ use crate::config::{RouteNodeSelection, RouteSessionConfig};
 use crate::packets_in_flight::PacketsInFlight;
 use crate::poisson_ticker::PoissonTicker;
 use anyhow::{Context, anyhow, bail, ensure};
+use async_trait::async_trait;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::join_all;
-use nym_bandwidth_controller::requests::BandwidthControllerRequestSender;
+use nym_bandwidth_controller::error::BandwidthControllerError;
+use nym_bandwidth_controller::{
+    BandwidthTicketProvider, PreparedCredential, PreparedCredentialMetadata, TicketType,
+};
 use nym_client_core::client::key_manager::ClientKeys;
 use nym_client_core::init::types::SelectedGateway;
 use nym_client_core_config_types::GatewayConnection;
@@ -19,7 +23,6 @@ use nym_gateway_client::{
     AcknowledgementReceiver, GatewayClient, MixnetMessageReceiver, PacketRouter,
 };
 use nym_gateway_requests::ClientRequest;
-use nym_network_monitor_route_records::NodeId;
 use nym_network_monitor_route_records::batch::{Batch, BatchHeader};
 use nym_sphinx::Node as SphinxNode;
 use nym_sphinx::acknowledgements::identifier::recover_identifier;
@@ -31,12 +34,13 @@ use nym_sphinx::params::SphinxKeyRotation;
 use nym_sphinx::receiver::{MessageReceiver, SphinxMessageReceiver};
 use nym_statistics_common::clients::ClientStatsSender;
 use nym_task::ShutdownToken;
-use nym_topology::{NymRouteProvider, Role, RoutingNode};
+use nym_topology::{NodeId, NymRouteProvider, Role, RoutingNode};
 use rand::CryptoRng;
 use rand::seq::IndexedRandom;
 use std::mem;
 use std::pin::pin;
 use std::time::Duration;
+use time::OffsetDateTime;
 use tokio::time::{Instant, sleep, timeout_at};
 use tracing::warn;
 
@@ -92,7 +96,6 @@ impl RouteSession {
         config: RouteSessionConfig,
         topology: NymRouteProvider,
         gateway: SessionGateway,
-        bandwidth_controller: BandwidthControllerRequestSender,
         shutdown_token: ShutdownToken,
     ) -> anyhow::Result<RouteSession> {
         let keys = ClientKeys::generate_new(&mut rand::rng());
@@ -113,7 +116,6 @@ impl RouteSession {
             gateway,
             gateway_listeners,
             packet_router,
-            bandwidth_controller,
             shutdown_token.clone(),
         );
         let _ = gateway_client
@@ -285,7 +287,6 @@ pub struct SessionOutcome {
 pub async fn run_sessions(
     config: &RouteSessionConfig,
     gateways: Vec<SessionGateway>,
-    bandwidth_controller: &BandwidthControllerRequestSender,
     shutdown_token: &ShutdownToken,
     run_timeout: Duration,
 ) -> anyhow::Result<Vec<SessionOutcome>> {
@@ -299,7 +300,6 @@ pub async fn run_sessions(
             config.clone(),
             topology.clone(),
             gateway,
-            bandwidth_controller.clone(),
             shutdown_token.child_token(),
         );
         async move {
@@ -398,13 +398,12 @@ struct DrawnRoute {
     sphinx_route: Vec<SphinxNode>,
 }
 
-/// The stock gateway client, with tickets not required and the caller's bandwidth controller sender.
+/// The stock gateway client, with tickets not required.
 fn new_gateway_client(
     keys: &ClientKeys,
     gateway: SessionGateway,
     gateway_listeners: GatewayListeners,
     packet_router: PacketRouter,
-    bandwidth_controller: BandwidthControllerRequestSender,
     shutdown_token: ShutdownToken,
 ) -> GatewayClient {
     let config = GatewayClientConfig::new_default()
@@ -417,10 +416,40 @@ fn new_gateway_client(
         keys.identity_keypair(),
         None,
         packet_router,
-        Box::new(bandwidth_controller),
+        Box::new(DisabledCredentials),
         ClientStatsSender::new(None, shutdown_token.clone()),
         #[cfg(unix)]
         None,
         shutdown_token,
     )
+}
+
+/// The ticket provider of the gateway client's disabled credentials mode: bandwidth is claimed without a credential, so it is never asked for one.
+// purposely here and not beside the trait in `nym-bandwidth-controller`: it is not meant to be used outside monitoring
+struct DisabledCredentials;
+
+#[async_trait]
+impl BandwidthTicketProvider for DisabledCredentials {
+    async fn get_ecash_ticket(
+        &self,
+        _ticket_type: TicketType,
+        _gateway_id: ed25519::PublicKey,
+        _tickets_to_spend: u32,
+        _spend_time: OffsetDateTime,
+    ) -> Result<Option<PreparedCredential>, BandwidthControllerError> {
+        Ok(None)
+    }
+
+    async fn get_upgrade_mode_token(&self) -> Result<Option<String>, BandwidthControllerError> {
+        Ok(None)
+    }
+
+    async fn attempt_revert_spending(
+        &self,
+        _metadata: PreparedCredentialMetadata,
+    ) -> Result<bool, BandwidthControllerError> {
+        Ok(false)
+    }
+
+    async fn close(&self) {}
 }

@@ -1,15 +1,20 @@
 // Copyright 2026 Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use nym_network_monitor_route_records::NodeId;
 use nym_network_monitor_route_records::batch::Record;
-use nym_sphinx::params::SerializedFragmentIdentifier;
+use nym_sphinx::params::{FRAG_ID_LEN, SerializedFragmentIdentifier};
+use nym_topology::NodeId;
+use rand::RngExt;
+use std::collections::HashMap;
 use time::OffsetDateTime;
 
-/// The session's table of packets in flight: one record per packet, indexed by its sequence number.
+/// The session's table of packets in flight: one record per packet in the order sent, found by the identifier its packet carries.
 #[derive(Debug, Default)]
 pub(crate) struct PacketsInFlight {
     records: Vec<Record>,
+
+    /// Each packet's place in `records`, by its identifier.
+    indices: HashMap<SerializedFragmentIdentifier, usize>,
 
     /// Payloads and SURB-acks sent and not back yet.
     pending: usize,
@@ -22,7 +27,9 @@ impl PacketsInFlight {
         packet_route: [NodeId; 3],
         ack_route: [NodeId; 3],
     ) -> SerializedFragmentIdentifier {
-        let sequence_number = self.records.len() as u32;
+        let identifier = self.draw_identifier();
+        self.indices.insert(identifier, self.records.len());
+
         self.records.push(Record {
             sent_at_ms: unix_time_ms(),
             packet_route,
@@ -33,9 +40,7 @@ impl PacketsInFlight {
         // its payload and its SURB-ack
         self.pending += 2;
 
-        // the sequence number big-endian, then a 0 byte
-        let [a, b, c, d] = sequence_number.to_be_bytes();
-        [a, b, c, d, 0]
+        identifier
     }
 
     /// Marks as back the payload whose decrypted content starts with its packet's identifier.
@@ -68,11 +73,21 @@ impl PacketsInFlight {
         self.records
     }
 
+    /// An identifier no packet of the session carries yet, drawn at random so that one changed on its way back names no packet.
+    fn draw_identifier(&self) -> SerializedFragmentIdentifier {
+        loop {
+            let identifier = rand::rng().random();
+            if !self.indices.contains_key(&identifier) {
+                return identifier;
+            }
+        }
+    }
+
     /// The index of the packet an identifier names, if the session sent one under it.
     fn index_named(&self, identifier: &[u8]) -> Option<usize> {
-        // the sequence number is the identifier's first 4 bytes
-        let sequence_number = u32::from_be_bytes(*identifier.first_chunk::<4>()?) as usize;
-        (sequence_number < self.records.len()).then_some(sequence_number)
+        // a returning payload's content goes on past its identifier
+        let identifier = identifier.first_chunk::<FRAG_ID_LEN>()?;
+        self.indices.get(identifier).copied()
     }
 }
 
@@ -120,11 +135,13 @@ mod tests {
     #[test]
     fn an_identifier_naming_no_packet_is_ignored() {
         let mut table = PacketsInFlight::default();
-        table.insert(ROUTE, ROUTE);
+        let mut changed = table.insert(ROUTE, ROUTE);
+        // one bit flipped on its way back
+        changed[0] ^= 1;
 
-        // sequence number 1, never sent, and a content too short to carry one
-        table.payload_back(&[0, 0, 0, 1, 0]);
-        table.ack_back(&[0, 0, 0, 1, 0]);
+        // the changed identifier, and a content too short to carry one
+        table.payload_back(&decrypted_content(changed));
+        table.ack_back(&changed);
         table.payload_back(&[0, 0]);
         table.ack_back(&[0, 0]);
 

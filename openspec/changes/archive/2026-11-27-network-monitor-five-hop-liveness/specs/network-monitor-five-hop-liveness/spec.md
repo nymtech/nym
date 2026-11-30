@@ -150,7 +150,7 @@ A route run MUST NOT take an in-flight row for its gateways. A per-node test may
 
 For every test packet a session sends, it SHALL record, in the order sent: when it was sent, the three mixnodes of the packet's route, the three mixnodes of its ack's route, whether the packet's payload came back, and whether its ack came back. A payload or ack counts as back only if it arrived before the session's straggler wait ended, and one that arrives more than once counts once.
 
-A returning payload and a returning ack MUST be matched to their record by an identifier the session placed in the packet's encrypted payload and in the ack, which only the session can read. Nothing outside the session may be consulted to learn a route or an outcome: in particular there MUST be no process-wide registry of sent or received packets.
+A returning payload and a returning ack MUST be matched to their record by an identifier the session drew at random for the packet and placed in its encrypted payload and in its ack, which only the session can read. It is drawn at random so that an identifier changed on its way back matches no record, and one that matches no record MUST be ignored. Nothing outside the session may be consulted to learn a route or an outcome: in particular there MUST be no process-wide registry of sent or received packets.
 
 #### Scenario: A delivered packet and ack are recorded as back
 - **WHEN** a packet's payload and its ack both return before the straggler wait ends
@@ -163,6 +163,10 @@ A returning payload and a returning ack MUST be matched to their record by an id
 #### Scenario: A repeated arrival counts once
 - **WHEN** the same payload is pushed to the session twice
 - **THEN** its record marks the payload as back, once
+
+#### Scenario: A changed identifier matches no record
+- **WHEN** a payload or an ack returns with an identifier the session did not draw
+- **THEN** no record is marked back
 
 ### Requirement: A session's records are submitted as one binary batch, and the orchestrator stores it as received
 

@@ -13,6 +13,7 @@ publish = false
 
 [dependencies]
 anyhow = { workspace = true }
+async-trait = { workspace = true }
 futures = { workspace = true }
 rand = { workspace = true }
 time = { workspace = true }

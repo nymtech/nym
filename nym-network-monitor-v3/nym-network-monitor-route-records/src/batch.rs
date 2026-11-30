@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::NodeId;
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 
 /// One test packet a session sent, and what came back of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,9 @@ pub struct Record {
 }
 
 impl Record {
+    /// Bytes of an encoded record: the send time, the node ids of both routes and the two flags.
+    const SIZE: usize = size_of::<u64>() + 6 * size_of::<NodeId>() + 2;
+
     fn encode_into(&self, bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(&self.sent_at_ms.to_be_bytes());
         for node_id in self.packet_route.iter().chain(&self.ack_route) {
@@ -33,13 +36,13 @@ impl Record {
         bytes.push(self.ack_back as u8);
     }
 
-    fn decode(bytes: &mut &[u8]) -> anyhow::Result<Record> {
+    fn decode(bytes: &[u8; Record::SIZE]) -> anyhow::Result<Record> {
         Ok(Record {
-            sent_at_ms: u64::from_be_bytes(take(bytes)?),
-            packet_route: decode_route(bytes)?,
-            ack_route: decode_route(bytes)?,
-            payload_back: decode_bool(bytes)?,
-            ack_back: decode_bool(bytes)?,
+            sent_at_ms: u64::from_be_bytes(bytes[0..8].try_into()?),
+            packet_route: decode_route(&bytes[8..20])?,
+            ack_route: decode_route(&bytes[20..32])?,
+            payload_back: decode_bool(bytes[32])?,
+            ack_back: decode_bool(bytes[33])?,
         })
     }
 }
@@ -55,15 +58,18 @@ pub struct BatchHeader {
 }
 
 impl BatchHeader {
+    /// Bytes of an encoded header: the gateway's node id and the epoch.
+    const SIZE: usize = size_of::<NodeId>() + size_of::<u32>();
+
     fn encode_into(&self, bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(&self.gateway_node_id.to_be_bytes());
         bytes.extend_from_slice(&self.mixnet_epoch.to_be_bytes());
     }
 
-    fn decode(bytes: &mut &[u8]) -> anyhow::Result<BatchHeader> {
+    fn decode(bytes: &[u8; BatchHeader::SIZE]) -> anyhow::Result<BatchHeader> {
         Ok(BatchHeader {
-            gateway_node_id: NodeId::from_be_bytes(take(bytes)?),
-            mixnet_epoch: u32::from_be_bytes(take(bytes)?),
+            gateway_node_id: NodeId::from_be_bytes(bytes[0..4].try_into()?),
+            mixnet_epoch: u32::from_be_bytes(bytes[4..8].try_into()?),
         })
     }
 }
@@ -87,38 +93,39 @@ impl Batch {
     }
 
     /// Reads a batch, refusing anything that does not fit the format.
-    pub fn decode(mut bytes: &[u8]) -> anyhow::Result<Batch> {
-        let header = BatchHeader::decode(&mut bytes)?;
-        let mut records = Vec::new();
-        while !bytes.is_empty() {
-            records.push(Record::decode(&mut bytes)?);
-        }
-        Ok(Batch { header, records })
+    pub fn decode(bytes: &[u8]) -> anyhow::Result<Batch> {
+        let (header, records) = bytes
+            .split_first_chunk::<{ BatchHeader::SIZE }>()
+            .context("the batch ends before its header does")?;
+        let records = records.chunks_exact(Record::SIZE);
+        ensure!(
+            records.remainder().is_empty(),
+            "the batch ends partway through a record"
+        );
+
+        Ok(Batch {
+            header: BatchHeader::decode(header)?,
+            records: records
+                .map(|record| Record::decode(record.try_into()?))
+                .collect::<anyhow::Result<_>>()?,
+        })
     }
 }
 
-/// Splits the next `N` bytes off the front of `bytes`.
-fn take<const N: usize>(bytes: &mut &[u8]) -> anyhow::Result<[u8; N]> {
-    let (head, rest) = bytes
-        .split_first_chunk::<N>()
-        .context("the batch ends early")?;
-    *bytes = rest;
-    Ok(*head)
-}
-
-fn decode_route(bytes: &mut &[u8]) -> anyhow::Result<[NodeId; 3]> {
+/// A route's three node ids, from its 12 bytes.
+fn decode_route(bytes: &[u8]) -> anyhow::Result<[NodeId; 3]> {
     Ok([
-        NodeId::from_be_bytes(take(bytes)?),
-        NodeId::from_be_bytes(take(bytes)?),
-        NodeId::from_be_bytes(take(bytes)?),
+        NodeId::from_be_bytes(bytes[0..4].try_into()?),
+        NodeId::from_be_bytes(bytes[4..8].try_into()?),
+        NodeId::from_be_bytes(bytes[8..12].try_into()?),
     ])
 }
 
-fn decode_bool(bytes: &mut &[u8]) -> anyhow::Result<bool> {
-    match take::<1>(bytes)? {
-        [0] => Ok(false),
-        [1] => Ok(true),
-        [other] => bail!("{other} is not a flag"),
+fn decode_bool(byte: u8) -> anyhow::Result<bool> {
+    match byte {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => bail!("{other} is not a flag"),
     }
 }
 
@@ -130,6 +137,12 @@ mod tests {
     fn a_batch_reads_back_as_written() {
         let batch = test_batch();
         assert_eq!(Batch::decode(&batch.encode()).unwrap(), batch);
+    }
+
+    #[test]
+    fn a_batch_ending_before_its_header_does_is_refused() {
+        let bytes = test_batch().encode();
+        assert!(Batch::decode(&bytes[..BatchHeader::SIZE - 1]).is_err());
     }
 
     #[test]

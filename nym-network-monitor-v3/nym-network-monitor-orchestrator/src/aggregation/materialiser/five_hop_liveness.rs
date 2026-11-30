@@ -4,9 +4,9 @@
 use crate::orchestrator::prometheus::{PROMETHEUS_METRICS, PrometheusMetric};
 use crate::storage::NetworkMonitorStorage;
 use crate::storage::models::{FiveHopMixnetSession, MixnetEpochFiveHopLiveness};
-use nym_network_monitor_route_records::NodeId;
 use nym_network_monitor_route_records::scoring::ScoringStrategy;
 use nym_network_monitor_route_records::test_message::{SessionTestMessages, merge_in_send_order};
+use nym_validator_client::client::NodeId;
 use nym_validator_client::nyxd::nym_mixnet_contract_common::EpochId;
 use std::collections::{BTreeMap, HashMap};
 use time::OffsetDateTime;

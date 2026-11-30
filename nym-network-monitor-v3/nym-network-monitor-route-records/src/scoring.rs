@@ -66,7 +66,7 @@ impl FailSequenceCounts {
             node.fail_sequence += 1;
             node.fail_sequence
         });
-        let longest = fail_sequences.into_iter().fold(0, u32::max);
+        let longest = fail_sequences.into_iter().max().unwrap_or_default();
         let suspects: Vec<NodeId> = path
             .into_iter()
             .zip(fail_sequences)

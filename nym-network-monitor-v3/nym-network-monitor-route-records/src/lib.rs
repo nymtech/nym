@@ -6,4 +6,4 @@ pub mod scoring;
 pub mod test_message;
 
 /// A node's id as the mixnet contract assigns it.
-pub type NodeId = u32;
+pub(crate) type NodeId = u32;

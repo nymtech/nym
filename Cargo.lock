@@ -8433,7 +8433,6 @@ dependencies = [
  "futures",
  "hkdf 0.12.4",
  "humantime",
- "nym-bandwidth-controller",
  "nym-bin-common",
  "nym-crypto",
  "nym-gateway-requests",
@@ -8531,6 +8530,7 @@ name = "nym-network-monitor-route-client"
 version = "3.0.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "futures",
  "nym-bandwidth-controller",
  "nym-client-core",

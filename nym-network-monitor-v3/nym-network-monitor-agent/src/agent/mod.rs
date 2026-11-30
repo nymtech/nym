@@ -4,7 +4,7 @@
 use crate::agent::config::{FiveHopMixnetRunConfig, NodeTesterConfig};
 use crate::agent::five_hop_mixnet::five_hop_mixnet_result;
 use crate::agent::gateway::wave::GatewayLivenessWave;
-use crate::agent::helpers::{bandwidth_controller_without_tickets, derive_client_identity};
+use crate::agent::helpers::derive_client_identity;
 use crate::agent::tested_node::{TestedGatewayDetails, TestedNodeDetails};
 use crate::agent::wave::{MixnetWave, ProbeReport};
 use anyhow::{Context, bail};
@@ -188,7 +188,6 @@ impl NetworkMonitorAgent {
         let outcomes = run_sessions(
             &config.session,
             gateways,
-            &bandwidth_controller_without_tickets(),
             &self.shutdown.child_token(),
             config.timeout,
         )

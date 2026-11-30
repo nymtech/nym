@@ -112,7 +112,7 @@ where
     // we don't care about total ack delay - we will not be retransmitting it anyway
     let (_, ack_bytes) = surb_ack.prepare_for_sending()?;
 
-    // cover message can't be distinguishable from a normal traffic so we have to go through
+    // a loop packet can't be distinguishable from normal traffic, so we have to go through
     // all the effort of key generation, encryption, etc. Note here we are generating shared key
     // with ourselves!
     let (ephemeral_keypair, shared_key) = new_ephemeral_shared_key::<

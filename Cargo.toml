@@ -336,7 +336,7 @@ jwt-simple = { version = "0.12.12", default-features = false, features = [
 k256 = "0.13"
 lazy_static = "1.5.0"
 # must stay on the same version sqlx uses, it only exists here to switch on SQLCipher
-libsqlite3-sys = "0.30"
+libsqlite3-sys = "0.37"
 ledger-transport = "0.10.0"
 ledger-transport-hid = "0.10.0"
 log = "0.4"

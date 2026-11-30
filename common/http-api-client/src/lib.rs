@@ -1672,15 +1672,11 @@ pub trait ApiClient: ApiClientCore {
         let url = Url::from(res.url());
         parse_response(res, allow_empty).await.inspect_err(|e| {
             if matches!(
-                // if we encounter a read error while we attempt to parse it could be caused by censorship and we should
-                // rotate hosts / enable fronting.
+                // a read error or a body that does not decode could be caused by censorship and we
+                // should rotate hosts / enable fronting.
                 e,
-                HttpClientError::ResponseReadFailure {
-                    url: _,
-                    headers: _,
-                    status: _,
-                    source: _,
-                }
+                HttpClientError::ResponseReadFailure { .. }
+                    | HttpClientError::ResponseDecodeFailure { .. }
             ) {
                 self.maybe_rotate_hosts(Some(url.clone()));
             }

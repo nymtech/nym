@@ -990,3 +990,49 @@ async fn post_is_resent_only_when_the_connection_failed() {
         }
     }
 }
+
+// A host answering 200 with a body that does not decode is left for the next host.
+#[tokio::test]
+#[serial]
+async fn undecodable_answer_shifts_the_pool() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let first = tokio::net::TcpListener::bind("[::1]:0").await.unwrap();
+    let port = first.local_addr().unwrap().port();
+    let second = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
+    for (listener, body) in [(first, "<html>"), (second, "true")] {
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0u8; 1024]).await;
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+    }
+    let client = ClientBuilder::new_with_urls(vec![
+        Url::new(format!("http://[::1]:{port}"), None).unwrap(),
+        Url::new(format!("http://127.0.0.1:{port}"), None).unwrap(),
+    ])
+    .unwrap()
+    .build()
+    .unwrap();
+
+    assert!(
+        client
+            .get_json::<_, bool, _, _>("health", NO_PARAMS)
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .get_json::<_, bool, _, _>("health", NO_PARAMS)
+            .await
+            .unwrap()
+    );
+}

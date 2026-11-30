@@ -41,6 +41,18 @@
 
 # render every template once before anything is changed: a missing or broken
 # (custom) template stops the role here, not after HTTPS/WSS have been disabled
+- name: Check nginx templates render
+  template:
+    src: "{{ item }}"
+    dest: /tmp/nym-nginx-template-check
+  loop:
+    - "{{ nginx_landing_template }}"
+    - "{{ nginx_site_template }}"
+    - "{{ nginx_site_ssl_template }}"
+    - "{{ nginx_wss_template }}"
+  check_mode: true
+  changed_when: false
+
 # Going back to HTTPS on 443 while the bridge holds 443: let the bridge script release it
 # first (it removes its TLS/443 listener), otherwise nginx can't bind 443.
 - name: Check whether the bridge holds port 443
@@ -61,18 +73,6 @@
   when:
     - nginx_https_port | int == 443
     - bridge_on_443.rc | default(1) == 0
-
-- name: Check nginx templates render
-  template:
-    src: "{{ item }}"
-    dest: /tmp/nym-nginx-template-check
-  loop:
-    - "{{ nginx_landing_template }}"
-    - "{{ nginx_site_template }}"
-    - "{{ nginx_site_ssl_template }}"
-    - "{{ nginx_wss_template }}"
-  check_mode: true
-  changed_when: false
 
 - name: Deploy landing page
   template:

@@ -437,19 +437,33 @@ remove_transport() {
 
 # TLS on 443 and SSH on 2222 as additional listeners; gives 443 back when nginx wants it
 manage_extra_ports() {
-  [[ "$ADD_TLS_SSH" -eq 1 ]] || return 0
-  if [[ "$ADD_EXTRA" -ne 1 ]]; then info "--no-extra-ports: not adding TLS/$EXTRA_TLS_PORT and SSH/$EXTRA_SSH_PORT"; return 0; fi
-  title "Extra listeners: TLS/$EXTRA_TLS_PORT, SSH/$EXTRA_SSH_PORT"
+  local changed=0 holder fallback
 
-  local changed=0 holder
-  if nginx_wants_443; then
-    if has_transport tls_plain "$EXTRA_TLS_PORT"; then
-      remove_transport tls_plain "$EXTRA_TLS_PORT"
-      RELEASED_443=1; changed=1
-      warn "nginx is set to use port $EXTRA_TLS_PORT: removed the bridge's TLS listener there (TLS stays on $TLS_PORT)"
-    else
-      info "nginx uses port $EXTRA_TLS_PORT, so bridge TLS stays on $TLS_PORT only"
+  # giving 443 back to nginx happens whatever the flags say: nginx can't start without it
+  if nginx_wants_443 && has_transport tls_plain "$EXTRA_TLS_PORT"; then
+    title "Handing port $EXTRA_TLS_PORT back to nginx"
+    # keep a TLS listener: if 443 is the only one (e.g. an earlier --tls-port=443), add one first
+    if [[ "$(grep -c '^tls_plain ' <<< "$(list_ports)")" -le 1 ]]; then
+      fallback="$TLS_PORT"; [[ "$fallback" == "$EXTRA_TLS_PORT" ]] && fallback=4443
+      if [[ -z "$(tcp_port_holder "$fallback")" ]]; then
+        append_transport tls_plain "$fallback"; ok "added tls_plain on tcp/$fallback so TLS stays available"
+      else
+        warn "TCP $fallback is in use: the bridge has no TLS listener after giving up $EXTRA_TLS_PORT"
+      fi
     fi
+    remove_transport tls_plain "$EXTRA_TLS_PORT"
+    RELEASED_443=1; changed=1
+    warn "nginx is set to use port $EXTRA_TLS_PORT: removed the bridge's TLS listener there"
+  fi
+
+  if [[ "$ADD_TLS_SSH" -ne 1 ]]; then
+    :
+  elif [[ "$ADD_EXTRA" -ne 1 ]]; then
+    info "--no-extra-ports: not adding TLS/$EXTRA_TLS_PORT and SSH/$EXTRA_SSH_PORT"
+  else
+  title "Extra listeners: TLS/$EXTRA_TLS_PORT, SSH/$EXTRA_SSH_PORT"
+  if nginx_wants_443; then
+    info "nginx uses port $EXTRA_TLS_PORT, so the bridge doesn't take it"
   elif has_transport tls_plain "$EXTRA_TLS_PORT"; then
     info "tls_plain on $EXTRA_TLS_PORT already present"
   else
@@ -472,6 +486,7 @@ manage_extra_ports() {
       append_transport ssh_plain "$EXTRA_SSH_PORT"; changed=1
       ok "added ssh_plain on tcp/$EXTRA_SSH_PORT"
     fi
+  fi
   fi
 
   if [[ "$changed" -eq 1 ]]; then

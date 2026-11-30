@@ -44,9 +44,10 @@ curl -X 'GET' \
   'http://<PUBLIC_IP>:8080/api/v1/description' \
   -H 'accept: application/json'
 
-# or through the nginx reverse proxy (-L follows a redirect to HTTPS)
-curl -L -X 'GET' \
-  'http://<HOSTNAME>/api/v1/description' \
+# or through the nginx reverse proxy: HTTPS on 8443 on WireGuard gateways,
+# on 443 on other nodes (then drop the :8443)
+curl -X 'GET' \
+  'https://<HOSTNAME>:8443/api/v1/description' \
   -H 'accept: application/json'
 ```
 

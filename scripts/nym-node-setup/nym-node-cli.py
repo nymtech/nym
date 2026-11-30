@@ -845,6 +845,11 @@ class NodeSetupCLI:
             "9000/tcp",          # clients port
         ]
 
+        # HTTPS on another port than 443 (--https-port 8443)
+        https_port = os.environ.get("HTTPS_PORT", "")
+        if https_port and https_port != "443":
+            rules.append(f"{https_port}/tcp")
+
         # Entry gateways (non-WireGuard) additionally expose the WSS port.
         if self.mode == "entry-gateway":
             rules.append("9001/tcp")  # WSS
@@ -1108,7 +1113,8 @@ class NodeSetupCLI:
         rc = self.run_script(self.nginx_proxy_wss_sh)
         if rc == 3:
             # HTTPS back on 443 while the bridge still holds 443: the bridge step later in
-            # this install releases 443 and restarts nginx
+            # this install releases 443 and restarts nginx; checked after that step
+            self.https_443_handover_pending = True
             print("\n[INFO] Port 443 is still held by the bridge; the bridge setup below hands it back to nginx.")
             return
         if rc != 0:
@@ -1171,6 +1177,17 @@ class NodeSetupCLI:
 
         if self.needs_quic:
             self.quic_bridge_deploy()
+
+        # nginx moved back to 443 while the bridge held it: confirm the hand-over happened
+        # (the bridge step can be declined or fail)
+        if getattr(self, "https_443_handover_pending", False):
+            ss = subprocess.run(["ss", "-ltnpH", "sport = :443"], capture_output=True, text=True).stdout
+            if '"nginx"' not in ss:
+                print(
+                    "\n[WARN] nginx does not hold port 443 yet, so HTTPS on 443 is not active. Hand it over with:\n"
+                    "  HTTPS_PORT=443 ./quic_bridge_deployment.sh\n"
+                    "It releases 443 and restarts nginx."
+                )
 
 
 

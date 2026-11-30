@@ -383,6 +383,7 @@ export function MixPlayground() {
     ws.addEventListener('error', () => {
       log('ws', 'error', 'red');
       setWsStatus({ text: 'Error', colour: 'red' });
+      burstRef.current?.resolve(); // release a burst still waiting for echoes
     });
 
     setWsConnectBusy(true);
@@ -700,7 +701,7 @@ export function MixPlayground() {
         </div>
         <div style={row}>
           <input style={input} value={wsMessage} onChange={(e) => setWsMessage(e.target.value)} />
-          <Button onClick={wsSend} disabled={!wsConnected || burstBusy || speedTestBusy}>Send</Button>
+          <Button onClick={wsSend} disabled={!wsConnected || wsSendBusy || burstBusy || speedTestBusy}>Send</Button>
         </div>
         <div style={row}>
           <label style={sub}>Echo burst</label>

@@ -3,23 +3,23 @@ import { Steps } from 'nextra/components';
 For WireGuard gateways. Other nodes keep their setup.
 
 <Steps>
-### Update the playbooks [#bridge-upgrade-ansible-update-the-playbooks]
+###### Update the playbooks [#bridge-upgrade-ansible-update-the-playbooks]
 - In your clone of the [nym repository](https://github.com/nymtech/nym/tree/develop/ansible/nym-node), pull the latest `ansible/nym-node`:
 ```sh
 git pull
 ```
 
-### Run nginx, NTM and the bridge [#bridge-upgrade-ansible-run-nginx-ntm-and-the-bridge]
+###### Run nginx, NTM and the bridge [#bridge-upgrade-ansible-run-nginx-ntm-and-the-bridge]
 - From `ansible/nym-node/playbooks`, run only these three roles:
 ```sh
 ansible-playbook deploy.yml -t nginx,ntm,quic
 ```
 - WireGuard gateways move HTTPS to `8443`, get TLS on `443` and SSH on `2222`, and NTM opens the ports. With `nginx_https_port: 443`, HTTPS stays on `443` and the bridge keeps TLS on `4443`. Use `-l` to limit the run to some nodes.
 
-### Open the ports at your provider [#bridge-upgrade-ansible-open-the-ports-at-your-provider]
+###### Open the ports at your provider [#bridge-upgrade-ansible-open-the-ports-at-your-provider]
 - Allow `tcp/443`, `tcp/2222` and `tcp/8443` in your provider's firewall / security group.
 
-### Validate [#bridge-upgrade-ansible-validate]
+###### Validate [#bridge-upgrade-ansible-validate]
 ```sh
 ansible all -m shell -a "ss -lntup | grep -E 'nym-bridge|nginx'"
 ```

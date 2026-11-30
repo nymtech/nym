@@ -3,7 +3,7 @@ import { Steps } from 'nextra/components';
 For WireGuard gateways. Run everything as `root`, in this order.
 
 <Steps>
-### Move HTTPS to port 8443 [#bridge-upgrade-manual-move-https-to-port-8443]
+###### Move HTTPS to port 8443 [#bridge-upgrade-manual-move-https-to-port-8443]
 - The nginx script moves the landing page and API from HTTPS `443` to `8443` and serves the landing page on HTTP `80`:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh -o setup-nginx-proxy-wss.sh
@@ -11,14 +11,14 @@ HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> HTTPS_PORT=8443 bash setup-nginx-proxy-wss.sh
 ```
 - Set up nginx by hand? In your HTTPS server block change `listen 443 ssl;` and `listen [::]:443 ssl;` to `8443`. In your port `80` server block, replace the redirect to HTTPS (`return 301 https://...`, including certbot's `if ($host = ...)` lines) with `location / { proxy_pass http://127.0.0.1:8080; }`, which serves the landing page and API there. Then run `nginx -t && systemctl reload nginx`. Keeping the landing page on `443`? Skip this change.
 
-### Upgrade the bridge [#bridge-upgrade-manual-upgrade-the-bridge]
+###### Upgrade the bridge [#bridge-upgrade-manual-upgrade-the-bridge]
 - Installs the newest `nym-bridge`, keeps your QUIC key and adds TLS on `443` and SSH on `2222`:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/quic_bridge_deployment.sh -o quic_bridge_deployment.sh && chmod +x quic_bridge_deployment.sh
 ./quic_bridge_deployment.sh
 ```
 
-### Open the ports [#bridge-upgrade-manual-open-the-ports]
+###### Open the ports [#bridge-upgrade-manual-open-the-ports]
 - Rerun NTM, it opens `tcp/443`, `tcp/2222` and `tcp/8443` on the host:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o network-tunnel-manager.sh && chmod +x network-tunnel-manager.sh
@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scri
 ```
 - Open the same ports in your provider's firewall / security group.
 
-### Validate [#bridge-upgrade-manual-validate]
+###### Validate [#bridge-upgrade-manual-validate]
 ```sh
 ss -lntup | grep -E 'nym-bridge|nginx'
 ```

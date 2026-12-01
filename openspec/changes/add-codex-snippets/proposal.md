@@ -66,7 +66,7 @@ Owners, dates, baseline numbers, and some design values are not known yet. A `TB
 ## Non-Goals
 
 - Private content. Private content is in a separate store, and the public store and codex hold no private row. This change builds no part of it.
-- `nym-vpn-client` and other source repositories.
+- Source repositories other than this one and `nym-vpn-client`. For `nym-vpn-client`, this change covers its specifications and its push to codex (tasks 3.4 and 13.12), not its code citations.
 - A docs page split before its step. Step 2 of the docs site split starts only after the review of step 1.
 - Viewpoints after the first one.
 - The embedding provider and the vector store.

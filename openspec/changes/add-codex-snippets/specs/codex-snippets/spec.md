@@ -491,7 +491,7 @@ codex SHALL hold the records, snippet files, link maps, and manifests of each re
 
 #### Scenario: A push to a codex-owned path
 
-- **WHEN** the nym push branch changes a file under `openspec/nym-vpn-client/`, which no repository owns
+- **WHEN** the nym push branch changes a file under `papers/`, which no repository owns
 - **THEN** the codex checks fail and name the path
 
 #### Scenario: A link map entry with no record

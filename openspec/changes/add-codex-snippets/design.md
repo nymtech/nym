@@ -422,7 +422,9 @@ views/<viewpoint>/**/<page>.md                   generated views (D16)
 
 `snippet-owners.json` gives `snippets/<repo>/` and `openspec/<repo>/` to each public producer, and `viewpoints/` and `views/` to the owner of the view generator (P27). It is the one list of public repositories (D11). A path with no entry belongs to codex: no push can change it, and people change it with a pull request.
 
-codex holds no pages. A split page is part of the site that shows it: the pages of this repository are the docs site pages (D18). The Nym network specification pages that codex holds today move to the docs site page root when they are split (tasks 3.1 and 13.1). Content that the monorepo holds reaches codex only through the push, and codex holds no second copy of it. Content that no repository holds stays in codex as codex-owned data, for example the NymVPN OpenSpec specifications (`openspec/nym-vpn-client/`), the specification pages that no producer has split yet, the NymVPN threat model, the system map and the papers. This change does not move it.
+codex holds no pages. A split page is part of the site that shows it: the pages of this repository are the docs site pages (D18). The docs site shows as little of the specification content as it can: when the Nym network specification pages are split (task 3.1), their snippets become records in `.nym-codex/`, and a docs page imports one only when the docs need it. Content that a producer holds reaches codex only through that producer's push, and codex holds no second copy of it. `nym-vpn-client` is a producer: it holds and pushes its own OpenSpec specifications and specification pages (task 13.12). Content that no repository holds stays in codex as codex-owned data, for example the papers. The NymVPN OpenSpec specifications (`openspec/nym-vpn-client/`), the specification pages that no producer has split yet, the NymVPN threat model and the system map stay codex-owned until a producer takes them (tasks 3.1, 3.4, 3.5 and 13.12).
+
+The two kinds of specification take different forms. An OpenSpec specification is normative, and each requirement is already a named unit, so the specification stays one file and an adapter derives one record for each requirement (task 7.1). A specification page is descriptive prose, so it becomes snippets, with citations in place of its code fences. The rule is the same for each producer.
 
 Checks replace the site build. On each push branch and on the default branch, codex CI checks that:
 
@@ -483,7 +485,7 @@ READERS OF THE ARCHIVE (pinned commit, records chosen through a viewpoint)
 
 ## Follow-ups (not this change)
 
-- `nym-vpn-client` as a source, with its 210 `file.rs:NN` citations.
+- The 210 `file.rs:NN` citations of `nym-vpn-client` as code citations. Its specifications and its push are in this change (tasks 3.4 and 13.12).
 - `add-shared-retrieval-index` Q4 option 2 has the MCP server read the edges from `prose.jsonl`. D21 forbids an MCP read of the archive, so that change resolves Q4 with the edges in each store (option 1) or changes D21.
 - Viewpoints after the first one.
 - The missing L2 assessment in the `end-to-end` scenario, and the 16 verdicts that the per-actor assessments do not state.

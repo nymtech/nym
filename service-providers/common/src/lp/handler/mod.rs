@@ -83,8 +83,8 @@ where
     ///
     /// Blocking threads rather than async tasks: every stage in both pipelines is synchronous and
     /// CPU-bound - sphinx wrapping on the way out, peeling on the way in - so neither belongs on
-    /// the runtime's cooperative threads. Inbound spawns several, one per worker plus its
-    /// dispatcher; outbound is a single scheduler and stays one.
+    /// the runtime's cooperative threads. Inbound spawns one per worker; outbound is a single
+    /// scheduler and stays one.
     pub fn start_tasks(self, shutdown_tracker: &ShutdownTracker, provider: &str) {
         self.inbound.start(shutdown_tracker);
 

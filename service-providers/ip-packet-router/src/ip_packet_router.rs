@@ -149,7 +149,12 @@ impl IpPacketRouter {
             self.config.base.debug,
             &self.shutdown,
             "ip packet router",
-        )?)
+        )
+        .inspect_err(|err| {
+            log::error!(
+                "ip packet router: could not read the keys its LP pipelines peel with: {err}"
+            )
+        })?)
     }
 
     #[cfg(target_os = "linux")]
@@ -231,6 +236,7 @@ impl IpPacketRouter {
             return Err(IpPacketRouterError::DisconnectedParent);
         }
 
-        mixnet_listener.run().await
+        mixnet_listener.run().await;
+        Ok(())
     }
 }

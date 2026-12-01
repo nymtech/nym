@@ -4,6 +4,7 @@
 use crate::node::client_handling::websocket::message_receiver::{
     MixMessageReceiver, MixMessageSender,
 };
+use crossbeam_channel::TrySendError;
 use futures::StreamExt;
 use nym_network_requester::{GatewayPacketRouter, PacketRouter};
 use nym_service_providers_common::embedded::ProviderInputSender;
@@ -12,7 +13,6 @@ use nym_sphinx::addressing::ClientAddress;
 use nym_sphinx::DestinationAddressBytes;
 use nym_task::ShutdownToken;
 use std::collections::HashMap;
-use std::sync::mpsc::TrySendError;
 use tracing::{debug, error, trace};
 
 #[derive(Debug)]
@@ -169,7 +169,7 @@ mod tests {
     /// A hosted provider takes the packet; anyone else is left for the caller to route onward.
     #[test]
     fn only_hosted_providers_are_delivered_to() {
-        let (sender, receiver) = std::sync::mpsc::sync_channel(PROVIDER_CHANNEL_DEPTH);
+        let (sender, receiver) = crossbeam_channel::bounded(PROVIDER_CHANNEL_DEPTH);
         let providers = EmbeddedServiceProviders::new(HashMap::from([(client(1), sender)]));
 
         assert!(providers.hosts(client(1)));
@@ -194,7 +194,7 @@ mod tests {
     /// "not ours, route it on" from "ours but unreachable, drop it".
     #[test]
     fn a_departed_provider_reports_failure() {
-        let (sender, receiver) = std::sync::mpsc::sync_channel(PROVIDER_CHANNEL_DEPTH);
+        let (sender, receiver) = crossbeam_channel::bounded(PROVIDER_CHANNEL_DEPTH);
         let providers = EmbeddedServiceProviders::new(HashMap::from([(client(1), sender)]));
 
         drop(receiver);
@@ -209,7 +209,7 @@ mod tests {
     /// A provider that is only behind is told apart from one that has gone.
     #[test]
     fn a_full_provider_is_not_reported_gone() {
-        let (sender, _receiver) = std::sync::mpsc::sync_channel(1);
+        let (sender, _receiver) = crossbeam_channel::bounded(1);
         let providers = EmbeddedServiceProviders::new(HashMap::from([(client(1), sender)]));
 
         assert_eq!(

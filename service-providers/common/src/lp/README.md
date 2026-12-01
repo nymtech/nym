@@ -19,12 +19,12 @@ channels and, for now, the legacy transceiver its mixnet client is built with.
                     ───────────────────── tokio::mpsc, PROVIDER_CHANNEL_BUFFER
                                  │
                  SpInbound ──────┴────── SpOutbound     (blocking threads, not tasks)
-           dispatcher + N workers        one scheduler
+                 N workers               one scheduler
               SpInboundPipeline        SpOutboundPipeline
                                  │
               from_node ▼        │    ▲ to_node
         (wrapped packets)        │    │      (LpFrame)
-   std::sync::mpsc, one per provider    tokio::mpsc, shared by every provider
+   crossbeam, one per provider    tokio::mpsc, shared by every provider
                                  │
                        the node's LP data plane
 ```
@@ -33,8 +33,8 @@ Below the pipelines the node and the provider exchange two kinds of thing, each 
 channel:
 
 - **Sphinx to one provider** - `provider_input_channel()`, one per provider. Synchronous, because
-  only blocking threads touch it: the node's data workers write it, the provider's dispatcher reads
-  it.
+  only blocking threads touch it: the node's data workers write it, the provider's peeling workers
+  read it. Multi-consumer, so each of those workers pulls its next packet straight from it.
 - **Frames from every provider** - `provider_output_channel(providers)`, one for the whole node,
   each provider holding a clone of the sender. A tokio channel, because the node's end is read by
   the LP data handler's async event loop; the providers' ends are blocking tick loops that only ever
@@ -56,7 +56,7 @@ Names follow one vocabulary: the host is the **node**, directions are `to_` / `f
 | Channel | End | Carries | Held by |
 |---|---|---|---|
 | provider input | `ProviderInputSender` | wrapped packets (`Vec<u8>`) | the node: `StartedServiceProvider::lp_to_provider`, indexed in `EmbeddedServiceProviders` and written through `deliver_sp_payload` |
-| | `ProviderInputReceiver` | | `EmbeddedLp::from_node`, then `SpInbound`, which dispatches to its workers |
+| | `ProviderInputReceiver` | | `EmbeddedLp::from_node`, then `SpInbound` - one clone per worker |
 | provider output | `ProviderOutputSender` | `LpFrame` | `EmbeddedLp::to_node`, then `SpOutbound` - one clone per provider |
 | | `ProviderOutputReceiver` | | the node's LP data handler, as `from_providers`, fed into `WorkerJob::Local` |
 | `ProviderLink` | `inbound` | `ReconstructedMessage` - plaintext + sender tag | the provider's loop |
@@ -78,12 +78,11 @@ fragments, hand over plaintext. Nothing of the legacy delivery machinery is invo
 `ReceivedMessagesBuffer`, no `PacketRouter`.
 
 It runs on a pool, because peeling is the expensive half - an x25519 operation and an AEAD open per
-packet - and packets are independent. A dispatcher puts them on one bounded queue that
-`inbound_workers` threads pull from, so a packet goes to whichever is free. Each worker holds a
-*clone* of the pipeline; what the clones share is the reassembler, behind its own lock, so whichever
-worker receives a message's last fragment completes it. A packet that does not fit the queue is
-dropped, as one arriving at a full channel from the node is. Messages can reach the provider out of
-order - they already could, since LP has no reliability and datagrams arrive as they arrive.
+packet - and packets are independent. `inbound_workers` threads pull straight from the node's
+channel, so a packet goes to whichever is free. Each worker holds a *clone* of the pipeline; what
+the clones share is the reassembler, behind its own lock, so whichever worker receives a message's
+last fragment completes it. Messages can reach the provider out of order - they already could,
+since LP has no reliability and datagrams arrive as they arrive.
 
 **Outbound** (`handler/pipeline/outbound.rs`) - chunk the message, route each fragment through
 sphinx, emit **one whole `LpFrame` per packet**. It does not fragment: a client splits a sphinx
@@ -125,7 +124,6 @@ packet router only ever replies this way. LP carries no SURBs yet, so the inboun
 | `../embedded.rs` | `EmbeddedSetup`, `EmbeddedLp`, the channel types and `provider_input_channel` / `provider_output_channel` - everything the node gives a provider |
 | `mod.rs` | `start_lp_data_plane`, which builds and starts a provider's pipelines from its `EmbeddedLp` |
 | `handler/mod.rs` | `SpLpDataSetup` (built, then started), `ProviderLink` |
-| `handler/inbound.rs` | the dispatcher and its pool of peeling workers |
+| `handler/inbound.rs` | the pool of peeling workers |
 | `handler/outbound.rs` | the 1ms tick, release buffer, `ServiceProviderReply` |
 | `handler/pipeline/` | the two pipelines and their round-trip tests |
-| `error.rs` | `LpProviderError` |

@@ -55,6 +55,11 @@ const WORKER_QUEUE_DEPTH: usize = 128;
 /// the cap keeps a backlog from delaying the release of frames already due by more than one batch.
 const WORKER_OUTPUT_BATCH: usize = 32;
 
+/// Most wire packets, or provider frames, handed to the workers in one go. Same trade as
+/// [`WORKER_OUTPUT_BATCH`]: one pass through the event loop per batch rather than per packet, and
+/// frames already due wait for at most one batch of dispatches.
+const INPUT_BATCH: usize = 32;
+
 /// How often peers with frames waiting for a session are looked at again, to drop what has stalled
 /// past the timeout and to ask again for a session whose dial failed.
 ///
@@ -138,6 +143,9 @@ pub struct LpDataHandler {
     /// Channel to receive incoming data
     input_rx: mpsc::Receiver<(EncryptedLpPacket, SocketAddr)>,
 
+    /// Reused for each batch taken off `input_rx`, emptied as soon as it is handled.
+    input_buf: Vec<(EncryptedLpPacket, SocketAddr)>,
+
     /// Channel to send outgoing data
     output_tx: mpsc::Sender<(EncryptedLpPacket, SocketAddr)>,
 
@@ -152,6 +160,9 @@ pub struct LpDataHandler {
 
     /// Frames from the service providers this node hosts, all on one shared channel.
     from_providers: ProviderOutputReceiver,
+
+    /// Reused for each batch taken off `from_providers`, emptied as soon as it is handled.
+    from_providers_buf: Vec<LpFrame>,
 
     /// Frames awaiting their scheduled send time. See [`OutgoingFrames`].
     outgoing: OutgoingFrames,
@@ -203,9 +214,11 @@ impl LpDataHandler {
         Ok(Self {
             shared_state,
             input_rx,
+            input_buf: Vec::with_capacity(INPUT_BATCH),
             output_tx,
             worker_input_tx,
             from_providers,
+            from_providers_buf: Vec::with_capacity(INPUT_BATCH),
             worker_output_rx,
             worker_output_buf: Vec::with_capacity(WORKER_OUTPUT_BATCH),
             outgoing: OutgoingFrames::default(),
@@ -410,25 +423,40 @@ impl LpDataHandler {
         Ok(())
     }
 
-    /// Hand a packet off the wire to the workers, which decrypt it before mixing.
-    fn handle_wire_packet(&self, packet: EncryptedLpPacket, source: SocketAddr) {
+    /// Hand the packets off the wire, as received into `input_buf`, to the workers, which decrypt
+    /// them before mixing.
+    fn handle_wire_packets(&mut self) {
         let now = Instant::now();
-        self.dispatch_to_workers(WorkerJob::Wire {
-            data: TimedData::new(now, packet),
-            processing_time: now,
-            source,
-        });
+        // Taken out of `self` because draining it in place would hold `&mut self.input_buf`
+        // across `dispatch_to_workers`, which borrows all of `self`.
+        let mut batch = std::mem::take(&mut self.input_buf);
+        for (packet, source) in batch.drain(..) {
+            self.dispatch_to_workers(WorkerJob::Wire {
+                data: TimedData::new(now, packet),
+                processing_time: now,
+                source,
+            });
+        }
+        // Empty, but still holding its allocation: put back so the next batch reuses it.
+        self.input_buf = batch;
     }
 
-    /// Hand a frame from a provider in this process to the workers. Same pool as wire traffic, so
-    /// it is subject to the same backpressure as everyone else's.
-    fn handle_local_frame(&self, frame: LpFrame) {
-        self.shared_state.internal_sp_submitted();
+    /// Hand the frames from providers in this process, as received into `from_providers_buf`, to
+    /// the workers. Same pool as wire traffic, so they are subject to the same backpressure as
+    /// everyone else's.
+    fn handle_local_frames(&mut self) {
         let now = Instant::now();
-        self.dispatch_to_workers(WorkerJob::Local {
-            data: TimedData::new(now, frame),
-            processing_time: now,
-        });
+        // Taken out and put back for the same reasons as in `handle_wire_packets`.
+        let mut batch = std::mem::take(&mut self.from_providers_buf);
+        for frame in batch.drain(..) {
+            self.shared_state.internal_sp_submitted();
+            self.dispatch_to_workers(WorkerJob::Local {
+                data: TimedData::new(now, frame),
+                processing_time: now,
+            });
+        }
+        // Empty, but still holding its allocation: put back so the next batch reuses it.
+        self.from_providers_buf = batch;
     }
 
     /// Hold every frame the workers produced, as received into `worker_output_buf`, until its
@@ -468,11 +496,16 @@ impl LpDataHandler {
                 self.handle_worker_output()
             }
 
-            // Handle frames from the service providers this node hosts
-            Some(frame) = self.from_providers.recv() => self.handle_local_frame(frame),
+            // Handle frames from the service providers this node hosts, a batch at a time; 0 means
+            // every provider is gone
+            1.. = self.from_providers.recv_many(&mut self.from_providers_buf, INPUT_BATCH) => {
+                self.handle_local_frames()
+            }
 
-            // Handle wire packets
-            Some((packet, src)) = self.input_rx.recv() => self.handle_wire_packet(packet, src),
+            // Handle wire packets, a batch at a time; 0 means the socket reader is gone
+            1.. = self.input_rx.recv_many(&mut self.input_buf, INPUT_BATCH) => {
+                self.handle_wire_packets()
+            }
         }
         Ok(())
     }

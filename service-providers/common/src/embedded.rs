@@ -31,8 +31,8 @@ pub const PROVIDER_CHANNEL_DEPTH: usize = 100;
 /// `Vec<Vec<u8>>` feeding `PacketRouter::route_received`, which splits by length into acks and
 /// messages - so handing it a sphinx packet produces silent nonsense rather than an error. These
 /// bytes only ever reach something that peels them.
-pub type ProviderInputSender = std::sync::mpsc::SyncSender<Vec<u8>>;
-pub type ProviderInputReceiver = std::sync::mpsc::Receiver<Vec<u8>>;
+pub type ProviderInputSender = crossbeam_channel::Sender<Vec<u8>>;
+pub type ProviderInputReceiver = crossbeam_channel::Receiver<Vec<u8>>;
 
 /// Frames from the providers to the node hosting them, for forwarding.
 ///
@@ -46,10 +46,11 @@ pub type ProviderOutputReceiver = tokio::sync::mpsc::Receiver<LpFrame>;
 /// The channel the node sends one provider its sphinx packets down. One per provider.
 ///
 /// Synchronous, because only blocking threads touch it: the node's workers write it, and the
-/// provider's dispatcher reads it. Bounded, and the node only ever `try_send`s: full means drop, as
-/// it does at the socket.
+/// provider's peeling workers read it. Multi-consumer, so each of those workers pulls its next
+/// packet straight from here. Bounded, and the node only ever `try_send`s: full means drop, as it
+/// does at the socket.
 pub fn provider_input_channel() -> (ProviderInputSender, ProviderInputReceiver) {
-    std::sync::mpsc::sync_channel(PROVIDER_CHANNEL_DEPTH)
+    crossbeam_channel::bounded(PROVIDER_CHANNEL_DEPTH)
 }
 
 /// The channel every provider a node hosts sends its frames down, sized for `providers`.

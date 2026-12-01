@@ -187,13 +187,10 @@ where
             return true;
         }
 
-        let (due, waiting) = self
+        for frame in self
             .release_buffer
-            .drain(..)
-            .partition(|frame| frame.data.timestamp <= now);
-        self.release_buffer = waiting;
-
-        for frame in due {
+            .extract_if(.., |frame| frame.data.timestamp <= now)
+        {
             match self.to_node.try_send(frame.data.data) {
                 Ok(()) => {}
                 // TODO: no backpressure on this path. A provider that bursts (an NR proxy reading a

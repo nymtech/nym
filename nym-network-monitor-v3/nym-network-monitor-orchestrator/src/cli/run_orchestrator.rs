@@ -100,7 +100,7 @@ pub(crate) struct Args {
     #[clap(long, env = NYM_NETWORK_MONITOR_FIVE_HOP_LIVENESS_RUN_TIMEOUT_ARG, value_parser = humantime::parse_duration, default_value = "3m")]
     five_hop_liveness_run_timeout: Duration,
 
-    /// Bar for a gateway's latest gateway liveness score while enough candidates reach it.
+    /// Bar for a gateway's latest gateway liveness and gateway stress scores while enough candidates reach it.
     #[clap(long, env = NYM_NETWORK_MONITOR_FIVE_HOP_LIVENESS_MIN_GATEWAY_SCORE_ARG, default_value_t = 1.0)]
     five_hop_liveness_min_gateway_score: f64,
 
@@ -108,7 +108,7 @@ pub(crate) struct Args {
     #[clap(long, env = NYM_NETWORK_MONITOR_FIVE_HOP_LIVENESS_MIN_GATEWAY_SHARE_ARG, default_value_t = 0.4)]
     five_hop_liveness_min_gateway_share: f64,
 
-    /// Bar for a gateway's latest gateway liveness score when too few candidates reach the minimum.
+    /// Bar for a gateway's latest gateway liveness and gateway stress scores when too few candidates reach the minimum.
     #[clap(long, env = NYM_NETWORK_MONITOR_FIVE_HOP_LIVENESS_FALLBACK_MIN_GATEWAY_SCORE_ARG, default_value_t = 0.98)]
     five_hop_liveness_fallback_min_gateway_score: f64,
 

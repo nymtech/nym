@@ -449,14 +449,20 @@ impl NodeStatusCacheRefresher {
         );
 
         // Each component's availability ratio is taken over ITS OWN eligible population, because
-        // the two scopes differ: the orchestrator stress-tests only mixnodes but liveness-tests
-        // anything it can classify (see `NodeType::from_roles`). Sharing one denominator would let
-        // the network's mixnode:gateway composition - rather than orchestrator health - decide
-        // whether either dataset is used at all.
-        let stress_eligible_count = nym_nodes
+        // the two scopes differ: stress covers mixnodes, and gateways only with `include_gateways`,
+        // while liveness covers anything the orchestrator can classify (see
+        // `NodeType::from_roles`). Sharing one denominator would let the network's mixnode:gateway
+        // composition - rather than orchestrator health - decide whether either dataset is used at
+        // all.
+        let scoring = &self.config.scoring;
+        let stress_includes_gateways = scoring.stress_testing.include_gateways;
+        let stress_eligible: Vec<NodeId> = nym_nodes
             .iter()
-            .filter(|n| stress_test_eligible(described_nodes.get_node(&n.node_id())))
-            .count();
+            .map(|n| n.node_id())
+            .filter(|node_id| {
+                stress_test_eligible(described_nodes.get_node(node_id), stress_includes_gateways)
+            })
+            .collect();
         let liveness_eligible_count = nym_nodes
             .iter()
             .filter(|n| liveness_eligible(described_nodes.get_node(&n.node_id())))
@@ -466,11 +472,10 @@ impl NodeStatusCacheRefresher {
         // if too few nodes have a reachable sample for the configured window we assume the
         // orchestrator (rather than the network) is at fault and drop that component, falling back
         // towards the routing × config score.
-        let scoring = &self.config.scoring;
         let include_stress_testing = self.component_applies(
             scoring.stress_testing.enabled,
-            stress_testing_scores.available_count(),
-            stress_eligible_count,
+            stress_testing_scores.available_count(&stress_eligible),
+            stress_eligible.len(),
             self.config.minimum_available_stress_testing_results,
             "stress testing",
         );
@@ -484,6 +489,7 @@ impl NodeStatusCacheRefresher {
         let dropped = DroppedComponents {
             stress: scoring.stress_testing.enabled && !include_stress_testing,
             liveness: scoring.liveness.enabled && !include_liveness,
+            stress_includes_gateways,
         };
 
         for nym_node in nym_nodes {
@@ -500,7 +506,7 @@ impl NodeStatusCacheRefresher {
 
             // a node only takes a property if it is actually in scope for that property's test; a
             // node with no data BY DESIGN must not be penalised for missing it, which is what
-            // renormalising over the applied set achieves - a gateway, never stress-tested, is
+            // renormalising over the applied set achieves - a gateway outside stress scope is
             // scored on what it does have rather than docked the stress share.
             let components = PerformanceComponents {
                 config: config_score.score,
@@ -511,12 +517,12 @@ impl NodeStatusCacheRefresher {
                         weight: scoring.legacy_v1_routing.weight,
                         score: routing_score.score,
                     }),
-                stress: (include_stress_testing && stress_test_eligible(described)).then_some(
-                    WeightedComponent {
-                        weight: scoring.stress_testing.weight,
-                        score: stress_testing_score.score,
-                    },
-                ),
+                stress: (include_stress_testing
+                    && stress_test_eligible(described, stress_includes_gateways))
+                .then_some(WeightedComponent {
+                    weight: scoring.stress_testing.weight,
+                    score: stress_testing_score.score,
+                }),
                 liveness: (include_liveness && liveness_eligible(described)).then_some(
                     WeightedComponent {
                         weight: scoring.liveness.weight,
@@ -770,18 +776,21 @@ async fn retrieve_chain_capabilities(
 /// node with no sample legitimately scores 0 for stress, guarded network-wide by the availability
 /// threshold against orchestrator outages.
 ///
-/// Today only mixnodes are stress-tested; when gateway stress testing lands, widen this predicate
-/// (e.g. to also accept `entry`/`exit` capable nodes) and nothing else in the scoring path needs
-/// to change.
-fn stress_test_eligible(described: Option<&NymNodeDescriptionV3>) -> bool {
+/// Mixnodes are always in scope. Gateways, by the same `declared_role.entry` flag
+/// [`liveness_eligible`] reads, are in scope only with `include_gateways`, the operator's switch for
+/// counting the orchestrator's gateway stress runs.
+fn stress_test_eligible(described: Option<&NymNodeDescriptionV3>, include_gateways: bool) -> bool {
     described
-        .map(|n| n.description.declared_role.mixnode)
+        .map(|n| {
+            n.description.declared_role.mixnode
+                || (include_gateways && n.description.declared_role.entry)
+        })
         .unwrap_or(false)
 }
 
 /// Whether `node` is currently in scope for LIVENESS testing, and therefore expected to have a
-/// liveness sample. Wider than [`stress_test_eligible`]: liveness probes gateways too, as a
-/// mixing hop, as a gateway, or both for a dual-role node.
+/// liveness sample. At least as wide as [`stress_test_eligible`]: liveness probes gateways too, as
+/// a mixing hop, as a gateway, or both for a dual-role node.
 ///
 /// Mirrors the orchestrator's `NodeType::from_roles`, which classifies on
 /// `(mixnode_enabled, gateway_enabled)` and yields `Unknown` - ineligible for every kind - only
@@ -794,18 +803,20 @@ fn liveness_eligible(described: Option<&NymNodeDescriptionV3>) -> bool {
         .unwrap_or(false)
 }
 
-/// The enabled components this refresh's coverage guard dropped.
+/// The enabled components this refresh's coverage guard dropped, and the stress scope they were
+/// judged over.
 #[derive(Clone, Copy)]
 struct DroppedComponents {
     stress: bool,
     liveness: bool,
+    stress_includes_gateways: bool,
 }
 
 impl DroppedComponents {
     /// Whether the node is eligible for a dropped component, which makes a gap in its score ours
     /// rather than its own.
     fn affects(&self, described: Option<&NymNodeDescriptionV3>) -> bool {
-        (self.stress && stress_test_eligible(described))
+        (self.stress && stress_test_eligible(described, self.stress_includes_gateways))
             || (self.liveness && liveness_eligible(described))
     }
 }
@@ -815,8 +826,9 @@ impl DroppedComponents {
 /// composition cannot drag the ratio below the orchestrator-health threshold. Returns 0 when there
 /// are no eligible nodes (nothing to base a judgement on, so the data is treated as unavailable).
 ///
-/// Shared by both components, each passing its OWN eligible population: stress counts only
-/// mixnodes, liveness counts anything the orchestrator can classify.
+/// Shared by both components, each passing its OWN eligible population: stress counts mixnodes,
+/// and gateways only with `include_gateways`; liveness counts anything the orchestrator can
+/// classify.
 fn availability_ratio(available_count: usize, eligible_count: usize) -> f32 {
     if eligible_count == 0 {
         0.0
@@ -853,8 +865,8 @@ impl PerformanceComponents {
     /// renormalised over their weights, multiplied by the config score.
     ///
     /// Renormalisation is what keeps a node from being docked for a measurement it could never
-    /// have. A gateway is never stress-tested, so with routing at 0.7 and stress at 0.3 it is
-    /// scored `routing * config` rather than `0.7 * routing * config`; the same protects every node
+    /// have. A gateway outside stress scope, with routing at 0.7 and stress at 0.3, is scored
+    /// `routing * config` rather than `0.7 * routing * config`; the same protects every node
     /// when an availability threshold drops a property mid-flight because an orchestrator is down.
     /// It does mean effective weights differ by role, so a declared weight is a proportion of
     /// whatever applies rather than a fixed share.
@@ -935,8 +947,8 @@ mod tests {
         }
     }
 
-    /// The gateway case. Stress is declared at 0.3 but never applies to a gateway, so the gateway
-    /// must be scored on what it does have rather than docked the missing 0.3.
+    /// The gateway case. Stress is declared at 0.3 but does not apply to a gateway outside its
+    /// scope, so the gateway must be scored on what it does have rather than docked the missing 0.3.
     #[test]
     fn a_node_out_of_scope_for_a_property_is_not_docked_its_share() {
         let gateway = scored(1.0, weighted(RW, 0.9), None, None).performance();
@@ -1043,29 +1055,30 @@ mod tests {
         assert_eq!(availability_ratio(0, 0), 0.0);
     }
 
-    /// Liveness scope is strictly wider than stress scope, which is the whole reason the two
-    /// components need separate eligibility predicates and separate availability denominators.
+    /// Without `include_gateways`, liveness scope is strictly wider than stress scope, which is the
+    /// whole reason the two components need separate eligibility predicates and separate
+    /// availability denominators.
     #[test]
     fn liveness_scope_covers_gateways_and_stress_scope_does_not() {
         let mut mixnode = mock_nym_node_description(1);
         mixnode.description.declared_role.mixnode = true;
         mixnode.description.declared_role.entry = false;
-        assert!(stress_test_eligible(Some(&mixnode)));
+        assert!(stress_test_eligible(Some(&mixnode), false));
         assert!(liveness_eligible(Some(&mixnode)));
 
         let mut gateway = mock_nym_node_description(2);
         gateway.description.declared_role.mixnode = false;
         gateway.description.declared_role.entry = true;
-        assert!(!stress_test_eligible(Some(&gateway)));
+        assert!(!stress_test_eligible(Some(&gateway), false));
         assert!(
             liveness_eligible(Some(&gateway)),
-            "a gateway is liveness-tested even though it is never stress-tested"
+            "a gateway is liveness-tested even when its stress is not counted"
         );
 
         let mut dual = mock_nym_node_description(3);
         dual.description.declared_role.mixnode = true;
         dual.description.declared_role.entry = true;
-        assert!(stress_test_eligible(Some(&dual)));
+        assert!(stress_test_eligible(Some(&dual), false));
         assert!(liveness_eligible(Some(&dual)));
 
         // neither role declared: the orchestrator classifies this as `Unknown` and assigns it
@@ -1073,11 +1086,11 @@ mod tests {
         let mut unclassified = mock_nym_node_description(4);
         unclassified.description.declared_role.mixnode = false;
         unclassified.description.declared_role.entry = false;
-        assert!(!stress_test_eligible(Some(&unclassified)));
+        assert!(!stress_test_eligible(Some(&unclassified), false));
         assert!(!liveness_eligible(Some(&unclassified)));
 
         // and a node that never answered its self-description at all
-        assert!(!stress_test_eligible(None));
+        assert!(!stress_test_eligible(None, false));
         assert!(!liveness_eligible(None));
     }
 
@@ -1085,15 +1098,25 @@ mod tests {
     fn only_in_scope_node_types_are_stress_test_eligible() {
         let mut mixnode = mock_nym_node_description(1);
         mixnode.description.declared_role.mixnode = true;
-        assert!(stress_test_eligible(Some(&mixnode)));
+        assert!(stress_test_eligible(Some(&mixnode), false));
 
-        // a gateway-only node (not a mixnode) is currently out of scope
+        // a gateway-only node (not a mixnode) is out of scope without `include_gateways`
         let mut gateway = mock_nym_node_description(2);
         gateway.description.declared_role.mixnode = false;
-        assert!(!stress_test_eligible(Some(&gateway)));
+        assert!(!stress_test_eligible(Some(&gateway), false));
 
         // a node with no self-described data is out of scope (the orchestrator can't classify it)
-        assert!(!stress_test_eligible(None));
+        assert!(!stress_test_eligible(None, false));
+    }
+
+    /// With `include_gateways`, stress scope reaches liveness scope: a gateway joins, and a node
+    /// declaring neither role, or no description at all, still stays out.
+    #[test]
+    fn include_gateways_puts_gateways_in_stress_scope() {
+        assert!(stress_test_eligible(Some(&gateway()), true));
+        assert!(stress_test_eligible(Some(&mixnode()), true));
+        assert!(!stress_test_eligible(Some(&roleless()), true));
+        assert!(!stress_test_eligible(None, true));
     }
 
     fn mixnode() -> NymNodeDescriptionV3 {
@@ -1122,13 +1145,21 @@ mod tests {
         let stress = DroppedComponents {
             stress: true,
             liveness: false,
+            stress_includes_gateways: false,
         };
         assert!(stress.affects(Some(&mixnode())));
         assert!(!stress.affects(Some(&gateway())));
 
+        let stress_with_gateways = DroppedComponents {
+            stress_includes_gateways: true,
+            ..stress
+        };
+        assert!(stress_with_gateways.affects(Some(&gateway())));
+
         let liveness = DroppedComponents {
             stress: false,
             liveness: true,
+            stress_includes_gateways: false,
         };
         assert!(liveness.affects(Some(&mixnode())));
         assert!(liveness.affects(Some(&gateway())));
@@ -1139,6 +1170,7 @@ mod tests {
         let nothing = DroppedComponents {
             stress: false,
             liveness: false,
+            stress_includes_gateways: true,
         };
         for node in [mixnode(), gateway(), roleless()] {
             assert!(!nothing.affects(Some(&node)));
@@ -1151,6 +1183,7 @@ mod tests {
         let both = DroppedComponents {
             stress: true,
             liveness: true,
+            stress_includes_gateways: true,
         };
         assert!(!both.affects(Some(&roleless())));
         assert!(!both.affects(None));

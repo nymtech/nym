@@ -300,7 +300,7 @@ pub enum PrometheusMetric {
     LivenessWaveSize,
 
     #[strum(props(
-        help = "The gateways fit to carry a five-hop mixnet run at the latest draw: candidates whose latest gateway liveness run reached the bar, with no test in flight"
+        help = "The gateways fit to carry a five-hop mixnet run at the latest draw: candidates whose latest gateway liveness run and latest gateway stress run both reached the bar, with no test in flight"
     ))]
     FiveHopLivenessFitGateways,
 

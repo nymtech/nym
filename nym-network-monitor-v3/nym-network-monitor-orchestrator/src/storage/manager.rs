@@ -531,6 +531,30 @@ impl StorageManager {
             .collect())
     }
 
+    /// Every `gateway_stress` run with an id above `after_id`, oldest id first.
+    async fn get_gateway_stress_testruns_after(
+        &self,
+        after_id: i64,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id > ?
+            ORDER BY id ASC
+            "#,
+            after_id
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(GatewayTestRunRow::into_gateway_stress)
+            .collect())
+    }
+
     /// Every `mixnode_liveness` run stored within `window`.
     async fn get_mixnode_liveness_testruns_in_window(
         &self,
@@ -2153,6 +2177,7 @@ impl StorageManager {
             TestKind::MixnodeLiveness => self.get_mixnode_liveness_testruns_after(after_id).await,
             TestKind::GatewayLiveness => self.get_gateway_liveness_testruns_after(after_id).await,
             TestKind::MixnodeStress => self.get_mixnode_stress_testruns_after(after_id).await,
+            TestKind::GatewayStress => self.get_gateway_stress_testruns_after(after_id).await,
         }
     }
 
@@ -2483,10 +2508,12 @@ impl StorageManager {
         five_hop_mixnet_run_due(&mut conn, now, last_started_by).await
     }
 
-    /// Every gateway a five-hop mixnet run may be drawn from, with its latest gateway liveness run.
+    /// Every gateway a five-hop mixnet run may be drawn from, with its latest run of each gateway
+    /// kind.
     ///
-    /// Two reads in one transaction, paired by node id: the candidates, then their latest runs. A
-    /// gateway with no gateway liveness run has no row in the second, so it is not a candidate.
+    /// Three reads in one transaction, paired by node id: the candidates, their latest gateway
+    /// liveness runs and their latest gateway stress runs. A gateway missing a run of either kind
+    /// has no row in that kind's read, so it is not a candidate.
     pub(crate) async fn get_five_hop_mixnet_gateway_candidates(
         &self,
     ) -> anyhow::Result<Vec<FiveHopMixnetGatewayCandidate>> {
@@ -2512,7 +2539,7 @@ impl StorageManager {
         .fetch_all(&mut *tx)
         .await?;
 
-        let latest_runs = sqlx::query_as!(
+        let latest_liveness_runs = sqlx::query_as!(
             GatewayTestRunRow,
             r#"
             SELECT *
@@ -2533,17 +2560,43 @@ impl StorageManager {
         .fetch_all(&mut *tx)
         .await?;
 
+        let latest_stress_runs = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM gateway_stress_testrun r
+                    WHERE r.node_id = d.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_description d
+                WHERE d.gateway_enabled
+                  AND d.enforces_zk_nyms IS FALSE
+            )
+            "#
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
         tx.commit().await?;
 
-        let mut latest_runs: HashMap<i64, CompletedTestRun> = latest_runs
+        let mut latest_liveness_runs: HashMap<i64, CompletedTestRun> = latest_liveness_runs
             .into_iter()
             .map(|row| (row.node_id, row.into_gateway_liveness()))
+            .collect();
+        let mut latest_stress_runs: HashMap<i64, CompletedTestRun> = latest_stress_runs
+            .into_iter()
+            .map(|row| (row.node_id, row.into_gateway_stress()))
             .collect();
         Ok(candidates
             .into_iter()
             .filter_map(|candidate| {
-                let latest = latest_runs.remove(&candidate.node_id)?;
-                Some(candidate.with_latest_run(latest))
+                let liveness = latest_liveness_runs.remove(&candidate.node_id)?;
+                let stress = latest_stress_runs.remove(&candidate.node_id)?;
+                Some(candidate.with_latest_runs(liveness, stress))
             })
             .collect())
     }
@@ -2784,6 +2837,35 @@ impl StorageManager {
         Ok(rows
             .into_iter()
             .map(MixnodeTestRunRow::into_mixnode_liveness)
+            .collect())
+    }
+
+    /// Every node's most recent `mixnode_stress` run.
+    pub(crate) async fn get_latest_mixnode_stress_testruns(
+        &self,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            MixnodeTestRunRow,
+            r#"
+            SELECT *
+            FROM mixnode_stress_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM mixnode_stress_testrun r
+                    WHERE r.node_id = b.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_bond b
+            )
+            "#
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(MixnodeTestRunRow::into_mixnode_stress)
             .collect())
     }
 }
@@ -4973,9 +5055,10 @@ mod tests {
             node
         }
 
-        /// Stores a gateway liveness run against `node_id` taken at `test_timestamp`, returning its id.
-        async fn gateway_liveness_run(
+        /// Stores a `kind` run against `node_id` taken at `test_timestamp`, returning its id.
+        async fn gateway_run(
             db: &StorageManager,
+            kind: TestKind,
             node_id: i64,
             test_timestamp: OffsetDateTime,
         ) -> i64 {
@@ -4983,11 +5066,12 @@ mod tests {
                 test_timestamp,
                 ..minimal_test_run(node_id)
             };
-            insert_run_of(db, TestKind::GatewayLiveness, &run).await
+            insert_run_of(db, kind, &run).await
         }
 
         #[tokio::test]
-        async fn a_candidate_reports_the_gateway_role_does_not_enforce_and_has_a_liveness_run() {
+        async fn a_candidate_reports_the_gateway_role_does_not_enforce_and_has_a_run_of_both_gateway_kinds()
+         {
             let db = setup().await;
             seed_nodes(
                 &db,
@@ -4998,12 +5082,16 @@ mod tests {
                     gateway_with_flag(3, None),
                     gateway(4),
                     mixnode(5),
+                    gateway(6),
                 ],
             )
             .await;
-            // every node but 4 has a gateway liveness run
-            for node_id in [1, 2, 3, 5] {
-                gateway_liveness_run(&db, node_id, T0).await;
+            // every node but 4 has a gateway liveness run, and every node but 6 a gateway stress run
+            for node_id in [1, 2, 3, 5, 6] {
+                gateway_run(&db, TestKind::GatewayLiveness, node_id, T0).await;
+            }
+            for node_id in [1, 2, 3, 4, 5] {
+                gateway_run(&db, TestKind::GatewayStress, node_id, T0).await;
             }
 
             let candidates: Vec<i64> = db
@@ -5018,19 +5106,24 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_candidate_carries_its_newest_run_and_whether_it_is_under_test() {
+        async fn a_candidate_carries_its_newest_runs_and_whether_it_is_under_test() {
             let db = setup().await;
             seed_nodes(&db, &[gateway(1), gateway(2)]).await;
-            // the newer run is stored first, so the newest by time is not the newest by id
-            let newest = gateway_liveness_run(&db, 1, T0 + time::Duration::hours(1)).await;
-            gateway_liveness_run(&db, 1, T0).await;
-            gateway_liveness_run(&db, 2, T0).await;
+            // the newer runs are stored first, so the newest by time is not the newest by id
+            let later = T0 + time::Duration::hours(1);
+            let newest_liveness = gateway_run(&db, TestKind::GatewayLiveness, 1, later).await;
+            let newest_stress = gateway_run(&db, TestKind::GatewayStress, 1, later).await;
+            for kind in [TestKind::GatewayLiveness, TestKind::GatewayStress] {
+                gateway_run(&db, kind, 1, T0).await;
+                gateway_run(&db, kind, 2, T0).await;
+            }
             mark_in_progress(&db, 2, T0).await;
 
             let candidates = db.get_five_hop_mixnet_gateway_candidates().await.unwrap();
 
             assert_eq!(candidates.len(), 2);
-            assert_eq!(candidates[0].latest_gateway_liveness.id, newest);
+            assert_eq!(candidates[0].latest_gateway_liveness.id, newest_liveness);
+            assert_eq!(candidates[0].latest_gateway_stress.id, newest_stress);
             assert!(!candidates[0].in_flight);
             assert!(candidates[1].in_flight);
         }

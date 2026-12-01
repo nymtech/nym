@@ -754,6 +754,15 @@ impl NetworkMonitorStorage {
             .get_latest_mixnode_liveness_testruns()
             .await
     }
+
+    /// Every node's most recent `mixnode_stress` run.
+    pub(crate) async fn get_latest_mixnode_stress_testruns(
+        &self,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        self.storage_manager
+            .get_latest_mixnode_stress_testruns()
+            .await
+    }
 }
 
 #[cfg(test)]

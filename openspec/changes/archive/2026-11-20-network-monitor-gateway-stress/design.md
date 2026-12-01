@@ -10,14 +10,14 @@ What shapes this change:
 - The gateway probe is already driven by a profile: both phases pace from it and each sends the profile's count in full.
 - The performance contract's `stress` measurement carries no role, and its score renormalises over the kinds a node's bundle holds. A gateway-only node is scored on liveness and config alone today.
 - Kinds are flat by design: one probe against one role, one results table per kind, per-kind SQL written out in full. A fourth kind follows that mould.
-- The orchestrator's nym-api result stream no longer exists on this branch, so results reach scoring only through the contract submission.
+- The orchestrator posts every run to nym-api, which scores from them in legacy mode, besides submitting each epoch to the performance contract. nym-api's stress endpoint dropped any result not for a mixnode, and its own scoring counted stress for mixnodes only. (Written first on top of the epoch driver, which removes that stream; moved onto develop ahead of it on 2026-12-01, since nym-api stays in legacy mode for longer than planned.)
 
 ## Goals / Non-Goals
 
 **Goals:**
 
 - Give gateways the liveness-plus-stress parity mixnodes have, with the two gateway kinds being one sequence at two volumes.
-- Change nothing in the performance contract, nym-api or nym-node.
+- Change nothing in the performance contract or nym-node, and in nym-api only what lets a gateway's stress results in, behind a switch (Decision 12).
 - Start with a pass mark gateways can plausibly meet, and make raising it a deployment change.
 
 **Non-Goals:**
@@ -98,7 +98,7 @@ Alternatives considered: its own interval and lease (two more flags, and the mor
 
 The orchestrator already folds the two liveness kinds into one liveness figure by sample count. The stress arm of that fold overwrites today, because only one stress kind exists; it becomes the same combine. Both stress kinds use the stress aggregation window, which is what keeps the combination exact. The coverage guard is per test kind, so `gateway_stress` gets its own figure: a broken gateway stress probe is omitted on its own, leaving gateway-only nodes with liveness and dual-role nodes with their mixnode stress.
 
-Nothing changes in the contract (its `stress` measurement has no role and absent kinds are renormalised away) or in nym-api (its annotation maps the stress median with no role check).
+Nothing changes in the contract (its `stress` measurement has no role and absent kinds are renormalised away) or in nym-api's contract mode (its annotation maps the stress median with no role check). nym-api's own legacy figure takes gateway stress only behind a switch (Decision 12).
 
 The cost is one weight and one median for both roles, and a step in every gateway's committed score in the epoch gateway stress first clears the coverage guard. The guard holds the kind back until half the gateways have a reachable aggregate, then admits it for all of them at once.
 
@@ -123,26 +123,51 @@ Every scenario the deltas add or change has a test except these:
 
 A manual run against a local nym-node (task 7.3) exercised by hand the stress sequence at the default profile (6000 packets per phase), "Packets not taken inside the window are lost" and "A slow ingress phase leaves the egress phase its measurement". It did not exercise a blocked write, a send failing part-way, a phase returning nothing or a deadline cut.
 
+### 12. Gateway stress is posted to nym-api, which counts it only behind a switch
+
+On develop the orchestrator still posts every run to nym-api, one stream per kind, and nym-api still scores in legacy mode, for longer than planned. Gateway stress runs are posted to the stress endpoint on a stream of their own, beside mixnode stress, with `is_mixnode` false; the liveness endpoint would file them as liveness. nym-api's stress endpoint stops dropping a result for its role and stores it like any other.
+
+Whether a gateway's stored stress counts is nym-api's `[performance_provider.scoring.stress_testing] include_gateways`, off by default. It sits beside the property's `enabled` and `weight`, so stress has its own config type rather than a field the other two properties would ignore. With it on, a gateway is in stress scope by the same entry-gateway flag liveness reads; mixnodes are always in scope. The availability threshold is measured over that scope on both sides: the count of nodes with a reachable sample is limited to the nodes in scope, or gateways' samples would stand in for missing mixnode ones while the switch is off.
+
+The switch exists for the rollout. Off, a gateway-only node's stored stress changes no score, so nym-api can be deployed before the orchestrator. The switch does not cover a dual-role node: it is in stress scope as a mixnode, and nym-api stores stress results without their role, so its gateway stress runs are averaged into its stress figure from the orchestrator's first post, as they are in the contract's figure. Turning it on adds every gateway to the threshold's population, so it waits until gateway stress has covered the gateways for a whole stress data window (24 hours); turned on earlier, the gateways without a sample lower the ratio and can drop stress for every node, mixnodes included.
+
+Alternatives considered: keeping gateway stress out of the stream (nothing for nym-api's own figure, which stays in use); widening nym-api's stress scope with no switch (either deploy order then loses rows or trips the threshold for up to a day); a ratio per role (more code for a case the switch already handles). All of it is the stream and the legacy scoring the epoch driver (#7398) removes, so it goes with them.
+
+Tested: the submitter posts a gateway stress run to the stress endpoint as a non-mixnode, beside the mixnode streams; nym-api's eligibility with and without the switch, the dropped-component check under it, and the threshold's count limited to the nodes in scope. The endpoint's per-entry validation has no unit test, as before.
+
+### 13. Five-hop liveness: a gateway's stress joins the filter, and a mixnode's joins the strategy's input
+
+Five-hop liveness (#7471) merged first and deferred two things to this change. A route run's gateways are drawn from candidates that also have a gateway stress run, and a candidate reaches the bar only when its latest gateway liveness run and its latest gateway stress run both do. The share counts the candidates reaching the minimum on both, and one minimum serves both runs: the share and the fallback absorb the lower stress scores. The candidate read gains a third query in its transaction, the latest gateway stress run, paired by node id as the liveness run is. Five-hop liveness enabled while gateway stress is switched off is rejected at startup, as it already is with liveness switched off: gateways would keep their latest stress run while it is retained (7 days), and then no gateway would be a candidate and runs would stop without a word.
+
+The scoring strategy's second input becomes each mixnode's latest one-hop scores, liveness and stress, each where it has one, so the trait keeps its two inputs. Only mixnode stress is read: the strategy sees mixnodes alone. The first strategy still ignores them.
+
+Tested: a gateway missing a stress run is not a candidate and a candidate carries its newest run of each kind; the bar and the draw with one run of a gateway below the bar; the strategy is given each mixnode's latest liveness and stress scores; five-hop liveness without gateway stress fails validation.
+
 ## Risks / Trade-offs
 
 - [The pass mark is a judgement, not a measurement] → lenient initial values, every one tunable by environment, and real gateways are measured with the manual command to decide each increase. That can only follow the first deploy: a gateway treats only an authorised agent as a monitor, and the authorised agents are the deployed ones.
 - [Reward-affecting step in gateway scores when the kind clears the coverage guard] → small for a healthy gateway at the initial values; called out in the PR description.
 - [The kind takes every agent request until each gateway has been tested once] → a consequence of the scheduler's never-tested rule, accepted as it was for the liveness kinds. At single-target runs of about 70 seconds it lasts longer than a liveness first pass, and it is short against the 6 hour liveness window.
 - [Renamed mixnode stress knobs] → a deployment still setting an old variable gets the mixnode stress defaults without an error. The deployment scripts are switched in the same redeploy, and the PR description lists each rename.
-- [Agent and orchestrator must match] → an agent built before this change cannot parse a gateway stress assignment and would leave its target locked for the lease. The two are redeployed together; `--gateway-stress-enabled false` is the fallback.
+- [Agent and orchestrator must match] → an agent built before this change cannot parse a gateway stress assignment and would leave its target locked for the lease. The two are redeployed together; `--gateway-stress-enabled false`, with `--five-hop-liveness-enabled false`, is the fallback.
 - [One rate serves both interfaces] → the websocket ingest loop and the mix-port delivery path probably have different ceilings, so the rate has to suit the slower one. Per-phase rates are not introduced.
 - [The egress phase follows the ingress phase] → a gateway still working through an ingress backlog is measured on delivery under that load. Not designed around: a gateway in that state is not sustaining the profile.
 - [Gateway liveness changes under back-pressure and on a mid-phase failure] → intended, and stated in the spec delta and the PR description.
 - [A write abandoned at the window] → the egress phase only reads the session, so it is unaffected; the close, which would otherwise wait on a gateway that stopped reading, is bounded by a fixed limit (Decision 3).
 - [Two scenario titles are renamed] → `openspec archive` treats a renamed scenario as a dropped one and aborts, so the main specs are synced by hand and the change is archived with `--skip-specs` (task 7.5).
+- [nym-api deployed after the orchestrator] → an older nym-api drops every gateway stress row with an error log, and the orchestrator's stream moves past them, so they are lost. nym-api is deployed first (Migration Plan).
+- [Mixnodes and gateways share one stress threshold once `include_gateways` is on] → a dip in gateway stress coverage can drop stress for mixnodes too. Accepted; the switch is turned on only after a full window of gateway stress (Decision 12).
+- [Reward-affecting in nym-api's legacy figure once `include_gateways` is on] → a gateway's own figure then carries the stress share, and a 12,000-packet run drops below 1.0 on a single lost packet. Turned on deliberately, by configuration.
 
 ## Migration Plan
 
-1. Deploy the orchestrator and the agents together, with the agents' deployment scripts switched to the renamed mixnode stress variables. The migration is additive: one `test_kind` row and one new table.
-2. Gateway stress starts at once (the switch defaults to on) and is offered on every request until its first pass completes. It enters the contract submission in the first epoch in which half the gateways have a reachable aggregate.
-3. Raise the profile's values through the agents' environment as measurements allow.
+1. Deploy nym-api first, with `include_gateways` off (the default): it then stores gateway stress results and changes no score.
+2. Deploy the orchestrator and the agents together, with the agents' deployment scripts switched to the renamed mixnode stress variables. The migration is additive: one `test_kind` row and one new table.
+3. Gateway stress starts at once (the switch defaults to on) and is offered on every request until its first pass completes. It enters the contract submission in the first epoch in which half the gateways have a reachable aggregate, and route runs draw only gateways with a stress run from then on.
+4. Once gateway stress has covered the gateways for a whole `stress_testing_data_period` (24 hours), turn `include_gateways` on in the rewarding nym-api if its own figure is to carry gateway stress.
+5. Raise the profile's values through the agents' environment as measurements allow.
 
-Rollback: set `--gateway-stress-enabled false` to stop assigning the kind; its aggregates age out of the stress window and the coverage guard then omits it. Rolling the orchestrator binary back past the migration means discarding its database, which is a rebuildable cache.
+Rollback: set `include_gateways` false in nym-api to take gateway stress out of its figure; set `--gateway-stress-enabled false` to stop assigning the kind, together with `--five-hop-liveness-enabled false`, which it requires, after which its aggregates age out of the stress window and the coverage guard then omits it. Rolling the orchestrator binary back past the migration means discarding its database, which is a rebuildable cache.
 
 ## Open Questions
 

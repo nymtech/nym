@@ -413,8 +413,10 @@ impl TryFrom<CompletedTestRun> for TestRunData {
 /// Two fields are synthesised here rather than stored directly:
 ///
 /// - `test_performance` is the run's [`score`](CompletedTestRun::score), i.e. the delivery ratio of
-///   its one `mix_forwarding` measurement. A run that sent no packets or saw duplicates collapses
-///   to `0.0`; `was_reachable` is what lets the server tell that apart from a genuine zero score.
+///   its one `mix_forwarding` measurement for a mixnode, or the mean over its `client_ingest` and
+///   `client_delivery` measurements for a gateway. A run that sent no packets or saw duplicates
+///   collapses to `0.0`; `was_reachable` is what lets the server tell that apart from a genuine
+///   zero score.
 /// - `was_reachable` is `error.is_none()` — i.e. the test completed without an abort error. A run
 ///   that aborted before the node responded sets `error` to the first failure, so the inverse is
 ///   an accurate "did we reach the node at all" signal.
@@ -425,9 +427,12 @@ impl From<&CompletedTestRun> for nym_api_requests::StressTestResult {
         nym_api_requests::StressTestResult {
             testrun_id: completed.id,
             node_id: run.node_id as u32,
-            // the stress stream carries `mixnode_stress` runs only, which probe a mixing hop by
-            // definition
-            is_mixnode: true,
+            // the two stress kinds share the stress stream, and only `mixnode_stress` probes a
+            // mixing hop
+            is_mixnode: matches!(
+                completed.measurements,
+                RunMeasurements::MixnodeStress { .. }
+            ),
             test_timestamp: run.test_timestamp,
             test_performance: completed.score(),
             was_reachable: run.error.is_none(),
@@ -946,7 +951,7 @@ pub(crate) struct FiveHopMixnetRunRequest {
     pub(crate) expires_at: OffsetDateTime,
 }
 
-/// A gateway a five-hop mixnet run may be drawn from: it reports the role, does not enforce zk-nyms and has a gateway liveness run.
+/// A gateway a five-hop mixnet run may be drawn from: it reports the role, does not enforce zk-nyms and has a run of both gateway kinds.
 #[derive(Debug, Clone)]
 pub(crate) struct FiveHopMixnetGatewayCandidate {
     pub(crate) node_id: i64,
@@ -957,13 +962,15 @@ pub(crate) struct FiveHopMixnetGatewayCandidate {
 
     pub(crate) latest_gateway_liveness: CompletedTestRun,
 
-    /// The gateway's latest gateway stress run; `None` while gateway stress is not read.
-    // unread until gateway stress lands: storage has no gateway stress run to fill it with
-    #[allow(dead_code)]
-    pub(crate) latest_gateway_stress: Option<CompletedTestRun>,
+    pub(crate) latest_gateway_stress: CompletedTestRun,
 }
 
 impl FiveHopMixnetGatewayCandidate {
+    /// Whether both of the gateway's latest runs scored at least `bar`.
+    pub(crate) fn reaches(&self, bar: f64) -> bool {
+        self.latest_gateway_liveness.score() >= bar && self.latest_gateway_stress.score() >= bar
+    }
+
     /// The gateway as a five-hop mixnet run carries it. The orchestrator stored the key itself, so a
     /// failure means corruption.
     pub(crate) fn five_hop_mixnet_gateway(&self) -> anyhow::Result<api::FiveHopMixnetGateway> {
@@ -975,7 +982,7 @@ impl FiveHopMixnetGatewayCandidate {
     }
 }
 
-/// A candidate's own columns, before its latest gateway liveness run is paired with it.
+/// A candidate's own columns, before its latest runs of the two gateway kinds are paired with it.
 #[derive(Debug, Clone)]
 pub(crate) struct FiveHopMixnetGatewayCandidateRow {
     pub(crate) node_id: i64,
@@ -984,16 +991,17 @@ pub(crate) struct FiveHopMixnetGatewayCandidateRow {
 }
 
 impl FiveHopMixnetGatewayCandidateRow {
-    pub(crate) fn with_latest_run(
+    pub(crate) fn with_latest_runs(
         self,
         latest_gateway_liveness: CompletedTestRun,
+        latest_gateway_stress: CompletedTestRun,
     ) -> FiveHopMixnetGatewayCandidate {
         FiveHopMixnetGatewayCandidate {
             node_id: self.node_id,
             identity_key: self.identity_key,
             in_flight: self.in_flight,
             latest_gateway_liveness,
-            latest_gateway_stress: None,
+            latest_gateway_stress,
         }
     }
 }
@@ -1252,18 +1260,33 @@ pub(crate) fn minimal_measurements(kind: TestKind) -> RunMeasurements {
     }
 }
 
+/// One interface delivering `delivered` of 100 packets.
+#[cfg(test)]
+fn delivering(delivered: usize) -> InterfaceMeasurement {
+    InterfaceMeasurement {
+        packets_sent: 100,
+        packets_received: delivered,
+        ..minimal_measurement()
+    }
+}
+
 /// A gateway liveness run's measurements, each interface delivering `delivered` of 100 packets, so
 /// the run scores `delivered / 100`.
 #[cfg(test)]
 pub(crate) fn gateway_liveness_measurements(delivered: usize) -> RunMeasurements {
-    let measurement = InterfaceMeasurement {
-        packets_sent: 100,
-        packets_received: delivered,
-        ..minimal_measurement()
-    };
     RunMeasurements::GatewayLiveness {
-        client_ingest: measurement.clone(),
-        client_delivery: measurement,
+        client_ingest: delivering(delivered),
+        client_delivery: delivering(delivered),
+    }
+}
+
+/// A gateway stress run's measurements, scoring `delivered / 100` as
+/// [`gateway_liveness_measurements`] does.
+#[cfg(test)]
+pub(crate) fn gateway_stress_measurements(delivered: usize) -> RunMeasurements {
+    RunMeasurements::GatewayStress {
+        client_ingest: delivering(delivered),
+        client_delivery: delivering(delivered),
     }
 }
 

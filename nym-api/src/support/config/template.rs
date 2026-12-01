@@ -100,13 +100,13 @@ use_performance_contract_data = {{ performance_provider.use_performance_contract
 # Rules, all enforced at startup:
 #   - the ENABLED weights must sum to 1.0, so enabling one means restating another's share
 #   - at least one property must be enabled with a non-zero weight
-#   - either legacy_v1_routing or liveness must be enabled: stress testing applies to mixnodes
-#     alone, so on its own it would leave every gateway unscoreable
+#   - either legacy_v1_routing or liveness must be enabled: stress testing applies to gateways only
+#     with include_gateways, so on its own it could leave every gateway unscoreable
 #
 # A property that does not APPLY to a given node, or that its availability threshold drops while an
-# orchestrator is down, is renormalised away rather than deflating that node's score. A gateway is
-# never stress-tested, so it is scored on what it does have. That does mean the effective weight
-# differs by role: a declared weight is a share of whatever applies.
+# orchestrator is down, is renormalised away rather than deflating that node's score. A gateway
+# outside stress testing's scope is scored on what it does have. That does mean the effective
+# weight differs by role: a declared weight is a share of whatever applies.
 
 # The network monitor v1 routing score. Turning this off is how v1 eventually gets retired, at
 # which point liveness must be carrying the measurement in its place.
@@ -114,10 +114,14 @@ use_performance_contract_data = {{ performance_provider.use_performance_contract
 enabled = {{ performance_provider.scoring.legacy_v1_routing.enabled }}
 weight = {{ performance_provider.scoring.legacy_v1_routing.weight }}
 
-# Mixnode stress testing, from the v3 network monitor. Never applies to gateways.
+# Stress testing, from the v3 network monitor. Always applies to mixnodes, and to gateways only with
+# include_gateways, which also counts gateways in its availability threshold: switch it on once the
+# monitor has stress-tested gateways for a full stress_testing_data_period, or the threshold drops
+# stress testing for every node until it has.
 [performance_provider.scoring.stress_testing]
 enabled = {{ performance_provider.scoring.stress_testing.enabled }}
 weight = {{ performance_provider.scoring.stress_testing.weight }}
+include_gateways = {{ performance_provider.scoring.stress_testing.include_gateways }}
 
 # Minimal-hop liveness testing, from the v3 network monitor. Covers mixnodes and gateways.
 #

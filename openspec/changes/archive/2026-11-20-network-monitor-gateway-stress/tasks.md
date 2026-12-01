@@ -48,3 +48,13 @@
 - [x] 7.3 Local run against a nym-node on localhost, the agent authorised by a temporary, uncommitted nym-node patch: `test-gateway-liveness`, then `test-gateway-stress` at a small profile, then at the default profile (informative only, the host is shared), and optionally a run that forces a send-window cut. Measuring real gateways needs the deployed authorised agents, so it follows the deploy, outside this change
 - [x] 7.4 PR description: the new kind, the gateway liveness behaviour change (send window, partial credit), the lenient initial values with the note that they will be raised progressively, the reward effect on gateways, the two new orchestrator switches `--mixnode-stress-enabled` and `--gateway-stress-enabled`, the fix for the false "acknowledged none of our forwards" warning every gateway run logged, that orchestrator and agents deploy together, and a section of its own on the renamed mixnode stress flags and environment variables: a table of every old name to its new one, and the warning that a deployment script still setting an old variable silently gets the default
 - [x] 7.5 Sync the main specs by hand (two scenario titles are renamed, so `openspec archive` would abort), check `git diff openspec/specs` line by line, and archive the change in the PR with `--skip-specs`
+
+## 8. Moved onto develop ahead of the epoch driver (2026-12-01)
+
+- [x] 8.1 Rebase onto develop over five-hop liveness (#7471), carrying the `http/state.rs` changes into `http/state/{mod,work}.rs` under the `OneHopMixnetAssignment` and `WorkManager` names; the migration keeps `07`
+- [x] 8.2 Result stream: gateway stress posted to nym-api's stress endpoint with `is_mixnode` false; tests (Decision 12)
+- [x] 8.3 nym-api: the stress endpoint stores a gateway's result; `include_gateways` with its own config type and template line; stress eligibility and the threshold's count over the same scope; tests (Decision 12)
+- [x] 8.4 Five-hop gateway filter: a gateway stress run required and held to the bar with the liveness run; five-hop liveness without gateway stress rejected by `Config::validate`; tests (Decision 13)
+- [x] 8.5 Five-hop scoring strategy: each mixnode's latest stress score beside its liveness score; tests (Decision 13)
+- [x] 8.6 Specs: the main specs and these deltas byte-identical per requirement block, the five-hop capability's delta added; five-hop's design Decisions 5 and 10 updated
+- [x] 8.7 `cargo fmt`; check and tests of the agent, the requests crate, the orchestrator, the route records and route client crates, and nym-api

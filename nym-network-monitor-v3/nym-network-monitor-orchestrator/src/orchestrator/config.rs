@@ -69,13 +69,15 @@ pub(crate) struct FiveHopLivenessConfig {
     /// How long a five-hop mixnet run stays in flight without a submission.
     pub(crate) run_timeout: Duration,
 
-    /// Bar for a gateway's latest gateway liveness score while enough candidates reach it.
+    /// Bar for a gateway's latest gateway liveness and gateway stress scores while enough
+    /// candidates reach it.
     pub(crate) min_gateway_score: f64,
 
     /// Share of candidate gateways, in `[0, 1]`, that must reach the minimum for it to be the bar.
     pub(crate) min_gateway_share: f64,
 
-    /// Bar for a gateway's latest gateway liveness score when too few candidates reach the minimum.
+    /// Bar for a gateway's latest gateway liveness and gateway stress scores when too few
+    /// candidates reach the minimum.
     pub(crate) fallback_min_gateway_score: f64,
 
     /// Margin, in `[0, 1]`, by which a session's loss rate may exceed its run's other session's.
@@ -408,7 +410,7 @@ impl Config {
     ///
     /// Also rejects a chain interactions penalty, a coverage threshold or a five-hop liveness score,
     /// share or margin that is not a fraction, a five-hop liveness decay that is zero, negative or
-    /// not finite, and five-hop liveness enabled while liveness is disabled.
+    /// not finite, and five-hop liveness enabled while liveness or gateway stress is disabled.
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         let longest_window = self.aggregation_windows.longest();
         if self.testrun_eviction_age <= longest_window {
@@ -453,6 +455,15 @@ impl Config {
             bail!(
                 "five-hop liveness cannot be enabled while liveness is disabled; \
                  set --five-hop-liveness-enabled false or leave --liveness-enabled on"
+            );
+        }
+
+        // a run's gateways also need a gateway stress run, so without gateway stress no gateway is
+        // a candidate once the retained runs age out, and runs would quietly stop
+        if five_hop.enabled && !self.gateway_stress_enabled {
+            bail!(
+                "five-hop liveness cannot be enabled while gateway stress is disabled; \
+                 set --five-hop-liveness-enabled false or leave --gateway-stress-enabled on"
             );
         }
 
@@ -566,5 +577,15 @@ mod tests {
     fn five_hop_liveness_without_liveness_is_rejected() {
         assert!(test_config(true).validate().is_ok());
         assert!(test_config(false).validate().is_err());
+    }
+
+    // the config differs from an accepted one in the gateway stress switch alone
+    #[test]
+    fn five_hop_liveness_without_gateway_stress_is_rejected() {
+        let config = Config {
+            gateway_stress_enabled: false,
+            ..test_config(true)
+        };
+        assert!(config.validate().is_err());
     }
 }

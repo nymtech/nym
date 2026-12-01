@@ -20,6 +20,8 @@ import NTMExplanation from 'components/operators/snippets/ntm-explanation.mdx';
 import AnsibleRolesByMode from 'components/operators/snippets/ansible-roles-by-node-mode.mdx';
 import CVENginx2ManualFix from 'components/operators/snippets/cve-nginx2root-fix-manual.mdx';
 import CVENginx2AnsibleFix from 'components/operators/snippets/ansible-cve-nginx2root-fix.mdx';
+import BridgeUpgradeManual from 'components/operators/snippets/bridge-upgrade-manual.mdx';
+import BridgeUpgradeAnsible from 'components/operators/snippets/bridge-upgrade-ansible.mdx';
 
 
 
@@ -32,6 +34,36 @@ This page displays a full list of all the changes during our release cycle from 
 **Note:** Any information published on this page was up to date at the time of writing. We do *not* maintain changelog retrospectively.
 
 <VarInfo />
+
+## Nym Bridges Upgrade & Implementation Guide
+
+<Callout>
+**[`nym-bridge v0.4.0`](https://github.com/nymtech/nym-bridges/releases/tag/v0.4.0) is out.** On WireGuard gateways the bridge now runs TLS on port `443` and SSH on `2222`, where it looks like ordinary web and SSH traffic and is much harder to block. The landing page and API move to HTTPS on `8443` to make room.
+
+**Please follow the [steps below](#steps-to-upgrade-bridges) to upgrade your bridges and server configuration.**
+</Callout>
+
+**Changes**
+
+- [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): installs the newest bridge, adds TLS on `443` and SSH on `2222` next to `4443`/`4422`, migrates the `0.4.0` config change and keeps your QUIC key
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): HTTPS on `8443` on WireGuard gateways, landing page over HTTP on `80`; `HTTPS_PORT=443` keeps it on `443`
+- [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh): opens `tcp/2222` and `tcp/8443`
+- [Ansible](/operators/orchestration/ansible): bridge only on WireGuard gateways, new `nginx_https_port` and `nginx` tag
+- [`nym-node-cli.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-cli.py): bridge only on WireGuard gateways, new `--https-port`
+- [Bridge on port 443](/operators/nodes/nym-node/configuration#bridge-on-port-443): what changes on your server and how to keep `443` for nginx. Read before upgrading
+
+### Steps to Upgrade Bridges
+
+<div>
+  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+    <MyTab>
+<BridgeUpgradeManual />
+    </MyTab>
+    <MyTab>
+<BridgeUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
 
 ## `v2026.23-jakarta`
 

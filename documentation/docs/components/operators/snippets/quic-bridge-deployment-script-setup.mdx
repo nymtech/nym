@@ -5,7 +5,7 @@ import { Callout } from 'nextra/components';
 This script assumes you run `nym-node` as `root`. If you run as a [non-root user](/operators/nodes/nym-node/configuration#running-nym-node-as-a-non-root), use the **Manual** tab.
 </Callout>
 
-The [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh) script installs the bridge binary, writes `bridges.toml`, and sets up the service. Fresh installs and upgrades are detected automatically, and the published QUIC identity key is never regenerated.
+The [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh) script installs the bridge binary, writes `bridges.toml`, and sets up the service. Fresh installs and upgrades are detected automatically, and the published QUIC identity key is never regenerated. It sets up QUIC (`udp/4443`), TLS on `tcp/443` and SSH on `tcp/2222`, and keeps TLS/SSH on `tcp/4443`/`tcp/4422` for existing clients, see [bridge on port 443](#bridge-on-port-443). Run the nginx setup first: on WireGuard gateways it moves HTTPS to `8443` and frees `443`.
 
 <Steps>
 ### Download the script [#download-the-script]
@@ -24,13 +24,15 @@ chmod +x quic_bridge_deployment.sh
 ```sh
 NONINTERACTIVE=1 NODE_CFG=/root/.nym/nym-nodes/default-nym-node/config/config.toml ./quic_bridge_deployment.sh
 ```
-- To keep QUIC only (no TLS/SSH entry transports), add `--no-tls-ssh`.
+- To keep QUIC only (no TLS/SSH entry transports), add `--no-tls-ssh`. To skip `443`/`2222`, add `--no-extra-ports`.
+- To keep your landing page on `443`, run with `HTTPS_PORT=443`: the bridge then leaves `443` to nginx.
+- Bridge on its own IP (opt-in): add `--bridge-ip=<PUBLIC_IP>` with the second IP of your server.
 
 ### Follow the prompts [#follow-the-prompts]
 - Confirm the path to your `nym-node` `config.toml` — don't accept the default if your setup differs.
 
 ### Open the bridge ports with the Network Tunnel Manager [#open-the-bridge-ports-with-the-network-tunnel-manager]
-- The script makes no firewall changes. Rerun NTM so the host opens the bridge ports (`udp/4443`, `tcp/4443`, `tcp/4422`):
+- The script makes no firewall changes. Rerun NTM so the host opens the bridge ports (`udp/4443`, `tcp/4443`, `tcp/4422`, `tcp/443`, `tcp/2222`) and HTTPS on `tcp/8443`:
 ```sh
 curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o network-tunnel-manager.sh && \
 chmod +x network-tunnel-manager.sh
@@ -43,6 +45,7 @@ bash network-tunnel-manager.sh configure_network_firewall
 systemctl status nym-bridge.service
 ss -lntup | grep nym-bridge
 ```
+- Expect `udp/4443`, `tcp/4443`, `tcp/4422`, `tcp/443` and `tcp/2222`. A port that something else already uses (nginx on `443`, your SSH on `2222`) is skipped with a warning.
 
 ### Restart `nym-node` [#restart-nym-node]
 ```sh

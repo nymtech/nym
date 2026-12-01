@@ -19,6 +19,7 @@ import WGExitPolicyTest from 'components/operators/snippets/wg-exit-policy-test.
 import RoutingConf from 'components/operators/snippets/routing-conf.mdx';
 import QuicBridgeScript from 'components/operators/snippets/quic-bridge-deployment-script-setup.mdx';
 import QuicBridgeManual from 'components/operators/snippets/quic-bridge-deployment-manual-setup.mdx';
+import BridgePort443 from 'components/operators/snippets/bridge-port-443.mdx';
 
 # Nym Node Configuration
 
@@ -43,9 +44,10 @@ curl -X 'GET' \
   'http://<PUBLIC_IP>:8080/api/v1/description' \
   -H 'accept: application/json'
 
-# or for https reversed proxy or WSS setup
+# or through the nginx reverse proxy: HTTPS on 8443 on WireGuard gateways,
+# on 443 on other nodes (then drop the :8443)
 curl -X 'GET' \
-  'https://<HOSTNAME>/api/v1/description' \
+  'https://<HOSTNAME>:8443/api/v1/description' \
   -H 'accept: application/json'
 ```
 
@@ -266,7 +268,7 @@ Make sure to keep your IPv4 address enabled while setting up IPv6, as the majori
 ## QUIC Transport Bridge Deployment
 
 <Callout type="info" emoji="ℹ️">
-**The QUIC bridge is required for any node running Wireguard.** Compatible with `nym-node` from `v1.19.0` and newer. From `nym-bridge v0.3.0` the bridge also serves two TCP entry transports, TLS (`tcp/4443`) and SSH (`tcp/4422`), which NymVPN falls back to when QUIC (`udp/4443`) is blocked.
+**The bridge is required for any node running WireGuard.** Compatible with `nym-node` from `v1.19.0` and newer. It serves QUIC on `udp/4443` and, as fallbacks NymVPN uses when QUIC is blocked, TLS on `tcp/443` and SSH on `tcp/2222`. TLS on `tcp/4443` and SSH on `tcp/4422` keep running alongside for existing clients. Read [bridge on port 443](#bridge-on-port-443) below for what this changes on your server.
 </Callout>
 
 Nym Network routes packets through [transport bridges](https://github.com/nymtech/nym-bridges/blob/main/README.md). Deploy the QUIC bridge with the setup script (recommended) or by hand:
@@ -278,6 +280,10 @@ Nym Network routes packets through [transport bridges](https://github.com/nymtec
   <Tabs.Tab><QuicBridgeScript /></Tabs.Tab>
   <Tabs.Tab><QuicBridgeManual /></Tabs.Tab>
 </Tabs>
+
+### Bridge on port 443 [#bridge-on-port-443]
+
+<BridgePort443 />
 
 ### Fixing Metadata Port Showing Not Open in Probe Results
 If you have followed the steps outlined above, but the metadata port is not shown as open in either the Node Status API's probe results or an explorer that gets its data from the API, see below:

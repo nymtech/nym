@@ -2,7 +2,27 @@
 
 ```sh
 apt install certbot python3-certbot-nginx
-certbot --nginx --non-interactive --agree-tos --redirect -m <EMAIL> -d <HOSTNAME>
+certbot certonly --nginx --non-interactive --agree-tos -m <EMAIL> -d <HOSTNAME>
+```
+
+- Serve HTTPS with that certificate. On a WireGuard gateway use port `8443`, because the bridge's TLS transport uses `443`. On other nodes use `443`:
+```sh
+cat > /etc/nginx/sites-available/<HOSTNAME>-ssl <<'EOF'
+server {
+    listen 8443 ssl;
+    listen [::]:8443 ssl;
+    server_name <HOSTNAME>;
+    ssl_certificate     /etc/letsencrypt/live/<HOSTNAME>/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/<HOSTNAME>/privkey.pem;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+EOF
+ln -sf /etc/nginx/sites-available/<HOSTNAME>-ssl /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx
 ```
 
 - Restart your `nym-node` or if you're running your `nym-node` as a [`systemd` service](/operators/nodes/nym-node/configuration#systemd), restart your service:

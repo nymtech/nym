@@ -116,8 +116,9 @@ weight = {{ performance_provider.scoring.legacy_v1_routing.weight }}
 
 # Stress testing, from the v3 network monitor. Always applies to mixnodes, and to gateways only with
 # include_gateways, which also counts gateways in its availability threshold: switch it on once the
-# monitor has stress-tested gateways for a full stress_testing_data_period, or the threshold drops
-# stress testing for every node until it has.
+# monitor has stress-tested gateways for a full stress_testing_data_period. Switched on earlier, the
+# gateways without a result either bring stress testing under its availability threshold, which
+# drops it for every node, or, once the threshold is met, each score zero on it.
 [performance_provider.scoring.stress_testing]
 enabled = {{ performance_provider.scoring.stress_testing.enabled }}
 weight = {{ performance_provider.scoring.stress_testing.weight }}

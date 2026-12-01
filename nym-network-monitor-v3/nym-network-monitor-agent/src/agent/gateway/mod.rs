@@ -471,6 +471,10 @@ impl GatewayRun {
         };
 
         self.delivery_measured.packets_sent = expected;
+        // this leg DOES speak Noise, so it has an egress handshake to report. the ingest leg has
+        // neither figure, since a websocket authenticated by the registration handshake involves no
+        // Noise at all
+        self.delivery_measured.egress_noise_handshake = Some(egress.noise_handshake_duration);
 
         let window = self.probe.profile.sending_duration;
         let sent = timeout(window, self.send_delivery_load(&mut egress, expected)).await;
@@ -492,11 +496,6 @@ impl GatewayRun {
 
         self.drain_delivery_arrivals(expected).await;
         summarise(&mut self.delivery_measured, take(&mut self.received));
-
-        // this leg DOES speak Noise, so it has an egress handshake to report. the ingest leg has
-        // neither figure, since a websocket authenticated by the registration handshake involves no
-        // Noise at all
-        self.delivery_measured.egress_noise_handshake = Some(egress.noise_handshake_duration);
     }
 
     /// Sends the delivery phase's packets over the egress connection at the profile's pace.

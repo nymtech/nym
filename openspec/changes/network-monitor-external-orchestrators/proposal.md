@@ -1,0 +1,78 @@
+## Why
+
+Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, results posted to nym-api. Parties other than Nym are about to run orchestrators and agents of their own, submitting only to the performance contract, and that setup has gaps nothing covers today:
+
+- The network monitors contract lets any authorised orchestrator overwrite, revoke or wipe every other orchestrator's agents.
+- Revoking an orchestrator removes its agents from the contract, but nym-nodes ignore that message, so the offboarded party's agents keep their privileges on every running node.
+- An orchestrator cannot start without nym-api recognising it, which an external operator never will be.
+- Agents are one-shot processes kept alive by a shell loop in a container, and the orchestrator guesses its fleet size from a 15 minute window.
+- Nym has no way to tell whether another operator's monitor is running well, short of being handed its operator token.
+- The start-up balance check passes at 1 NYM, which is about two epochs of submission fees, and the balance is never looked at again.
+
+## What Changes
+
+**Network monitors contract**
+
+- **BREAKING**: `AuthoriseNetworkMonitor` is rejected when the address is held by another orchestrator, `RevokeNetworkMonitor` needs the admin or the orchestrator that authorised the agent, and `RevokeAllNetworkMonitors` is admin-only.
+- An orchestrator announces the public URL of its API with a new `UpdateOrchestratorApiUrl { url }`, stored as an optional field on its entry.
+- The admin sets one replace-only audit key with a new `UpdateAuditKey { key }`, read back with a new `AuditKey {}` query.
+- No data migration.
+
+**nym-node**
+
+- A node records which orchestrator authorised each agent and, on `RevokeNetworkMonitorOrchestrator`, removes that orchestrator's agents, as the contract does.
+
+**Orchestrator: operating without nym-api**
+
+- Posting results to nym-api, and the start-up check that nym-api recognises the orchestrator, sit behind a new `--nym-api-submission-enabled` switch, off by default. **BREAKING** for Nym's deployment, which has to turn it on. The switch is temporary: #7423 removes nym-api submission altogether.
+- **BREAKING**: a new required `--public-api-url`, announced on chain at start-up when it differs from the stored one.
+- **BREAKING**: the orchestrator needs the migrated contract and refuses to start against the old one.
+
+**Orchestrator: fleet**
+
+- It records when each agent's lease ends. An agent counts as alive while inside a lease or when it asked for work within the last 30 seconds. `--agent-liveness-window` is removed (**BREAKING**).
+- Once a day it revokes its own on-chain agents that have not been alive for a day.
+- Each one-hop result is stamped with the agent that produced it, in storage and on the results routes.
+
+**Orchestrator: balance**
+
+- **BREAKING**: start-up refuses below 100 NYM, up from 1.
+- A background task reads the balance, publishes it as an operator gauge, warns below 100 NYM and logs an error below 20 NYM. Both levels are launch arguments.
+
+**Agent**
+
+- **BREAKING**: `run-agent` becomes a persistent process. It announces once, asks for work again as soon as an assignment ends, polls every 5 seconds when idle, exits on a misconfiguration, retries everything else, and on a shutdown signal cancels its assignment and submits nothing. The image's entrypoint `exec`s the binary and `SLEEP_TIME` goes away.
+- **BREAKING**: the agent sends a protocol version with its announcement and with every request for work. The orchestrator refuses any other version, or none, with 426, and the agent exits. An agent from before this change is therefore refused.
+
+**Checking a monitor from outside**
+
+- Public, unauthenticated routes: build information, a health route (status, uptime, whether the monitor is running behind) and a summary.
+- The summary carries a verdict computed by the orchestrator from five checks, each reported with whether it passed, the per-kind scheduling figures, the agents alive and each agent's recent results, submission health, the five-hop sessions kept and discarded in the epoch scored last, and the settings that decide what the monitor measures and submits.
+- Results and aggregates, the routes that read the database, accept the operator token or an audit token: an Ed25519 JWT signed by the audit key, naming the orchestrator as its audience. Prometheus stays behind the operator token alone.
+- A new `nym-jwt` crate issues and verifies such tokens, and the shared bearer layer of `nym-http-api-common` gains an optional mode that accepts one beside its static token. The same file stops logging the presented secret at debug level.
+- The verdict is also an operator gauge.
+
+## Capabilities
+
+### New Capabilities
+
+- `network-monitor-summary`: the orchestrator's public health and summary routes, the verdict and its checks, the figures and settings the summary carries, and the rule that nothing public moves in step with a single five-hop run.
+- `network-monitor-audit-access`: the audit key's path from the contract to each orchestrator, the audit token and the rules for issuing and verifying it, the shared bearer layer accepting it, and which orchestrator routes it opens.
+
+### Modified Capabilities
+
+- `network-monitors-contract`: who may authorise and revoke an agent; revoke-all becomes admin-only; the orchestrator's announced API URL; the audit key, its message and its query; the stores and queries the contract holds.
+- `nym-network-monitor`: the start-up gates; the HTTP surfaces; nym-api submission behind a switch; the persistent agent; the protocol version an agent and its orchestrator must share; how the fleet is counted; the stale-agent sweep; balance monitoring; results stamped with their agent; nym-nodes mirroring an orchestrator's revocation; the configuration surface and the task set.
+- `network-monitor-five-hop-liveness`: the session export also accepts an audit token.
+
+## Impact
+
+- Contracts: `contracts/network-monitors` and its common crate; a migration by the admin multisig with no data change. The performance contract is untouched.
+- `nym-node`: the agent watcher and the authorised-agents view.
+- `nym-network-monitor-v3`: the orchestrator (start-up, HTTP API, agent registry, storage and one migration, three new background tasks, telemetry), the orchestrator requests crate (new response types, the agent on testrun data, the protocol version and its field on two requests), the agent (run loop, shutdown) and its image.
+- New crate `common/jwt` (`nym-jwt`); `common/http-api-common` gains a `jwt` feature, off for its four other users (nym-api, nym-node, nym-geolocator, nym-credential-proxy); validator-client gains the contract's new messages and query.
+- nym-api: no code change. It stops receiving results from any orchestrator whose deployment does not set `--nym-api-submission-enabled true`, and its legacy scoring reads those results, so forgetting the switch on Nym's orchestrator is reward-affecting.
+- Scoring: nothing in how a node is measured, aggregated or submitted changes.
+- Cost for operators: submission fees are estimated at 10 to 16 NYM a day at about 1,000 nodes, paid by each operator.
+- Deployment order: nym-nodes at any time, then the contract migration, then orchestrators and agents together.
+- Outside this change: Nym's collector and dashboards, operator documentation, publishing binaries, and whether Nym runs two orchestrators of its own before the first external one submits.

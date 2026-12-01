@@ -119,6 +119,7 @@ export function MixPlayground() {
   const burstRef = useRef<{
     payloads: Uint8Array[];
     received: number;
+    receivedBytes: number;
     verified: number;
     mismatches: number;
     rtts: number[];
@@ -345,6 +346,7 @@ export function MixPlayground() {
         if (sent && eqBytes(recvBuf, sent)) b.verified++;
         else b.mismatches++;
         b.received++;
+        b.receivedBytes += recvBuf.byteLength;
         if (b.received >= b.expected) b.resolve();
         return;
       }
@@ -441,7 +443,7 @@ export function MixPlayground() {
     setBurstBusy(true);
 
     const done = new Promise<void>((resolve) => {
-      burstRef.current = { payloads, received: 0, verified: 0, mismatches: 0, rtts: [], expected: burstCount, resolve };
+      burstRef.current = { payloads, received: 0, receivedBytes: 0, verified: 0, mismatches: 0, rtts: [], expected: burstCount, resolve };
     });
     const t0 = performance.now();
     let totalMs: number;
@@ -463,9 +465,14 @@ export function MixPlayground() {
     const rtts = b.rtts.slice().sort((a, c) => a - c);
     const pick = (q: number) => (rtts.length ? rtts[Math.min(rtts.length - 1, Math.floor(rtts.length * q))].toFixed(0) : 'n/a');
     const avg = rtts.length ? (rtts.reduce((a, c) => a + c, 0) / rtts.length).toFixed(0) : 'n/a';
-    const msgPerSec = (burstCount / (totalMs / 1000)).toFixed(1);
+    const msgPerSec = (b.received / (totalMs / 1000)).toFixed(1);
+    const complete = b.received >= burstCount;
 
-    log('ws', `burst done: ${burstCount} msgs in ${(totalMs / 1000).toFixed(2)}s (${msgPerSec} msg/s, ${formatRate(totalBytes, totalMs)})`, 'green');
+    log(
+      'ws',
+      `burst ${complete ? 'done' : 'incomplete'}: ${b.received}/${burstCount} echoes (${formatSize(b.receivedBytes)}) in ${(totalMs / 1000).toFixed(2)}s (${msgPerSec} msg/s, ${formatRate(b.receivedBytes, totalMs)})`,
+      complete ? 'green' : 'red',
+    );
     log('ws', `verify: ${b.verified}/${burstCount} OK${b.mismatches ? `, ${b.mismatches} MISMATCH` : ''}`, b.mismatches === 0 ? 'green' : 'red');
     log('ws', `RTT: min=${pick(0)} avg=${avg} p50=${pick(0.5)} p95=${pick(0.95)} max=${pick(1)} ms`);
   }

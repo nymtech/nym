@@ -364,8 +364,6 @@ The second case carries a mixnode's last measured value forward and lets it fade
 
 The value belongs to the node, not to the role it holds. A node measured as a mixnode keeps its carried-forward value in a later epoch in which it serves as a gateway, and the liveness submitted for it in that epoch is multiplied by it. Leaving the mixnode role is one way of leaving the active set, and it must not restore full weight any faster than the others.
 
-The same value scales the liveness runs the orchestrator posts to nym-api, as `nym-network-monitor` specifies, taken for the newest epoch the orchestrator has materialised, so that nym-api's own liveness figure includes five-hop liveness for as long as that stream exists.
-
 While five-hop liveness is disabled nothing is filed under the epochs that begin, so from the next epoch no node's liveness is multiplied. The values filed under the epoch in progress when it was disabled apply until that epoch ends. A value is carried only from the epoch before, so once an epoch has begun with five-hop liveness disabled, the values filed before it are not resumed when it is enabled again.
 
 #### Scenario: A measured mixnode

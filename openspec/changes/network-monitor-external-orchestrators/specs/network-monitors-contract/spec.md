@@ -27,26 +27,38 @@ The URL tells anyone reading the registry where an orchestrator's HTTP API is se
 - **WHEN** the admin authorises an orchestrator
 - **THEN** its entry carries no `api_url` until the orchestrator announces one
 
-### Requirement: The admin sets one replace-only audit key, validated by shape only
+### Requirement: The admin adds and removes audit keys one at a time, validated by shape only
 
-`UpdateAuditKey { key }` MUST be admin-only. `key` MUST be validated as base58 decoding to exactly 32 bytes (an ed25519 public key), failing with a dedicated error otherwise; its validity as a curve point MUST NOT be checked on-chain. The validated key MUST replace the stored one. The contract MUST hold at most one audit key, and MUST offer no message that clears it. `AuditKey {}` MUST return the stored key, or none while it has never been set.
+`AddAuditKey { key }` and `RemoveAuditKey { key }` MUST be admin-only. `AddAuditKey` MUST validate `key` as base58 decoding to exactly 32 bytes (an ed25519 public key), failing with a dedicated error otherwise, and MUST NOT check its validity as a curve point on-chain; it MUST add the key to the set, recording when it was added, and MUST be a no-op for a key already in the set. `RemoveAuditKey` MUST remove the key from the set and MUST be a no-op for a key not in it. The contract MUST store nothing beside a key but the time it was added, and MUST place no limit on how many keys the set holds. `AuditKeys {}` MUST return every key in the set with when it was added, ascending by key, in one response with no pagination, and no key while the set is empty.
 
-The audit key is the public key whose holder may read every orchestrator's audit routes, as `network-monitor-audit-access` specifies. It lives here so that one admin transaction rotates it for every orchestrator and no operator can substitute a key of their own. There is one slot rather than a current and a previous key, because a previous key that leaked would stay valid until a second message cleared it. Access is shut off by replacing the key with one nobody holds.
+An audit key is a public key whose holder may read every orchestrator's audit routes, as `network-monitor-audit-access` specifies. The keys live here so that one admin transaction grants or withdraws a holder's access at every orchestrator and no operator can add a key of their own. There is a set rather than one key so that Nym and trusted community members each hold their own key and issue their own tokens, and so that one holder's access is withdrawn without touching anyone else's. Nothing names a key's holder, since the chain is public: who holds which key is the admin's own record. A key is rotated by adding the new one and removing the old one, which may travel in one transaction, and nothing keeps a removed key valid.
 
-#### Scenario: A non-admin cannot set the audit key
-- **WHEN** an account that is not the admin, an authorised orchestrator included, sends `UpdateAuditKey`
-- **THEN** the call fails with an admin authorisation error and the stored key is unchanged
+#### Scenario: A non-admin cannot add or remove an audit key
+- **WHEN** an account that is not the admin, an authorised orchestrator included, sends `AddAuditKey` or `RemoveAuditKey`
+- **THEN** the call fails with an admin authorisation error and the set is unchanged
 
 #### Scenario: A malformed key is rejected on shape
-- **WHEN** the admin submits a `key` that is not valid base58 or does not decode to exactly 32 bytes
-- **THEN** the call fails and the stored key is unchanged
+- **WHEN** the admin adds a `key` that is not valid base58 or does not decode to exactly 32 bytes
+- **THEN** the call fails and the set is unchanged
 
-#### Scenario: Setting the key replaces the previous one
-- **WHEN** the admin sets a well-formed key while another is stored
-- **THEN** `AuditKey {}` returns the new key and the previous one is held nowhere
+#### Scenario: Added keys are held side by side
+- **WHEN** the admin adds a well-formed key while other keys are in the set
+- **THEN** `AuditKeys {}` returns every one of them, each with when it was added
 
-#### Scenario: The key is unset until the admin sets it
-- **WHEN** `AuditKey {}` is queried before any `UpdateAuditKey` has succeeded
+#### Scenario: Adding a key already in the set changes nothing
+- **WHEN** the admin adds a key that is already in the set
+- **THEN** the call succeeds and the key keeps the time it was first added
+
+#### Scenario: Removing one key leaves the others
+- **WHEN** the admin removes a key that is in the set
+- **THEN** `AuditKeys {}` no longer returns it and returns every other key unchanged
+
+#### Scenario: Removing a key not in the set is a no-op
+- **WHEN** the admin removes a key that is not in the set
+- **THEN** the call succeeds and the set is unchanged
+
+#### Scenario: The set is empty until the admin adds a key
+- **WHEN** `AuditKeys {}` is queried before any `AddAuditKey` has succeeded
 - **THEN** it returns no key
 
 ### Requirement: An agent is revoked by the admin or the orchestrator that authorised it, and wholesale only by the admin
@@ -83,9 +95,9 @@ An orchestrator therefore manages only the agents it authorised, and removes its
 
 ### Requirement: The contract is a three-tier authorisation registry whose admin is fixed at instantiation
 
-The `network-monitors` contract SHALL maintain a chain-backed authorisation hierarchy with three tiers: a single contract admin (in production the Nymtech SA multisig / governance), a set of authorised network-monitor orchestrators, and a set of authorised network-monitor agents. The admin authorises and revokes orchestrators; an orchestrator authorises and revokes agents; an authorised agent is thereby permitted to send stress-test packets to Nym nodes. State MUST be held in exactly four stores: a cw-controllers `Admin` under storage key `contract-admin`, `authorised_orchestrators: Map<&OrchestratorAddress, AuthorisedNetworkMonitorOrchestrator>` under `authorised-orchestrators`, `authorised_agents: Map<AgentStorageKey, AuthorisedNetworkMonitor>` under `authorised-network-monitors`, and the audit key as a single item under `audit-key`.
+The `network-monitors` contract SHALL maintain a chain-backed authorisation hierarchy with three tiers: a single contract admin (in production the Nymtech SA multisig / governance), a set of authorised network-monitor orchestrators, and a set of authorised network-monitor agents. The admin authorises and revokes orchestrators; an orchestrator authorises and revokes agents; an authorised agent is thereby permitted to send stress-test packets to Nym nodes. State MUST be held in exactly four stores: a cw-controllers `Admin` under storage key `contract-admin`, `authorised_orchestrators: Map<&OrchestratorAddress, AuthorisedNetworkMonitorOrchestrator>` under `authorised-orchestrators`, `authorised_agents: Map<AgentStorageKey, AuthorisedNetworkMonitor>` under `authorised-network-monitors`, and the audit keys as a map keyed by the base58 key under `audit-keys`.
 
-On `instantiate`, the contract MUST set the admin to the message sender (`info.sender`), NOT to a field of the message, and MUST save exactly one initial orchestrator taken from `InstantiateMsg { orchestrator_address }` with `identity_key = None`, `api_url = None` and `authorised_at = env.block.time`. `instantiate` MUST also record the cw2 contract name (`crate:nym-network-monitors-contract`) and version and set build information. No other configuration is stored, and the audit key is left unset.
+On `instantiate`, the contract MUST set the admin to the message sender (`info.sender`), NOT to a field of the message, and MUST save exactly one initial orchestrator taken from `InstantiateMsg { orchestrator_address }` with `identity_key = None`, `api_url = None` and `authorised_at = env.block.time`. `instantiate` MUST also record the cw2 contract name (`crate:nym-network-monitors-contract`) and version and set build information. No other configuration is stored, and no audit key is stored.
 
 An `AuthorisedNetworkMonitorOrchestrator` MUST carry `{ address, identity_key: Option<String>, authorised_at, api_url: Option<String> }`; an `AuthorisedNetworkMonitor` (agent) MUST carry `{ mixnet_address: SocketAddr, authorised_by, authorised_at, bs58_x25519_noise, noise_version }`.
 
@@ -98,9 +110,9 @@ An `AuthorisedNetworkMonitorOrchestrator` MUST carry `{ address, identity_key: O
 - **WHEN** the registry is inspected
 - **THEN** it exposes an admin, a set of orchestrators, and a set of agents, where each agent records which orchestrator authorised it
 
-#### Scenario: The audit key is no tier of its own
-- **WHEN** the admin has set an audit key
-- **THEN** the three tiers and what each may do are unchanged, and holding the audit key grants nothing in the contract
+#### Scenario: Audit keys are no tier of their own
+- **WHEN** the admin has added audit keys
+- **THEN** the three tiers and what each may do are unchanged, and holding an audit key grants nothing in the contract
 
 ### Requirement: Only an authorised orchestrator may authorise agents, keyed by socket address as an upsert
 
@@ -148,7 +160,7 @@ An off-chain consumer that needs to recover which entries belong to one agent MU
 
 ### Requirement: The registry is read through four queries with no single-address membership lookup
 
-The contract SHALL expose exactly four queries. `Admin {}` MUST return the current admin. `NetworkMonitorOrchestrators {}` MUST return all orchestrators ascending by address with NO pagination (the set is expected to stay small), each entry carrying its announced identity key and API URL when it has them. `NetworkMonitorAgents { start_next_after, limit }` MUST be paginated with a default limit of 100 and a hard maximum of 200; `start_next_after` MUST be an exclusive cursor and the response MUST carry a next-page cursor equal to the last returned agent's `mixnet_address`, or `None` when the page is empty. `AuditKey {}` MUST return the audit key, or none while it has never been set.
+The contract SHALL expose exactly four queries. `Admin {}` MUST return the current admin. `NetworkMonitorOrchestrators {}` MUST return all orchestrators ascending by address with NO pagination (the set is expected to stay small), each entry carrying its announced identity key and API URL when it has them. `NetworkMonitorAgents { start_next_after, limit }` MUST be paginated with a default limit of 100 and a hard maximum of 200; `start_next_after` MUST be an exclusive cursor and the response MUST carry a next-page cursor equal to the last returned agent's `mixnet_address`, or `None` when the page is empty. `AuditKeys {}` MUST return every audit key with when it was added, ascending by key with NO pagination (the set is expected to stay small), and no key while none is stored.
 
 There MUST be no dedicated "is this address an authorised agent" query; a consumer answering that question MUST page through `NetworkMonitorAgents` (and typically cache the result). The agent primary key MUST order deterministically by socket address (IPv4 before IPv6, then by IP octets, then by port), and this ordering defines the pagination sequence.
 
@@ -174,7 +186,7 @@ There MUST be no dedicated "is this address an authorised agent" query; a consum
 
 This MUST remain true across the addition of the optional agent identity key. That field is deliberately shaped so that no stored entry needs rewriting: an absent value deserialises as `None` under the new schema, and the existing upsert populates it as agents re-announce. A future contract change that cannot be expressed this way MUST add its logic to `queued_migrations` rather than relaxing this requirement silently.
 
-It MUST likewise remain true across the addition of the orchestrator's optional `api_url` and of the audit key. An orchestrator entry stored before the field existed deserialises with `api_url = None` and gains one when its orchestrator announces it, and the audit key is a new item that is unset until the admin sets it. The narrowed agent authorisation and revocation rules read the `authorised_by` every agent entry already carries, so they need no rewrite either.
+It MUST likewise remain true across the addition of the orchestrator's optional `api_url` and of the audit keys. An orchestrator entry stored before the field existed deserialises with `api_url = None` and gains one when its orchestrator announces it, and the audit keys are a new map that is empty until the admin adds one. The narrowed agent authorisation and revocation rules read the `authorised_by` every agent entry already carries, so they need no rewrite either.
 
 #### Scenario: Migration performs no data changes
 - **WHEN** the contract is migrated to a newer version of the same contract
@@ -190,7 +202,7 @@ It MUST likewise remain true across the addition of the orchestrator's optional 
 
 #### Scenario: An orchestrator entry predating the API URL remains readable
 - **WHEN** an orchestrator entry stored before the migration is queried afterwards
-- **THEN** it deserialises with no `api_url` and every other field unchanged, and `AuditKey {}` returns no key
+- **THEN** it deserialises with no `api_url` and every other field unchanged, and `AuditKeys {}` returns no key
 
 ### Requirement: Schema evolution MUST remain parseable by un-upgraded consumers
 
@@ -200,7 +212,7 @@ The reason is asymmetric failure. Contract types use `cw_serde`, which does NOT 
 
 A change that genuinely requires a new or retyped variant MUST therefore be staged: add the new form alongside the old, wait for the node fleet to carry it, and only then retire the old form.
 
-`UpdateOrchestratorApiUrl` and `UpdateAuditKey` are new variants within this rule: no node acts on either, so nothing a node is required to observe travels in them. An un-upgraded node that meets one fails to deserialise that message alone, logs that the schema may have changed, and applies every other message as before, its agent set unaffected.
+`UpdateOrchestratorApiUrl`, `AddAuditKey` and `RemoveAuditKey` are new variants within this rule: no node acts on any of them, so nothing a node is required to observe travels in them. An un-upgraded node that meets one fails to deserialise that message alone, logs that the schema may have changed, and applies every other message as before, its agent set unaffected.
 
 #### Scenario: An added optional field does not disturb an un-upgraded node
 - **WHEN** an orchestrator sends `AuthoriseNetworkMonitor` carrying a field that a node's compiled schema does not know
@@ -211,7 +223,7 @@ A change that genuinely requires a new or retyped variant MUST therefore be stag
 - **THEN** an un-upgraded node fails to deserialise it, logs that the schema may have changed, continues with later blocks, and never applies the authorisation or revocation
 
 #### Scenario: A new variant no node acts on costs an un-upgraded node a log line
-- **WHEN** an orchestrator sends `UpdateOrchestratorApiUrl`, or the admin sends `UpdateAuditKey`, while a node's compiled schema knows neither
+- **WHEN** an orchestrator sends `UpdateOrchestratorApiUrl`, or the admin sends `AddAuditKey` or `RemoveAuditKey`, while a node's compiled schema knows none of them
 - **THEN** that node logs that the schema may have changed and its authorised-agent set is exactly what it would have been had it parsed the message
 
 ## REMOVED Requirements

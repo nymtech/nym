@@ -1,15 +1,15 @@
 ## 1. Network monitors contract
 
-- [ ] 1.1 Common crate: append `api_url: Option<String>` to `AuthorisedNetworkMonitorOrchestrator`; add `ExecuteMsg::UpdateOrchestratorApiUrl { url }`, `ExecuteMsg::UpdateAuditKey { key }` and `QueryMsg::AuditKey {}` with its response type; add the errors for an agent address held by another orchestrator, a URL that is empty or over 256 bytes, and a malformed audit key; the URL length limit as a constant
-- [ ] 1.2 Storage: the audit key item under `audit-key`; `api_url: None` at both sites that build an orchestrator entry; `authorise_monitor` refuses an address held by another `authorised_by`; `remove_monitor_authorisation` needs the admin or the entry's holder and stays a no-op for a missing entry; `remove_all_monitors` needs the admin
-- [ ] 1.3 Handlers and queries: the API URL update (sender must be an orchestrator, length only), the audit key update (admin only, base58 of 32 bytes), the `AuditKey {}` query; `migrate` and `queued_migrations` stay as they are
-- [ ] 1.4 Tests for every scenario of the `network-monitors-contract` delta, including an orchestrator entry stored in the old shape reading back with no `api_url`
-- [ ] 1.5 validator-client: signing methods for the two new messages and a query method for the audit key, with their arms in the two variant-coverage tests; regenerate the contract's schema
+- [x] 1.1 Common crate: append `api_url: Option<String>` to `AuthorisedNetworkMonitorOrchestrator`; add `ExecuteMsg::UpdateOrchestratorApiUrl { url }`, `ExecuteMsg::AddAuditKey { key }`, `ExecuteMsg::RemoveAuditKey { key }` and `QueryMsg::AuditKeys {}` with its response type (each key with when it was added); add the errors for an agent address held by another orchestrator, a URL that is empty or over 256 bytes, and a malformed audit key; the URL length limit as a constant
+- [x] 1.2 Storage: the audit keys map under `audit-keys`, keyed by the base58 key and holding when it was added; `api_url: None` at both sites that build an orchestrator entry; `authorise_monitor` refuses an address held by another `authorised_by`; `remove_monitor_authorisation` needs the admin or the entry's holder and stays a no-op for a missing entry; `remove_all_monitors` needs the admin
+- [x] 1.3 Handlers and queries: the API URL update (sender must be an orchestrator, length only), adding an audit key (admin only, base58 of 32 bytes, a no-op when already held), removing one (admin only, a no-op when absent), the `AuditKeys {}` query; `migrate` and `queued_migrations` stay as they are
+- [x] 1.4 Tests for every scenario of the `network-monitors-contract` delta, including an orchestrator entry stored in the old shape reading back with no `api_url`
+- [x] 1.5 validator-client: signing methods for the three new messages and a query method for the audit keys, with their arms in the two variant-coverage tests; regenerate the contract's schema
 
 ## 2. nym-node
 
 - [ ] 2.1 `AuthorisedAgent` carries the orchestrator that authorised it: from `authorised_by` in `parse_contract_entry`, and from the transaction's sender in `parse_announced`
-- [ ] 2.2 `AuthorisedAgentsView`: remove every entry authorised by a given orchestrator, through the same path as a single revocation so a shared host keeps its privileges until its last entry goes
+- [ ] 2.2 `AuthorisedAgentsView`: remove every entry authorised by a given orchestrator, through the same path as a single revocation so a shared host keeps its privileges until its last entry goes; every write to the view keeps the authoriser, including the whole-set replacement `replace_all` that #7446 adds if it merges first
 - [ ] 2.3 Watcher: pass the `MsgExecuteContract` sender on `AuthoriseNetworkMonitor`, handle `RevokeNetworkMonitorOrchestrator`, and add the two new variants to the ignored arm
 - [ ] 2.4 Tests in the view's module for the four scenarios of "Nym nodes mirror the revocation of an orchestrator onto the agents it authorised"
 
@@ -17,7 +17,7 @@
 
 - [ ] 3.1 New workspace crate `common/jwt` (`nym-jwt`): issue a token for an audience and a lifetime, verify one against a key and an expected audience; EdDSA only, audience required, the key always the caller's
 - [ ] 3.2 Tests for the five scenarios of "An audit token is an Ed25519 JWT naming its audience and its expiry", with keys from `nym_test_utils`
-- [ ] 3.3 `nym-http-api-common`: a `jwt` feature; the verification key handle (cloneable, one writer); the builder call on `AuthLayer` naming the handle and the audience; static compare first, then the token, no key held refuses
+- [ ] 3.3 `nym-http-api-common`: a `jwt` feature; the verification keys handle (cloneable, one writer, holding a set); the builder call on `AuthLayer` naming the handle and the audience; static compare first, then the token against each held key, no key held refuses
 - [ ] 3.4 Remove the two debug log lines in `bearer_auth.rs` that print the header value and the parsed token
 - [ ] 3.5 Tests for the scenarios of "The shared bearer layer accepts an audit token beside its static token when configured to" that need no log capture
 
@@ -32,7 +32,7 @@
 ## 5. Orchestrator: configuration and start-up
 
 - [ ] 5.1 Launch arguments and `Config`: add `--public-api-url` (required), `--nym-api-submission-enabled` (explicit value, default false), `--audit-key-refresh-interval`, `--stale-agent-sweep-interval`, `--stale-agent-age`, `--balance-check-interval`, `--balance-warning-level`, `--balance-error-level`, each with its environment variable; remove `--agent-liveness-window`; make `--nym-api-endpoint` optional with the network default; `Config::validate` refuses an error level that is not below the warning level
-- [ ] 5.2 Start-up gates in order: the balance against the warning level; the API URL reconciled after the identity key; the audit key read, failing start-up when the contract does not know the query; nym-api's recognition checked only while nym-api submission is on
+- [ ] 5.2 Start-up gates in order: the balance against the warning level; the API URL reconciled after the identity key; the audit keys read, failing start-up when the contract does not know the query; nym-api's recognition checked only while nym-api submission is on
 - [ ] 5.3 Spawn the result submitter only while nym-api submission is on
 - [ ] 5.4 Test: the balance level validation
 
@@ -42,9 +42,9 @@
 - [ ] 6.2 The stale-agent sweep task, in the shape of the existing tasks: read this orchestrator's entries from the contract, pick those not belonging to an agent alive within `stale_agent_age` (counting from orchestrator start for agents not yet seen), revoke them in one transaction, drop them from the registry
 - [ ] 6.3 Tests: the scenarios of "Agent fleet size is reported from recent activity, not from the announcement cache"; the sweep's selection for the five scenarios of "The orchestrator revokes its own agents that have gone, on a slow sweep"
 
-## 7. Orchestrator: audit key, balance and routes
+## 7. Orchestrator: audit keys, balance and routes
 
-- [ ] 7.1 The audit-key refresher task: read `AuditKey {}` on its interval into the bearer layer's key handle, keeping the held key when a read fails
+- [ ] 7.1 The audit-key refresher task: read `AuditKeys {}` on its interval into the bearer layer's key handle, keeping the held set when a read fails
 - [ ] 7.2 The balance monitor task: read the balance on its interval, set a new balance gauge, warn or log an error against the two levels
 - [ ] 7.3 Requests crate: route constants and response types for build information, health and the summary, in the shapes the design gives under "Public response shapes", with their OpenAPI schemas; the checks type documents each field with what its check verifies, what a failure means and when the field is absent, and carries the reader's notes on the type, all taken from design Decision 10
 - [ ] 7.4 Router: build information, health and summary outside both layers; results and aggregates behind the operator token or an audit token whose audience is the orchestrator's identity key; Prometheus behind the operator token alone; the agent routes unchanged

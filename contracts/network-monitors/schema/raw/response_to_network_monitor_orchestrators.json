@@ -34,6 +34,13 @@
             }
           ]
         },
+        "api_url": {
+          "description": "Public URL of the orchestrator's HTTP API, announced by the orchestrator itself on startup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "authorised_at": {
           "description": "Timestamp of when the network monitor was authorised.",
           "allOf": [

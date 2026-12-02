@@ -7,7 +7,7 @@ Parties other than Nym are about to run orchestrators and agents, submitting onl
 - The network monitors contract was written for one orchestrator. Any authorised orchestrator can overwrite another's agent entry (the save is an upsert keyed by socket address alone), revoke any agent, and revoke all of them.
 - A nym-node applies a successful contract message by what it means and skips a failed transaction. It sees only messages sent to the contract directly. It ignores `RevokeNetworkMonitorOrchestrator`, although the contract deletes that orchestrator's agents on it.
 - The mainnet admin of the contract is a native 5-signature multisig account, so its messages are sent directly and nodes see them.
-- The orchestrator refuses to start unless nym-api lists its identity key, and always spawns the task that posts results to nym-api. #7423 removes nym-api submission altogether and lands after this change.
+- The orchestrator refuses to start unless nym-api lists its identity key, and always spawns the task that posts results to nym-api. nym-api lists every orchestrator in the network monitors contract that has announced its identity key, and its legacy scoring averages every submitter's results equally. #7398 removes nym-api submission and nym-api's intake of it altogether, and lands after this change.
 - An agent is a one-shot process: announce, one assignment, exit. The image loops it from a shell script with a 5 second sleep. Under a container runtime the stop signal reaches the shell and never the agent, so a stop is always a kill.
 - The orchestrator's HTTP API has two static tokens, one for agents and one for the operator's reads (results, aggregates, Prometheus). Both go through the bearer layer of `nym-http-api-common`, which nym-api, nym-node, nym-geolocator and nym-credential-proxy also use.
 - The scheduling-telemetry task already computes, every 15 seconds, the per-kind figures that say whether a monitor keeps up. They are published to Prometheus only.
@@ -23,7 +23,7 @@ The user's framing for the access rules, which decided most of them: the tokens 
 - Offboarding an orchestrator is one admin message that reaches every running node.
 - Agents run as ordinary long-lived processes, and the orchestrator knows how many are alive within seconds.
 - An agent built against another version of the wire types is refused at its first message.
-- Anyone can tell whether a monitor is running well, and the audit key holder can read any monitor's results and aggregates, without operators exchanging secrets.
+- Anyone can tell whether a monitor is running well, and audit key holders (Nym and trusted community members) can read any monitor's results and aggregates, without operators exchanging secrets.
 - An operator is warned well before the account that pays for submission runs dry.
 
 **Non-Goals:**
@@ -52,7 +52,7 @@ Alternatives considered: a `RevokeAllNetworkMonitors` scoped to the sender (dive
 
 ### 2. nym-nodes mirror the revocation of an orchestrator
 
-The contract keeps its cascade. A node records which orchestrator authorised each agent entry, from `authorised_by` on the start-up load and from the transaction's sender on a live `AuthoriseNetworkMonitor`, and on `RevokeNetworkMonitorOrchestrator` removes that orchestrator's entries. After Decision 1 a successful authorisation always comes from the entry's holder, so the sender is the stored `authorised_by`.
+The contract keeps its cascade. A node records which orchestrator authorised each agent entry, from `authorised_by` whenever it loads the set from the contract and from the transaction's sender on a live `AuthoriseNetworkMonitor`, and on `RevokeNetworkMonitorOrchestrator` removes that orchestrator's entries. After Decision 1 a successful authorisation always comes from the entry's holder, so the sender is the stored `authorised_by`.
 
 Constraint: nodes mirror only messages sent to the contract directly. That holds while the admin is an account. If the admin ever becomes a contract (a cw3 multisig, governance), every admin message is nested and no node sees it: revoke-all, admin revokes and this cascade alike.
 
@@ -68,21 +68,23 @@ Cost: a node that predates the variant logs one parse error per URL change and s
 
 Alternatives considered: keeping URLs in Nym's own records (no storage cost, but nothing public says where a monitor is); a URL field on `UpdateOrchestratorIdentityKey` (an un-upgraded orchestrator would either never clear the URL or wipe it on every key rotation); a start-up check that the URL is `https` with a loopback exception (the rule belongs to the token's sender).
 
-### 4. The audit key lives in the contract, one key, replace-only
+### 4. Audit keys live in the contract, as a set the admin adds to and removes from
 
-The admin sets it with `UpdateAuditKey { key }`; it is one storage item (`audit-key`) read by `AuditKey {}`; orchestrators read it at start-up and every 10 minutes. One admin transaction rotates it everywhere and no operator can substitute another. There is no clearing message: access is shut off by rotating to a key nobody holds.
+The admin adds a key with `AddAuditKey { key }` and removes one with `RemoveAuditKey { key }`. The set is one storage map (`audit-keys`) keyed by the base58 key, recording when each was added, and is read whole by `AuditKeys {}`. Adding a key already present and removing one that is absent are no-ops. Orchestrators read the set at start-up and every 10 minutes and accept a token signed by any key in it. One admin transaction grants or withdraws a holder's access everywhere, and no operator can add a key of their own. A key is rotated by adding the new one and removing the old one in one transaction; an empty set shuts audit access off.
 
-"Audit key" names the purpose: checking that monitors are running and pulling their data to aggregate across monitors. It is deliberately not named after the routes it opens, which may grow, and "admin" keeps meaning only the contract admin, who sets it.
+A set rather than one key lets trusted community members query monitors with keys of their own: Nym never hands out its key or mints tokens on anyone's behalf, and one holder is cut off without touching the others. Nothing on chain names a key's holder, since the chain is public; who holds which key is the admin's own record.
 
-Cost: for up to one refresh interval after a rotation, orchestrators disagree about which key is current, so some requests signed by either key fail.
+"Audit key" names the purpose: checking that monitors are running and pulling their data to aggregate across monitors. It is deliberately not named after the routes it opens, which may grow, and "admin" keeps meaning only the contract admin, who manages the keys.
 
-Alternatives considered: a launch argument defaulting to Nym's key (every rotation needs every operator to redeploy, and a leaked key stays valid wherever they have not); a current and a previous slot for overlap (a leaked previous key stays valid until a second admin message).
+Costs: for up to one refresh interval after a change, orchestrators disagree about the set, so some requests signed by an added key fail and some signed by a removed one pass; every key added or removed is a multisig transaction; every holder can make the database reads the tokens exist to protect, on servers other operators run; a token that fails costs one signature check per key held; two messages and a list query, and a map in place of an item.
+
+Alternatives considered: a launch argument defaulting to Nym's key (every rotation needs every operator to redeploy, and a leaked key stays valid wherever they have not); one replace-only key, with Nym minting expiring tokens per orchestrator for anyone else it lets in (no further contract surface, but Nym re-mints for as long as access lasts, and one holder can be cut off only by expiry or by rotating the key for everyone); a current and a previous slot for overlap (a leaked previous key stays valid until a second admin message); a label beside each key naming its holder (names community members publicly and for good).
 
 ### 5. The credential is an Ed25519 JWT presented as a bearer token
 
-`aud` is the target orchestrator's identity key, the one it announces on chain, and `exp` bounds it. It travels in `Authorization: Bearer`, where JWT access tokens normally go (RFC 6750, RFC 9068). The orchestrator puts no limit on lifetime: the audit key holder is the only issuer, and rotating the key revokes everything issued.
+`aud` is the target orchestrator's identity key, the one it announces on chain, and `exp` bounds it. It travels in `Authorization: Bearer`, where JWT access tokens normally go (RFC 6750, RFC 9068). The orchestrator puts no limit on lifetime: each audit key's holder issues its own tokens, and removing the key revokes everything issued with it.
 
-Verification uses only the key read from the contract. The existing in-repository use of Ed25519 JWTs (`common/upgrade-mode-check`) verifies against the key embedded in the token, which is right for its purpose and must not be copied here.
+Verification uses only the keys read from the contract. The existing in-repository use of Ed25519 JWTs (`common/upgrade-mode-check`) verifies against the key embedded in the token, which is right for its purpose and must not be copied here.
 
 Cost: a token captured in transit is replayable at the orchestrator it names until it expires. Lifetimes are the issuer's to keep short.
 
@@ -90,7 +92,7 @@ Alternatives considered: signing every request (a replay window of seconds, but 
 
 ### 6. A new `nym-jwt` crate issues and verifies the token
 
-`common/jwt`, two functions over `nym_crypto` keys and `jwt-simple`: issue a token for an audience and a lifetime, and verify one against a key and an expected audience. It owns the rules: EdDSA only, audience required, never a key from the token. The bearer layer calls verify; Nym's collector, outside this change, calls issue without depending on an HTTP crate. There is no minting command: operators never hold the audit key, and the collector uses the function.
+`common/jwt`, two functions over `nym_crypto` keys and `jwt-simple`: issue a token for an audience and a lifetime, and verify one against a key and an expected audience. It owns the rules: EdDSA only, audience required, never a key from the token. The bearer layer calls verify; Nym's collector, outside this change, calls issue without depending on an HTTP crate. There is no minting command: operators never hold an audit key, and a holder uses the function, as Nym's collector does, or any EdDSA JWT library.
 
 Costs: a published workspace crate for very little code, and two JWT code paths until `nym-upgrade-mode-check` moves onto it, which this change does not do.
 
@@ -98,7 +100,7 @@ Alternatives considered: the functions in `nym-http-api-common` (issuing tokens 
 
 ### 7. The shared bearer layer gains an optional JWT mode
 
-`AuthLayer::new(token)` stays as it is for the four other users. A builder call, compiled under a new `jwt` feature, names a handle to the verification key and the expected audience. The check order is the static constant-time compare first, then the token, and a handle holding no key refuses. The handle is a cloneable wrapper with one writer, the orchestrator's refresh task.
+`AuthLayer::new(token)` stays as it is for the four other users. A builder call, compiled under a new `jwt` feature, names a handle to the verification keys and the expected audience. The check order is the static constant-time compare first, then the token against each key the handle holds, and a handle holding no key refuses. The handle is a cloneable wrapper with one writer, the orchestrator's refresh task.
 
 It has to be one layer. Stacked tower layers each have to pass, and the requirement is that either credential suffices.
 
@@ -117,7 +119,7 @@ Costs: optional crypto dependencies in a published crate, the first `nym-*` depe
 
 Everything on the public routes is either on chain already or says nothing that identifies a node's tests. The health route carries status, uptime and the running-behind flag, and is 200 whenever the process serves, so a supervisor never restarts an orchestrator for being late. The balance is on no route but Prometheus (Decision 17).
 
-Consequence: checking that a monitor runs well needs no key at all. The audit key is left gating the bulk reads Nym wants for dashboards across monitors.
+Consequence: checking that a monitor runs well needs no key at all. The audit keys are left gating the bulk reads that Nym wants for dashboards across monitors and that trusted community members may make.
 
 Costs: anyone sees an operator's standing, fleet size and each agent's recent failure count; public fields are hard to take back; nothing in the orchestrator limits request rates.
 
@@ -179,9 +181,11 @@ Alternatives considered and rejected for the leak: the time since the last submi
 
 `--nym-api-submission-enabled`, an explicit value like the performance submission switch. Off, the orchestrator skips the start-up check that nym-api recognises it and does not spawn the result submitter. The identity key is reconciled either way, because the audit token's audience is that key. `--nym-api-endpoint` becomes optional and falls back to the network default.
 
-The switch is temporary: #7423 deletes nym-api submission and the switch with it.
+The switch is temporary: #7398 deletes nym-api submission and the switch with it.
 
 Cost: Nym's deployment has to set it. Forgetting is silent on the orchestrator's side and reward-affecting, because nym-api's legacy scoring reads those results.
+
+Cost: the switch keeps another operator off nym-api by default, not by rule. nym-api accepts results from every orchestrator in the network monitors contract that has announced its identity key, and its legacy scoring averages every submitter's results equally, so another operator that turns the switch on feeds those reward-affecting scores until #7398 removes nym-api's intake. Other operators are not expected to post to nym-api, and it is accepted if they do.
 
 ### 13. `run-agent` becomes the loop
 
@@ -252,7 +256,7 @@ Alternatives considered: 1,000 NYM at start-up (a restart anywhere under it fail
 
 ### 18. The orchestrator needs the migrated contract
 
-It reads the audit key at start-up and fails if the query is unknown. An orchestrator from before this change keeps working against the migrated contract.
+It reads the audit keys at start-up and fails if the query is unknown. An orchestrator from before this change keeps working against the migrated contract.
 
 Alternative considered: tolerating an old contract (matching on error strings, fallback code to delete later, and an orchestrator that runs unannounced and closed to audit without saying so).
 
@@ -369,7 +373,7 @@ The specs fix what each route carries. These are the shapes the response types t
 | Removed | `--agent-liveness-window`; the agent image's `SLEEP_TIME` |
 | Health field | `running_behind` |
 | Version check | field `protocol_version`, refusal `426 Upgrade Required` |
-| Contract | `UpdateOrchestratorApiUrl { url }`, `UpdateAuditKey { key }`, `AuditKey {}`, storage key `audit-key` |
+| Contract | `UpdateOrchestratorApiUrl { url }`, `AddAuditKey { key }`, `RemoveAuditKey { key }`, `AuditKeys {}`, storage key `audit-keys` |
 | Crate | `common/jwt`, package `nym-jwt` |
 
 ## Risks / Trade-offs
@@ -381,14 +385,14 @@ The specs fix what each route carries. These are the shapes the response types t
 - The protocol version is raised by hand, and a forgotten bump makes the check pass. → A doc comment on the constant says when to raise it; a miss falls back to refused results, which is no worse than before the check.
 - An admin that becomes a contract stops reaching nodes. → Recorded as a constraint in the node requirement; nothing to build.
 - Public fields are hard to remove once others read them. → The summary carries only what was decided, and operational settings are excluded by rule.
-- A captured audit token is replayable at one orchestrator until it expires. → Audience binding limits it to that orchestrator; lifetimes are short by the issuer's choice; rotation revokes.
+- A captured audit token is replayable at one orchestrator until it expires. → Audience binding limits it to that orchestrator; lifetimes are short by the issuer's choice; removing the key that signed it revokes it.
 - A node that predates the two new contract messages logs a parse error for each. → Harmless; upgrading nodes first removes the noise.
 - With two monitors, each moves every committed score by half its deviation from the other. → Not addressed here; see Open Questions.
 
 ## Migration Plan
 
 1. nym-nodes, at any time. They gain the cascade mirror and parse the new messages.
-2. The contract, migrated by the admin multisig. No data changes. The admin then sets the audit key.
+2. The contract, migrated by the admin multisig. No data changes. The admin then adds Nym's audit key, and later any community member's.
 3. Orchestrators and agents together. For each orchestrator: fund the account to at least 100 NYM, set `--public-api-url`, set `--nym-api-submission-enabled true` where it must keep posting to nym-api (Nym's), drop `--agent-liveness-window`. Run agents under a supervisor that restarts them, and drop `SLEEP_TIME`.
 
 An orchestrator of this change does not start against the old contract, so step 2 precedes step 3. It refuses agents from before this change, which send no protocol version, so within step 3 an orchestrator's agents are upgraded with it. The orchestrator's database migration only adds nullable columns.

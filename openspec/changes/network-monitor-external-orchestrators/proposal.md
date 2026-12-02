@@ -4,7 +4,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 
 - The network monitors contract lets any authorised orchestrator overwrite, revoke or wipe every other orchestrator's agents.
 - Revoking an orchestrator removes its agents from the contract, but nym-nodes ignore that message, so the offboarded party's agents keep their privileges on every running node.
-- An orchestrator cannot start without nym-api recognising it, which an external operator never will be.
+- An orchestrator always posts its results to nym-api and does not start until nym-api recognises it, but other operators are expected to submit only to the performance contract. nym-api recognises every orchestrator in the network monitors contract that has announced its identity key, so one that posts anyway is accepted, which is allowed but not expected.
 - Agents are one-shot processes kept alive by a shell loop in a container, and the orchestrator guesses its fleet size from a 15 minute window.
 - Nym has no way to tell whether another operator's monitor is running well, short of being handed its operator token.
 - The start-up balance check passes at 1 NYM, which is about two epochs of submission fees, and the balance is never looked at again.
@@ -15,7 +15,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 
 - **BREAKING**: `AuthoriseNetworkMonitor` is rejected when the address is held by another orchestrator, `RevokeNetworkMonitor` needs the admin or the orchestrator that authorised the agent, and `RevokeAllNetworkMonitors` is admin-only.
 - An orchestrator announces the public URL of its API with a new `UpdateOrchestratorApiUrl { url }`, stored as an optional field on its entry.
-- The admin sets one replace-only audit key with a new `UpdateAuditKey { key }`, read back with a new `AuditKey {}` query.
+- The admin adds and removes audit keys one at a time with new `AddAuditKey { key }` and `RemoveAuditKey { key }`, read back with a new `AuditKeys {}` query, so Nym and trusted community members each hold a key of their own.
 - No data migration.
 
 **nym-node**
@@ -24,7 +24,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 
 **Orchestrator: operating without nym-api**
 
-- Posting results to nym-api, and the start-up check that nym-api recognises the orchestrator, sit behind a new `--nym-api-submission-enabled` switch, off by default. **BREAKING** for Nym's deployment, which has to turn it on. The switch is temporary: #7423 removes nym-api submission altogether.
+- Posting results to nym-api, and the start-up check that nym-api recognises the orchestrator, sit behind a new `--nym-api-submission-enabled` switch, off by default. **BREAKING** for Nym's deployment, which has to turn it on. The switch is temporary: #7398 removes nym-api submission altogether.
 - **BREAKING**: a new required `--public-api-url`, announced on chain at start-up when it differs from the stored one.
 - **BREAKING**: the orchestrator needs the migrated contract and refuses to start against the old one.
 
@@ -48,7 +48,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 
 - Public, unauthenticated routes: build information, a health route (status, uptime, whether the monitor is running behind) and a summary.
 - The summary carries a verdict computed by the orchestrator from five checks, each reported with whether it passed, the per-kind scheduling figures, the agents alive and each agent's recent results, submission health, the five-hop sessions kept and discarded in the epoch scored last, and the settings that decide what the monitor measures and submits.
-- Results and aggregates, the routes that read the database, accept the operator token or an audit token: an Ed25519 JWT signed by the audit key, naming the orchestrator as its audience. Prometheus stays behind the operator token alone.
+- Results and aggregates, the routes that read the database, accept the operator token or an audit token: an Ed25519 JWT signed by an audit key, naming the orchestrator as its audience. Prometheus stays behind the operator token alone.
 - A new `nym-jwt` crate issues and verifies such tokens, and the shared bearer layer of `nym-http-api-common` gains an optional mode that accepts one beside its static token. The same file stops logging the presented secret at debug level.
 - The verdict is also an operator gauge.
 
@@ -57,11 +57,11 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 ### New Capabilities
 
 - `network-monitor-summary`: the orchestrator's public health and summary routes, the verdict and its checks, the figures and settings the summary carries, and the rule that nothing public moves in step with a single five-hop run.
-- `network-monitor-audit-access`: the audit key's path from the contract to each orchestrator, the audit token and the rules for issuing and verifying it, the shared bearer layer accepting it, and which orchestrator routes it opens.
+- `network-monitor-audit-access`: the audit keys' path from the contract to each orchestrator, the audit token and the rules for issuing and verifying it, the shared bearer layer accepting it, and which orchestrator routes it opens.
 
 ### Modified Capabilities
 
-- `network-monitors-contract`: who may authorise and revoke an agent; revoke-all becomes admin-only; the orchestrator's announced API URL; the audit key, its message and its query; the stores and queries the contract holds.
+- `network-monitors-contract`: who may authorise and revoke an agent; revoke-all becomes admin-only; the orchestrator's announced API URL; the audit keys, their messages and their query; the stores and queries the contract holds.
 - `nym-network-monitor`: the start-up gates; the HTTP surfaces; nym-api submission behind a switch; the persistent agent; the protocol version an agent and its orchestrator must share; how the fleet is counted; the stale-agent sweep; balance monitoring; results stamped with their agent; nym-nodes mirroring an orchestrator's revocation; the configuration surface and the task set.
 - `network-monitor-five-hop-liveness`: the session export also accepts an audit token.
 

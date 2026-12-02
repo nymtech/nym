@@ -6,7 +6,8 @@ use std::net::SocketAddr;
 
 #[cfg(feature = "schema")]
 use crate::{
-    AuthorisedNetworkMonitorOrchestratorsResponse, AuthorisedNetworkMonitorsPagedResponse,
+    AuditKeysResponse, AuthorisedNetworkMonitorOrchestratorsResponse,
+    AuthorisedNetworkMonitorsPagedResponse,
 };
 
 #[cw_serde]
@@ -25,6 +26,9 @@ pub enum ExecuteMsg {
 
     /// Attempt to update the announced identity key of this orchestrator
     UpdateOrchestratorIdentityKey { key: String },
+
+    /// Attempt to update the announced public URL of this orchestrator's HTTP API
+    UpdateOrchestratorApiUrl { url: String },
 
     /// Revoke network monitor orchestrator authorisation.
     RevokeNetworkMonitorOrchestrator { address: String },
@@ -52,6 +56,12 @@ pub enum ExecuteMsg {
 
     /// Revoke all network monitor authorisations.
     RevokeAllNetworkMonitors,
+
+    /// Add a base-58 encoded ed25519 public key to the set of audit keys.
+    AddAuditKey { key: String },
+
+    /// Remove a key from the set of audit keys.
+    RemoveAuditKey { key: String },
 }
 
 #[cw_serde]
@@ -75,6 +85,10 @@ pub enum QueryMsg {
         /// Controls the maximum number of entries returned by the query. Note that too large values will be overwritten by a saner default.
         limit: Option<u32>,
     },
+
+    // no need for pagination as the set is expected to stay small
+    #[cfg_attr(feature = "schema", returns(AuditKeysResponse))]
+    AuditKeys {},
 }
 
 #[cw_serde]

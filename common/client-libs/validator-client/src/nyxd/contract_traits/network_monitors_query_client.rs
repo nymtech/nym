@@ -7,7 +7,7 @@ use crate::nyxd::error::NyxdError;
 use crate::nyxd::CosmWasmClient;
 use async_trait::async_trait;
 use nym_network_monitors_contract_common::{
-    AuthorisedNetworkMonitor, AuthorisedNetworkMonitorOrchestratorsResponse,
+    AuditKeysResponse, AuthorisedNetworkMonitor, AuthorisedNetworkMonitorOrchestratorsResponse,
     AuthorisedNetworkMonitorsPagedResponse, QueryMsg as NetworkMonitorsQueryMsg,
 };
 use serde::Deserialize;
@@ -47,6 +47,11 @@ pub trait NetworkMonitorsQueryClient {
             limit,
         })
         .await
+    }
+
+    async fn get_audit_keys(&self) -> Result<AuditKeysResponse, NyxdError> {
+        self.query_network_monitors_contract(NetworkMonitorsQueryMsg::AuditKeys {})
+            .await
     }
 }
 
@@ -102,6 +107,7 @@ mod tests {
             NetworkMonitorsQueryMsg::NetworkMonitorAgents { .. } => {
                 client.get_network_monitor_agents_paged(None, None).ignore()
             }
+            NetworkMonitorsQueryMsg::AuditKeys {} => client.get_audit_keys().ignore(),
         };
     }
 }

@@ -4,6 +4,7 @@
 use crate::helpers::ensure_bs58_32_byte_key;
 use crate::storage::NETWORK_MONITORS_CONTRACT_STORAGE;
 use cosmwasm_std::{DepsMut, Env, MessageInfo, Response};
+use nym_network_monitors_contract_common::constants::MAX_ORCHESTRATOR_API_URL_LENGTH;
 use nym_network_monitors_contract_common::NetworkMonitorsContractError;
 use std::net::SocketAddr;
 
@@ -58,6 +59,27 @@ pub fn try_update_orchestrator_identity_key(
         &info.sender,
         identity_key,
     )?;
+
+    Ok(Response::new())
+}
+
+/// Update the announced public API URL of the orchestrator submitting the transaction.
+///
+/// Only the length is checked; the URL is never parsed and its scheme is not looked at.
+pub fn try_update_orchestrator_api_url(
+    deps: DepsMut<'_>,
+    info: MessageInfo,
+    api_url: String,
+) -> Result<Response, NetworkMonitorsContractError> {
+    if api_url.is_empty() || api_url.len() > MAX_ORCHESTRATOR_API_URL_LENGTH {
+        return Err(
+            NetworkMonitorsContractError::InvalidOrchestratorApiUrlLength {
+                length: api_url.len(),
+            },
+        );
+    }
+
+    NETWORK_MONITORS_CONTRACT_STORAGE.update_orchestrator_api_url(deps, &info.sender, api_url)?;
 
     Ok(Response::new())
 }
@@ -127,6 +149,29 @@ pub fn try_revoke_all_network_monitors(
     info: MessageInfo,
 ) -> Result<Response, NetworkMonitorsContractError> {
     NETWORK_MONITORS_CONTRACT_STORAGE.remove_all_monitors(deps, &info.sender)?;
+    Ok(Response::new())
+}
+
+/// Add an audit key; only shape-level validation is performed, see [`ensure_bs58_32_byte_key`].
+pub fn try_add_audit_key(
+    deps: DepsMut<'_>,
+    env: Env,
+    info: MessageInfo,
+    key: String,
+) -> Result<Response, NetworkMonitorsContractError> {
+    ensure_bs58_32_byte_key(&key)
+        .map_err(NetworkMonitorsContractError::MalformedEd25519AuditKey)?;
+
+    NETWORK_MONITORS_CONTRACT_STORAGE.add_audit_key(deps, &env, &info.sender, &key)?;
+    Ok(Response::new())
+}
+
+pub fn try_remove_audit_key(
+    deps: DepsMut<'_>,
+    info: MessageInfo,
+    key: String,
+) -> Result<Response, NetworkMonitorsContractError> {
+    NETWORK_MONITORS_CONTRACT_STORAGE.remove_audit_key(deps, &info.sender, &key)?;
     Ok(Response::new())
 }
 
@@ -727,6 +772,80 @@ mod tests {
             Ok(())
         }
 
+        #[test]
+        fn refuses_an_address_held_by_another_orchestrator() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let holder = test.add_orchestrator()?;
+            let other = test.add_orchestrator()?;
+            let agent = test.random_socket();
+
+            test.execute_raw(
+                holder.clone(),
+                ExecuteMsg::AuthoriseNetworkMonitor {
+                    mixnet_address: agent,
+                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
+                    noise_version: 1,
+                    bs58_ed25519_identity: Some(valid_identity_key()),
+                },
+            )?;
+            let held = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_agents
+                .load(test.storage(), agent.into())?;
+
+            let res = test
+                .execute_raw(
+                    other,
+                    ExecuteMsg::AuthoriseNetworkMonitor {
+                        mixnet_address: agent,
+                        bs58_x25519_noise: bs58::encode([5u8; 32]).into_string(),
+                        noise_version: 2,
+                        bs58_ed25519_identity: Some(bs58::encode([6u8; 32]).into_string()),
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(
+                res,
+                NetworkMonitorsContractError::AgentAddressHeldByAnotherOrchestrator {
+                    address: agent,
+                    holder,
+                }
+            );
+
+            // the holder, both keys and the version are as the holder left them
+            let after = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_agents
+                .load(test.storage(), agent.into())?;
+            assert_eq!(after, held);
+
+            Ok(())
+        }
+
+        #[test]
+        fn an_address_revoked_by_its_holder_can_be_taken_by_another_orchestrator(
+        ) -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let holder = test.add_orchestrator()?;
+            let other = test.add_orchestrator()?;
+            let agent = test.random_socket();
+
+            let authorisation = ExecuteMsg::AuthoriseNetworkMonitor {
+                mixnet_address: agent,
+                bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
+                noise_version: 1,
+                bs58_ed25519_identity: None,
+            };
+            test.execute_raw(holder.clone(), authorisation.clone())?;
+            test.execute_raw(holder, ExecuteMsg::RevokeNetworkMonitor { address: agent })?;
+            test.execute_raw(other.clone(), authorisation)?;
+
+            let info = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_agents
+                .load(test.storage(), agent.into())?;
+            assert_eq!(info.authorised_by, other);
+
+            Ok(())
+        }
+
         /// Base58 encoding of 32 bytes - a valid ed25519 key shape.
         fn valid_identity_key() -> String {
             bs58::encode([7u8; 32]).into_string()
@@ -1073,6 +1192,39 @@ mod tests {
         }
 
         #[test]
+        fn cannot_revoke_an_agent_another_orchestrator_authorised() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let holder = test.add_orchestrator()?;
+            let other = test.add_orchestrator()?;
+            let agent = test.random_socket();
+
+            test.execute_raw(
+                holder,
+                ExecuteMsg::AuthoriseNetworkMonitor {
+                    mixnet_address: agent,
+                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
+                    noise_version: 1,
+                    bs58_ed25519_identity: None,
+                },
+            )?;
+            let held = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_agents
+                .load(test.storage(), agent.into())?;
+
+            let res = test
+                .execute_raw(other, ExecuteMsg::RevokeNetworkMonitor { address: agent })
+                .unwrap_err();
+            assert_eq!(res, NetworkMonitorsContractError::Unauthorized);
+
+            let after = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_agents
+                .load(test.storage(), agent.into())?;
+            assert_eq!(after, held);
+
+            Ok(())
+        }
+
+        #[test]
         fn revoking_one_agent_preserves_other_on_same_host() -> anyhow::Result<()> {
             use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -1207,20 +1359,16 @@ mod tests {
         }
 
         #[test]
-        fn can_be_performed_by_orchestrator() -> anyhow::Result<()> {
+        fn cannot_be_performed_by_orchestrator() -> anyhow::Result<()> {
             let (mut test, orchestrator) = setup_prepopulated_tester()?;
             let agents = test.all_agents();
 
-            test.execute_raw(orchestrator, ExecuteMsg::RevokeAllNetworkMonitors)?;
+            let res = test
+                .execute_raw(orchestrator, ExecuteMsg::RevokeAllNetworkMonitors)
+                .unwrap_err();
 
-            for agent in agents {
-                assert!(NETWORK_MONITORS_CONTRACT_STORAGE
-                    .authorised_agents
-                    .may_load(test.storage(), agent.into())?
-                    .is_none());
-            }
-
-            assert!(test.all_agents().is_empty());
+            assert_eq!(res, NetworkMonitorsContractError::Unauthorized);
+            assert_eq!(test.all_agents(), agents);
 
             Ok(())
         }
@@ -1281,6 +1429,308 @@ mod tests {
             }
 
             assert!(test.all_agents().is_empty());
+
+            Ok(())
+        }
+
+        #[test]
+        fn clears_the_agents_of_every_orchestrator() -> anyhow::Result<()> {
+            let (mut test, _) = setup_prepopulated_tester()?;
+            let other = test.add_orchestrator()?;
+            let other_agent = test.random_socket();
+
+            test.execute_raw(
+                other,
+                ExecuteMsg::AuthoriseNetworkMonitor {
+                    mixnet_address: other_agent,
+                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
+                    noise_version: 1,
+                    bs58_ed25519_identity: None,
+                },
+            )?;
+            assert_eq!(test.all_agents().len(), 4);
+
+            test.execute_raw(test.admin_unchecked(), ExecuteMsg::RevokeAllNetworkMonitors)?;
+
+            assert!(test.all_agents().is_empty());
+
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod updating_orchestrator_api_url {
+        use super::*;
+
+        const URL: &str = "https://monitor.example";
+
+        #[test]
+        fn can_only_be_performed_by_authorised_orchestrator() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let non_orchestrator = test.generate_account();
+
+            let res = test
+                .execute_raw(
+                    non_orchestrator.clone(),
+                    ExecuteMsg::UpdateOrchestratorApiUrl {
+                        url: URL.to_string(),
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(
+                res,
+                NetworkMonitorsContractError::NotAnOrchestrator {
+                    addr: non_orchestrator
+                }
+            );
+
+            let orchestrator = test.add_orchestrator()?;
+            let res = test.execute_raw(
+                orchestrator,
+                ExecuteMsg::UpdateOrchestratorApiUrl {
+                    url: URL.to_string(),
+                },
+            );
+            assert!(res.is_ok());
+
+            Ok(())
+        }
+
+        #[test]
+        fn rejects_an_empty_or_overlong_url_and_keeps_the_stored_one() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let orchestrator = test.add_orchestrator()?;
+
+            test.execute_raw(
+                orchestrator.clone(),
+                ExecuteMsg::UpdateOrchestratorApiUrl {
+                    url: URL.to_string(),
+                },
+            )?;
+
+            for url in [
+                String::new(),
+                "a".repeat(MAX_ORCHESTRATOR_API_URL_LENGTH + 1),
+            ] {
+                let length = url.len();
+                let res = test
+                    .execute_raw(
+                        orchestrator.clone(),
+                        ExecuteMsg::UpdateOrchestratorApiUrl { url },
+                    )
+                    .unwrap_err();
+                assert_eq!(
+                    res,
+                    NetworkMonitorsContractError::InvalidOrchestratorApiUrlLength { length }
+                );
+            }
+
+            let info = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_orchestrators
+                .load(test.storage(), &orchestrator)?;
+            assert_eq!(info.api_url.as_deref(), Some(URL));
+
+            Ok(())
+        }
+
+        #[test]
+        fn accepts_a_url_at_the_length_limit() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let orchestrator = test.add_orchestrator()?;
+            let url = "a".repeat(MAX_ORCHESTRATOR_API_URL_LENGTH);
+
+            test.execute_raw(
+                orchestrator.clone(),
+                ExecuteMsg::UpdateOrchestratorApiUrl { url: url.clone() },
+            )?;
+
+            let info = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_orchestrators
+                .load(test.storage(), &orchestrator)?;
+            assert_eq!(info.api_url, Some(url));
+
+            Ok(())
+        }
+
+        #[test]
+        fn stores_the_url_verbatim_replacing_the_previous_one() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let orchestrator = test.add_orchestrator()?;
+
+            // the second value is not a URL at all, which the contract never checks
+            let replacement = "not a url, stored as given".to_string();
+            test.execute_raw(
+                orchestrator.clone(),
+                ExecuteMsg::UpdateOrchestratorApiUrl {
+                    url: URL.to_string(),
+                },
+            )?;
+            test.execute_raw(
+                orchestrator.clone(),
+                ExecuteMsg::UpdateOrchestratorApiUrl {
+                    url: replacement.clone(),
+                },
+            )?;
+
+            let info = NETWORK_MONITORS_CONTRACT_STORAGE
+                .authorised_orchestrators
+                .load(test.storage(), &orchestrator)?;
+            assert_eq!(info.api_url, Some(replacement));
+
+            Ok(())
+        }
+
+        #[test]
+        fn a_newly_authorised_orchestrator_has_no_url() -> anyhow::Result<()> {
+            // the orchestrator seeded at instantiation, and one the admin authorised
+            let mut test = init_contract_tester();
+            test.add_orchestrator()?;
+
+            let orchestrators = test.all_orchestrators();
+            assert_eq!(orchestrators.len(), 2);
+            for orchestrator in orchestrators {
+                let info = NETWORK_MONITORS_CONTRACT_STORAGE
+                    .authorised_orchestrators
+                    .load(test.storage(), &orchestrator)?;
+                assert!(info.api_url.is_none());
+            }
+
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod managing_audit_keys {
+        use super::*;
+        use crate::queries::query_audit_keys;
+        use cw_controllers::AdminError;
+        use nym_contracts_common_testing::ChainOpts;
+        use nym_network_monitors_contract_common::{AuditKey, AuditKeyMetadata};
+
+        /// Base58 encoding of 32 bytes - a valid ed25519 key shape.
+        fn audit_key(byte: u8) -> String {
+            bs58::encode([byte; 32]).into_string()
+        }
+
+        #[test]
+        fn cannot_be_added_or_removed_by_a_non_admin() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let orchestrator = test.add_orchestrator()?;
+            let random_acc = test.generate_account();
+
+            test.execute_raw(
+                test.admin_unchecked(),
+                ExecuteMsg::AddAuditKey { key: audit_key(1) },
+            )?;
+            let held = query_audit_keys(test.deps())?.keys;
+
+            for sender in [orchestrator, random_acc] {
+                let res = test
+                    .execute_raw(
+                        sender.clone(),
+                        ExecuteMsg::AddAuditKey { key: audit_key(2) },
+                    )
+                    .unwrap_err();
+                assert_eq!(
+                    res,
+                    NetworkMonitorsContractError::Admin(AdminError::NotAdmin {})
+                );
+
+                let res = test
+                    .execute_raw(sender, ExecuteMsg::RemoveAuditKey { key: audit_key(1) })
+                    .unwrap_err();
+                assert_eq!(
+                    res,
+                    NetworkMonitorsContractError::Admin(AdminError::NotAdmin {})
+                );
+            }
+
+            assert_eq!(query_audit_keys(test.deps())?.keys, held);
+
+            Ok(())
+        }
+
+        #[test]
+        fn rejects_a_malformed_key() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let admin = test.admin_unchecked();
+
+            // not base58 ('0', 'O', 'I', 'l' are outside its alphabet), 16 bytes, and 33 bytes
+            for key in [
+                "not_valid_base58_0OIl".to_string(),
+                bs58::encode([1u8; 16]).into_string(),
+                bs58::encode([1u8; 33]).into_string(),
+            ] {
+                let res = test
+                    .execute_raw(admin.clone(), ExecuteMsg::AddAuditKey { key })
+                    .unwrap_err();
+                assert!(matches!(
+                    res,
+                    NetworkMonitorsContractError::MalformedEd25519AuditKey(_)
+                ));
+            }
+
+            assert!(query_audit_keys(test.deps())?.keys.is_empty());
+
+            Ok(())
+        }
+
+        #[test]
+        fn adding_a_held_key_keeps_the_time_it_was_first_added() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let admin = test.admin_unchecked();
+
+            let first_added = test.env().block.time;
+            test.execute_raw(admin.clone(), ExecuteMsg::AddAuditKey { key: audit_key(1) })?;
+
+            test.advance_day_of_blocks();
+            test.execute_raw(admin, ExecuteMsg::AddAuditKey { key: audit_key(1) })?;
+
+            assert_eq!(
+                query_audit_keys(test.deps())?.keys,
+                vec![AuditKey {
+                    key: audit_key(1),
+                    metadata: AuditKeyMetadata::new(first_added),
+                }]
+            );
+
+            Ok(())
+        }
+
+        #[test]
+        fn removing_one_key_leaves_the_others() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let admin = test.admin_unchecked();
+
+            let added = test.env().block.time;
+            test.execute_raw(admin.clone(), ExecuteMsg::AddAuditKey { key: audit_key(1) })?;
+            test.execute_raw(admin.clone(), ExecuteMsg::AddAuditKey { key: audit_key(2) })?;
+
+            test.execute_raw(admin, ExecuteMsg::RemoveAuditKey { key: audit_key(1) })?;
+
+            assert_eq!(
+                query_audit_keys(test.deps())?.keys,
+                vec![AuditKey {
+                    key: audit_key(2),
+                    metadata: AuditKeyMetadata::new(added),
+                }]
+            );
+
+            Ok(())
+        }
+
+        #[test]
+        fn removing_a_key_not_held_is_a_no_op() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let admin = test.admin_unchecked();
+
+            test.execute_raw(admin.clone(), ExecuteMsg::AddAuditKey { key: audit_key(1) })?;
+            let held = query_audit_keys(test.deps())?.keys;
+
+            let res = test.execute_raw(admin, ExecuteMsg::RemoveAuditKey { key: audit_key(2) });
+            assert!(res.is_ok());
+
+            assert_eq!(query_audit_keys(test.deps())?.keys, held);
 
             Ok(())
         }

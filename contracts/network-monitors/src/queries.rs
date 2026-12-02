@@ -6,8 +6,8 @@ use cosmwasm_std::{Deps, StdResult};
 use cw_controllers::AdminResponse;
 use cw_storage_plus::Bound;
 use nym_network_monitors_contract_common::{
-    AuthorisedNetworkMonitorOrchestratorsResponse, AuthorisedNetworkMonitorsPagedResponse,
-    NetworkMonitorsContractError,
+    AuditKey, AuditKeysResponse, AuthorisedNetworkMonitorOrchestratorsResponse,
+    AuthorisedNetworkMonitorsPagedResponse, NetworkMonitorsContractError,
 };
 use std::net::SocketAddr;
 
@@ -55,6 +55,17 @@ pub fn query_network_monitor_agents(
         authorised,
         start_next_after,
     })
+}
+
+// no need for pagination as the set is expected to stay small
+pub fn query_audit_keys(deps: Deps) -> Result<AuditKeysResponse, NetworkMonitorsContractError> {
+    let keys = NETWORK_MONITORS_CONTRACT_STORAGE
+        .audit_keys
+        .range(deps.storage, None, None, cosmwasm_std::Order::Ascending)
+        .map(|record| record.map(|(key, metadata)| AuditKey { key, metadata }))
+        .collect::<StdResult<Vec<_>>>()?;
+
+    Ok(AuditKeysResponse { keys })
 }
 
 #[cfg(test)]
@@ -178,6 +189,85 @@ mod tests {
                 .authorised
                 .windows(2)
                 .all(|window| window[0].address <= window[1].address));
+
+            Ok(())
+        }
+
+        #[test]
+        fn carries_an_announced_api_url() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let announcing = test.add_orchestrator()?;
+            let silent = test.add_orchestrator()?;
+            let url = "https://monitor.example";
+
+            test.execute_raw(
+                announcing.clone(),
+                ExecuteMsg::UpdateOrchestratorApiUrl {
+                    url: url.to_string(),
+                },
+            )?;
+
+            let res = query_network_monitor_orchestrators(test.deps())?;
+            let announced = res
+                .authorised
+                .iter()
+                .find(|o| o.address == announcing)
+                .unwrap();
+            let unannounced = res.authorised.iter().find(|o| o.address == silent).unwrap();
+
+            assert_eq!(announced.api_url.as_deref(), Some(url));
+            assert!(unannounced.api_url.is_none());
+
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod audit_keys_query {
+        use super::*;
+        use crate::testing::init_contract_tester;
+        use nym_contracts_common_testing::{AdminExt, ChainOpts, ContractOpts};
+        use nym_network_monitors_contract_common::{AuditKey, AuditKeyMetadata, ExecuteMsg};
+
+        #[test]
+        fn returns_no_key_until_the_admin_adds_one() -> anyhow::Result<()> {
+            let test = init_contract_tester();
+
+            assert!(query_audit_keys(test.deps())?.keys.is_empty());
+
+            Ok(())
+        }
+
+        #[test]
+        fn returns_every_key_with_when_it_was_added_in_ascending_order() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let admin = test.admin_unchecked();
+            let key_a = bs58::encode([9u8; 32]).into_string();
+            let key_b = bs58::encode([1u8; 32]).into_string();
+
+            let a_added = test.env().block.time;
+            test.execute_raw(
+                admin.clone(),
+                ExecuteMsg::AddAuditKey { key: key_a.clone() },
+            )?;
+
+            test.advance_day_of_blocks();
+            let b_added = test.env().block.time;
+            test.execute_raw(admin, ExecuteMsg::AddAuditKey { key: key_b.clone() })?;
+
+            let mut expected = vec![
+                AuditKey {
+                    key: key_a,
+                    metadata: AuditKeyMetadata::new(a_added),
+                },
+                AuditKey {
+                    key: key_b,
+                    metadata: AuditKeyMetadata::new(b_added),
+                },
+            ];
+            expected.sort_by(|a, b| a.key.cmp(&b.key));
+
+            assert_eq!(query_audit_keys(test.deps())?.keys, expected);
 
             Ok(())
         }

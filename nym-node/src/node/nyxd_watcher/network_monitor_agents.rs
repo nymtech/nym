@@ -101,8 +101,11 @@ impl MsgModule for NetworkMonitorAgentsModule {
                 noise_version,
                 bs58_ed25519_identity,
             } => {
+                // the contract refuses an authorisation from anyone but the address's holder, so
+                // the sender of a successful one is the entry's `authorised_by`
                 if let Some(agent) = AuthorisedAgent::parse_announced(
                     mixnet_address,
+                    execute_msg.sender,
                     &bs58_x25519_noise,
                     noise_version,
                     bs58_ed25519_identity.as_deref(),
@@ -114,12 +117,27 @@ impl MsgModule for NetworkMonitorAgentsModule {
                 self.authorised_agents.remove_agent(address).await
             }
             ExecuteMsg::RevokeAllNetworkMonitors => self.authorised_agents.remove_all().await,
+            // the contract removes a revoked orchestrator's agents with it
+            ExecuteMsg::RevokeNetworkMonitorOrchestrator { address } => {
+                match address.parse::<AccountId>() {
+                    Ok(orchestrator) => {
+                        self.authorised_agents
+                            .remove_agents_authorised_by(&orchestrator)
+                            .await
+                    }
+                    Err(err) => error!(
+                        "the revoked network monitor orchestrator {address} is not a valid account ({err}) - its agents are kept"
+                    ),
+                }
+            }
 
             // we're not interested in those messages
             ExecuteMsg::UpdateAdmin { .. }
             | ExecuteMsg::AuthoriseNetworkMonitorOrchestrator { .. }
-            | ExecuteMsg::RevokeNetworkMonitorOrchestrator { .. }
-            | ExecuteMsg::UpdateOrchestratorIdentityKey { .. } => {}
+            | ExecuteMsg::UpdateOrchestratorIdentityKey { .. }
+            | ExecuteMsg::UpdateOrchestratorApiUrl { .. }
+            | ExecuteMsg::AddAuditKey { .. }
+            | ExecuteMsg::RemoveAuditKey { .. } => {}
         }
 
         Ok(())

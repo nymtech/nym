@@ -14,13 +14,20 @@ use nym_authorised_network_monitors::AuthorisedMonitorIdentities;
 use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_noise::config::{NetworkMonitorAgentNode, NoiseNetworkView, NoiseNode};
 use nym_noise_keys::{NoiseVersion, VersionedNoiseKeyV1};
+use nym_validator_client::nyxd::AccountId;
 use nym_validator_client::nyxd::nym_network_monitors_contract_common::AuthorisedNetworkMonitor;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
 /// An authorised network monitor agent with its announced keys parsed.
 pub(crate) struct AuthorisedAgent {
     pub(crate) mixnet_address: SocketAddr,
+
+    /// The orchestrator that authorised the agent.
+    pub(crate) authorised_by: AccountId,
 
     pub(crate) noise_key: VersionedNoiseKeyV1,
 
@@ -32,13 +39,14 @@ pub(crate) struct AuthorisedAgent {
 
 impl AuthorisedAgent {
     /// Parse the keys an agent announced, as carried by both the startup contract query and the
-    /// `AuthoriseNetworkMonitor` blockchain event.
+    /// `AuthoriseNetworkMonitor` blockchain event, whose sender is the agent's authoriser.
     ///
     /// Returns `None`, having logged the reason, if the noise key is unusable: without it the agent
     /// cannot be registered at all. A malformed identity is dropped rather than rejecting the
     /// agent, since the identity only gates the client-session path.
     pub(crate) fn parse_announced(
         mixnet_address: SocketAddr,
+        authorised_by: AccountId,
         bs58_x25519_noise: &str,
         noise_version: u8,
         bs58_ed25519_identity: Option<&str>,
@@ -64,6 +72,7 @@ impl AuthorisedAgent {
 
         Some(AuthorisedAgent {
             mixnet_address,
+            authorised_by,
             noise_key: VersionedNoiseKeyV1 {
                 supported_version: NoiseVersion::from(noise_version),
                 x25519_pubkey,
@@ -74,12 +83,66 @@ impl AuthorisedAgent {
 
     /// Parse an entry as returned by the contract's paged agent query.
     pub(crate) fn parse_contract_entry(agent: AuthorisedNetworkMonitor) -> Option<Self> {
+        // the contract only ever stores a validated address, so this fails only if its schema has
+        // diverged from this node's expectations
+        let Ok(authorised_by) = agent.authorised_by.as_str().parse::<AccountId>() else {
+            error!(
+                "network monitor agent {} lists an authoriser that is not a valid account ({}) - ignoring",
+                agent.mixnet_address, agent.authorised_by
+            );
+            return None;
+        };
+
         Self::parse_announced(
             agent.mixnet_address,
+            authorised_by,
             &agent.bs58_x25519_noise,
             agent.noise_version,
             agent.bs58_ed25519_identity.as_deref(),
         )
+    }
+}
+
+/// The agent entries each orchestrator authorised, by their canonical addresses.
+///
+/// Cloning is cheap: it is a handle to shared state.
+#[derive(Clone, Default)]
+struct AgentsByOrchestrator {
+    // a BTreeMap since `AccountId` is not `Hash`
+    inner: Arc<Mutex<BTreeMap<AccountId, Vec<SocketAddr>>>>,
+}
+
+impl AgentsByOrchestrator {
+    async fn record(&self, orchestrator: AccountId, agent: SocketAddr) {
+        let agent = canonical(agent);
+        let mut inner = self.inner.lock().await;
+        let agents = inner.entry(orchestrator).or_default();
+
+        // a re-authorisation renews an entry the orchestrator already holds
+        if !agents.contains(&agent) {
+            agents.push(agent);
+        }
+    }
+
+    async fn forget(&self, agent: SocketAddr) {
+        let agent = canonical(agent);
+        self.inner.lock().await.retain(|_, agents| {
+            agents.retain(|held| *held != agent);
+            !agents.is_empty()
+        });
+    }
+
+    async fn reset(&self) {
+        self.inner.lock().await.clear();
+    }
+
+    /// Remove `orchestrator` and return the addresses of the agents it authorised.
+    async fn take_agents_of(&self, orchestrator: &AccountId) -> Vec<SocketAddr> {
+        self.inner
+            .lock()
+            .await
+            .remove(orchestrator)
+            .unwrap_or_default()
     }
 }
 
@@ -98,6 +161,10 @@ pub(crate) struct AuthorisedAgentsView {
     /// Announced client identities, keyed by identity rather than by address: the one structure
     /// here that the source IP plays no part in.
     identities: AuthorisedMonitorIdentities,
+
+    /// The entries each orchestrator authorised, so that revoking an orchestrator removes its
+    /// agents as the contract does. Read only on that revocation, never on the packet path.
+    agents_by_orchestrator: AgentsByOrchestrator,
 }
 
 impl AuthorisedAgentsView {
@@ -110,6 +177,7 @@ impl AuthorisedAgentsView {
             routing,
             noise_view,
             identities,
+            agents_by_orchestrator: AgentsByOrchestrator::default(),
         }
     }
 
@@ -129,6 +197,9 @@ impl AuthorisedAgentsView {
         // also retires the superseded one
         self.identities
             .set_announced(address, agent.ed25519_identity);
+        self.agents_by_orchestrator
+            .record(agent.authorised_by, address)
+            .await;
 
         // add noise key to the known nodes
         let update_permit = self.noise_view.get_update_permit().await;
@@ -173,6 +244,7 @@ impl AuthorisedAgentsView {
         // the identity itself only goes once its last announcing entry has been revoked, since an
         // agent authorises one entry per address family and both carry it
         self.identities.remove(address);
+        self.agents_by_orchestrator.forget(address).await;
 
         let update_permit = self.noise_view.get_update_permit().await;
         let mut nodes = self.noise_view.all_nodes();
@@ -212,6 +284,7 @@ impl AuthorisedAgentsView {
 
         self.routing.reset();
         self.identities.reset();
+        self.agents_by_orchestrator.reset().await;
 
         // remove all noise keys from the known nodes
         let update_permit = self.noise_view.get_update_permit().await;
@@ -223,13 +296,33 @@ impl AuthorisedAgentsView {
         nodes.retain(|_, node| node.is_nym_node());
         self.noise_view.swap_view(update_permit, nodes);
     }
+
+    /// Remove every agent `orchestrator` authorised, each exactly as its own revocation would.
+    pub(crate) async fn remove_agents_authorised_by(&self, orchestrator: &AccountId) {
+        info!("revoking every NM agent authorised by {orchestrator}");
+
+        for agent in self
+            .agents_by_orchestrator
+            .take_agents_of(orchestrator)
+            .await
+        {
+            self.remove_agent(agent).await;
+        }
+    }
+}
+
+/// Agent entries are recorded in canonical form so that an entry announced in one address form is
+/// still found when it is revoked in the other.
+fn canonical(address: SocketAddr) -> SocketAddr {
+    SocketAddr::new(address.ip().to_canonical(), address.port())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cosmwasm_std::{Addr, Timestamp};
     use nym_test_utils::helpers::u64_seeded_rng;
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     fn view() -> AuthorisedAgentsView {
         AuthorisedAgentsView::new(
@@ -259,6 +352,10 @@ mod tests {
         *ed25519::KeyPair::new(&mut u64_seeded_rng(seed)).public_key()
     }
 
+    fn orchestrator(seed: u8) -> AccountId {
+        AccountId::new("n", &[seed; 20]).unwrap()
+    }
+
     fn agent(address: SocketAddr) -> AuthorisedAgent {
         agent_announcing(address, None)
     }
@@ -267,8 +364,17 @@ mod tests {
         address: SocketAddr,
         ed25519_identity: Option<ed25519::PublicKey>,
     ) -> AuthorisedAgent {
+        agent_authorised_by(orchestrator(1), address, ed25519_identity)
+    }
+
+    fn agent_authorised_by(
+        orchestrator: AccountId,
+        address: SocketAddr,
+        ed25519_identity: Option<ed25519::PublicKey>,
+    ) -> AuthorisedAgent {
         AuthorisedAgent {
             mixnet_address: address,
+            authorised_by: orchestrator,
             noise_key: noise_key(address.port() as u64),
             ed25519_identity,
         }
@@ -292,7 +398,8 @@ mod tests {
     #[test]
     fn parsing_rejects_an_agent_with_an_invalid_noise_key() {
         assert!(
-            AuthorisedAgent::parse_announced(address(39322), "not-a-key", 1, None).is_none(),
+            AuthorisedAgent::parse_announced(address(39322), orchestrator(1), "not-a-key", 1, None)
+                .is_none(),
             "an agent with an unusable noise key must not parse"
         );
     }
@@ -300,8 +407,14 @@ mod tests {
     // A missing identity is a validly authorised agent: one authorised before the field existed.
     #[test]
     fn parsing_accepts_an_agent_without_an_identity() {
-        let agent = AuthorisedAgent::parse_announced(address(39322), &bs58_noise_key(1), 1, None)
-            .expect("an agent without an identity must still parse");
+        let agent = AuthorisedAgent::parse_announced(
+            address(39322),
+            orchestrator(1),
+            &bs58_noise_key(1),
+            1,
+            None,
+        )
+        .expect("an agent without an identity must still parse");
 
         assert!(agent.ed25519_identity.is_none());
     }
@@ -312,6 +425,7 @@ mod tests {
     fn parsing_drops_a_malformed_identity_but_keeps_the_agent() {
         let agent = AuthorisedAgent::parse_announced(
             address(39322),
+            orchestrator(1),
             &bs58_noise_key(1),
             1,
             Some("not-an-identity"),
@@ -327,6 +441,7 @@ mod tests {
 
         let agent = AuthorisedAgent::parse_announced(
             address(39322),
+            orchestrator(1),
             &bs58_noise_key(2),
             1,
             Some(&identity.to_base58_string()),
@@ -454,9 +569,14 @@ mod tests {
     async fn an_agent_without_an_identity_is_still_registered() {
         let view = view();
 
-        let announced =
-            AuthorisedAgent::parse_announced(address(39322), &bs58_noise_key(1), 1, None)
-                .expect("an agent without an identity must parse");
+        let announced = AuthorisedAgent::parse_announced(
+            address(39322),
+            orchestrator(1),
+            &bs58_noise_key(1),
+            1,
+            None,
+        )
+        .expect("an agent without an identity must parse");
 
         view.add_agent(announced).await;
 
@@ -474,6 +594,7 @@ mod tests {
 
         let announced = AuthorisedAgent::parse_announced(
             address(39322),
+            orchestrator(1),
             &bs58_noise_key(1),
             1,
             Some("not-an-identity"),
@@ -530,5 +651,117 @@ mod tests {
         assert!(stored[&node_ip].is_nym_node());
         assert!(!view.routing.is_known(&agent_ip));
         assert!(!view.identities.is_announced(&identity));
+    }
+
+    // Mirroring the contract's cascade: every entry the revoked orchestrator authorised loses its
+    // handshake, its replay bypass and its unmetered sessions.
+    #[tokio::test]
+    async fn revoking_an_orchestrator_removes_its_agents() {
+        let view = view();
+        let orchestrator = orchestrator(1);
+        let identity = identity(1);
+
+        let v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 39322);
+        let v6 = SocketAddr::new(
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+            39322,
+        );
+
+        view.add_agent(agent_authorised_by(
+            orchestrator.clone(),
+            v4,
+            Some(identity),
+        ))
+        .await;
+        view.add_agent(agent_authorised_by(
+            orchestrator.clone(),
+            v6,
+            Some(identity),
+        ))
+        .await;
+
+        view.remove_agents_authorised_by(&orchestrator).await;
+
+        assert!(view.noise_view.all_nodes().is_empty());
+        assert!(!view.routing.is_known(&v4.ip()));
+        assert!(!view.routing.is_known(&v6.ip()));
+        assert!(!view.identities.is_announced(&identity));
+    }
+
+    // Only the revoked orchestrator's entries go, each through the single-revocation path, so a
+    // host it shares with another orchestrator's agent keeps that agent's privileges.
+    #[tokio::test]
+    async fn another_orchestrators_agents_are_untouched() {
+        let view = view();
+        let revoked = orchestrator(1);
+        let kept_identity = identity(2);
+        let host = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
+
+        view.add_agent(agent_authorised_by(
+            revoked.clone(),
+            address(39322),
+            Some(identity(1)),
+        ))
+        .await;
+        view.add_agent(agent_authorised_by(
+            orchestrator(2),
+            address(39323),
+            Some(kept_identity),
+        ))
+        .await;
+
+        view.remove_agents_authorised_by(&revoked).await;
+
+        assert_eq!(vec![39323], agent_ports(&view, host));
+        assert!(view.routing.is_known(&host));
+        assert!(view.identities.is_announced(&kept_identity));
+        assert!(!view.identities.is_announced(&identity(1)));
+    }
+
+    // At start-up the authoriser comes from the contract entry's `authorised_by`.
+    #[tokio::test]
+    async fn an_agent_loaded_at_start_up_is_removed_with_its_orchestrator() {
+        let view = view();
+        let orchestrator = orchestrator(1);
+
+        let entry = AuthorisedNetworkMonitor {
+            mixnet_address: address(39322),
+            authorised_by: Addr::unchecked(orchestrator.to_string()),
+            authorised_at: Timestamp::from_seconds(0),
+            bs58_x25519_noise: bs58_noise_key(1),
+            noise_version: 1,
+            bs58_ed25519_identity: None,
+        };
+        let agent = AuthorisedAgent::parse_contract_entry(entry)
+            .expect("a well-formed contract entry must parse");
+        view.add_agent(agent).await;
+
+        view.remove_agents_authorised_by(&orchestrator).await;
+
+        assert!(view.noise_view.all_nodes().is_empty());
+        assert!(!view.routing.is_known(&address(39322).ip()));
+    }
+
+    // On a live authorisation the authoriser is the transaction's sender, which the watcher passes
+    // to the parse.
+    #[tokio::test]
+    async fn an_agent_authorised_while_the_node_ran_is_removed_with_its_orchestrator() {
+        let view = view();
+        let sender = orchestrator(1);
+
+        let agent = AuthorisedAgent::parse_announced(
+            address(39322),
+            sender.clone(),
+            &bs58_noise_key(1),
+            1,
+            None,
+        )
+        .expect("a well-formed authorisation must parse");
+        view.add_agent(agent).await;
+
+        view.remove_agents_authorised_by(&sender).await;
+
+        assert!(view.noise_view.all_nodes().is_empty());
+        assert!(!view.routing.is_known(&address(39322).ip()));
     }
 }

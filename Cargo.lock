@@ -8641,6 +8641,7 @@ dependencies = [
  "clap",
  "colored",
  "console-subscriber",
+ "cosmwasm-std",
  "criterion",
  "crossbeam-channel",
  "csv",

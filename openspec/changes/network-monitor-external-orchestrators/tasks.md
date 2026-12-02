@@ -8,10 +8,10 @@
 
 ## 2. nym-node
 
-- [ ] 2.1 `AuthorisedAgent` carries the orchestrator that authorised it: from `authorised_by` in `parse_contract_entry`, and from the transaction's sender in `parse_announced`
-- [ ] 2.2 `AuthorisedAgentsView`: remove every entry authorised by a given orchestrator, through the same path as a single revocation so a shared host keeps its privileges until its last entry goes; every write to the view keeps the authoriser, including the whole-set replacement `replace_all` that #7446 adds if it merges first
-- [ ] 2.3 Watcher: pass the `MsgExecuteContract` sender on `AuthoriseNetworkMonitor`, handle `RevokeNetworkMonitorOrchestrator`, and add the two new variants to the ignored arm
-- [ ] 2.4 Tests in the view's module for the four scenarios of "Nym nodes mirror the revocation of an orchestrator onto the agents it authorised"
+- [x] 2.1 `AuthorisedAgent` carries the orchestrator that authorised it: from `authorised_by` in `parse_contract_entry`, and from the transaction's sender in `parse_announced`
+- [x] 2.2 `AuthorisedAgentsView`: remove every entry authorised by a given orchestrator, through the same path as a single revocation so a shared host keeps its privileges until its last entry goes; every write to the view keeps the authoriser, including the whole-set replacement `replace_all` that #7446 adds if it merges first
+- [x] 2.3 Watcher: pass the `MsgExecuteContract` sender on `AuthoriseNetworkMonitor`, handle `RevokeNetworkMonitorOrchestrator`, and add the two new variants to the ignored arm
+- [x] 2.4 Tests in the view's module for the four scenarios of "Nym nodes mirror the revocation of an orchestrator onto the agents it authorised"
 
 ## 3. `nym-jwt` and the bearer layer
 

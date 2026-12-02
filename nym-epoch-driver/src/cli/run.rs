@@ -72,7 +72,7 @@ pub(crate) async fn execute(args: Args) -> anyhow::Result<()> {
 
     let mut shutdown_manager = ShutdownManager::build_new_default()?;
 
-    let http_bearer_token = config.metrics.take_bearer_token()?;
+    let http_bearer_token = config.metrics.take_bearer_token();
     let http_bind_address = config.http.bind_address;
     let epoch_advancer =
         build_epoch_advancer(config, shutdown_manager.clone_shutdown_token()).await?;

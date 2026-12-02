@@ -8,6 +8,7 @@ use nym_task::ShutdownToken;
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tracing::info;
+use zeroize::Zeroizing;
 
 mod metrics;
 
@@ -22,7 +23,7 @@ impl HttpServer {
     /// Fails when `bind_address` cannot be bound.
     pub(crate) async fn bind(
         bind_address: SocketAddr,
-        metrics_bearer_token: String,
+        metrics_bearer_token: Zeroizing<String>,
         shutdown_token: ShutdownToken,
     ) -> anyhow::Result<Self> {
         let router = Router::new()
@@ -51,7 +52,7 @@ impl HttpServer {
             self.router
                 .into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(async move { self.shutdown_token.cancelled().await })
+        .with_graceful_shutdown(self.shutdown_token.cancelled_owned())
         .await
     }
 }

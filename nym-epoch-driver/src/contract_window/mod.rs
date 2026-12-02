@@ -3,6 +3,8 @@
 
 //! A local copy of the performance contract's per-epoch medians, enough to resolve every node's
 //! figure at the current epoch with the contract's own rule.
+//!
+//! X is the current epoch; R is the newest epoch at or before X with medians held for any node.
 
 use anyhow::bail;
 use nym_contracts_common::Percent;

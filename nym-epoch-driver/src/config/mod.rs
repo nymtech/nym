@@ -9,12 +9,12 @@ use nym_config::{
     read_config_from_toml_file, save_formatted_config_to_file,
 };
 use serde::{Deserialize, Serialize};
-use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use std::{fmt, io};
 use url::Url;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 mod template;
 
@@ -114,18 +114,24 @@ impl Http {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080);
 }
 
-#[derive(Debug, Deserialize, Serialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Deserialize, Serialize, Zeroize, ZeroizeOnDrop)]
 pub struct Metrics {
     /// Bearer token every request to the metrics route must carry.
     pub bearer_token: String,
 }
 
 impl Metrics {
-    pub fn take_bearer_token(&mut self) -> anyhow::Result<String> {
-        if self.bearer_token.is_empty() {
-            bail!("metrics token must not be empty")
-        }
-        Ok(std::mem::take(&mut self.bearer_token))
+    /// Moves the token out; `Config::validate` has already refused an empty one.
+    pub fn take_bearer_token(&mut self) -> Zeroizing<String> {
+        Zeroizing::new(std::mem::take(&mut self.bearer_token))
+    }
+}
+
+impl fmt::Debug for Metrics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Metrics")
+            .field("bearer_token", &"<redacted>")
+            .finish()
     }
 }
 

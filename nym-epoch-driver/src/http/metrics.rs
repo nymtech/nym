@@ -8,10 +8,10 @@ use nym_metrics::metrics;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-pub(super) fn routes(bearer_token: String) -> Router {
+pub(super) fn routes(bearer_token: Zeroizing<String>) -> Router {
     Router::new().route(
         "/prometheus",
-        get(prometheus_metrics).route_layer(AuthLayer::new(Arc::new(Zeroizing::new(bearer_token)))),
+        get(prometheus_metrics).route_layer(AuthLayer::new(Arc::new(bearer_token))),
     )
 }
 

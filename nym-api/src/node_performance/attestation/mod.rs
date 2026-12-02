@@ -4,6 +4,5 @@
 pub(crate) mod annotations;
 pub(crate) mod auxiliary;
 pub(crate) mod handlers;
-pub(crate) mod routing_view;
 #[cfg(test)]
 pub(crate) mod test_helpers;

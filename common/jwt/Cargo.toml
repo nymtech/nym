@@ -1,0 +1,23 @@
+[package]
+name = "nym-jwt"
+description = "Ed25519 JWTs naming their audience, verified only against a key the caller supplies"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation.workspace = true
+rust-version.workspace = true
+readme.workspace = true
+publish = true
+
+[dependencies]
+anyhow = { workspace = true }
+jwt-simple = { workspace = true }
+nym-crypto = { workspace = true, features = ["asymmetric", "naive_jwt"] }
+
+[dev-dependencies]
+nym-test-utils = { workspace = true, features = ["crypto-helpers"] }
+
+[lints]
+workspace = true

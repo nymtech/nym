@@ -56,11 +56,13 @@ The audience ties a token to one orchestrator, so a token captured at one operat
 
 ### Requirement: The shared bearer layer accepts an audit token beside its static token when configured to
 
-The bearer authentication layer of `nym-http-api-common` SHALL keep accepting a request that presents its static token, compared in constant time, exactly as it does today. It SHALL additionally offer a mode, compiled only under a `jwt` feature and enabled per layer by naming a handle to the verification keys and the expected audience, in which a request whose bearer value is not the static token is accepted when that value verifies as an audit token against any key the handle currently holds. While the handle holds no key the token MUST be refused. A layer built without that mode MUST behave as before, and a crate that does not enable the feature MUST compile none of it.
+The bearer authentication layer of `nym-http-api-common` SHALL keep accepting a request that presents its static token, compared in constant time, as it does today. It SHALL additionally offer a mode, compiled only under a `jwt` feature and enabled per layer by naming a handle to the verification keys and the expected audience, in which a request whose bearer value is not the static token is accepted when that value verifies as an audit token against any key the handle currently holds. While the handle holds no key the token MUST be refused. A layer built without that mode MUST accept only its static token, and a crate that does not enable the feature MUST compile none of it.
+
+The layer MUST refuse an empty bearer value, whatever it was built with, including a layer whose static token is empty.
 
 The layer MUST NOT write the presented header value or the parsed token to any log, at any level.
 
-The check has to live in the one layer rather than in a second layer beside it, because stacked layers each have to pass, and the requirement is that either credential suffices.
+The check has to live in the one layer rather than in a second layer beside it, because stacked layers each have to pass, and the requirement is that either credential suffices. An empty static token used to let in a request presenting an empty bearer value, which left the routes behind it open to anyone; some of the layer's users do not refuse an empty token at start-up.
 
 #### Scenario: The static token is still accepted
 - **WHEN** a request presents the layer's static token to a layer with the audit mode enabled
@@ -76,6 +78,10 @@ The check has to live in the one layer rather than in a second layer beside it, 
 
 #### Scenario: A layer without the mode accepts only its static token
 - **WHEN** a request presents a well-formed audit token to a layer built with the static token alone
+- **THEN** the request is refused
+
+#### Scenario: An empty bearer value is refused
+- **WHEN** a request presents `Authorization: Bearer` with an empty value to a layer whose static token is empty
 - **THEN** the request is refused
 
 #### Scenario: A presented secret is not logged

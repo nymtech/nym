@@ -8008,6 +8008,9 @@ dependencies = [
  "colored",
  "futures",
  "mime",
+ "nym-crypto",
+ "nym-jwt",
+ "nym-test-utils",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -8133,6 +8136,16 @@ dependencies = [
  "tokio-tun",
  "tokio-util",
  "url",
+]
+
+[[package]]
+name = "nym-jwt"
+version = "3.0.1"
+dependencies = [
+ "anyhow",
+ "jwt-simple",
+ "nym-crypto",
+ "nym-test-utils",
 ]
 
 [[package]]

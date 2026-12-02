@@ -50,6 +50,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 - The summary carries a verdict computed by the orchestrator from five checks, each reported with whether it passed, the per-kind scheduling figures, the agents alive and each agent's recent results, submission health, the five-hop sessions kept and discarded in the epoch scored last, and the settings that decide what the monitor measures and submits.
 - Results and aggregates, the routes that read the database, accept the operator token or an audit token: an Ed25519 JWT signed by an audit key, naming the orchestrator as its audience. Prometheus stays behind the operator token alone.
 - A new `nym-jwt` crate issues and verifies such tokens, and the shared bearer layer of `nym-http-api-common` gains an optional mode that accepts one beside its static token. The same file stops logging the presented secret at debug level.
+- **BREAKING** for nym-credential-proxy, nym-api and nym-node run with an empty token: the shared bearer layer refuses an empty bearer value, which it used to accept when its static token was empty too.
 - The verdict is also an operator gauge.
 
 ## Capabilities
@@ -70,7 +71,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 - Contracts: `contracts/network-monitors` and its common crate; a migration by the admin multisig with no data change. The performance contract is untouched.
 - `nym-node`: the agent watcher and the authorised-agents view.
 - `nym-network-monitor-v3`: the orchestrator (start-up, HTTP API, agent registry, storage and one migration, three new background tasks, telemetry), the orchestrator requests crate (new response types, the agent on testrun data, the protocol version and its field on two requests), the agent (run loop, shutdown) and its image.
-- New crate `common/jwt` (`nym-jwt`); `common/http-api-common` gains a `jwt` feature, off for its four other users (nym-api, nym-node, nym-geolocator, nym-credential-proxy); validator-client gains the contract's new messages and query.
+- New crate `common/jwt` (`nym-jwt`); `common/http-api-common` gains a `jwt` feature, off for its four other users (nym-api, nym-node, nym-geolocator, nym-credential-proxy), and refuses an empty bearer value for all of them; validator-client gains the contract's new messages and query.
 - nym-api: no code change. It stops receiving results from any orchestrator whose deployment does not set `--nym-api-submission-enabled true`, and its legacy scoring reads those results, so forgetting the switch on Nym's orchestrator is reward-affecting.
 - Scoring: nothing in how a node is measured, aggregated or submitted changes.
 - Cost for operators: submission fees are estimated at 10 to 16 NYM a day at about 1,000 nodes, paid by each operator.

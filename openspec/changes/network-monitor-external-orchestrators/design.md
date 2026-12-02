@@ -100,13 +100,17 @@ Alternatives considered: the functions in `nym-http-api-common` (issuing tokens 
 
 ### 7. The shared bearer layer gains an optional JWT mode
 
-`AuthLayer::new(token)` stays as it is for the four other users. A builder call, compiled under a new `jwt` feature, names a handle to the verification keys and the expected audience. The check order is the static constant-time compare first, then the token against each key the handle holds, and a handle holding no key refuses. The handle is a cloneable wrapper with one writer, the orchestrator's refresh task.
+The layer holds a list of accepted tokens and lets a request through when its bearer value matches any of them, checked in order. An accepted token is either a static token, compared in constant time, or, compiled only under a new `jwt` feature, a JWT for an expected audience verified against a handle to the verification keys, where a handle holding no key refuses. `AuthLayer::new` takes one accepted token and a static token converts into one, so the four other users compile unchanged; `AuthLayer::accepting` takes the list, which the orchestrator gives as its operator token followed by the JWT entry. The handle is a cloneable wrapper over a lock, with one writer, the orchestrator's refresh task.
 
 It has to be one layer. Stacked tower layers each have to pass, and the requirement is that either credential suffices.
 
+The layer refuses an empty bearer value, whatever it was built with. It used to accept one when its static token was empty too, which left the routes behind an empty token open to anyone. The orchestrator and nym-geolocator refuse an empty token at start-up; nym-credential-proxy, nym-api and nym-node do not.
+
 The same file logs the raw header and the parsed token at debug level today. Both lines go.
 
-Costs: optional crypto dependencies in a published crate, the first `nym-*` dependency of `nym-http-api-common`, and a larger test matrix.
+Costs: optional crypto dependencies in a published crate, the first `nym-*` dependency of `nym-http-api-common`, and a larger test matrix; an operator running nym-credential-proxy, nym-api or nym-node with an empty token gets 401 on the routes behind it after upgrading.
+
+Alternatives considered: a builder call adding the JWT mode to a static-token layer (no layer could accept a JWT alone, and the optional setting was duplicated in the layer and its service); `arc-swap` for the handle (reads without a lock, but one more dependency in a published crate for a set written every 10 minutes).
 
 ### 8. Public when served from memory, a token when it reads the database
 

@@ -15,11 +15,11 @@
 
 ## 3. `nym-jwt` and the bearer layer
 
-- [ ] 3.1 New workspace crate `common/jwt` (`nym-jwt`): issue a token for an audience and a lifetime, verify one against a key and an expected audience; EdDSA only, audience required, the key always the caller's
-- [ ] 3.2 Tests for the five scenarios of "An audit token is an Ed25519 JWT naming its audience and its expiry", with keys from `nym_test_utils`
-- [ ] 3.3 `nym-http-api-common`: a `jwt` feature; the verification keys handle (cloneable, one writer, holding a set); the builder call on `AuthLayer` naming the handle and the audience; static compare first, then the token against each held key, no key held refuses
-- [ ] 3.4 Remove the two debug log lines in `bearer_auth.rs` that print the header value and the parsed token
-- [ ] 3.5 Tests for the scenarios of "The shared bearer layer accepts an audit token beside its static token when configured to" that need no log capture
+- [x] 3.1 New workspace crate `common/jwt` (`nym-jwt`): issue a token for an audience and a lifetime, verify one against a key and an expected audience; EdDSA only, audience required, the key always the caller's
+- [x] 3.2 Tests for the five scenarios of "An audit token is an Ed25519 JWT naming its audience and its expiry", with keys from `nym_test_utils`
+- [x] 3.3 `nym-http-api-common`: a `jwt` feature; the layer holds a list of accepted tokens checked in order, each a static token or a JWT entry naming the verification keys handle (cloneable, one writer, holding a set) and the audience; `AuthLayer::new` takes one accepted token, `AuthLayer::accepting` the list; a JWT is checked against each held key, no key held refuses; an empty bearer value is always refused
+- [x] 3.4 Remove the two debug log lines in `bearer_auth.rs` that print the header value and the parsed token
+- [x] 3.5 Tests for the scenarios of "The shared bearer layer accepts an audit token beside its static token when configured to" that need no log capture
 
 ## 4. Orchestrator: results carry their agent
 

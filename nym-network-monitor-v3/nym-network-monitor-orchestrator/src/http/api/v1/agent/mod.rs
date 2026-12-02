@@ -218,8 +218,9 @@ async fn request_work_assignment(
         return Err(ApiError::AgentNotAnnounced);
     }
 
-    // 2. hand out a due five-hop mixnet run, else the most overdue one-hop kind
-    let assignment = state.assign_work().await?;
+    // 2. hand out a due five-hop mixnet run, else the most overdue one-hop kind, recorded against
+    // the ipv4 address the agent is known by
+    let assignment = state.assign_work(body.mix_addresses.v4).await?;
     // a one-hop assignment is counted per kind where it is built, and a five-hop mixnet run is not
     // counted
     if assignment.is_none() {

@@ -280,7 +280,7 @@ mod tests {
         };
         storage
             .storage_manager
-            .insert_test_run(&run, &measurements)
+            .insert_test_run(&run, None, &measurements)
             .await
             .unwrap();
     }

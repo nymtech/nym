@@ -67,10 +67,15 @@ impl AppState {
         }
     }
 
-    /// Hands the requesting agent a due five-hop mixnet run, else one assignment of whichever
-    /// enabled one-hop kind is most overdue. `None` when nothing is due.
-    pub(crate) async fn assign_work(&self) -> Result<Option<WorkAssignment>, ApiError> {
-        self.work_manager.assign_work(&self.storage).await
+    /// Hands the agent at `agent_address` a due five-hop mixnet run, else one assignment of
+    /// whichever enabled one-hop kind is most overdue. `None` when nothing is due.
+    pub(crate) async fn assign_work(
+        &self,
+        agent_address: SocketAddr,
+    ) -> Result<Option<WorkAssignment>, ApiError> {
+        self.work_manager
+            .assign_work(&self.storage, agent_address)
+            .await
     }
 
     /// Persists a completed test run result with its measurements, under the kind the orchestrator
@@ -181,11 +186,20 @@ impl AppState {
             .await
             .map_err(|err| storage_failure("get_testruns_in_progress_paginated", err))?;
 
+        let items = in_progress
+            .into_iter()
+            .map(TestRunInProgressData::try_from)
+            .collect::<anyhow::Result<Vec<_>>>()
+            .map_err(|err| {
+                error!("could not build an in-progress testrun out of a stored row: {err}");
+                ApiError::MalformedStoredData
+            })?;
+
         Ok(PagedResult {
             page: pagination.page(),
-            per_page: in_progress.len(),
+            per_page: items.len(),
             total,
-            items: in_progress.into_iter().map(Into::into).collect(),
+            items,
         })
     }
 

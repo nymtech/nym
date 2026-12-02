@@ -549,7 +549,11 @@ mod tests {
                 .unwrap();
             storage
                 .storage_manager
-                .insert_test_run(&minimal_test_run(node_id), &minimal_measurements(*kind))
+                .insert_test_run(
+                    &minimal_test_run(node_id),
+                    None,
+                    &minimal_measurements(*kind),
+                )
                 .await
                 .unwrap();
         }
@@ -799,7 +803,7 @@ mod tests {
         ] {
             storage
                 .storage_manager
-                .insert_test_run(&minimal_test_run(1), &measurements)
+                .insert_test_run(&minimal_test_run(1), None, &measurements)
                 .await
                 .unwrap();
         }

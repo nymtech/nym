@@ -571,6 +571,11 @@ pub struct TestRunData {
     #[cfg_attr(feature = "openapi", schema(value_type = String))]
     pub tested_address: SocketAddr,
 
+    /// The agent the run was handed to, by the ipv4 mixnet address it announced. `None` for a run
+    /// stored before agents were recorded.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub agent: Option<SocketAddr>,
+
     /// When the test run completed and was recorded.
     /// Serialised as an RFC 3339 timestamp string.
     #[serde(with = "time::serde::rfc3339")]
@@ -661,6 +666,11 @@ pub struct TestRunInProgressData {
     /// What this run was dispatched to measure, which for a dual-role node
     /// also says which of its roles.
     pub test_kind: TestKind,
+
+    /// The agent the run was handed to, by the ipv4 mixnet address it announced. `None` for a run
+    /// handed out before agents were recorded.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub agent: Option<SocketAddr>,
 
     /// When the test run was handed out to an agent. Serialised as an
     /// RFC 3339 timestamp string.

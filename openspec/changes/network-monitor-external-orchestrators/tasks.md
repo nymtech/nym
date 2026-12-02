@@ -23,11 +23,11 @@
 
 ## 4. Orchestrator: results carry their agent
 
-- [ ] 4.1 Migration `08_testrun_agent.sql`, the only one of this change: a nullable agent column on `testrun_in_progress` and on each of the four per-kind result tables
-- [ ] 4.2 Hand-out and submission: `assign_work` receives the requesting agent's announced ipv4 mixnet address and writes it on the one-hop in-progress rows it creates; storing a result carries it onto the completed row
-- [ ] 4.3 Requests crate and results routes: the agent on completed and in-progress testrun data, optional, with its OpenAPI schema
-- [ ] 4.4 The per-agent read for the summary: for each agent, the results of the last hour across the four result tables and how many received nothing on every interface, as plain per-table queries
-- [ ] 4.5 Tests: a result is stored under the agent its target was handed to; a row without an agent reads back with none; the per-agent counts over a mix of kinds, with rows without an agent counted for nobody
+- [x] 4.1 Migration `08_testrun_agent.sql`, the only one of this change: a nullable agent column on `testrun_in_progress` and on each of the four per-kind result tables
+- [x] 4.2 Hand-out and submission: `assign_work` receives the requesting agent's announced ipv4 mixnet address and writes it on the one-hop in-progress rows it creates; storing a result carries it onto the completed row
+- [x] 4.3 Requests crate and results routes: the agent on completed and in-progress testrun data, optional, with its OpenAPI schema
+- [x] 4.4 The per-agent read for the summary: for each agent, the results of the last hour across the four result tables and how many received nothing on every interface, as plain per-table queries
+- [x] 4.5 Tests: a result is stored under the agent its target was handed to; the per-agent counts over a mix of kinds, with rows without an agent counted for nobody
 
 ## 5. Orchestrator: configuration and start-up
 

@@ -4,11 +4,11 @@
 use crate::orchestrator::prometheus::{PROMETHEUS_METRICS, PrometheusMetric};
 use crate::storage::manager::StorageManager;
 use crate::storage::models::{
-    AssignedTestrun, AssignmentRequest, CompletedTestRun, ConfigScoreCandidate, DescribedNodeRoles,
-    FiveHopMixnetGatewayCandidate, FiveHopMixnetRunRequest, FiveHopMixnetRunSubmission,
-    FiveHopMixnetSession, KindHead, KindSchedule, MixnetEpochAggregate, MixnetEpochConfigScore,
-    MixnetEpochFiveHopLiveness, NewTestRun, NodeAwaitingCapabilityRefresh, NodeChainCapability,
-    NymNode, TestKind, TestRunInProgress, TestRunSubmission, TestRunWindow,
+    AgentRecentResults, AssignedTestrun, AssignmentRequest, CompletedTestRun, ConfigScoreCandidate,
+    DescribedNodeRoles, FiveHopMixnetGatewayCandidate, FiveHopMixnetRunRequest,
+    FiveHopMixnetRunSubmission, FiveHopMixnetSession, KindHead, KindSchedule, MixnetEpochAggregate,
+    MixnetEpochConfigScore, MixnetEpochFiveHopLiveness, NewTestRun, NodeAwaitingCapabilityRefresh,
+    NodeChainCapability, NymNode, TestKind, TestRunInProgress, TestRunSubmission, TestRunWindow,
 };
 use anyhow::Context;
 use nym_network_monitor_orchestrator_requests::models::{Pagination, RunMeasurements};
@@ -17,6 +17,7 @@ use nym_validator_client::nyxd::nym_mixnet_contract_common::EpochId;
 use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteAutoVacuum, SqliteSynchronous};
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -147,9 +148,20 @@ impl NetworkMonitorStorage {
             .await
     }
 
+    /// Each agent's one-hop results since `since`, sorted by address; see
+    /// [`StorageManager::get_recent_results_by_agent`].
+    pub(crate) async fn get_recent_results_by_agent(
+        &self,
+        since: OffsetDateTime,
+    ) -> anyhow::Result<Vec<AgentRecentResults>> {
+        self.storage_manager
+            .get_recent_results_by_agent(since)
+            .await
+    }
+
     /// Atomically selects the nodes due for one kind and marks each as having a test run in
-    /// progress, leased for `schedule.lease_budget` from now. One target for a stress kind, up to
-    /// `schedule.wave_size` for a liveness one.
+    /// progress for the agent at `agent_address`, leased for `schedule.lease_budget` from now. One
+    /// target for a stress kind, up to `schedule.wave_size` for a liveness one.
     ///
     /// Resolves the schedule's durations against a single `now`, so every gate applied and every row
     /// stamped by one assignment agrees on when it happened.
@@ -165,6 +177,7 @@ impl NetworkMonitorStorage {
     pub(crate) async fn assign_next_testruns(
         &self,
         schedule: &KindSchedule,
+        agent_address: SocketAddr,
     ) -> anyhow::Result<Vec<AssignedTestrun>> {
         let now = OffsetDateTime::now_utc();
         let request = AssignmentRequest {
@@ -173,6 +186,7 @@ impl NetworkMonitorStorage {
             last_tested_before: now - schedule.staleness_age,
             expires_at: now + schedule.lease_budget,
             wave_size: schedule.wave_size,
+            agent_address,
         };
 
         self.storage_manager.assign_next_testruns(&request).await
@@ -804,8 +818,8 @@ impl NetworkMonitorStorage {
 mod tests {
     use super::*;
     use crate::storage::models::{
-        FIXTURE_SEEN_AT, bond_only, described_node, gateway, minimal_measurements,
-        minimal_test_run, mixnode,
+        FIXTURE_AGENT_ADDRESS, FIXTURE_SEEN_AT, bond_only, described_node, gateway,
+        minimal_measurements, minimal_test_run, mixnode,
     };
     use strum::IntoEnumIterator;
 
@@ -836,7 +850,7 @@ mod tests {
         };
         storage
             .storage_manager
-            .insert_test_run(&run, &minimal_measurements(kind))
+            .insert_test_run(&run, None, &minimal_measurements(kind))
             .await
             .unwrap();
     }
@@ -878,7 +892,10 @@ mod tests {
         let schedule = schedule(TestKind::MixnodeLiveness, 10);
 
         let due = storage.count_due_candidates(&schedule).await.unwrap();
-        let assigned = storage.assign_next_testruns(&schedule).await.unwrap();
+        let assigned = storage
+            .assign_next_testruns(&schedule, FIXTURE_AGENT_ADDRESS)
+            .await
+            .unwrap();
 
         assert_eq!(2, due, "the gateway is not a mixnode liveness candidate");
         assert_eq!(due as usize, assigned.len());

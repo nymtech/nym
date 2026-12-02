@@ -49,6 +49,7 @@ nym-bridges = { workspace = true }
 nym-client-core = { workspace = true }
 nym-config = { workspace = true }
 nym-connection-monitor = { path = "../common/nym-connection-monitor" }
+nym-credential-storage = { workspace = true, features = ["persistent-storage"] }
 nym-credentials = { workspace = true }
 nym-credentials-interface = { workspace = true }
 nym-crypto = { workspace = true, features = ["rand"] }

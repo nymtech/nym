@@ -7683,6 +7683,7 @@ dependencies = [
  "nym-client-core",
  "nym-config",
  "nym-connection-monitor",
+ "nym-credential-storage",
  "nym-credentials",
  "nym-credentials-interface",
  "nym-crypto",

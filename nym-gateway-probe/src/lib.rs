@@ -455,11 +455,15 @@ impl Probe {
             .acquire(&disconnected_mixnet_client, &storage)
             .await?;
 
-        let bandwidth_provider = build_bandwidth_controller(
-            &self.network,
-            storage.credential_store().clone(),
-            credential.use_mock_ecash,
-        )?;
+        // Decoupled storage from mixnet one. The mixnet client is shut down in the middle of the run
+        // and registration needs it after that
+        let credential_store = nym_credential_storage::persistent_storage::PersistentStorage::new(
+            &storage_paths.credential_database_path,
+            None,
+        )
+        .await?;
+        let bandwidth_provider =
+            build_bandwidth_controller(&self.network, credential_store, credential.use_mock_ecash)?;
 
         // Mixnet client start
         let mixnet_client = if self.config.test_mode.needs_mixnet() {

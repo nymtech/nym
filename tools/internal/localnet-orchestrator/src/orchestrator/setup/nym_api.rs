@@ -491,7 +491,6 @@ impl LocalnetOrchestrator {
                 "--mnemonic",
                 &mnemonic,
                 "--enable-zk-nym",
-                "--allow-illegal-ips",
                 "--utility-routes-bearer",
                 NYM_API_UTILITY_BEARER,
                 "--announce-address",
@@ -537,7 +536,7 @@ while [ ! -f /root/.nym/nym-api/default/dkg_ready ]; do
     sleep 0.5;
 done;
 
-nym-api -c /root/.nym/nym-api/default/localnet.env run --allow-illegal-ips --announce-address http://${CONTAINER_IP}:8000"#;
+nym-api -c /root/.nym/nym-api/default/localnet.env run --unsafe-allow-illegal-ips --announce-address http://${CONTAINER_IP}:8000"#;
 
         // 2. start the api in the background
         run_container(

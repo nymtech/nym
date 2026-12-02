@@ -17,25 +17,35 @@ import { fileURLToPath } from 'node:url';
 import type { Snippet } from '../retrieval/types.ts';
 import { openRepo, pageLinks, sitePages } from './repo.mts';
 import { buildAll } from './records.mts';
+import { requirementBlocks } from './openspec.mts';
+import { codeCitations } from './extract.mts';
+import { fenceTracker } from '@nymproject/retrieval-indexer/mdx';
 
 const git = (root: string, ...args: string[]): string => execFileSync('git', ['-C', root, ...args], { encoding: 'utf-8' }).trim();
 
 const jsonl = (records: Snippet[]): string => records.map((r) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : '');
 
 /**
- * Copy each <spec>/spec.md under `from` to `to`, and return the spec names.
- * Fails on a spec that the codex checks would refuse: one with no Requirements
- * section or no requirement.
+ * The spec names under `from`. Fails on a spec that the codex checks would
+ * refuse: one with no Requirements section or no requirement. Headings inside
+ * a code fence do not count.
  */
-function copySpecs(from: string, to: string): string[] {
+function checkSpecs(from: string): string[] {
   const specs = fs.existsSync(from)
     ? fs.readdirSync(from, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(from, e.name, 'spec.md'))).map((e) => e.name).sort()
     : [];
   const empty = specs.filter((spec) => {
     const text = fs.readFileSync(path.join(from, spec, 'spec.md'), 'utf-8');
-    return !/^## Requirements\s*$/m.test(text) || !/^### Requirement:/m.test(text);
+    const fence = fenceTracker();
+    const section = text.split('\n').some((line) => fence(line) === null && /^## Requirements\s*$/.test(line));
+    return !section || requirementBlocks(text).length === 0;
   });
   if (empty.length) throw new Error(`these specs have no "## Requirements" section or no "### Requirement:" block, so codex would refuse them: ${empty.join(', ')}`);
+  return specs;
+}
+
+/** Copy each <spec>/spec.md under `from` to `to`. */
+function copySpecs(from: string, to: string, specs: string[]): string[] {
   for (const spec of specs) {
     fs.mkdirSync(path.join(to, spec), { recursive: true });
     fs.copyFileSync(path.join(from, spec, 'spec.md'), path.join(to, spec, 'spec.md'));
@@ -52,12 +62,17 @@ async function main(argv: string[]): Promise<void> {
   const repo = openRepo(root ? path.resolve(root) : undefined);
 
   // The manifest names HEAD, so the pushed files must be the files of HEAD.
-  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs');
+  // The cited source files are read by extractCode, so they must match HEAD too.
+  const sources = [...new Set(codeCitations(repo).map((c) => c.id.slice(repo.repo.length + 1, c.id.indexOf('#'))))];
+  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs', ...sources);
   if (dirty) throw new Error(`commit or remove these changes first, or the push will not match HEAD:\n${dirty}`);
 
   const built = await buildAll(repo);
   const { errors } = built;
   if (errors.length) throw new Error(`the records have errors; run records.mts:\n${errors.join('\n')}`);
+  // Check the specs before either target is changed.
+  const specsIn = path.join(repo.root, 'openspec', 'specs');
+  const specNames = checkSpecs(specsIn);
 
   // snippets/<repo>/: replaced in full.
   const snippetsOut = path.join(target, 'snippets', repo.repo);
@@ -75,7 +90,7 @@ async function main(argv: string[]): Promise<void> {
   // openspec/<repo>/specs/: replaced in full.
   const specsOut = path.join(target, 'openspec', repo.repo, 'specs');
   fs.rmSync(specsOut, { recursive: true, force: true });
-  const specs = copySpecs(path.join(repo.root, 'openspec', 'specs'), specsOut);
+  const specs = copySpecs(specsIn, specsOut, specNames);
 
   console.log(`snippets/${repo.repo}/: ${built.prose.length} prose, ${built.requirement.length} requirement, ${built.diagram.length} diagram, ${built.code.length} code, ${built.model.length} model records, ${Object.keys(links).length} page links; commit ${commit.slice(0, 10)}`);
   console.log(`openspec/${repo.repo}/specs/: ${specs.length} specifications`);

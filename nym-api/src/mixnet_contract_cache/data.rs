@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tendermint::block::Height;
 
-const TOTAL_SUPPLY_AMOUNT: u128 = 1_000_000_000_000_000; // 1B tokens
+/// 1B NYM in unym (6 decimals).
+const TOTAL_SUPPLY_AMOUNT: u128 = 1_000_000_000_000_000;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ConfigScoreData {

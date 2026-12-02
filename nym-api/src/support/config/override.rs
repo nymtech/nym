@@ -41,7 +41,7 @@ impl From<init::Args> for OverrideConfig {
             // irrelevant for --init command because we set the value in --run
             address_cache_ttl: None,
             address_cache_capacity: None,
-            unsafe_allow_illegal_ips: args.unsafe_allow_illegal_ips,
+            unsafe_allow_illegal_ips: false,
         }
     }
 }

@@ -52,6 +52,16 @@ impl CachedFamilyMember {
     }
 }
 
+impl From<&CachedFamilyMember> for NodeFamilyMember {
+    fn from(value: &CachedFamilyMember) -> Self {
+        NodeFamilyMember {
+            node_id: value.node_id,
+            joined_at: value.joined_at,
+            stake_information: value.node_stake_information.clone(),
+        }
+    }
+}
+
 /// Pending invitation entry for a family.
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct CachedFamilyInvitation {
@@ -71,6 +81,15 @@ impl From<PendingFamilyInvitationDetails> for CachedFamilyInvitation {
                 invitation.invitation.expires_at as i64,
             )
             .unwrap_or(OffsetDateTime::UNIX_EPOCH),
+        }
+    }
+}
+
+impl From<&CachedFamilyInvitation> for PendingFamilyInvitation {
+    fn from(value: &CachedFamilyInvitation) -> Self {
+        PendingFamilyInvitation {
+            node_id: value.node_id,
+            expires_at: value.expires_at,
         }
     }
 }
@@ -108,6 +127,22 @@ pub(crate) struct CachedFamily {
 
     /// Outstanding invitations issued by the family owner.
     pub(crate) pending_invitations: Vec<CachedFamilyInvitation>,
+}
+
+impl From<&CachedFamily> for NodeFamily {
+    fn from(value: &CachedFamily) -> Self {
+        NodeFamily {
+            id: value.id,
+            name: value.name.clone(),
+            description: value.description.clone(),
+            owner: value.owner.clone(),
+            average_node_age: value.average_node_age,
+            total_stake: value.total_stake.clone(),
+            created_at: value.created_at,
+            members: value.members.iter().map(Into::into).collect(),
+            pending_invitations: value.pending_invitations.iter().map(Into::into).collect(),
+        }
+    }
 }
 
 /// The node families contract at a snapshot height, joined with the node details read there.
@@ -273,41 +308,6 @@ impl CachedFamilyBuilder {
                 updated.amount += e.amount;
                 updated
             })
-    }
-}
-
-impl From<&CachedFamilyInvitation> for PendingFamilyInvitation {
-    fn from(value: &CachedFamilyInvitation) -> Self {
-        PendingFamilyInvitation {
-            node_id: value.node_id,
-            expires_at: value.expires_at,
-        }
-    }
-}
-
-impl From<&CachedFamilyMember> for NodeFamilyMember {
-    fn from(value: &CachedFamilyMember) -> Self {
-        NodeFamilyMember {
-            node_id: value.node_id,
-            joined_at: value.joined_at,
-            stake_information: value.node_stake_information.clone(),
-        }
-    }
-}
-
-impl From<&CachedFamily> for NodeFamily {
-    fn from(value: &CachedFamily) -> Self {
-        NodeFamily {
-            id: value.id,
-            name: value.name.clone(),
-            description: value.description.clone(),
-            owner: value.owner.clone(),
-            average_node_age: value.average_node_age,
-            total_stake: value.total_stake.clone(),
-            created_at: value.created_at,
-            members: value.members.iter().map(Into::into).collect(),
-            pending_invitations: value.pending_invitations.iter().map(Into::into).collect(),
-        }
     }
 }
 

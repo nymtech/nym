@@ -21,13 +21,11 @@ use nym_node_requests::api::SignedLewesProtocol;
 use nym_noise_keys::NoiseVersion;
 use nym_sphinx_addressing::clients::{Recipient, RecipientBytes};
 use std::net::IpAddr;
+use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 /// Every `build_information` field the directory does not hold.
 const UNKNOWN: &str = "unknown";
-
-/// The Unix epoch, in the format nym-node reports its build timestamp in.
-const UNIX_EPOCH_BUILD_TIMESTAMP: &str = "1970-01-01T00:00:00+00:00";
 
 /// One node as the described routes serve it at a snapshot height, from its verified directory
 /// entries, its bond, the key rotation in force and the height's block time.
@@ -160,9 +158,15 @@ fn host_keys(
 
 /// The build information, of which the directory holds only the version.
 fn build_information(build_version: String) -> BinaryBuildInformationOwned {
+    // SAFETY: RFC3339 cannot represent only years outside 0..=9999 and sub-minute offsets
+    #[allow(clippy::expect_used)]
+    let build_timestamp = OffsetDateTime::UNIX_EPOCH
+        .format(&Rfc3339)
+        .expect("the unix epoch is representable in RFC3339");
+
     BinaryBuildInformationOwned {
         binary_name: "nym-node".to_string(),
-        build_timestamp: UNIX_EPOCH_BUILD_TIMESTAMP.to_string(),
+        build_timestamp,
         build_version,
         commit_sha: UNKNOWN.to_string(),
         commit_timestamp: UNKNOWN.to_string(),
@@ -225,7 +229,7 @@ mod tests {
 
         assert_eq!(build.build_version, "1.20.0");
         assert_eq!(build.binary_name, "nym-node");
-        assert_eq!(build.build_timestamp, "1970-01-01T00:00:00+00:00");
+        assert_eq!(build.build_timestamp, "1970-01-01T00:00:00Z");
         for field in [
             build.commit_sha,
             build.commit_timestamp,

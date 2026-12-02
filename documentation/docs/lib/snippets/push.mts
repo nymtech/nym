@@ -15,7 +15,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Snippet } from '../retrieval/types.ts';
-import { openRepo, pageLinks } from './repo.mts';
+import { openRepo, pageLinks, sitePages } from './repo.mts';
 import { buildAll } from './records.mts';
 
 const git = (root: string, ...args: string[]): string => execFileSync('git', ['-C', root, ...args], { encoding: 'utf-8' }).trim();
@@ -52,7 +52,7 @@ async function main(argv: string[]): Promise<void> {
   const repo = openRepo(root ? path.resolve(root) : undefined);
 
   // The manifest names HEAD, so the pushed files must be the files of HEAD.
-  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), 'openspec/specs');
+  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs');
   if (dirty) throw new Error(`commit or remove these changes first, or the push will not match HEAD:\n${dirty}`);
 
   const built = await buildAll(repo);

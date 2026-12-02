@@ -4,7 +4,6 @@
 use super::v1::gateway::models::Wireguard;
 use super::v1::metrics::models::SessionStats;
 use crate::api::SignedLewesProtocol;
-use crate::api::v1::authenticator::models::Authenticator;
 use crate::api::v1::gateway::models::{Gateway, WebSockets};
 use crate::api::v1::health::models::NodeHealth;
 use crate::api::v1::ip_packet_router::models::IpPacketRouter;
@@ -91,11 +90,6 @@ pub trait NymNodeApiClientExt: ApiClient {
 
     async fn get_ip_packet_router(&self) -> Result<IpPacketRouter, NymNodeApiClientError> {
         self.get_json_from(routes::api::v1::ip_packet_router_absolute())
-            .await
-    }
-
-    async fn get_authenticator(&self) -> Result<Authenticator, NymNodeApiClientError> {
-        self.get_json_from(routes::api::v1::authenticator_absolute())
             .await
     }
 

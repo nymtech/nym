@@ -15,21 +15,6 @@ pub enum GatewayWireguardError {
     #[error("registration is not in progress for the provided peer key")]
     RegistrationNotInProgress,
 
-    #[error("missing reply_to for old client")]
-    MissingReplyToForOldClient,
-
-    #[error("unknown version number")]
-    UnknownAuthenticatorVersion,
-
-    #[error("unsupported authenticator version")]
-    UnsupportedAuthenticatorVersion,
-
-    #[error("mac does not verify")]
-    AuthenticatorMacVerificationFailure,
-
-    #[error("no credential received")]
-    MissingAuthenticatorCredential,
-
     #[error(transparent)]
     UpgradeModeEnable(#[from] UpgradeModeEnableError),
 
@@ -38,21 +23,10 @@ pub enum GatewayWireguardError {
 
     #[error(transparent)]
     GatewayStorageError(#[from] nym_gateway_storage::error::GatewayStorageError),
-
-    #[error("failed to serialise authenticator response packet: {source}")]
-    AuthenticatorResponseSerialisationFailure { source: Box<bincode::ErrorKind> },
 }
 
 impl GatewayWireguardError {
     pub fn internal(message: impl Into<String>) -> Self {
         GatewayWireguardError::InternalError(message.into())
-    }
-
-    pub fn authenticator_response_serialisation(
-        source: impl Into<Box<bincode::ErrorKind>>,
-    ) -> Self {
-        GatewayWireguardError::AuthenticatorResponseSerialisationFailure {
-            source: source.into(),
-        }
     }
 }

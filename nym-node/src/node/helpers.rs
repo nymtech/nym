@@ -75,7 +75,6 @@ pub(crate) struct DisplayDetails {
 
     pub(crate) exit_network_requester_address: String,
     pub(crate) exit_ip_packet_router_address: String,
-    pub(crate) exit_authenticator_address: String,
 
     pub(crate) lewes_protocol: DisplayLpDetails,
     pub(crate) build_version: String,
@@ -111,11 +110,6 @@ impl Display for DisplayDetails {
             f,
             "exit ip packet router address: {}",
             self.exit_ip_packet_router_address
-        )?;
-        writeln!(
-            f,
-            "exit authenticator address: {}",
-            self.exit_authenticator_address
         )?;
         writeln!(f, "lewes protocol: {}", self.lewes_protocol)?;
         writeln!(f, "build version: {}", self.build_version)?;

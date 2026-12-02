@@ -285,7 +285,7 @@ mod tests {
     fn wg_config(port: u16) -> WireguardConfiguration {
         WireguardConfiguration {
             public_key: x25519::PrivateKey::from_secret([9; 32]).public_key(),
-            psk: None,
+            psk: [7; 32].into(),
             endpoint: SocketAddr::from(([192, 0, 2, 1], port)),
             private_ipv4: Ipv4Addr::new(10, 1, 2, 3),
             private_ipv6: Ipv6Addr::LOCALHOST,

@@ -255,10 +255,6 @@ pub struct ServiceProvidersKeys {
 
     ipr_ed25519: ed25519::PublicKey,
     ipr_x25519: x25519::PublicKey,
-
-    // TODO: those should be moved to WG section
-    auth_ed25519: ed25519::PublicKey,
-    auth_x25519: x25519::PublicKey,
 }
 
 impl ServiceProvidersKeys {
@@ -348,38 +344,11 @@ impl ServiceProvidersKeys {
         .await
     }
 
-    pub async fn initialise_authenticator<R: CryptoRng>(
-        rng: &mut R,
-        config: &ServiceProvidersConfig,
-        registration: &GatewayRegistration,
-    ) -> Result<(), ServiceProvidersError> {
-        trace!("initialising authenticator keys");
-        Self::initialise_client_keys(
-            rng,
-            "authenticator",
-            config
-                .storage_paths
-                .authenticator
-                .ed25519_identity_storage_paths(),
-            config
-                .storage_paths
-                .authenticator
-                .x25519_diffie_hellman_storage_paths(),
-            &config.storage_paths.authenticator.ack_key_file,
-        )?;
-        Self::initialise_client_gateway_storage(
-            &config.storage_paths.authenticator.gateway_registrations,
-            registration,
-        )
-        .await?;
-        Ok(())
-    }
-
     pub async fn initialise(
         config: &ServiceProvidersConfig,
         public_key: ed25519::PublicKey,
     ) -> Result<(), ServiceProvidersError> {
-        // generate all the keys for NR, IPR and AUTH
+        // generate all the keys for NR and IPR
         // `ThreadRng` is not `Send`, and this rng is passed into the async initialisers below
         let mut rng = os_rng();
 
@@ -390,9 +359,6 @@ impl ServiceProvidersKeys {
 
         // IPR:
         Self::initialise_ip_packet_router_requester(&mut rng, config, &gateway_details).await?;
-
-        // Authenticator
-        Self::initialise_authenticator(&mut rng, config, &gateway_details).await?;
 
         Ok(())
     }
@@ -422,24 +388,11 @@ impl ServiceProvidersKeys {
             "ip packet router x25519",
         )?;
 
-        let auth_paths = &config.storage_paths.authenticator;
-        let auth_ed25519 = load_key(
-            &auth_paths.public_ed25519_identity_key_file,
-            "authenticator ed25519",
-        )?;
-
-        let auth_x25519 = load_key(
-            &auth_paths.public_x25519_diffie_hellman_key_file,
-            "authenticator x25519",
-        )?;
-
         Ok(ServiceProvidersKeys {
             nr_ed25519,
             nr_x25519,
             ipr_ed25519,
             ipr_x25519,
-            auth_ed25519,
-            auth_x25519,
         })
     }
 }
@@ -549,18 +502,11 @@ impl NodeDetails {
             address: self.exit_ip_packet_router_address().to_string(),
         };
 
-        let auth_details = api_requests::v1::authenticator::models::Authenticator {
-            encoded_identity_key: self.service_providers.auth_ed25519.to_base58_string(),
-            encoded_x25519_key: self.service_providers.auth_x25519.to_base58_string(),
-            address: self.exit_authenticator_address().to_string(),
-        };
-
         http_config
             .with_mixnode_details(mixnode_details)
             .with_gateway_details(gateway_details)
             .with_network_requester_details(nr_details)
             .with_ip_packet_router_details(ipr_details)
-            .with_authenticator_details(auth_details)
     }
 
     pub(crate) fn build_http_app_static_node_information(
@@ -629,14 +575,6 @@ impl NodeDetails {
         )
     }
 
-    pub(crate) fn exit_authenticator_address(&self) -> Recipient {
-        Recipient::new(
-            self.service_providers.auth_ed25519,
-            self.service_providers.auth_x25519,
-            self.identity_key,
-        )
-    }
-
     pub(crate) fn directory_mixnet_service_providers(
         &self,
     ) -> nym_directory_types::MixnetServiceProviders {
@@ -646,9 +584,6 @@ impl NodeDetails {
             }),
             internet_packet_router: Some(nym_directory_types::InternetPacketRouter {
                 address: self.exit_ip_packet_router_address().to_bytes().to_vec(),
-            }),
-            authenticator: Some(nym_directory_types::Authenticator {
-                address: self.exit_authenticator_address().to_bytes().to_vec(),
             }),
         }
     }
@@ -733,8 +668,6 @@ pub(crate) fn mock_node_details() -> NodeDetails {
     let nr_x25519 = x25519::KeyPair::new(&mut rng);
     let ipr_ed25519 = ed25519::KeyPair::new(&mut rng);
     let ipr_x25519 = x25519::KeyPair::new(&mut rng);
-    let auth_ed25519 = ed25519::KeyPair::new(&mut rng);
-    let auth_x25519 = x25519::KeyPair::new(&mut rng);
     let wireguard_key = x25519::KeyPair::new(&mut rng);
 
     let lp_key = nym_lp::peer::DHKeyPair::new(&mut rng).unwrap();
@@ -763,8 +696,6 @@ pub(crate) fn mock_node_details() -> NodeDetails {
             nr_x25519: *nr_x25519.public_key(),
             ipr_ed25519: *ipr_ed25519.public_key(),
             ipr_x25519: *ipr_x25519.public_key(),
-            auth_ed25519: *auth_ed25519.public_key(),
-            auth_x25519: *auth_x25519.public_key(),
         },
         wireguard_details: WireguardDetails {
             enabled: true,

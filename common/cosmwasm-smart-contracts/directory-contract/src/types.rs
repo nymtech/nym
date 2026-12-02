@@ -148,7 +148,7 @@ pub enum KnownLabel {
     /// The node's operator-provided description (moniker, website, contact, details).
     NodeDescription,
 
-    /// The node's mixnet service-provider addresses (network requester, IPR, authenticator).
+    /// The node's mixnet service-provider addresses (network requester, IPR).
     MixnetServiceProviders,
 
     /// The node's wireguard connection details.

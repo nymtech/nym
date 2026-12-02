@@ -59,10 +59,6 @@ pub struct BuilderConfig {
     pub spend_time_skew: Option<TimeDuration>,
     pub cancel_token: CancellationToken,
 
-    // Toggle
-    #[builder(default)]
-    pub enable_lp_registration: bool,
-
     // Mixnet based only option
     pub mixnet_client_config: MixnetClientConfig,
     #[builder(default = MIXNET_CLIENT_STARTUP_TIMEOUT)]

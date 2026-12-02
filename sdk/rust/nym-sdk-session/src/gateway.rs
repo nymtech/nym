@@ -84,7 +84,7 @@ pub struct GatewayInfo {
     pub name: Option<String>,
 }
 
-/// A node is usable for dVPN only if it advertises WireGuard, an authenticator, and LP data.
+/// A node is usable for dVPN only if it advertises WireGuard and LP data.
 ///
 /// The node's declared mixnet entry/exit role is deliberately NOT checked: dVPN does not
 /// distinguish entry from exit nodes (that role only constrains mixnet mode), so any
@@ -92,7 +92,7 @@ pub struct GatewayInfo {
 /// use but no longer filters the candidate set.
 fn wg_capable(desc: &NymNodeDescriptionV2, _role: WgRole) -> bool {
     let d = &desc.description;
-    d.wireguard.is_some() && d.lewes_protocol.is_some() && d.authenticator.is_some()
+    d.wireguard.is_some() && d.lewes_protocol.is_some()
 }
 
 /// Build the LP information block for a node, verifying its LP signature and
@@ -157,14 +157,6 @@ fn build_node(desc: &NymNodeDescriptionV2) -> Result<SelectedGateway, SessionErr
         })?;
 
     let lp_data = build_lp(desc, &identity, ip)?;
-    let authenticator_address = desc
-        .description
-        .authenticator
-        .as_ref()
-        .and_then(|a| a.address.parse().ok());
-    let version = nym_authenticator_requests::AuthenticatorVersion::from(
-        desc.description.build_information.build_version.as_str(),
-    );
     let country = desc
         .description
         .auxiliary_details
@@ -176,9 +168,7 @@ fn build_node(desc: &NymNodeDescriptionV2) -> Result<SelectedGateway, SessionErr
         identity,
         ip_address: ip,
         ipr_address: None,
-        authenticator_address,
         lp_data,
-        version,
     };
     // Fresh per-hop client WireGuard keypair.
     let keys = Arc::new(x25519::KeyPair::new(&mut rand::rng()));

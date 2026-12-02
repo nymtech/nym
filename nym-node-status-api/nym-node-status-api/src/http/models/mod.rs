@@ -11,8 +11,7 @@ use crate::monitor::NodeIndex;
 use crate::node_scraper::models::BridgeInformation;
 use cosmwasm_std::{Addr, Coin, Decimal};
 use nym_api_requests::models::described::type_translation::{
-    AuthenticatorDetailsV1, IpPacketRouterDetailsV1,
-    LewesProtocolDetailsDataV1 as LewesProtocolDetailsDataV1Validator,
+    IpPacketRouterDetailsV1, LewesProtocolDetailsDataV1 as LewesProtocolDetailsDataV1Validator,
     LewesProtocolDetailsV1 as LewesProtocolDetailsV1Validator,
 };
 use nym_api_requests::models::described::v1::DescribedNodeTypeV1;
@@ -405,7 +404,6 @@ pub struct DVpnGateway {
     pub name: String,
     pub description: Option<String>,
     pub ip_packet_router: Option<IpPacketRouterDetailsV1>,
-    pub authenticator: Option<AuthenticatorDetailsV1>,
     pub location: Location,
     pub last_probe: Option<DvpnGwProbe>,
     #[schema(value_type = Vec<String>)]
@@ -472,7 +470,6 @@ impl DVpnGateway {
             name: gateway.description.moniker,
             description: Some(gateway.description.details),
             ip_packet_router: self_described.ip_packet_router,
-            authenticator: self_described.authenticator,
             location,
             last_probe: last_probe_result
                 .map(|res| DvpnGwProbe::from_outcome(res, last_updated_utc)),

@@ -29,7 +29,6 @@ nym-registration-common = { workspace = true }
 nym-crypto = { workspace = true, features = ["asymmetric"] }
 nym-network-defaults = { workspace = true }
 nym-api-requests = { workspace = true }
-nym-authenticator-requests = { workspace = true }
 nym-kkt-ciphersuite = { workspace = true }
 nym-lp = { workspace = true }
 nym-lp-data = { workspace = true }

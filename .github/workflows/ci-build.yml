@@ -8,7 +8,6 @@ on:
       - 'gateway/**'
       - 'integrations/**'
       - 'nym-api/**'
-      - 'nym-authenticator-client/**'
       - 'nym-credential-proxy/**'
       - 'nym-gateway-probe/**'
       - 'nym-ip-packet-client/**'

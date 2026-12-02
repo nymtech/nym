@@ -291,8 +291,8 @@ impl Ciphersuite {
             return None;
         }
         // currently there are no other branches known to the client
-        // once changes to defaults are introduced, follow pattern similar to the one implemented in
-        // `common/authenticator-requests/src/version.rs`
+        // once changes to defaults are introduced, compare `semver` against the node version each
+        // one shipped in, newest first, and return the matching ciphersuite
         Some(Ciphersuite::new(
             KEM::MlKem768,
             HashFunction::Blake3,

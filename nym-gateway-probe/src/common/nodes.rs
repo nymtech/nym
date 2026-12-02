@@ -4,11 +4,10 @@
 use anyhow::{Context, anyhow, bail};
 use nym_api_requests::models::OffsetDateTimeJsonSchemaWrapper;
 use nym_api_requests::models::described::v2::{
-    AuthenticatorDetailsV2, DeclaredRolesV2, DescribedNodeTypeV2, HostInformationV2,
-    IpPacketRouterDetailsV2, NetworkRequesterDetailsV2, NymNodeDataV2, NymNodeDescriptionV2,
-    WebSocketsV2, WireguardDetailsV2,
+    DeclaredRolesV2, DescribedNodeTypeV2, HostInformationV2, IpPacketRouterDetailsV2,
+    NetworkRequesterDetailsV2, NymNodeDataV2, NymNodeDescriptionV2, WebSocketsV2,
+    WireguardDetailsV2,
 };
-use nym_authenticator_requests::AuthenticatorVersion;
 use nym_bin_common::build_information::BinaryBuildInformationOwned;
 use nym_http_api_client::UserAgent;
 use nym_kkt_ciphersuite::Ciphersuite;
@@ -53,24 +52,6 @@ use url::Url;
 //             .as_ref()
 //             .map(|ipr| ipr.address.parse().context("malformed ipr address"))
 //             .transpose()?;
-//         let authenticator_address = self
-//             .described
-//             .description
-//             .authenticator
-//             .as_ref()
-//             .map(|ipr| {
-//                 ipr.address
-//                     .parse()
-//                     .context("malformed authenticator address")
-//             })
-//             .transpose()?;
-//         let authenticator_version = AuthenticatorVersion::from(
-//             self.described
-//                 .description
-//                 .build_information
-//                 .build_version
-//                 .as_str(),
-//         );
 //         let ip_address = self
 //             .described
 //             .description
@@ -82,8 +63,6 @@ use url::Url;
 //         Ok(TestedNodeDetails {
 //             identity: self.identity(),
 //             exit_router_address,
-//             authenticator_address,
-//             authenticator_version,
 //             ip_address,
 //         })
 //     }
@@ -112,17 +91,6 @@ impl DirectoryNode {
             .as_ref()
             .map(|nr| nr.address.parse().context("malformed nr address"))
             .transpose()?;
-        let authenticator_address = description
-            .authenticator
-            .as_ref()
-            .map(|ipr| {
-                ipr.address
-                    .parse()
-                    .context("malformed authenticator address")
-            })
-            .transpose()?;
-        let authenticator_version =
-            AuthenticatorVersion::from(description.build_information.build_version.as_str());
         let host_ips = description.host_information.ip_address.clone();
         let ip_address = host_ips
             .first()
@@ -166,8 +134,6 @@ impl DirectoryNode {
             identity: self.identity(),
             exit_router_address,
             network_requester_address,
-            authenticator_address,
-            authenticator_version,
             ip_address: Some(ip_address),
             host_ips,
             hostname,
@@ -251,11 +217,6 @@ pub async fn query_gateway_by_ip(address: String) -> anyhow::Result<DirectoryNod
                     .await
                     .inspect_err(|e| error!("Failed to get nr information : {e}"))
                     .ok();
-                let authenticator_result = client
-                    .get_authenticator()
-                    .await
-                    .inspect_err(|e| error!("Failed to get authenticator information : {e}"))
-                    .ok();
                 let wireguard_result = client
                     .get_wireguard()
                     .await
@@ -293,10 +254,6 @@ pub async fn query_gateway_by_ip(address: String) -> anyhow::Result<DirectoryNod
                 let ip_packet_router: Option<IpPacketRouterDetailsV2> =
                     ipr_result.map(|ipr| IpPacketRouterDetailsV2 {
                         address: ipr.address,
-                    });
-                let authenticator: Option<AuthenticatorDetailsV2> =
-                    authenticator_result.map(|auth| AuthenticatorDetailsV2 {
-                        address: auth.address,
                     });
                 #[allow(deprecated)]
                 let wireguard: Option<WireguardDetailsV2> =
@@ -336,7 +293,8 @@ pub async fn query_gateway_by_ip(address: String) -> anyhow::Result<DirectoryNod
                     },
                     network_requester,
                     ip_packet_router,
-                    authenticator,
+                    // no node runs an authenticator
+                    authenticator: None,
                     wireguard,
                     lewes_protocol: lp_result.map(Into::into),
                     mixnet_websockets: WebSocketsV2 {
@@ -497,8 +455,6 @@ pub struct TestedNodeDetails {
     pub identity: NodeIdentity,
     pub exit_router_address: Option<Recipient>,
     pub network_requester_address: Option<Recipient>,
-    pub authenticator_address: Option<Recipient>,
-    pub authenticator_version: AuthenticatorVersion,
     pub ip_address: Option<IpAddr>,
     /// Advertised host IPs, used to contact the node HTTP API.
     pub host_ips: Vec<IpAddr>,

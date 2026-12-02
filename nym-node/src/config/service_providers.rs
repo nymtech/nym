@@ -1,7 +1,6 @@
 // Copyright 2024 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::config::authenticator::Authenticator;
 use crate::config::persistence::ServiceProvidersPaths;
 use nym_client_core_config_types::{DebugConfig as ClientDebugConfig, ReplySurbs};
 use nym_config::defaults::mainnet;
@@ -29,8 +28,6 @@ pub struct ServiceProvidersConfig {
     pub network_requester: NetworkRequester,
 
     pub ip_packet_router: IpPacketRouter,
-
-    pub authenticator: Authenticator,
 
     #[serde(default)]
     pub debug: Debug,
@@ -67,7 +64,6 @@ impl ServiceProvidersConfig {
                 .expect("invalid default exit policy URL"),
             network_requester: Default::default(),
             ip_packet_router: Default::default(),
-            authenticator: Default::default(),
             debug: Default::default(),
         }
     }

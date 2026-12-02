@@ -318,16 +318,6 @@ pub enum PrometheusMetric {
     PeerRegistrationCredentialVerification,
 
     #[strum(props(
-        help = "The distribution of time for client dvpn registration through the authenticator for msg1"
-    ))]
-    DvpnAuthenticatorClientRegistrationMsg1,
-
-    #[strum(props(
-        help = "The distribution of time for client dvpn registration through the authenticator for msg2"
-    ))]
-    DvpnAuthenticatorClientRegistrationMsg2,
-
-    #[strum(props(
         help = "The distribution of time for client dvpn registration through the lp for msg1"
     ))]
     DvpnLpClientRegistrationMsg1,
@@ -574,12 +564,6 @@ impl PrometheusMetric {
                 Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
             }
             PrometheusMetric::WireguardDefguardPeerPskUpdate => {
-                Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
-            }
-            PrometheusMetric::DvpnAuthenticatorClientRegistrationMsg1 => {
-                Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
-            }
-            PrometheusMetric::DvpnAuthenticatorClientRegistrationMsg2 => {
                 Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
             }
             PrometheusMetric::DvpnLpClientRegistrationMsg1 => {

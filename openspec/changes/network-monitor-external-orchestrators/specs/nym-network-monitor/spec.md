@@ -189,20 +189,20 @@ Without it, an address an agent no longer uses stays authorised for good, and ev
 
 ### Requirement: The orchestrator watches its own balance and says so before it runs out
 
-Every `balance_check_interval` (default 10 minutes) the orchestrator SHALL read the balance of its signing account, publish it as a gauge in its Prometheus exposition, log a warning while it is below `balance_warning_level` (default 100 NYM) and log an error while it is below `balance_error_level` (default 20 NYM). It MUST keep running at any balance. A read that fails MUST be logged and leaves the gauge as it was. The balance MUST NOT be served on any route other than the Prometheus one, and MUST NOT be a check of the verdict that `network-monitor-summary` specifies.
+Every `balance_check_interval` (default 10 minutes) the orchestrator SHALL read the balance of its signing account, publish it as a gauge in its Prometheus exposition, log a warning while it is below its warning level of 100 NYM and log an error while it is below its error level of 20 NYM. Both levels are constants of the build. It MUST keep running at any balance. A read that fails MUST be logged and leaves the gauge as it was. The balance MUST NOT be served on any route other than the Prometheus one, and MUST NOT be a check of the verdict that `network-monitor-summary` specifies.
 
 Submitting an epoch to the performance contract is estimated to cost between 0.4 and 0.7 NYM at about a thousand nodes, so the warning level is roughly a week of fees and the error level a day or two. The start-up gate uses the warning level, so an orchestrator never refuses to start in a state it was not already warning about. The balance stays off every other route because anyone who needs it can read the account on chain, the orchestrator's address being in the network-monitors contract.
 
 #### Scenario: A low balance is warned about
-- **WHEN** a balance read finds less than `balance_warning_level` and no less than `balance_error_level`
+- **WHEN** a balance read finds less than the warning level and no less than the error level
 - **THEN** the orchestrator logs a warning naming the balance and keeps running
 
 #### Scenario: A very low balance is an error and not a stop
-- **WHEN** a balance read finds less than `balance_error_level`
+- **WHEN** a balance read finds less than the error level
 - **THEN** the orchestrator logs an error naming the balance and keeps running
 
 #### Scenario: A topped-up account clears within one interval
-- **WHEN** the account is funded above `balance_warning_level`
+- **WHEN** the account is funded above the warning level
 - **THEN** from the next balance read on, the gauge shows the new balance and nothing is logged about it
 
 #### Scenario: The balance is on no public or audit route
@@ -231,7 +231,7 @@ The orchestrator already resolves the requesting agent before it hands out work,
 
 ### Requirement: The orchestrator gates startup on chain balance, contract authorisation, identity-key reconciliation, and nym-api recognition
 
-Each network-monitor orchestrator SHALL be an independent daemon holding an ed25519 identity keypair and a Nyx (bip39) account. On startup it MUST complete the following gates in order before serving, aborting startup on any failure: initialise its SQLite database; build a direct-signing nyxd client from its mnemonic; verify its signing account holds at least its `balance_warning_level` (default 100 NYM), to cover its on-chain transaction fees; verify its bech32 address is present in the network-monitors contract's authorised-orchestrator set, retrying up to `chain_authorisation_check_max_attempts` (default 10) spaced by `chain_authorisation_check_retry_delay` (default 1 minute); only when its configuration enables performance submission, verify its account is an authorised network monitor in the performance contract, with the same retry budget, as `network-monitor-contract-submission` specifies; reconcile its announced identity key, submitting an `UpdateOrchestratorIdentityKey` transaction and sleeping 30 seconds when the on-chain key differs from (or is missing versus) its local key; reconcile its announced API URL, submitting an `UpdateOrchestratorApiUrl` transaction when the on-chain URL differs from (or is missing versus) its configured public URL; read the audit keys from the contract, as `network-monitor-audit-access` specifies; and, only when its configuration enables nym-api submission, verify nym-api recognises it as authorised via the `known-monitors` self-check endpoint.
+Each network-monitor orchestrator SHALL be an independent daemon holding an ed25519 identity keypair and a Nyx (bip39) account. On startup it MUST complete the following gates in order before serving, aborting startup on any failure: initialise its SQLite database; build a direct-signing nyxd client from its mnemonic; verify its signing account holds at least the balance warning level of 100 NYM, to cover its on-chain transaction fees; verify its bech32 address is present in the network-monitors contract's authorised-orchestrator set, retrying up to `chain_authorisation_check_max_attempts` (default 10) spaced by `chain_authorisation_check_retry_delay` (default 1 minute); only when its configuration enables performance submission, verify its account is an authorised network monitor in the performance contract, with the same retry budget, as `network-monitor-contract-submission` specifies; reconcile its announced identity key, submitting an `UpdateOrchestratorIdentityKey` transaction and sleeping 30 seconds when the on-chain key differs from (or is missing versus) its local key; reconcile its announced API URL, submitting an `UpdateOrchestratorApiUrl` transaction when the on-chain URL differs from (or is missing versus) its configured public URL; read the audit keys from the contract, as `network-monitor-audit-access` specifies; and, only when its configuration enables nym-api submission, verify nym-api recognises it as authorised via the `known-monitors` self-check endpoint.
 
 A fleet MAY run more than one orchestrator, and more than one party MAY run one; each orchestrator manages only the agents it authorised (`authorised_by == self`), a boundary the contract enforces, as `network-monitors-contract` specifies.
 
@@ -246,7 +246,7 @@ The orchestrator needs a network-monitors contract that knows the audit keys que
 - **THEN** the orchestrator submits `UpdateOrchestratorIdentityKey`, waits for it to take effect, and only then continues startup
 
 #### Scenario: Insufficient balance aborts startup
-- **WHEN** the signing account holds less than the orchestrator's `balance_warning_level`
+- **WHEN** the signing account holds less than the balance warning level
 - **THEN** startup aborts before any agent can be authorised on-chain
 
 #### Scenario: A restart at a low balance does not start
@@ -273,7 +273,7 @@ The endpoints under `/v1/results` and `/v1/aggregates` MUST additionally accept 
 
 ### Requirement: The subsystem's behaviour is governed by orchestrator and agent configuration surfaces with defined defaults
 
-The orchestrator SHALL be configured with the following defaults: `test_interval` 2 hours, `test_timeout` 5 minutes, `node_refresh_rate` 2 hours, `node_info_query_timeout` 10 seconds, `testrun_eviction_age` 7 days, `result_submission_interval` 15 minutes, `result_submission_batch_size` 50, `number_of_concurrent_node_queries` 32, `chain_authorisation_check_max_attempts` 10, `chain_authorisation_check_retry_delay` 1 minute, `metrics_refresh_interval` 15 seconds, `lease_release_interval` 30 seconds, `retention_sweep_interval` 1 hour, `audit_key_refresh_interval` 10 minutes, `stale_agent_sweep_interval` 24 hours, `stale_agent_age` 24 hours, `balance_check_interval` 10 minutes, `balance_warning_level` 100 NYM, `balance_error_level` 20 NYM, and an HTTP bind of `0.0.0.0:8080`; plus required secrets (`agents_token`, `metrics_and_results_token`, the bip39 `mnemonic`, and the base58 ed25519 `private_key`) and required endpoints (`public_api_url`, `rpc_url`, the mixnet and network-monitors contract addresses, and `database_path`). `nym_api_endpoint` is optional and falls back to the network's default. `metrics_refresh_interval` MUST NOT exceed the deployment's Prometheus scrape interval, or sampled series go stale between scrapes. `lease_release_interval` MUST NOT exceed the shortest configured lease budget, since every lease held past its deadline is a node excluded from assignment; configuration SHALL fail rather than accept a value that cannot satisfy this. `balance_error_level` MUST be below `balance_warning_level`, and configuration SHALL fail otherwise.
+The orchestrator SHALL be configured with the following defaults: `test_interval` 2 hours, `test_timeout` 5 minutes, `node_refresh_rate` 2 hours, `node_info_query_timeout` 10 seconds, `testrun_eviction_age` 7 days, `result_submission_interval` 15 minutes, `result_submission_batch_size` 50, `number_of_concurrent_node_queries` 32, `chain_authorisation_check_max_attempts` 10, `chain_authorisation_check_retry_delay` 1 minute, `metrics_refresh_interval` 15 seconds, `lease_release_interval` 30 seconds, `retention_sweep_interval` 1 hour, `audit_key_refresh_interval` 10 minutes, `stale_agent_sweep_interval` 24 hours, `stale_agent_age` 24 hours, `balance_check_interval` 10 minutes, and an HTTP bind of `0.0.0.0:8080`; plus required secrets (`agents_token`, `metrics_and_results_token`, the bip39 `mnemonic`, and the base58 ed25519 `private_key`) and required endpoints (`public_api_url`, `rpc_url`, the mixnet and network-monitors contract addresses, and `database_path`). `nym_api_endpoint` is optional and falls back to the network's default. `metrics_refresh_interval` MUST NOT exceed the deployment's Prometheus scrape interval, or sampled series go stale between scrapes. `lease_release_interval` MUST NOT exceed the shortest configured lease budget, since every lease held past its deadline is a node excluded from assignment; configuration SHALL fail rather than accept a value that cannot satisfy this. The balance warning and error levels are constants of the build, as the balance monitoring requirement states, not configuration.
 
 The orchestrator MUST additionally carry an enable flag for posting results to nym-api, defaulting to OFF and expressible as an explicit value. There is no `agent_liveness_window`: how long an idle agent may stay silent before it stops counting as alive is 30 seconds, a constant of the build, as is the 5 seconds an idle agent waits between requests for work. The two have to agree across a fleet and nothing about a deployment changes the right value, so neither is a knob.
 
@@ -310,10 +310,6 @@ The announced pair MUST be validated at configuration time, applying the same ru
 #### Scenario: Retuning one stress profile leaves the other untouched
 - **WHEN** the agent's gateway stress target rate is overridden
 - **THEN** gateway stress runs at the overridden rate and mixnode stress keeps its own configured rate
-
-#### Scenario: Balance levels the wrong way round are rejected
-- **WHEN** the orchestrator is configured with a `balance_error_level` that is not below its `balance_warning_level`
-- **THEN** configuration fails
 
 ### Requirement: The orchestrator runs its long-lived tasks under one shutdown manager and rehydrates its agent set from the contract at startup
 

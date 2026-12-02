@@ -31,10 +31,10 @@
 
 ## 5. Orchestrator: configuration and start-up
 
-- [ ] 5.1 Launch arguments and `Config`: add `--public-api-url` (required), `--nym-api-submission-enabled` (explicit value, default false), `--audit-key-refresh-interval`, `--stale-agent-sweep-interval`, `--stale-agent-age`, `--balance-check-interval`, `--balance-warning-level`, `--balance-error-level`, each with its environment variable; remove `--agent-liveness-window`; make `--nym-api-endpoint` optional with the network default; `Config::validate` refuses an error level that is not below the warning level
-- [ ] 5.2 Start-up gates in order: the balance against the warning level; the API URL reconciled after the identity key; the audit keys read, failing start-up when the contract does not know the query; nym-api's recognition checked only while nym-api submission is on
-- [ ] 5.3 Spawn the result submitter only while nym-api submission is on
-- [ ] 5.4 Test: the balance level validation
+- [x] 5.1 Launch arguments and `Config`: add `--public-api-url` (required), `--nym-api-submission-enabled` (explicit value, default false), `--audit-key-refresh-interval`, `--stale-agent-sweep-interval`, `--stale-agent-age`, `--balance-check-interval`, each with its environment variable; remove `--agent-liveness-window`; make `--nym-api-endpoint` optional with the network default
+- [x] 5.2 Start-up gates in order: the balance against the warning level, a 100 NYM constant; the API URL reconciled after the identity key; the audit keys read, failing start-up when the contract does not know the query; nym-api's recognition checked only while nym-api submission is on
+- [x] 5.3 Spawn the result submitter only while nym-api submission is on
+- [x] 5.4 Dropped: the balance levels are constants, so no validation is left to test
 
 ## 6. Orchestrator: fleet
 
@@ -45,7 +45,7 @@
 ## 7. Orchestrator: audit keys, balance and routes
 
 - [ ] 7.1 The audit-key refresher task: read `AuditKeys {}` on its interval into the bearer layer's key handle, keeping the held set when a read fails
-- [ ] 7.2 The balance monitor task: read the balance on its interval, set a new balance gauge, warn or log an error against the two levels
+- [ ] 7.2 The balance monitor task: read the balance on its interval, set a new balance gauge, warn or log an error against the two levels (constants: warning 100 NYM, shared with 5.2, and error 20 NYM)
 - [ ] 7.3 Requests crate: route constants and response types for build information, health and the summary, in the shapes the design gives under "Public response shapes", with their OpenAPI schemas; the checks type documents each field with what its check verifies, what a failure means and when the field is absent, and carries the reader's notes on the type, all taken from design Decision 10
 - [ ] 7.4 Router: build information, health and summary outside both layers; results and aggregates behind the operator token or an audit token whose audience is the orchestrator's identity key; Prometheus behind the operator token alone; the agent routes unchanged
 - [ ] 7.5 Tests over the built router: no token reaches the public routes and not the results; an audit token reaches results and aggregates and neither Prometheus nor the agent routes

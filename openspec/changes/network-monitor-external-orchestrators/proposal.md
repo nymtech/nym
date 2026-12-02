@@ -37,7 +37,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 **Orchestrator: balance**
 
 - **BREAKING**: start-up refuses below 100 NYM, up from 1.
-- A background task reads the balance, publishes it as an operator gauge, warns below 100 NYM and logs an error below 20 NYM. Both levels are launch arguments.
+- A background task reads the balance, publishes it as an operator gauge, warns below 100 NYM and logs an error below 20 NYM. Both levels are constants of the build; how often the balance is read is a launch argument.
 
 **Agent**
 

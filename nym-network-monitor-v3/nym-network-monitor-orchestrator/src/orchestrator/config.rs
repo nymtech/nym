@@ -124,10 +124,18 @@ pub(crate) struct Config {
     pub(crate) nyxd_rpc_endpoint: Option<Url>,
 
     /// HTTP endpoint of the nym-api to which test results are submitted.
-    pub(crate) nym_api_endpoint: Url,
+    /// If not provided, the network's default is used.
+    pub(crate) nym_api_endpoint: Option<Url>,
+
+    /// Whether test results are posted to the nym-api, which then has to recognise this
+    /// orchestrator at start-up.
+    pub(crate) nym_api_submission_enabled: bool,
 
     /// HTTP address to bind the HTTP server to (e.g. `0.0.0.0:8080`).
     pub(crate) http_server_bind_address: SocketAddr,
+
+    /// Public URL of the HTTP API, announced on chain.
+    pub(crate) public_api_url: Url,
 
     /// How often each node should be stress-tested (e.g. `30m`, `1h`).
     pub(crate) test_interval: Duration,
@@ -207,11 +215,6 @@ pub(crate) struct Config {
     /// series go stale between scrapes.
     pub(crate) metrics_refresh_interval: Duration,
 
-    /// How recently an agent must have requested work to count towards the working fleet
-    /// (e.g. `15m`). Wants to be a few multiples of however often the deployment invokes its
-    /// agents, which the orchestrator cannot know.
-    pub(crate) agent_liveness_window: Duration,
-
     /// How often expired in-flight leases are released (e.g. `30s`). Must not exceed the shortest
     /// configured lease budget: every lease held past its deadline is a node excluded from
     /// assignment.
@@ -250,6 +253,18 @@ pub(crate) struct Config {
     /// Share of a test kind's eligible nodes, in `[0, 1]`, that must have an aggregate above zero for
     /// that test kind to be submitted; below it the test kind is omitted for every node.
     pub(crate) performance_submission_coverage_threshold: f64,
+
+    /// How often the audit keys are read again from the network monitors contract.
+    pub(crate) audit_key_refresh_interval: Duration,
+
+    /// How often this orchestrator's agents that have gone are revoked on chain.
+    pub(crate) stale_agent_sweep_interval: Duration,
+
+    /// How long an agent may go without being alive before the sweep revokes it.
+    pub(crate) stale_agent_age: Duration,
+
+    /// How often the balance of the orchestrator's own account is read.
+    pub(crate) balance_check_interval: Duration,
 }
 
 impl Config {
@@ -330,9 +345,18 @@ impl Config {
                 Some(network_monitors_contract_address.to_string());
         }
 
+        let nym_api_endpoint = if let Some(provided) = &self.nym_api_endpoint {
+            provided.clone()
+        } else {
+            base_network_details
+                .endpoints
+                .first()
+                .and_then(|endpoint| endpoint.api_url())
+                .context("no nym-api endpoint provided")?
+        };
+
         let nyxd_config = nyxd::Config::try_from_nym_network_details(&base_network_details)?;
-        let client_config =
-            client::Config::new(nyxd_endpoint, self.nym_api_endpoint.clone(), nyxd_config);
+        let client_config = client::Config::new(nyxd_endpoint, nym_api_endpoint, nyxd_config);
 
         info!("using the following config: {client_config:#?}");
         Ok(client_config)
@@ -368,7 +392,9 @@ impl Config {
         TelemetryConfig {
             refresh_interval: self.metrics_refresh_interval,
             schedules: self.schedules(),
-            agent_liveness_window: self.agent_liveness_window,
+            agent_liveness_window: todo!(
+                "task 6.1 drops agent_liveness_window from TelemetryConfig"
+            ),
         }
     }
 
@@ -513,8 +539,10 @@ impl Config {
 pub(crate) fn test_config(liveness_enabled: bool) -> Config {
     Config {
         nyxd_rpc_endpoint: None,
-        nym_api_endpoint: "http://localhost:8080".parse().unwrap(),
+        nym_api_endpoint: None,
+        nym_api_submission_enabled: false,
         http_server_bind_address: "127.0.0.1:0".parse().unwrap(),
+        public_api_url: "http://localhost:8080".parse().unwrap(),
         test_interval: Duration::from_secs(2 * 60 * 60),
         test_timeout: Duration::from_secs(5 * 60),
         mixnode_stress_enabled: true,
@@ -553,7 +581,6 @@ pub(crate) fn test_config(liveness_enabled: bool) -> Config {
         chain_authorisation_check_retry_delay: Duration::from_secs(1),
         result_submission_interval: Duration::from_secs(15 * 60),
         metrics_refresh_interval: Duration::from_secs(15),
-        agent_liveness_window: Duration::from_secs(15 * 60),
         lease_release_interval: Duration::from_secs(30),
         retention_sweep_interval: Duration::from_secs(60 * 60),
         result_submission_batch_size: 50,
@@ -565,6 +592,10 @@ pub(crate) fn test_config(liveness_enabled: bool) -> Config {
         performance_submission_enabled: false,
         performance_submission_batch_size: NonZeroUsize::new(200).unwrap(),
         performance_submission_coverage_threshold: 0.5,
+        audit_key_refresh_interval: Duration::from_secs(10 * 60),
+        stale_agent_sweep_interval: Duration::from_secs(24 * 60 * 60),
+        stale_agent_age: Duration::from_secs(24 * 60 * 60),
+        balance_check_interval: Duration::from_secs(10 * 60),
     }
 }
 

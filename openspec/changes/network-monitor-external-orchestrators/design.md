@@ -248,15 +248,15 @@ Alternatives considered: an agent field on the submit request (a wire change the
 
 ### 17. Balance: warn at 100 NYM, error at 20, refuse to start below 100
 
-A background task reads the balance every 10 minutes, sets an operator gauge, warns below `--balance-warning-level` and logs an error below `--balance-error-level`. It never stops the process. The start-up gate uses the warning level, replacing the hard-coded 1 NYM, so an orchestrator never refuses to start in a state it was not already warning about.
+A background task reads the balance every `--balance-check-interval` (10 minutes by default), sets an operator gauge, warns below 100 NYM and logs an error below 20 NYM. Both levels are constants of the build, not launch arguments. It never stops the process. The start-up gate uses the warning level, replacing the hard-coded 1 NYM, so an orchestrator never refuses to start in a state it was not already warning about.
 
 At the estimated fees, 100 NYM is six to ten days and 20 NYM one to two. The old 1 NYM was about two epochs.
 
 The balance is on no public or audit route and is not a verdict check. Anyone who needs it reads the account on chain. A public "below minimum" flag was judged useless.
 
-Cost: a restart while the balance is between 20 and 100 NYM does not start, although days of fees remain.
+Costs: a restart while the balance is between 20 and 100 NYM does not start, although days of fees remain; moving either level takes a new build.
 
-Alternatives considered: 1,000 NYM at start-up (a restart anywhere under it fails with weeks of fees left and no warning beforehand, and an orchestrator not submitting would need it too); the error level at start-up; warning on runway against the last epoch's cost (needs the submitter to track fees and does nothing while submission is off).
+Alternatives considered: 1,000 NYM at start-up (a restart anywhere under it fails with weeks of fees left and no warning beforehand, and an orchestrator not submitting would need it too); the error level at start-up; warning on runway against the last epoch's cost (needs the submitter to track fees and does nothing while submission is off); both levels as launch arguments with a check that the error level is below the warning level (the first shape, replaced by constants during implementation).
 
 ### 18. The orchestrator needs the migrated contract
 
@@ -372,7 +372,7 @@ The specs fix what each route carries. These are the shapes the response types t
 | Thing | Name |
 |---|---|
 | Public routes | `GET /v1/build-information`, `GET /v1/health`, `GET /v1/summary` |
-| Launch arguments | `--public-api-url`, `--nym-api-submission-enabled`, `--audit-key-refresh-interval`, `--stale-agent-sweep-interval`, `--stale-agent-age`, `--balance-check-interval`, `--balance-warning-level`, `--balance-error-level` |
+| Launch arguments | `--public-api-url`, `--nym-api-submission-enabled`, `--audit-key-refresh-interval`, `--stale-agent-sweep-interval`, `--stale-agent-age`, `--balance-check-interval` |
 | Environment variables | each argument's name in upper case under the existing `NYM_NETWORK_MONITOR_` prefix |
 | Removed | `--agent-liveness-window`; the agent image's `SLEEP_TIME` |
 | Health field | `running_behind` |
@@ -384,7 +384,7 @@ The specs fix what each route carries. These are the shapes the response types t
 
 - A one-change, one-pull-request delivery means the contract cannot be reviewed and migrated ahead of the rest, and the review is large. → The task groups follow the deployment order, and the contract and node groups stand alone.
 - Nym's orchestrator silently stops feeding nym-api if `--nym-api-submission-enabled true` is not set, which affects rewards. → Called out in the proposal and the pull request description; the deploy checklist sets it together with `--public-api-url`.
-- The fee figures behind the balance levels are estimates. → Both levels are launch arguments; measure the first real epoch and adjust the defaults.
+- The fee figures behind the balance levels are estimates. → Measure the first real epoch and adjust the two constants.
 - A stop now reaches the agent, and a cancelled probe looks like a failing node. → The submission guard of Decision 13, with a test for it.
 - The protocol version is raised by hand, and a forgotten bump makes the check pass. → A doc comment on the constant says when to raise it; a miss falls back to refused results, which is no worse than before the check.
 - An admin that becomes a contract stops reaching nodes. → Recorded as a constraint in the node requirement; nothing to build.

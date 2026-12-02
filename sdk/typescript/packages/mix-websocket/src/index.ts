@@ -127,7 +127,7 @@ export class MixWebSocket extends EventTarget {
         break;
       case 'close':
         this.state = CLOSED;
-        this.dispatchEvent(new CloseEvent('close', closeInit(data)));
+        this.dispatchEvent(closeEvent(data));
         break;
       case 'error': {
         this.state = CLOSED;
@@ -156,10 +156,22 @@ function toArrayBuffer(data: unknown): ArrayBuffer {
   return new ArrayBuffer(0);
 }
 
+// smolmix-wasm sends close info as "<code> <reason>", for example "1000 " or "1006 connection lost".
+// 1006 is the only code it sends without a close handshake.
 function closeInit(data: unknown): CloseEventInit {
-  if (data && typeof data === 'object') {
-    const obj = data as { code?: number; reason?: string };
-    return { code: obj.code, reason: obj.reason };
-  }
-  return {};
+  const match = typeof data === 'string' ? /^(\d+) ?(.*)$/s.exec(data) : null;
+  if (!match) return {};
+  const code = Number(match[1]);
+  return { code, reason: match[2], wasClean: code !== 1006 };
+}
+
+// Node 22 has no global CloseEvent, so fall back to a plain Event with the same fields.
+function closeEvent(data: unknown): Event {
+  const init = closeInit(data);
+  if (typeof CloseEvent === 'function') return new CloseEvent('close', init);
+  return Object.assign(new Event('close'), {
+    code: init.code ?? 0,
+    reason: init.reason ?? '',
+    wasClean: init.wasClean ?? false,
+  });
 }

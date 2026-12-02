@@ -38,9 +38,9 @@
 
 ## 6. Orchestrator: fleet
 
-- [ ] 6.1 `KnownAgents`: record the lease end when work is handed out (the kind's lease budget, or the five-hop run timeout); the alive count (inside a lease, or asked within 30 seconds) in place of `seen_within`; when each agent was last alive, for the sweep; removal of revoked agents; drop `agent_liveness_window` from `TelemetryConfig`
-- [ ] 6.2 The stale-agent sweep task, in the shape of the existing tasks: read this orchestrator's entries from the contract, pick those not belonging to an agent alive within `stale_agent_age` (counting from orchestrator start for agents not yet seen), revoke them in one transaction, drop them from the registry
-- [ ] 6.3 Tests: the scenarios of "Agent fleet size is reported from recent activity, not from the announcement cache"; the sweep's selection for the five scenarios of "The orchestrator revokes its own agents that have gone, on a slow sweep"
+- [x] 6.1 `KnownAgents`: record the lease end when work is handed out (the kind's lease budget, or the five-hop run timeout); the alive count (within 30 seconds of the later of the last request and the lease end) in place of `seen_within`; when each agent was last alive, for the sweep; removal of revoked agents; drop `agent_liveness_window` from `TelemetryConfig`
+- [x] 6.2 The stale-agent sweep task, in the shape of the existing tasks: read this orchestrator's entries from the contract, pick those not belonging to an agent alive within `stale_agent_age` (counting from orchestrator start for agents not yet seen), revoke them in one transaction, drop them from the registry
+- [x] 6.3 Tests: the scenarios of "Agent fleet size is reported from recent activity, not from the announcement cache"; the sweep's selection for the five scenarios of "The orchestrator revokes its own agents that have gone, on a slow sweep"
 
 ## 7. Orchestrator: audit keys, balance and routes
 

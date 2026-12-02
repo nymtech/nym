@@ -68,14 +68,22 @@ impl AppState {
     }
 
     /// Hands the agent at `agent_address` a due five-hop mixnet run, else one assignment of
-    /// whichever enabled one-hop kind is most overdue. `None` when nothing is due.
+    /// whichever enabled one-hop kind is most overdue, and records when its lease ends. `None` when
+    /// nothing is due.
     pub(crate) async fn assign_work(
         &self,
         agent_address: SocketAddr,
     ) -> Result<Option<WorkAssignment>, ApiError> {
-        self.work_manager
+        let Some(leased) = self
+            .work_manager
             .assign_work(&self.storage, agent_address)
-            .await
+            .await?
+        else {
+            return Ok(None);
+        };
+
+        self.agents.record_lease(agent_address, leased.lease).await;
+        Ok(Some(leased.assignment))
     }
 
     /// Persists a completed test run result with its measurements, under the kind the orchestrator

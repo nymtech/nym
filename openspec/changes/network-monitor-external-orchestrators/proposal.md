@@ -30,7 +30,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 
 **Orchestrator: fleet**
 
-- It records when each agent's lease ends. An agent counts as alive while inside a lease or when it asked for work within the last 30 seconds. `--agent-liveness-window` is removed (**BREAKING**).
+- It records when each agent's lease ends. An agent counts as alive until 30 seconds after the later of its last request for work and the end of its lease. `--agent-liveness-window` is removed (**BREAKING**).
 - Once a day it revokes its own on-chain agents that have not been alive for a day.
 - Each one-hop result is stamped with the agent that produced it, in storage and on the results routes.
 

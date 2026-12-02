@@ -73,7 +73,7 @@ Each check looks at what a monitor that works has always done by now, which make
 - **THEN** the verdict says the monitor is not running behind and reports every check as passed
 
 #### Scenario: No agent alive fails the agents check
-- **WHEN** no agent holds a lease or has asked for work within the alive window
+- **WHEN** no agent has asked for work or held a lease within the last 30 seconds
 - **THEN** the verdict says the monitor is running behind and reports the agents check as failed
 
 #### Scenario: One late kind is enough

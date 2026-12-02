@@ -184,6 +184,14 @@ impl FiveHopMixnetRunConfig {
     }
 }
 
+/// An assignment handed to an agent, with how long the agent holds it.
+pub(super) struct LeasedAssignment {
+    pub(super) assignment: WorkAssignment,
+
+    /// The lease budget of the kind handed out, or the run timeout of a five-hop mixnet run.
+    pub(super) lease: Duration,
+}
+
 /// Hands out work, a due five-hop mixnet run ahead of the most overdue one-hop kind, and stores its results.
 #[derive(Clone)]
 pub(crate) struct WorkManager {
@@ -202,13 +210,12 @@ impl WorkManager {
         &self,
         storage: &NetworkMonitorStorage,
         agent_address: SocketAddr,
-    ) -> Result<Option<WorkAssignment>, ApiError> {
+    ) -> Result<Option<LeasedAssignment>, ApiError> {
         if let Some(run) = self.assign_five_hop_mixnet(storage).await? {
-            return Ok(Some(WorkAssignment::FiveHopMixnet(run)));
+            return Ok(Some(run));
         }
 
-        let assignment = self.assign_one_hop_mixnet(storage, agent_address).await?;
-        Ok(assignment.map(WorkAssignment::OneHopMixnet))
+        self.assign_one_hop_mixnet(storage, agent_address).await
     }
 
     /// A due five-hop mixnet run through freshly drawn gateways. `None` when five-hop liveness is
@@ -216,7 +223,7 @@ impl WorkManager {
     async fn assign_five_hop_mixnet(
         &self,
         storage: &NetworkMonitorStorage,
-    ) -> Result<Option<FiveHopMixnetAssignment>, ApiError> {
+    ) -> Result<Option<LeasedAssignment>, ApiError> {
         let Some(config) = &self.five_hop_mixnet else {
             return Ok(None);
         };
@@ -259,9 +266,12 @@ impl WorkManager {
         };
 
         info!("handing out five-hop mixnet run {run_id} through gateways {node_ids:?}");
-        Ok(Some(FiveHopMixnetAssignment {
-            id: run_id,
-            gateways,
+        Ok(Some(LeasedAssignment {
+            assignment: WorkAssignment::FiveHopMixnet(FiveHopMixnetAssignment {
+                id: run_id,
+                gateways,
+            }),
+            lease: config.run_timeout,
         }))
     }
 
@@ -279,7 +289,7 @@ impl WorkManager {
         &self,
         storage: &NetworkMonitorStorage,
         agent_address: SocketAddr,
-    ) -> Result<Option<OneHopMixnetAssignment>, ApiError> {
+    ) -> Result<Option<LeasedAssignment>, ApiError> {
         let mut due = Vec::with_capacity(self.one_hop_mixnet_schedules.len());
         for schedule in &self.one_hop_mixnet_schedules {
             let head = storage
@@ -299,7 +309,10 @@ impl WorkManager {
                 .assign_one_hop_mixnet_kind(storage, schedule, agent_address)
                 .await?
             {
-                return Ok(Some(assignment));
+                return Ok(Some(LeasedAssignment {
+                    assignment: WorkAssignment::OneHopMixnet(assignment),
+                    lease: schedule.lease_budget,
+                }));
             }
         }
 
@@ -525,10 +538,14 @@ mod assignment_tests {
         manager: &WorkManager,
         storage: &NetworkMonitorStorage,
     ) -> Option<OneHopMixnetAssignment> {
-        manager
+        let leased = manager
             .assign_one_hop_mixnet(storage, FIXTURE_AGENT_ADDRESS)
             .await
-            .unwrap()
+            .unwrap()?;
+        let WorkAssignment::OneHopMixnet(assignment) = leased.assignment else {
+            panic!("a one-hop hand-out carried a five-hop mixnet run");
+        };
+        Some(assignment)
     }
 
     fn minutes(minutes: u64) -> Duration {
@@ -577,6 +594,7 @@ mod assignment_tests {
             .assign_work(storage, FIXTURE_AGENT_ADDRESS)
             .await
             .unwrap()
+            .map(|leased| leased.assignment)
     }
 
     /// An entry for a session through `gateway_node_id` that failed.

@@ -36,11 +36,6 @@ pub(crate) struct TelemetryConfig {
     /// and never-tested count published, since those nodes exist and are unmeasured, but nothing
     /// derived from a cadence it does not have.
     pub(crate) schedules: Vec<KindSchedule>,
-
-    /// How recently an agent must have been heard from to be counted as part of the working fleet.
-    /// Has to be a few multiples of however often agents are invoked, which only the deployment
-    /// knows, so the orchestrator cannot derive it.
-    pub(crate) agent_liveness_window: Duration,
 }
 
 /// Publishes the per-kind scheduling picture: what is due, what is in flight, how overdue the queue
@@ -100,9 +95,7 @@ impl SchedulingTelemetry {
         );
         PROMETHEUS_METRICS.set(
             PrometheusMetric::AgentsSeenRecently,
-            self.agents
-                .seen_within(self.config.agent_liveness_window)
-                .await,
+            self.agents.alive_count().await,
         );
 
         for kind in TestKind::iter() {
@@ -234,7 +227,6 @@ mod tests {
             TelemetryConfig {
                 refresh_interval: Duration::from_secs(15),
                 schedules: test_config(true).schedules(),
-                agent_liveness_window: Duration::from_secs(15 * 60),
             },
             storage,
             KnownAgents::default(),

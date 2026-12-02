@@ -148,7 +148,7 @@ The verdict lists every check that applies with a boolean saying whether it pass
 
 | Name | Passes when | A failure means | Applies |
 |---|---|---|---|
-| `agents` | at least one agent is alive: holding a lease that has not ended, or asked for work in the last 30 seconds | the fleet is gone, so nothing is being tested | always |
+| `agents` | at least one agent is alive: within 30 seconds of its last request for work or of the end of its lease | the fleet is gone, so nothing is being tested | always |
 | `cadence` | for every switched-on test kind, the most overdue node is no more than one test interval late | tests are not keeping pace with the population, usually too few or too slow agents | always |
 | `materialisation` | the materialiser completed a pass, filing the epoch's aggregates and config scores, within the last two epoch lengths | per-epoch figures have stopped being produced: passes failing, or the chain unreadable | always |
 | `submission` | the newest epoch fully sent to the performance contract is the last materialised one or the one before | two epochs in a row went unsent: out of funds, authorisation revoked, or transactions failing | submission on |
@@ -216,17 +216,17 @@ Costs: a long-lived process accumulates whatever a one-shot process shed on exit
 
 Alternatives considered: the orchestrator telling an idle agent how long to wait (a wire change for little); keeping the one-shot mode beside the loop (two modes, and fleet counting would still face agents of unknown cadence); finishing the assignment before exiting (a stop takes up to the longest lease, five minutes); a lease-release route (new wire surface, and a crash falls back to expiry anyway).
 
-### 14. Alive means inside a lease or heard from within 30 seconds
+### 14. Alive means within 30 seconds of a request for work or of a lease's end
 
-When the orchestrator hands out work it records, in the in-memory agent registry, when that agent's lease ends, from the kind's lease budget or the five-hop run timeout. An agent is alive while that lease has not ended, or while its last request is at most 30 seconds old, which tolerates five missed polls. `--agent-liveness-window`, a 15 minute guess, is removed.
+When the orchestrator hands out work it records, in the in-memory agent registry, when that agent's lease ends, from the kind's lease budget or the five-hop run timeout. An agent is alive until 30 seconds after the later of its last request for work and the end of that lease. The 30 seconds tolerate five missed polls, and leave an agent that worked up to the end of its lease time to submit and ask again, so it is not counted as gone in between. `--agent-liveness-window`, a 15 minute guess, is removed.
 
-A dead idle agent leaves the count within 30 seconds, a dead working one at its lease end. Nothing sooner is possible without a heartbeat from a working agent.
+A dead idle agent leaves the count within 30 seconds, a dead working one 30 seconds after its lease end. Nothing much sooner is possible without a heartbeat from a working agent.
 
 The existing gauge keeps its series name and now counts alive agents.
 
-Costs: the 5 and the 30 are constants in two binaries that must agree across versions; after an orchestrator restart a working agent is uncounted until it next asks.
+Costs: the 5 and the 30 are constants in two binaries that must agree across versions; after an orchestrator restart a working agent is uncounted until it next asks; a dead working agent is counted 30 seconds past its lease end.
 
-Alternatives considered: a window derived from the longest lease (a dead idle agent counted for five minutes); a heartbeat (new wire surface).
+Alternatives considered: a window derived from the longest lease (a dead idle agent counted for five minutes); a heartbeat (new wire surface); alive exactly until the lease ends (the first shape: an agent finishing close to its lease end reads as gone until its next request, so the count dips without any loss).
 
 ### 15. A daily sweep revokes the orchestrator's own stale agents
 

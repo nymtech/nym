@@ -14,6 +14,11 @@ use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tracing::{error, warn};
 
+/// How long an agent stays alive after its last request for work or the end of its lease: five
+/// missed polls of the 5 second wait an idle agent keeps between requests, which also leaves an
+/// agent that worked up to its lease end time to submit and ask again.
+const ALIVE_GRACE_PERIOD: Duration = Duration::from_secs(30);
+
 /// Thread-safe cache of all agents known to this orchestrator, keyed by the agent's IPv4 mixnet
 /// address. Used to short-circuit the contract txs for already-announced agents.
 #[derive(Clone, Default)]
@@ -27,7 +32,7 @@ impl KnownAgents {
     /// registered entry belongs to a different IPv6 address, i.e. this is not the agent we
     /// authorised, in which case nothing is recorded.
     ///
-    /// The stamp is what `agents_seen_recently` counts, and it is taken here because this is the
+    /// The stamp is one half of what keeps an agent alive, and it is taken here because this is the
     /// only place the orchestrator resolves a caller it already knows.
     pub(crate) async fn resolve_requesting_agent(
         &self,
@@ -44,21 +49,60 @@ impl KnownAgents {
         Some(*agent)
     }
 
-    /// How many agents have requested work within `window`.
+    /// Records that the agent at `agent_address` was just handed work it holds for `lease`.
+    pub(crate) async fn record_lease(&self, agent_address: SocketAddr, lease: Duration) {
+        let mut guard = self.inner.lock().await;
+        if let Some(agent) = guard.agents.get_mut(&agent_address) {
+            agent.lease_ends_at = Some(OffsetDateTime::now_utc() + lease);
+        }
+    }
+
+    /// How many agents are alive.
     ///
     /// Counted rather than derived from the cache size: the cache is seeded from every agent ever
     /// authorised and is never pruned, so its size is addresses ever seen rather than agents
     /// currently working. An agent that restarted on a new address leaves a second entry behind,
-    /// which falls out of this count as soon as it stops requesting work.
-    pub(crate) async fn seen_within(&self, window: Duration) -> i64 {
-        let cutoff = OffsetDateTime::now_utc() - window;
+    /// which falls out of this count once it is no longer alive.
+    pub(crate) async fn alive_count(&self) -> i64 {
+        let now = OffsetDateTime::now_utc();
         let guard = self.inner.lock().await;
 
         guard
             .agents
             .values()
-            .filter(|agent| agent.last_work_request_at.is_some_and(|at| at >= cutoff))
+            .filter(|agent| agent.alive_until().is_some_and(|until| until >= now))
             .count() as i64
+    }
+
+    /// The addresses of `entries` that belong to no agent alive since `cutoff`. An entry outside the
+    /// registry belongs to no agent, and an agent's ipv6 address counts as its own.
+    pub(crate) async fn stale_addresses(
+        &self,
+        entries: Vec<AuthorisedNetworkMonitor>,
+        cutoff: OffsetDateTime,
+    ) -> Vec<SocketAddr> {
+        let guard = self.inner.lock().await;
+        let alive: Vec<SocketAddr> = guard
+            .agents
+            .iter()
+            .filter(|(_, agent)| agent.alive_until().is_some_and(|until| until >= cutoff))
+            .flat_map(|(&mix_v4, agent)| [mix_v4, agent.mix_v6])
+            .collect();
+
+        entries
+            .into_iter()
+            .map(|entry| entry.mixnet_address)
+            .filter(|address| !alive.contains(address))
+            .collect()
+    }
+
+    /// Drops every agent with an address in `revoked`, once its authorisation is gone from the
+    /// contract.
+    pub(crate) async fn remove_revoked(&self, revoked: &[SocketAddr]) {
+        let mut guard = self.inner.lock().await;
+        guard
+            .agents
+            .retain(|mix_v4, agent| !revoked.contains(mix_v4) && !revoked.contains(&agent.mix_v6));
     }
 
     /// Records an announcement from the agent at `addresses`. The cache entry is upserted: a
@@ -128,6 +172,7 @@ impl KnownAgents {
                 entry.insert(KnownAgent {
                     mix_v6: addresses.v6,
                     last_work_request_at: None,
+                    lease_ends_at: None,
                     noise_key,
                     ed25519_identity,
                     announced: false,
@@ -222,6 +267,7 @@ impl TryFrom<Vec<AuthorisedNetworkMonitor>> for KnownAgents {
                 KnownAgent {
                     mix_v6: v6_entry.mixnet_address,
                     last_work_request_at: None,
+                    lease_ends_at: None,
                     noise_key,
                     ed25519_identity,
                     announced: true,
@@ -249,9 +295,11 @@ pub(crate) struct KnownAgent {
     /// The IPv6 mixnet address announced alongside the IPv4 address this entry is keyed by.
     pub(crate) mix_v6: SocketAddr,
 
-    /// When this agent last requested work, `None` until it does. What `agents_seen_recently`
-    /// counts against its window.
+    /// When this agent last requested work, `None` until it does.
     pub(crate) last_work_request_at: Option<OffsetDateTime>,
+
+    /// When the lease of the work this agent was last handed ends, `None` until it is handed work.
+    pub(crate) lease_ends_at: Option<OffsetDateTime>,
     pub(crate) noise_key: x25519::PublicKey,
 
     /// The ed25519 identity this agent presents when opening a gateway client session.
@@ -261,6 +309,16 @@ pub(crate) struct KnownAgent {
     /// its addresses. Set to `true` when restored from the chain at startup, or after a successful
     /// `/announce` contract transaction.
     pub(crate) announced: bool,
+}
+
+impl KnownAgent {
+    /// Until when this agent counts as alive: 30 seconds after the later of its last request for
+    /// work and the end of its lease. `None` while it has neither.
+    pub(crate) fn alive_until(&self) -> Option<OffsetDateTime> {
+        self.last_work_request_at
+            .max(self.lease_ends_at)
+            .map(|at| at + ALIVE_GRACE_PERIOD)
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +333,14 @@ impl KnownAgents {
         let mut guard = self.inner.lock().await;
         if let Some(agent) = guard.agents.get_mut(&addresses.v4) {
             agent.last_work_request_at = Some(OffsetDateTime::now_utc() - ago);
+        }
+    }
+
+    /// Moves the end of the lease of the agent at `addresses` to `ago` before now.
+    pub(crate) async fn backdate_lease_end(&self, addresses: AgentMixAddresses, ago: Duration) {
+        let mut guard = self.inner.lock().await;
+        if let Some(agent) = guard.agents.get_mut(&addresses.v4) {
+            agent.lease_ends_at = Some(OffsetDateTime::now_utc() - ago);
         }
     }
 }
@@ -383,7 +449,7 @@ mod tests {
     // its old entry behind, and that entry must stop being counted rather than inflating the fleet
     // with every restart.
     #[tokio::test]
-    async fn only_agents_that_requested_work_within_the_window_are_counted() {
+    async fn only_agents_that_requested_work_recently_are_counted() {
         let agents = KnownAgents::default();
         let abandoned = addresses(1789);
         let current = addresses(1790);
@@ -396,16 +462,16 @@ mod tests {
             .await;
 
         // announcing is not asking for work
-        assert_eq!(0, agents.seen_within(Duration::from_secs(60 * 60)).await);
+        assert_eq!(0, agents.alive_count().await);
 
         agents.resolve_requesting_agent(abandoned).await.unwrap();
         agents.resolve_requesting_agent(current).await.unwrap();
-        agents
-            .backdate_last_work_request(abandoned, Duration::from_secs(30 * 60))
-            .await;
+        assert_eq!(2, agents.alive_count().await);
 
-        assert_eq!(2, agents.seen_within(Duration::from_secs(60 * 60)).await);
-        assert_eq!(1, agents.seen_within(Duration::from_secs(15 * 60)).await);
+        agents
+            .backdate_last_work_request(abandoned, ALIVE_GRACE_PERIOD + Duration::from_secs(1))
+            .await;
+        assert_eq!(1, agents.alive_count().await);
     }
 
     // a restart restores every agent ever authorised, so counting them before they ask for work
@@ -419,10 +485,77 @@ mod tests {
         ])
         .unwrap();
 
-        assert_eq!(0, restored.seen_within(Duration::from_secs(60 * 60)).await);
+        assert_eq!(0, restored.alive_count().await);
 
         restored.resolve_requesting_agent(agent).await.unwrap();
-        assert_eq!(1, restored.seen_within(Duration::from_secs(60 * 60)).await);
+        assert_eq!(1, restored.alive_count().await);
+    }
+
+    // a working agent sends nothing until its assignment ends, so its lease is what keeps it
+    // counted, with the same 30 seconds past the lease's end as past a request, to submit and ask
+    // again
+    #[tokio::test]
+    async fn a_lease_keeps_an_agent_alive_until_30_seconds_past_its_end() {
+        let agents = KnownAgents::default();
+        let agent = addresses(1789);
+        agents
+            .try_announce_agent(agent, noise_key(1), identity(1))
+            .await;
+        agents.resolve_requesting_agent(agent).await.unwrap();
+
+        // handed a stress assignment and silent for two minutes since
+        agents
+            .record_lease(agent.v4, Duration::from_secs(5 * 60))
+            .await;
+        agents
+            .backdate_last_work_request(agent, Duration::from_secs(2 * 60))
+            .await;
+        assert_eq!(1, agents.alive_count().await);
+
+        agents
+            .backdate_lease_end(agent, ALIVE_GRACE_PERIOD - Duration::from_secs(1))
+            .await;
+        assert_eq!(1, agents.alive_count().await);
+
+        agents
+            .backdate_lease_end(agent, ALIVE_GRACE_PERIOD + Duration::from_secs(1))
+            .await;
+        assert_eq!(0, agents.alive_count().await);
+    }
+
+    // a sweep revokes every entry outside the agents alive since its cutoff: both addresses of a gone
+    // agent and an entry that never entered the registry, but nothing of an agent still working
+    #[tokio::test]
+    async fn stale_entries_are_picked_and_their_agents_dropped() {
+        let agents = KnownAgents::default();
+        let gone = addresses(1789);
+        let working = addresses(1790);
+        for (agent, seed) in [(gone, 1), (working, 2)] {
+            agents
+                .try_announce_agent(agent, noise_key(seed), identity(seed))
+                .await;
+            agents.resolve_requesting_agent(agent).await.unwrap();
+        }
+        agents
+            .backdate_last_work_request(gone, Duration::from_secs(25 * 60 * 60))
+            .await;
+        agents
+            .record_lease(working.v4, Duration::from_secs(5 * 60))
+            .await;
+
+        let leftover = addresses(1791).v6;
+        let entries = [gone.v4, gone.v6, working.v4, working.v6, leftover]
+            .into_iter()
+            .map(|address| authorisation(address, noise_key(3), None))
+            .collect();
+        let cutoff = OffsetDateTime::now_utc() - Duration::from_secs(24 * 60 * 60);
+
+        let stale = agents.stale_addresses(entries, cutoff).await;
+        assert_eq!(stale, vec![gone.v4, gone.v6, leftover]);
+
+        agents.remove_revoked(&stale).await;
+        assert!(agents.resolve_requesting_agent(gone).await.is_none());
+        assert!(agents.resolve_requesting_agent(working).await.is_some());
     }
 
     // the entry belongs to the announced pair, not to the ipv4 address alone

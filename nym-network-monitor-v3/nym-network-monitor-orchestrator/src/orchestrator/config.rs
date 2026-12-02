@@ -5,6 +5,7 @@ use crate::aggregation::materialiser::five_hop_liveness::FiveHopLivenessMaterial
 use crate::http::state::work::FiveHopMixnetRunConfig;
 use crate::orchestrator::chain_capability_refresher::ChainCapabilityConfig;
 use crate::orchestrator::scheduling_telemetry::TelemetryConfig;
+use crate::orchestrator::stale_agent_sweep::StaleAgentSweepConfig;
 use crate::orchestrator::stale_results_eviction::EvictionConfig;
 use crate::storage::models::{KindSchedule, TestKind};
 use anyhow::{Context, bail};
@@ -392,9 +393,13 @@ impl Config {
         TelemetryConfig {
             refresh_interval: self.metrics_refresh_interval,
             schedules: self.schedules(),
-            agent_liveness_window: todo!(
-                "task 6.1 drops agent_liveness_window from TelemetryConfig"
-            ),
+        }
+    }
+
+    pub(crate) fn stale_agent_sweep_config(&self) -> StaleAgentSweepConfig {
+        StaleAgentSweepConfig {
+            interval: self.stale_agent_sweep_interval,
+            stale_agent_age: self.stale_agent_age,
         }
     }
 

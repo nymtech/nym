@@ -11,6 +11,7 @@ use crate::orchestrator::config::Config;
 use crate::orchestrator::node_refresher::NodeRefresher;
 use crate::orchestrator::result_submitter::ResultSubmitter;
 use crate::orchestrator::scheduling_telemetry::SchedulingTelemetry;
+use crate::orchestrator::stale_agent_sweep::StaleAgentSweep;
 use crate::orchestrator::stale_results_eviction::StaleResultsEviction;
 use crate::signing_client::SigningClient;
 use crate::storage::NetworkMonitorStorage;
@@ -30,7 +31,8 @@ use nym_validator_client::nyxd::{AccountId, bip39};
 use nym_validator_client::rpc::TendermintRpcClientExt;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::sleep;
+use time::OffsetDateTime;
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep};
 use tracing::{info, warn};
 use zeroize::Zeroizing;
 
@@ -41,6 +43,7 @@ mod node_refresher;
 pub(crate) mod prometheus;
 mod result_submitter;
 mod scheduling_telemetry;
+mod stale_agent_sweep;
 mod stale_results_eviction;
 
 /// Balance, in unym, below which the orchestrator warns and refuses to start: about a week of
@@ -50,6 +53,14 @@ const BALANCE_WARNING_LEVEL: u128 = 100_000_000;
 /// Balance, in unym, below which the orchestrator logs an error and keeps running: a day or two of
 /// submission fees (20 NYM).
 const BALANCE_ERROR_LEVEL: u128 = 20_000_000;
+
+/// An interval whose first tick is one whole period away rather than immediate, and which delays
+/// rather than bursts after a tick that ran long.
+fn offset_interval(period: Duration) -> Interval {
+    let mut interval = interval_at(Instant::now() + period, period);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    interval
+}
 
 pub(crate) struct NetworkMonitorOrchestrator {
     /// Runtime configuration for the orchestrator.
@@ -76,6 +87,9 @@ pub(crate) struct NetworkMonitorOrchestrator {
 
     /// Handle to the local SQLite database used to track nodes and test runs.
     pub(crate) storage: NetworkMonitorStorage,
+
+    /// When the orchestrator started.
+    pub(crate) started_at: OffsetDateTime,
 
     /// Manages graceful shutdown signalling across all orchestrator tasks.
     pub(crate) shutdown_manager: ShutdownManager,
@@ -106,6 +120,7 @@ impl NetworkMonitorOrchestrator {
             // filled by the start-up read below, before anything serves
             audit_keys: VerificationKeys::new(Vec::new()),
             storage,
+            started_at: OffsetDateTime::now_utc(),
             shutdown_manager: ShutdownManager::build_new_default()?,
         };
         this.verify_on_chain_balance().await?;
@@ -443,6 +458,16 @@ impl NetworkMonitorOrchestrator {
             None
         };
 
+        // 6a. build the stale-agent sweep, which revokes this orchestrator's agents that have gone
+        let stale_agent_sweep = StaleAgentSweep::new(
+            self.config.stale_agent_sweep_config(),
+            self.client.clone(),
+            agents_state.clone(),
+            address,
+            self.started_at,
+            self.shutdown_manager.clone_shutdown_token(),
+        );
+
         // 6b. build the scheduling-telemetry task: publishes the per-kind capacity picture on its
         //     own tick, which is short enough to resolve a liveness lease. It owns the in-flight
         //     gauges too, which the eviction sweep used to publish at its own much coarser cadence.
@@ -503,6 +528,11 @@ impl NetworkMonitorOrchestrator {
         self.shutdown_manager.try_spawn_named(
             async move { scheduling_telemetry.run().await },
             "scheduling-telemetry",
+        );
+        // revocation of this orchestrator's agents that have gone
+        self.shutdown_manager.try_spawn_named(
+            async move { stale_agent_sweep.run().await },
+            "stale-agent-sweep",
         );
 
         self.shutdown_manager.run_until_shutdown().await;

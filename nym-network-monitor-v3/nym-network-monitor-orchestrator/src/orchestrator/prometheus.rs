@@ -362,7 +362,7 @@ pub enum PrometheusMetric {
     ExcludedNodes,
 
     #[strum(props(
-        help = "The agents that have requested work within the configured liveness window. A drop against its own recent baseline is partial fleet loss, which no throughput signal reveals, because work is pulled and the survivors simply take more of it"
+        help = "The agents alive: within 30 seconds of their last request for work or of the end of their lease. A drop against its own recent baseline is partial fleet loss, which no throughput signal reveals, because work is pulled and the survivors simply take more of it"
     ))]
     AgentsSeenRecently,
 

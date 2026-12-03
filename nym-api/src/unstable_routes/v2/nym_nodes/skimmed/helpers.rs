@@ -19,7 +19,6 @@ fn maybe_add_expires_header(
     current_key_rotation: u32,
     refreshed_at: OffsetDateTimeJsonSchemaWrapper,
     nodes: Vec<SkimmedNodeV1>,
-    active_only: bool,
 ) -> PaginatedSkimmedNodes {
     let base_response = output.to_response(
         PaginatedCachedNodesResponseV2::new_full(
@@ -31,11 +30,7 @@ fn maybe_add_expires_header(
         .fresh(interval),
     );
 
-    if !active_only {
-        return Ok(base_response);
-    }
-
-    // if caller requested only active nodes, the response is valid until the epoch changes
+    // the response is valid until the epoch changes
     // (but add 2 minutes due to epoch transition not being instantaneous
     let epoch_end = interval.current_epoch_end();
     let expiration = epoch_end + Duration::from_secs(120);
@@ -59,7 +54,8 @@ where
     let _ = query_params.per_page;
     let _ = query_params.page;
 
-    // 1. get the rewarded set
+    // 1. get the rewarded set, after the interval so that a refresh in between cannot pin an older set
+    let interval = state.nym_contract_cache().current_interval().await?;
     let rewarded_set = state.rewarded_set().await?;
 
     // 2. grab all annotations so that we could attach scores to the [nym] nodes
@@ -71,18 +67,17 @@ where
 
     let contract_cache = state.nym_contract_cache();
 
-    let interval = contract_cache.current_interval().await?;
     let current_key_rotation = contract_cache.current_key_rotation_id().await?;
 
     // 4.0 If the client indicates that they already know about the current topology send empty response
     if let Some(client_known_epoch) = query_params.epoch_id {
         if client_known_epoch == interval.current_epoch_id() {
-            return Ok(
-                output.to_response(PaginatedCachedNodesResponseV2::no_updates(
+            return Ok(output
+                .to_response(PaginatedCachedNodesResponseV2::no_updates(
                     interval.current_epoch_absolute_id(),
                     current_key_rotation,
-                )),
-            );
+                ))
+                .with_expires_header(interval.current_epoch_end() + Duration::from_secs(120)));
         }
     }
 
@@ -110,7 +105,6 @@ where
             current_key_rotation,
             refreshed_at,
             nodes,
-            active_only,
         );
     }
 
@@ -121,14 +115,7 @@ where
         describe_cache.timestamp(),
     ]);
 
-    maybe_add_expires_header(
-        output,
-        interval,
-        current_key_rotation,
-        refreshed_at,
-        nodes,
-        active_only,
-    )
+    maybe_add_expires_header(output, interval, current_key_rotation, refreshed_at, nodes)
 }
 
 pub(crate) async fn nodes_basic(
@@ -141,13 +128,13 @@ pub(crate) async fn nodes_basic(
     // unfortunately we have to build the response semi-manually here as we need to add two sources of legacy nodes
 
     // 1. grab all relevant described nym-nodes
+    let interval = state.nym_contract_cache().current_interval().await?;
     let rewarded_set = state.rewarded_set().await?;
 
     let describe_cache = state.describe_nodes_cache_data().await?;
     let all_nym_nodes = describe_cache.all_nym_nodes();
     let status_cache = state.node_status_cache().cache().await?;
 
-    let interval = state.nym_contract_cache().current_interval().await?;
     let current_key_rotation = state.nym_contract_cache().current_key_rotation_id().await?;
 
     let nodes = build_nym_nodes_response(
@@ -165,12 +152,14 @@ pub(crate) async fn nodes_basic(
         describe_cache.timestamp(),
     ]);
 
-    Ok(output.to_response(PaginatedCachedNodesResponseV2::new_full(
-        interval.current_epoch_absolute_id(),
-        current_key_rotation,
-        refreshed_at,
-        nodes,
-    )))
+    Ok(output
+        .to_response(PaginatedCachedNodesResponseV2::new_full(
+            interval.current_epoch_absolute_id(),
+            current_key_rotation,
+            refreshed_at,
+            nodes,
+        ))
+        .with_expires_header(interval.current_epoch_end() + Duration::from_secs(120)))
 }
 
 pub(crate) async fn mixnodes_basic(
@@ -234,4 +223,33 @@ pub(crate) async fn exit_gateways_basic(
         output,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::response::IntoResponse;
+    use cosmwasm_std::testing::mock_env;
+
+    #[test]
+    fn expires_header_is_set() {
+        let interval = Interval::init_interval(24, Duration::from_secs(3600), &mock_env());
+
+        let response = maybe_add_expires_header(
+            Output::default(),
+            interval,
+            0,
+            OffsetDateTimeJsonSchemaWrapper::default(),
+            Vec::new(),
+        )
+        .ok()
+        .unwrap()
+        .into_response();
+
+        // mock_env epoch starts 2019-10-23 02:23:39 UTC: end + 120 s
+        assert_eq!(
+            response.headers()["expires"],
+            "Wed, 23 Oct 2019 03:25:39 GMT"
+        );
+    }
 }

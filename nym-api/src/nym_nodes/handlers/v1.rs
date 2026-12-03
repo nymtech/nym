@@ -72,9 +72,15 @@ async fn rewarded_set(
 ) -> AxumResult<FormattedResponse<RewardedSetResponse>> {
     let output = output.output.unwrap_or_default();
 
+    let interval = state.nym_contract_cache().current_interval().await?;
     let rewarded_set = state.nym_contract_cache().rewarded_set_owned().await?;
 
-    Ok(output.to_response(nym_mixnet_contract_common::EpochRewardedSet::from(rewarded_set).into()))
+    // same expiry as the skimmed nodes responses: epoch end + 2 minutes for the transition
+    let expiration = interval.current_epoch_end() + Duration::from_secs(120);
+
+    Ok(output
+        .to_response(nym_mixnet_contract_common::EpochRewardedSet::from(rewarded_set).into())
+        .with_expires_header(expiration))
 }
 
 #[utoipa::path(

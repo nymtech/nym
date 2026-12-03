@@ -34,9 +34,9 @@ This change defines one unit, the snippet, and one typed record format. It defin
 
 In codex (a separate repository, listed here because the format is its contract):
 
-- Add `snippets/<repo>/` with the snippet files, `{prose,code,diagram,model}.jsonl`, the link map, and the manifest. codex holds no pages of the repository.
-- Remove the Nextra app, its copy of the threat-model data, and the older view components. Keep the data files that no producer pushes, such as papers and summary data (task 13.5).
-- Add checks next to `check-push-paths` that replace the site build: owned paths, public repositories only, view inputs, records, edges, link map, and manifest. `.github/snippet-owners.json` is the one list of public repositories.
+- Add `snippets/<repo>/` with the snippet files, `{prose,code,diagram,model}.jsonl`, the link map, and the manifest, and `openspec/<repo>/specs/` with the repository's OpenSpec specifications. codex holds no pages of the repository.
+- Remove the Nextra app, its copy of the threat-model data, and the older view components. Keep the content that no repository holds as codex-owned data, which changes by pull request (task 13.5).
+- Add checks next to `check-push-paths` that replace the site build: owned paths, public repositories only, view inputs, records, edges, link map, manifest, and specifications. `.github/snippet-owners.json` is the one list of public repositories.
 
 ## Capabilities
 
@@ -66,7 +66,7 @@ Owners, dates, baseline numbers, and some design values are not known yet. A `TB
 ## Non-Goals
 
 - Private content. Private content is in a separate store, and the public store and codex hold no private row. This change builds no part of it.
-- `nym-vpn-client` and other source repositories.
+- Source repositories other than this one and `nym-vpn-client`. For `nym-vpn-client`, this change covers its specifications and its push to codex (tasks 3.4 and 13.12), not its code citations.
 - A docs page split before its step. Step 2 of the docs site split starts only after the review of step 1.
 - Viewpoints after the first one.
 - The embedding provider and the vector store.

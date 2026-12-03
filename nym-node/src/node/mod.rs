@@ -477,10 +477,6 @@ impl NymNode {
                 .public_details
                 .exit_ip_packet_router_address()
                 .to_string(),
-            exit_authenticator_address: self
-                .public_details
-                .exit_authenticator_address()
-                .to_string(),
             lewes_protocol: DisplayLpDetails {
                 x25519_key: x25519::PublicKey::from(*self.public_details.lp_remote_peer().x25519())
                     .to_base58_string(),
@@ -698,42 +694,16 @@ impl NymNode {
             );
         }
 
-        // if we're running wireguard, start the authenticator
-        // and the actual wireguard listener
+        // if we're running wireguard, start the actual wireguard listener
         if self.config.wireguard.enabled {
-            info!(
-                "starting the wireguard tasks: authenticator service provider + wireguard peer controller"
-            );
-
-            gateway_tasks_builder.set_authenticator_opts(config.auth_opts);
-
-            let Some(peer_registrator) = wg_peer_registrator else {
-                return Err(NymNodeError::WireguardDataUnavailable);
-            };
-
-            let authenticator = gateway_tasks_builder
-                .build_wireguard_authenticator(
-                    peer_registrator,
-                    upgrade_mode_common_state.clone(),
-                    topology_provider,
-                )
-                .await?;
-            let started_authenticator = authenticator.start_service_provider().await?;
-            active_clients_store.insert_embedded(started_authenticator.handle);
-
-            info!(
-                "started authenticator at: {}",
-                started_authenticator.on_start_data.address
-            );
+            info!("starting the wireguard tasks: wireguard peer controller");
 
             gateway_tasks_builder
                 .try_start_wireguard(upgrade_mode_common_state)
                 .await
                 .map_err(NymNodeError::GatewayTasksStartupFailure)?;
         } else {
-            info!(
-                "node not running with wireguard: authenticator service provider and wireguard will remain unavailable"
-            );
+            info!("node not running with wireguard: wireguard will remain unavailable");
         }
 
         // start task for removing stale and un-retrieved client messages

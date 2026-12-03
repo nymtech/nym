@@ -53,10 +53,8 @@ pub struct MixnetServiceProviders {
     /// The node's internet packet router, if it runs one.
     #[prost(message, optional, tag = "2")]
     pub internet_packet_router: Option<InternetPacketRouter>,
-
-    /// The node's authenticator, if it runs one.
-    #[prost(message, optional, tag = "3")]
-    pub authenticator: Option<Authenticator>,
+    // tag 3 carried the authenticator, which no node runs any more: never reuse it, since
+    // payloads already published may still hold one
 }
 
 /// A node's internet packet router service provider.
@@ -95,32 +93,6 @@ pub struct NetworkRequester {
 }
 
 impl NetworkRequester {
-    /// The provider's `Recipient` as a fixed 96-byte array, or an error if the stored bytes
-    /// are not exactly 96 long.
-    pub fn recipient_bytes(&self) -> Result<[u8; 96], DirectoryTypesError> {
-        if self.address.len() != 96 {
-            return Err(DirectoryTypesError::InvalidRecipientLength {
-                got: self.address.len(),
-            });
-        }
-
-        let mut r = [0u8; 96];
-        // SAFETY: we just checked the length is 96 bytes
-        r.copy_from_slice(&self.address);
-        Ok(r)
-    }
-}
-
-/// A node's authenticator service provider.
-#[derive(Clone, Serialize, Deserialize, Message)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct Authenticator {
-    /// The provider's mixnet address as an encoded `Recipient` (96 bytes).
-    #[prost(bytes, tag = "1")]
-    pub address: Vec<u8>,
-}
-
-impl Authenticator {
     /// The provider's `Recipient` as a fixed 96-byte array, or an error if the stored bytes
     /// are not exactly 96 long.
     pub fn recipient_bytes(&self) -> Result<[u8; 96], DirectoryTypesError> {

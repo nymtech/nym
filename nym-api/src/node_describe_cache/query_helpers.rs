@@ -6,9 +6,8 @@ use futures::future::{maybe_done, MaybeDone};
 use futures::{FutureExt, TryFutureExt};
 use nym_api_requests::models::described::v3::NymNodeAuxiliaryDetailsV3;
 use nym_api_requests::models::described::v3::{
-    AuthenticatorDetailsV3, DeclaredRolesV3, HostInformationV3, IpPacketRouterDetailsV3,
-    LewesProtocolDetailsV3, NetworkRequesterDetailsV3, NymNodeDataV3, WebSocketsV3,
-    WireguardDetailsV3,
+    DeclaredRolesV3, HostInformationV3, IpPacketRouterDetailsV3, LewesProtocolDetailsV3,
+    NetworkRequesterDetailsV3, NymNodeDataV3, WebSocketsV3, WireguardDetailsV3,
 };
 use nym_bin_common::build_information::BinaryBuildInformationOwned;
 use nym_config::defaults::mainnet;
@@ -73,7 +72,6 @@ pub(crate) async fn query_for_described_data(
         network_requester_future(client).map_err(map_query_err),
         // `ok_into` ultimately calls `IpPacketRouter::into` to transform it into `IpPacketRouterDetails`
         client.get_ip_packet_router().ok_into().map(Result::ok),
-        client.get_authenticator().ok_into().map(Result::ok),
         client.get_wireguard().ok_into().map(Result::ok),
         client.get_lewes_protocol().inspect_err(|err| {
             // old nym-nodes will not have this field, so use the default instead
@@ -89,7 +87,7 @@ pub(crate) async fn query_for_described_data(
 // (note: I've just mostly copied code from `futures-util::generate` macro where
 // they derive code for `join2`, `join3`, etc.)
 #[pin_project]
-struct NodeDescribedInfoMegaFuture<F1, F2, F3, F4, F5, F6, F7, F8, F9>
+struct NodeDescribedInfoMegaFuture<F1, F2, F3, F4, F5, F6, F7, F8>
 where
     F1: Future,
     F2: Future,
@@ -99,7 +97,6 @@ where
     F6: Future,
     F7: Future,
     F8: Future,
-    F9: Future,
 {
     #[pin]
     build_info: MaybeDone<F1>,
@@ -114,15 +111,13 @@ where
     #[pin]
     ipr: MaybeDone<F6>,
     #[pin]
-    authenticator: MaybeDone<F7>,
+    wireguard: MaybeDone<F7>,
     #[pin]
-    wireguard: MaybeDone<F8>,
-    #[pin]
-    lewes_protocol: MaybeDone<F9>,
+    lewes_protocol: MaybeDone<F8>,
 }
 
-impl<F1, F2, F3, F4, F5, F6, F7, F8, F9> Future
-    for NodeDescribedInfoMegaFuture<F1, F2, F3, F4, F5, F6, F7, F8, F9>
+impl<F1, F2, F3, F4, F5, F6, F7, F8> Future
+    for NodeDescribedInfoMegaFuture<F1, F2, F3, F4, F5, F6, F7, F8>
 where
     F1: Future<Output = Result<BinaryBuildInformationOwned, NodeDescribeCacheError>>,
     F2: Future<Output = Result<DeclaredRolesV3, NodeDescribeCacheError>>,
@@ -130,9 +125,8 @@ where
     F4: Future<Output = Result<WebSocketsV3, NodeDescribeCacheError>>,
     F5: Future<Output = Result<Option<NetworkRequesterDetailsV3>, NodeDescribeCacheError>>,
     F6: Future<Output = Option<IpPacketRouterDetailsV3>>,
-    F7: Future<Output = Option<AuthenticatorDetailsV3>>,
-    F8: Future<Output = Option<WireguardDetailsV3>>,
-    F9: Future<Output = Option<LewesProtocolDetailsV3>>,
+    F7: Future<Output = Option<WireguardDetailsV3>>,
+    F8: Future<Output = Option<LewesProtocolDetailsV3>>,
 {
     type Output = Result<UnwrappedResolvedNodeDescribedInfo, NodeDescribeCacheError>;
 
@@ -148,7 +142,6 @@ where
         all_done &= futures.websockets.as_mut().poll(cx).is_ready();
         all_done &= futures.network_requester.as_mut().poll(cx).is_ready();
         all_done &= futures.ipr.as_mut().poll(cx).is_ready();
-        all_done &= futures.authenticator.as_mut().poll(cx).is_ready();
         all_done &= futures.wireguard.as_mut().poll(cx).is_ready();
         all_done &= futures.lewes_protocol.as_mut().poll(cx).is_ready();
 
@@ -161,7 +154,6 @@ where
                     websockets: futures.websockets.take_output().unwrap(),
                     network_requester: futures.network_requester.take_output().unwrap(),
                     ipr: futures.ipr.take_output().unwrap(),
-                    authenticator: futures.authenticator.take_output().unwrap(),
                     wireguard: futures.wireguard.take_output().unwrap(),
                     lewes_protocol: futures.lewes_protocol.take_output().unwrap(),
                 }
@@ -173,8 +165,7 @@ where
     }
 }
 
-impl<F1, F2, F3, F4, F5, F6, F7, F8, F9>
-    NodeDescribedInfoMegaFuture<F1, F2, F3, F4, F5, F6, F7, F8, F9>
+impl<F1, F2, F3, F4, F5, F6, F7, F8> NodeDescribedInfoMegaFuture<F1, F2, F3, F4, F5, F6, F7, F8>
 where
     F1: Future,
     F2: Future,
@@ -184,7 +175,6 @@ where
     F6: Future,
     F7: Future,
     F8: Future,
-    F9: Future,
 {
     // okay. the fact I have to bypass clippy here means it wasn't a good idea to create this abomination after all
     #[allow(clippy::too_many_arguments)]
@@ -195,9 +185,8 @@ where
         websockets: F4,
         network_requester: F5,
         ipr: F6,
-        authenticator: F7,
-        wireguard: F8,
-        lewes_protocol: F9,
+        wireguard: F7,
+        lewes_protocol: F8,
     ) -> Self {
         NodeDescribedInfoMegaFuture {
             build_info: maybe_done(build_info),
@@ -206,7 +195,6 @@ where
             websockets: maybe_done(websockets),
             network_requester: maybe_done(network_requester),
             ipr: maybe_done(ipr),
-            authenticator: maybe_done(authenticator),
             wireguard: maybe_done(wireguard),
             lewes_protocol: maybe_done(lewes_protocol),
         }
@@ -221,7 +209,6 @@ struct ResolvedNodeDescribedInfo {
     websockets: Result<WebSocketsV3, NodeDescribeCacheError>,
     network_requester: Result<Option<NetworkRequesterDetailsV3>, NodeDescribeCacheError>,
     ipr: Option<IpPacketRouterDetailsV3>,
-    authenticator: Option<AuthenticatorDetailsV3>,
     wireguard: Option<WireguardDetailsV3>,
     lewes_protocol: Option<LewesProtocolDetailsV3>,
 }
@@ -235,7 +222,6 @@ impl ResolvedNodeDescribedInfo {
             websockets: self.websockets?,
             network_requester: self.network_requester?,
             ipr: self.ipr,
-            authenticator: self.authenticator,
             wireguard: self.wireguard,
             lewes_protocol: self.lewes_protocol,
         })
@@ -250,7 +236,6 @@ pub(crate) struct UnwrappedResolvedNodeDescribedInfo {
     pub(crate) websockets: WebSocketsV3,
     pub(crate) network_requester: Option<NetworkRequesterDetailsV3>,
     pub(crate) ipr: Option<IpPacketRouterDetailsV3>,
-    pub(crate) authenticator: Option<AuthenticatorDetailsV3>,
     pub(crate) wireguard: Option<WireguardDetailsV3>,
     pub(crate) lewes_protocol: Option<LewesProtocolDetailsV3>,
 }
@@ -266,7 +251,6 @@ impl UnwrappedResolvedNodeDescribedInfo {
             build_information: self.build_info,
             network_requester: self.network_requester,
             ip_packet_router: self.ipr,
-            authenticator: self.authenticator,
             wireguard: self.wireguard,
             lewes_protocol: self.lewes_protocol,
             mixnet_websockets: self.websockets,

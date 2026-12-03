@@ -4,8 +4,7 @@
 use super::v1::gateway::models::Wireguard;
 use super::v1::metrics::models::SessionStats;
 use crate::api::SignedLewesProtocol;
-use crate::api::v1::authenticator::models::Authenticator;
-use crate::api::v1::gateway::models::WebSockets;
+use crate::api::v1::gateway::models::{Gateway, WebSockets};
 use crate::api::v1::health::models::NodeHealth;
 use crate::api::v1::ip_packet_router::models::IpPacketRouter;
 use crate::api::v1::network_requester::exit_policy::models::UsedExitPolicy;
@@ -66,6 +65,11 @@ pub trait NymNodeApiClientExt: ApiClient {
             .await
     }
 
+    async fn get_gateway(&self) -> Result<Gateway, NymNodeApiClientError> {
+        self.get_json_from(routes::api::v1::gateway_absolute())
+            .await
+    }
+
     // TODO: implement calls for other endpoints; for now I only care about the wss
     async fn get_mixnet_websockets(&self) -> Result<WebSockets, NymNodeApiClientError> {
         self.get_json_from(
@@ -86,11 +90,6 @@ pub trait NymNodeApiClientExt: ApiClient {
 
     async fn get_ip_packet_router(&self) -> Result<IpPacketRouter, NymNodeApiClientError> {
         self.get_json_from(routes::api::v1::ip_packet_router_absolute())
-            .await
-    }
-
-    async fn get_authenticator(&self) -> Result<Authenticator, NymNodeApiClientError> {
-        self.get_json_from(routes::api::v1::authenticator_absolute())
             .await
     }
 

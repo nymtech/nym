@@ -1,15 +1,17 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::config::authenticator::{Authenticator, AuthenticatorDebug};
 use crate::config::gateway_tasks::{
     ClientBandwidthDebug, StaleMessageDebug, UpgradeModeWatcher, UpgradeModeWatcherDebug,
     ZkNymTicketHandlerDebug,
 };
-use crate::config::old_configs::old_config_v15::ConfigV15;
+use crate::config::old_configs::old_config_v15::{
+    AuthenticatorDebugV15, AuthenticatorPathsV15, AuthenticatorV15, ConfigV15,
+    ServiceProvidersConfigV15, ServiceProvidersPathsV15,
+};
 use crate::config::persistence::{
-    AuthenticatorPaths, GatewayTasksPaths, IpPacketRouterPaths, KeysPaths, NetworkRequesterPaths,
-    NymNodePaths, ReplayProtectionPaths, ServiceProvidersPaths, WireguardPaths,
+    GatewayTasksPaths, IpPacketRouterPaths, KeysPaths, NetworkRequesterPaths, NymNodePaths,
+    ReplayProtectionPaths, WireguardPaths,
 };
 use crate::config::service_providers::{
     IpPacketRouter, IpPacketRouterDebug, NetworkRequester, NetworkRequesterDebug,
@@ -17,8 +19,8 @@ use crate::config::service_providers::{
 use crate::config::{
     Debug, DirectoryConfig, GatewayTasksConfig, Host, Http, KeyRotation, KeyRotationDebug,
     LpConfig, LpDebug, MetricsConfig, Mixnet, MixnetDebug, NodeModes, ReplayProtection,
-    ReplayProtectionDebug, ServiceProvidersConfig, Verloc, VerlocDebug, Wireguard, gateway_tasks,
-    metrics, service_providers,
+    ReplayProtectionDebug, Verloc, VerlocDebug, Wireguard, gateway_tasks, metrics,
+    service_providers,
 };
 use crate::error::NymNodeError;
 use nym_bin_common::logging::LoggingSettings;
@@ -621,8 +623,8 @@ pub async fn try_upgrade_config_v14<P: AsRef<Path>>(
                     .upgrade_mode_min_staleness_recheck,
             },
         },
-        service_providers: ServiceProvidersConfig {
-            storage_paths: ServiceProvidersPaths {
+        service_providers: ServiceProvidersConfigV15 {
+            storage_paths: ServiceProvidersPathsV15 {
                 clients_storage: old_cfg.service_providers.storage_paths.clients_storage,
                 stats_storage: old_cfg.service_providers.storage_paths.stats_storage,
                 network_requester: NetworkRequesterPaths {
@@ -699,7 +701,7 @@ pub async fn try_upgrade_config_v14<P: AsRef<Path>>(
                         .ip_packet_router
                         .gateway_registrations,
                 },
-                authenticator: AuthenticatorPaths {
+                authenticator: AuthenticatorPathsV15 {
                     private_ed25519_identity_key_file: old_cfg
                         .service_providers
                         .storage_paths
@@ -771,8 +773,8 @@ pub async fn try_upgrade_config_v14<P: AsRef<Path>>(
                         .client_debug,
                 },
             },
-            authenticator: Authenticator {
-                debug: AuthenticatorDebug {
+            authenticator: AuthenticatorV15 {
+                debug: AuthenticatorDebugV15 {
                     enabled: old_cfg.service_providers.authenticator.debug.enabled,
                     disable_poisson_rate: old_cfg
                         .service_providers

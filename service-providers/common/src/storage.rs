@@ -3,7 +3,7 @@
 
 //! Storage backend for service providers embedded inside a nym-node gateway.
 //!
-//! The embedded providers (network requester, IP packet router, authenticator) are built as
+//! The embedded providers (network requester, IP packet router) are built as
 //! mixnet clients, but they route their outbound traffic through the host gateway directly and
 //! never spend ecash for it. They therefore have no use for a persistent credential store.
 //!

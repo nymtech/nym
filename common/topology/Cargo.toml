@@ -50,6 +50,7 @@ nym-wasm-utils = { workspace = true, optional = true }
 
 [dev-dependencies]
 nym-kkt-ciphersuite = { workspace = true }
+nym-test-utils = { workspace = true, features = ["crypto-helpers"] }
 serde_json = { workspace = true }
 
 [features]

@@ -29,6 +29,7 @@ transport_type = "ssh_plain"
 [transports.args]
 listen = "[::]:4422"
 ```
+- Add TLS on `443` and SSH on `2222` the same way, as two more `[[transports]]` blocks with `listen = "[::]:443"` and `listen = "[::]:2222"`. Only use `443` if nothing else listens there: on a WireGuard gateway move nginx HTTPS to `8443` first, see [bridge on port 443](#bridge-on-port-443). Skip `2222` if your SSH runs on it. Check a port with `ss -ltnp 'sport = :443'`.
 - Mint keys for the new transports while keeping the existing QUIC key (note the `-i`):
 ```sh
 bridge-cfg --gen -i /etc/nym/bridges.toml -n /root/.nym/nym-nodes/default-nym-node/config/config.toml -d /etc/nym -o /etc/nym/bridges.toml
@@ -62,7 +63,7 @@ systemctl daemon-reload && systemctl enable --now nym-bridge
 ```
 
 ### Open the bridge ports with the Network Tunnel Manager [#quic-manual-open-the-bridge-ports-with-the-network-tunnel-manager]
-- Rerun NTM so the host opens the bridge ports (`udp/4443`, `tcp/4443`, `tcp/4422`):
+- Rerun NTM so the host opens the bridge ports (`udp/4443`, `tcp/4443`, `tcp/4422`, `tcp/443`, `tcp/2222`) and HTTPS on `tcp/8443`:
 ```sh
 curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o network-tunnel-manager.sh && \
 chmod +x network-tunnel-manager.sh

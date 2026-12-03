@@ -1,6 +1,6 @@
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
+    listen {{ nginx_https_port }} ssl;
+    listen [::]:{{ nginx_https_port }} ssl;
 
     server_name {{ hostname }};
 

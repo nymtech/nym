@@ -14,15 +14,10 @@ use anyhow::{anyhow, bail};
 use base64::{Engine, engine::general_purpose};
 use bytes::BytesMut;
 use futures::StreamExt;
-use nym_authenticator_client::AuthenticatorClient;
-use nym_authenticator_requests::{
-    AuthenticatorVersion, client_message::ClientMessage, response::AuthenticatorResponse, v2, v3,
-    v4, v5, v6,
-};
 use nym_bandwidth_controller::BandwidthTicketProvider;
 use nym_config::defaults::mixnet_vpn::{NYM_TUN_DEVICE_ADDRESS_V4, NYM_TUN_DEVICE_ADDRESS_V6};
 use nym_connection_monitor::self_ping_and_wait;
-use nym_credentials_interface::{CredentialSpendingData, TicketType};
+use nym_credentials_interface::TicketType;
 use nym_ip_packet_client::IprClientConnect;
 use nym_ip_packet_requests::{IpPair, codec::MultiIpPacketCodec};
 use nym_lp::peer::DHKeyPair;
@@ -32,120 +27,14 @@ use nym_sdk::mixnet::{MixnetClient, MixnetClientBuilder, NodeIdentity, Recipient
 use nym_topology::HardcodedTopologyProvider;
 use rand::SeedableRng;
 use rand::rngs::SysRng;
-use std::net::SocketAddr;
 use std::{
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{Ipv4Addr, Ipv6Addr},
     sync::Arc,
     time::Duration,
 };
 use tokio::net::TcpStream;
 use tokio_util::{codec::Decoder, sync::CancellationToken};
 use tracing::*;
-
-/// Authenticator registration for a WireGuard peer. The returned config's
-/// `endpoint` is the gateway's public WG address; bridge probes overwrite it
-/// with a local `UdpForwarder` listen address.
-pub async fn wg_register(
-    mut auth_client: AuthenticatorClient,
-    gateway_ip: IpAddr,
-    auth_version: AuthenticatorVersion,
-    // TODO: update type
-    credential: CredentialSpendingData,
-) -> anyhow::Result<WgTunnelConfig> {
-    info!("attempting to use authenticator version {auth_version:?}");
-
-    // that's a long conversion chain
-    // (it should be simplified later...)
-    // nym x25519 -> dalek x25519 -> wireguard wrapper x25519
-    let private_key = nym_crypto::asymmetric::encryption::PrivateKey::new(&mut rand::rng());
-    let public_key = private_key.public_key();
-
-    let authenticator_pub_key = public_key.inner().into();
-    let init_message = match auth_version {
-        AuthenticatorVersion::V2 => ClientMessage::Initial(Box::new(
-            v2::registration::InitMessage::new(authenticator_pub_key),
-        )),
-        AuthenticatorVersion::V3 => ClientMessage::Initial(Box::new(
-            v3::registration::InitMessage::new(authenticator_pub_key),
-        )),
-        AuthenticatorVersion::V4 => ClientMessage::Initial(Box::new(
-            v4::registration::InitMessage::new(authenticator_pub_key),
-        )),
-        AuthenticatorVersion::V5 => ClientMessage::Initial(Box::new(
-            v5::registration::InitMessage::new(authenticator_pub_key),
-        )),
-        AuthenticatorVersion::V6 => ClientMessage::Initial(Box::new(
-            v6::registration::InitMessage::new(authenticator_pub_key),
-        )),
-        AuthenticatorVersion::V1 | AuthenticatorVersion::UNKNOWN => bail!("unknown version number"),
-    };
-
-    info!(
-        "connecting to authenticator: {}...",
-        auth_client.auth_recipient
-    );
-    let response = auth_client
-        .send_and_wait_for_response(&init_message)
-        .await?;
-
-    let registered_data = match response {
-        AuthenticatorResponse::PendingRegistration(pending_registration_response) => {
-            // Unwrap since we have already checked that we have the keypair.
-            debug!("Verifying data");
-            pending_registration_response.verify(&private_key)?;
-
-            let credential = credential
-                .try_into()
-                .inspect_err(|err| error!("invalid zk-nym data: {err}"))
-                .ok();
-
-            let finalized_message =
-                pending_registration_response.finalise_registration(&private_key, credential);
-            let client_message = ClientMessage::Final(finalized_message);
-
-            let response = auth_client
-                .send_and_wait_for_response(&client_message)
-                .await?;
-            let AuthenticatorResponse::Registered(registered_response) = response else {
-                bail!("Unexpected response");
-            };
-            registered_response
-        }
-        AuthenticatorResponse::Registered(registered_response) => registered_response,
-        _ => bail!("Unexpected response"),
-    };
-
-    let peer_public = registered_data.pub_key().inner();
-    let public_key_bs64 = general_purpose::STANDARD.encode(peer_public.as_bytes());
-    let private_key_hex = hex::encode(private_key.to_bytes());
-    let public_key_hex = hex::encode(peer_public.as_bytes());
-
-    info!("WG connection details");
-    info!("Peer public key: {}", public_key_bs64);
-    info!(
-        "ips {}(v4) {}(v6), port {}",
-        registered_data.private_ips().ipv4,
-        registered_data.private_ips().ipv6,
-        registered_data.wg_port(),
-    );
-
-    // SocketAddr's Display impl brackets IPv6 addresses ([addr]:port);
-    // a manual format!("{ip}:{port}") does not, and produces an
-    // unparseable endpoint whenever gateway_ip is IPv6 (ambiguous with
-    // the address's own colons). No node currently advertises IPv6
-    // first in its ip_address list, so this was previously latent.
-    let wg_endpoint = SocketAddr::new(gateway_ip, registered_data.wg_port()).to_string();
-
-    info!("Successfully registered with the gateway");
-
-    Ok(WgTunnelConfig::new(
-        registered_data.private_ips().ipv4.to_string(),
-        registered_data.private_ips().ipv6.to_string(),
-        private_key_hex,
-        public_key_hex,
-        wg_endpoint,
-    ))
-}
 
 /// Direct WG tunnel test for an already-registered peer.
 pub async fn wg_tunnel_probe(
@@ -162,36 +51,47 @@ pub async fn wg_tunnel_probe(
     })
     .await
     .map_err(|e| anyhow::anyhow!("netstack task panicked: {e}"))?;
-    // can_register is determined by the auth handshake above, not by netstack
+    // can_register is determined by the LP registration, not by netstack
     tunnel_result.can_register = true;
     Ok(tunnel_result)
 }
 
-pub async fn wg_probe(
-    auth_client: AuthenticatorClient,
-    gateway_ip: IpAddr,
-    auth_version: AuthenticatorVersion,
-    awg_args: Option<String>,
-    netstack_args: NetstackArgs,
-    port_check_only: bool,
-    // TODO: update type
-    credential: CredentialSpendingData,
-) -> anyhow::Result<WgProbeResults> {
-    let tunnel_config = wg_register(auth_client, gateway_ip, auth_version, credential).await?;
-    wg_tunnel_probe(tunnel_config, awg_args, netstack_args, port_check_only).await
+/// A WireGuard peer registered with a gateway over LP, and how far the registration got.
+pub struct LpWgRegistration {
+    pub outcome: LpProbeResults,
+
+    /// The tunnel to the registered peer, present once `outcome.can_register` is. Its `endpoint`
+    /// is the gateway's public WG address; bridge probes overwrite it with a local `UdpForwarder`
+    /// listen address.
+    pub tunnel: Option<WgTunnelConfig>,
 }
 
-pub async fn lp_registration_probe(
+impl LpWgRegistration {
+    /// The tunnel to the registered peer, or why the registration did not get that far.
+    pub fn into_tunnel(self) -> anyhow::Result<WgTunnelConfig> {
+        self.tunnel.ok_or_else(|| {
+            anyhow!(
+                self.outcome
+                    .error
+                    .unwrap_or_else(|| "LP registration did not complete".into())
+            )
+        })
+    }
+}
+
+/// Register a fresh WireGuard peer with the gateway over LP.
+pub async fn lp_register_wg_peer(
     gateway_identity: NodeIdentity,
     gateway_lp_data: TestedNodeLpDetails,
+    ticket_type: TicketType,
     bandwidth_controller: &dyn BandwidthTicketProvider,
-) -> anyhow::Result<LpProbeResults> {
+) -> anyhow::Result<LpWgRegistration> {
     let lp_address = gateway_lp_data.address;
     let lp_version = gateway_lp_data.lp_version;
     let lp_ciphersuite = gateway_lp_data.ciphersuite;
     let peer = gateway_lp_data.into_remote_peer();
 
-    info!("Starting LP registration probe for gateway at {lp_address}");
+    info!("Starting LP registration for gateway at {lp_address}");
 
     let mut lp_outcome = LpProbeResults::default();
 
@@ -227,7 +127,10 @@ pub async fn lp_registration_probe(
             let error_msg = format!("LP handshake failed: {}", e);
             error!("{}", error_msg);
             lp_outcome.error = Some(error_msg);
-            return Ok(lp_outcome);
+            return Ok(LpWgRegistration {
+                outcome: lp_outcome,
+                tunnel: None,
+            });
         }
     }
 
@@ -238,7 +141,6 @@ pub async fn lp_registration_probe(
     let wg_keypair = nym_crypto::asymmetric::x25519::KeyPair::new(&mut rand::rng());
 
     // Register using the new packet-per-connection API (returns GatewayData directly)
-    let ticket_type = TicketType::V1WireguardEntry;
     let register_result = tokio::time::timeout(
         Duration::from_secs(15),
         LpDvpnRegistrationClient::new(&mut client).register(
@@ -262,32 +164,48 @@ pub async fn lp_registration_probe(
             let error_msg = format!("LP registration failed: {}", e);
             error!("{}", error_msg);
             lp_outcome.error = Some(error_msg);
-            return Ok(lp_outcome);
+            return Ok(LpWgRegistration {
+                outcome: lp_outcome,
+                tunnel: None,
+            });
         }
     };
 
     info!("LP registration successful! Received gateway data:");
     info!("  - Gateway public key: {:?}", gateway_data.public_key);
     info!(
-        "  - PSK: {:?}",
-        gateway_data
-            .psk
-            .map(|k| general_purpose::STANDARD.encode(k.as_bytes()))
+        "  - PSK: {}",
+        general_purpose::STANDARD.encode(gateway_data.psk.as_bytes())
     );
     info!("  - Private IPv4: {}", gateway_data.private_ipv4);
     info!("  - Private IPv6: {}", gateway_data.private_ipv6);
     info!("  - Endpoint: {}", gateway_data.endpoint);
     lp_outcome.can_register = true;
 
-    Ok(lp_outcome)
+    // SocketAddr's Display brackets IPv6 addresses ([addr]:port), which the
+    // WireGuard endpoint needs to stay parseable.
+    let tunnel = WgTunnelConfig::new(
+        gateway_data.private_ipv4.to_string(),
+        gateway_data.private_ipv6.to_string(),
+        hex::encode(wg_keypair.private_key().to_bytes()),
+        hex::encode(gateway_data.public_key.to_bytes()),
+        hex::encode(gateway_data.psk.as_bytes()),
+        gateway_data.endpoint.to_string(),
+    );
+
+    Ok(LpWgRegistration {
+        outcome: lp_outcome,
+        tunnel: Some(tunnel),
+    })
 }
 
+// This is the only test requiring a mixnet client, so it can safely disconnect it once done
 pub async fn do_ping(
     mut mixnet_client: MixnetClient,
     our_address: Recipient,
     exit_router_address: Option<Recipient>,
     tested_entry: bool,
-) -> (anyhow::Result<ProbeOutcome>, MixnetClient) {
+) -> anyhow::Result<ProbeOutcome> {
     let entry = do_ping_entry(&mut mixnet_client, our_address, tested_entry).await;
 
     let (exit_result, mixnet_client) = if let Some(exit_router_address) = exit_router_address {
@@ -303,18 +221,16 @@ pub async fn do_ping(
     } else {
         (Ok(None), mixnet_client)
     };
+    mixnet_client.disconnect().await;
 
-    (
-        exit_result.map(|exit| ProbeOutcome {
-            as_entry: entry,
-            as_exit: exit,
-            socks5: None,
-            wg: None,
-            lp: None,
-            bridges: None,
-        }),
-        mixnet_client,
-    )
+    exit_result.map(|exit| ProbeOutcome {
+        as_entry: entry,
+        as_exit: exit,
+        socks5: None,
+        wg: None,
+        lp: None,
+        bridges: None,
+    })
 }
 
 async fn do_ping_entry(

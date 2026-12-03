@@ -1,7 +1,6 @@
 // Copyright 2025 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use nym_authenticator_client::{AuthClientMixnetListenerHandle, AuthenticatorClient};
 use nym_lp::peer::DHKeyPair;
 use nym_registration_common::{AssignedAddresses, WireguardConfiguration};
 use nym_sdk::mixnet::{EventReceiver, MixnetClient};
@@ -23,24 +22,6 @@ impl RegistrationResult {
             mixnet_client,
             event_rx,
         }))
-    }
-
-    pub fn wireguard_legacy(
-        entry_gateway_client: AuthenticatorClient,
-        exit_gateway_client: AuthenticatorClient,
-        entry_gateway_data: WireguardConfiguration,
-        exit_gateway_data: WireguardConfiguration,
-        authenticator_listener_handle: AuthClientMixnetListenerHandle,
-    ) -> Self {
-        RegistrationResult::Wireguard(Box::new(WireguardRegistrationResult::Legacy(Box::new(
-            AuthenticatorRegistrationResult {
-                entry_gateway_client,
-                exit_gateway_client,
-                entry_gateway_data,
-                exit_gateway_data,
-                authenticator_listener_handle,
-            },
-        ))))
     }
 
     pub fn wireguard_lp(
@@ -67,32 +48,21 @@ pub struct MixnetRegistrationResult {
 }
 
 pub enum WireguardRegistrationResult {
-    Legacy(Box<AuthenticatorRegistrationResult>),
     LewesProtocol(Box<LpRegistrationResult>),
 }
 
 impl WireguardRegistrationResult {
     pub fn entry_gateway_data(&self) -> &WireguardConfiguration {
         match self {
-            Self::Legacy(res) => &res.entry_gateway_data,
             Self::LewesProtocol(res) => &res.entry_gateway_data,
         }
     }
 
     pub fn exit_gateway_data(&self) -> &WireguardConfiguration {
         match self {
-            Self::Legacy(res) => &res.exit_gateway_data,
             Self::LewesProtocol(res) => &res.exit_gateway_data,
         }
     }
-}
-
-pub struct AuthenticatorRegistrationResult {
-    pub entry_gateway_client: AuthenticatorClient,
-    pub exit_gateway_client: AuthenticatorClient,
-    pub entry_gateway_data: WireguardConfiguration,
-    pub exit_gateway_data: WireguardConfiguration,
-    pub authenticator_listener_handle: AuthClientMixnetListenerHandle,
 }
 
 /// Result of LP (Lewes Protocol) registration with entry and exit gateways.

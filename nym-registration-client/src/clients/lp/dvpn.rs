@@ -118,7 +118,7 @@ fn wireguard_configuration(
 ) -> WireguardConfiguration {
     WireguardConfiguration {
         public_key: data.public_key,
-        psk: Some(psk.into()),
+        psk: psk.into(),
         endpoint: SocketAddr::new(gateway.ip(), data.port),
         private_ipv4: data.private_ipv4,
         private_ipv6: data.private_ipv6,

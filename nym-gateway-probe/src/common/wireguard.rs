@@ -4,7 +4,7 @@
 //! Shared WireGuard tunnel testing via netstack.
 //!
 //! This module provides common functionality for testing WireGuard tunnels
-//! that is shared between different test modes (authenticator-based and LP-based).
+//! that is shared between the probe's test modes.
 
 use nym_config::defaults::{WG_METADATA_PORT, WG_TUN_DEVICE_IP_ADDRESS_V4};
 use tracing::{error, info};
@@ -35,6 +35,8 @@ pub struct WgTunnelConfig {
     pub private_key_hex: String,
     /// Gateway's WireGuard public key (hex encoded)
     pub public_key_hex: String,
+    /// Preshared key the client chose at registration (hex encoded)
+    pub preshared_key_hex: String,
     /// WireGuard endpoint address (gateway_ip:port), or a local bridge
     /// forwarder listen address when traffic is sent through a BridgeConn.
     pub endpoint: String,
@@ -47,6 +49,7 @@ impl WgTunnelConfig {
         private_ipv6: impl Into<String>,
         private_key_hex: impl Into<String>,
         public_key_hex: impl Into<String>,
+        preshared_key_hex: impl Into<String>,
         endpoint: impl Into<String>,
     ) -> Self {
         Self {
@@ -54,6 +57,7 @@ impl WgTunnelConfig {
             private_ipv6: private_ipv6.into(),
             private_key_hex: private_key_hex.into(),
             public_key_hex: public_key_hex.into(),
+            preshared_key_hex: preshared_key_hex.into(),
             endpoint: endpoint.into(),
         }
     }
@@ -92,6 +96,7 @@ pub fn run_tunnel_tests(
         &config.private_ipv6,
         &config.private_key_hex,
         &config.public_key_hex,
+        &config.preshared_key_hex,
         &config.endpoint,
         &format!("http://{WG_TUN_DEVICE_IP_ADDRESS_V4}:{WG_METADATA_PORT}"),
         netstack_args.netstack_download_timeout_sec,
@@ -225,6 +230,7 @@ pub fn run_bridge_tunnel_tests(
         &config.private_ipv6,
         &config.private_key_hex,
         &config.public_key_hex,
+        &config.preshared_key_hex,
         &config.endpoint,
         "",
         args.netstack_download_timeout_sec,

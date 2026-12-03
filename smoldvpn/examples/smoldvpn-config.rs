@@ -154,9 +154,7 @@ async fn run() -> Result<(), String> {
         println!();
         println!("[Peer]");
         println!("PublicKey = {peer_public}");
-        if let Some(psk) = &wg.psk {
-            println!("PresharedKey = {}", base64_encode(psk.as_bytes()));
-        }
+        println!("PresharedKey = {}", base64_encode(wg.psk.as_bytes()));
         println!("Endpoint = {}", wg.endpoint);
         println!("AllowedIPs = 0.0.0.0/0, ::/0");
 

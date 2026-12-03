@@ -24,7 +24,7 @@
 //! node's published bridge address is a valid test (WG `can_handshake_v6` is
 //! *in-tunnel* traffic and does not prove that path).
 //!
-//! If authenticator registration failed, dials still run so transport
+//! If the LP registration failed, dials still run so transport
 //! connectivity is reported; `can_handshake_v4` stays `None` and the top-level
 //! `error` carries the registration reason.
 //!
@@ -487,8 +487,6 @@ mod tests {
             identity,
             exit_router_address: None,
             network_requester_address: None,
-            authenticator_address: None,
-            authenticator_version: nym_authenticator_requests::AuthenticatorVersion::V6,
             ip_address: Some(ip),
             host_ips: vec![ip],
             hostname: None,
@@ -502,6 +500,7 @@ mod tests {
             "fc01::2",
             "aa".repeat(32),
             "bb".repeat(32),
+            "cc".repeat(32),
             "127.0.0.1:51822",
         )
     }
@@ -670,7 +669,7 @@ mod tests {
         let reported = probe_descriptor(
             body_v6,
             BridgePeer::Unavailable {
-                reason: "timeout waiting for authenticator".into(),
+                reason: "LP registration timed out after 15s".into(),
             },
             &args,
             "",
@@ -679,7 +678,7 @@ mod tests {
 
         assert_eq!(
             reported.error.as_deref(),
-            Some("timeout waiting for authenticator")
+            Some("LP registration timed out after 15s")
         );
         assert_eq!(reported.transports.len(), 1);
         assert!(reported.transports[0].can_handshake_v4.is_none());

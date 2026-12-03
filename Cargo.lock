@@ -6503,53 +6503,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nym-authenticator-client"
-version = "3.0.1"
-dependencies = [
- "bincode",
- "futures",
- "nym-authenticator-requests",
- "nym-bandwidth-controller",
- "nym-credentials-interface",
- "nym-crypto",
- "nym-registration-common",
- "nym-sdk",
- "nym-service-provider-requests-common",
- "nym-validator-client",
- "nym-wireguard-types",
- "semver 1.0.28",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "nym-authenticator-requests"
-version = "3.0.1"
-dependencies = [
- "base64 0.22.1",
- "bincode",
- "hmac 0.12.1",
- "nym-credentials-interface",
- "nym-crypto",
- "nym-network-defaults",
- "nym-service-provider-requests-common",
- "nym-sphinx",
- "nym-test-utils",
- "nym-wireguard-types",
- "rand 0.10.2",
- "semver 1.0.28",
- "serde",
- "sha2 0.10.9",
- "strum_macros 0.28.0",
- "thiserror 2.0.21",
- "tracing",
- "x25519-dalek 3.0.0",
-]
-
-[[package]]
 name = "nym-authorised-network-monitors"
 version = "3.0.1"
 dependencies = [
@@ -7626,7 +7579,6 @@ dependencies = [
  "humantime-serde",
  "ipnetwork 0.20.0",
  "mock_instant",
- "nym-authenticator-requests",
  "nym-authorised-network-monitors",
  "nym-client-core",
  "nym-config",
@@ -7724,8 +7676,6 @@ dependencies = [
  "futures",
  "hex",
  "nym-api-requests",
- "nym-authenticator-client",
- "nym-authenticator-requests",
  "nym-bandwidth-controller",
  "nym-bandwidth-fetcher",
  "nym-bin-common",
@@ -7733,6 +7683,7 @@ dependencies = [
  "nym-client-core",
  "nym-config",
  "nym-connection-monitor",
+ "nym-credential-storage",
  "nym-credentials",
  "nym-credentials-interface",
  "nym-crypto",
@@ -8437,8 +8388,11 @@ dependencies = [
  "nym-bin-common",
  "nym-crypto",
  "nym-gateway-requests",
+ "nym-http-api-client",
  "nym-network-defaults",
  "nym-network-monitor-orchestrator-requests",
+ "nym-network-monitor-route-client",
+ "nym-network-monitor-route-records",
  "nym-node-requests",
  "nym-noise",
  "nym-pemstore",
@@ -8449,7 +8403,9 @@ dependencies = [
  "nym-sphinx-types",
  "nym-task",
  "nym-test-utils",
+ "nym-validator-client",
  "rand 0.10.2",
+ "serde",
  "sha2 0.10.9",
  "time",
  "tokio",
@@ -8481,6 +8437,7 @@ dependencies = [
  "nym-metrics",
  "nym-network-defaults",
  "nym-network-monitor-orchestrator-requests",
+ "nym-network-monitor-route-records",
  "nym-node-requests",
  "nym-task",
  "nym-test-utils",
@@ -8509,6 +8466,7 @@ dependencies = [
  "humantime-serde",
  "nym-crypto",
  "nym-http-api-client",
+ "nym-serde-helpers",
  "nym-test-utils",
  "serde",
  "serde_json",
@@ -8517,6 +8475,39 @@ dependencies = [
  "tracing",
  "utoipa",
  "zeroize",
+]
+
+[[package]]
+name = "nym-network-monitor-route-client"
+version = "3.0.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "futures",
+ "nym-bandwidth-controller",
+ "nym-client-core",
+ "nym-client-core-config-types",
+ "nym-crypto",
+ "nym-gateway-client",
+ "nym-gateway-requests",
+ "nym-http-api-client",
+ "nym-network-monitor-route-records",
+ "nym-sphinx",
+ "nym-statistics-common",
+ "nym-task",
+ "nym-topology",
+ "rand 0.10.2",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "nym-network-monitor-route-records"
+version = "3.0.1"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]
@@ -8673,6 +8664,7 @@ dependencies = [
  "strum_macros 0.28.0",
  "subtle 2.6.1",
  "sysinfo",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -9017,8 +9009,6 @@ dependencies = [
  "bytes",
  "futures",
  "getrandom 0.4.2",
- "nym-authenticator-client",
- "nym-authenticator-requests",
  "nym-bandwidth-controller",
  "nym-credential-storage",
  "nym-credentials-interface",
@@ -9047,7 +9037,6 @@ name = "nym-registration-common"
 version = "3.0.1"
 dependencies = [
  "bincode",
- "nym-authenticator-requests",
  "nym-credentials-interface",
  "nym-crypto",
  "nym-ip-packet-requests",
@@ -9136,7 +9125,6 @@ dependencies = [
  "cosmwasm-std",
  "getrandom 0.4.2",
  "nym-api-requests",
- "nym-authenticator-requests",
  "nym-bandwidth-controller",
  "nym-bandwidth-fetcher",
  "nym-bridges-types",
@@ -9790,6 +9778,7 @@ dependencies = [
  "nym-mixnet-contract-common",
  "nym-sphinx-addressing",
  "nym-sphinx-types",
+ "nym-test-utils",
  "nym-wasm-utils",
  "rand 0.10.2",
  "reqwest 0.13.4",
@@ -10095,7 +10084,6 @@ dependencies = [
  "ip_network",
  "ipnetwork 0.20.0",
  "mock_instant",
- "nym-authenticator-requests",
  "nym-credential-verification",
  "nym-credentials-interface",
  "nym-crypto",

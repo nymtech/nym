@@ -171,6 +171,7 @@ pub struct NymNodeDataV1 {
     #[serde(default)]
     pub ip_packet_router: Option<IpPacketRouterDetailsV1>,
 
+    /// Always empty: no node runs an authenticator. Kept so the bincode layout stays unchanged.
     #[serde(default)]
     pub authenticator: Option<AuthenticatorDetailsV1>,
 

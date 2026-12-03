@@ -39,4 +39,4 @@ esbuild).
 Runs in any environment exposing `Worker`, `WebAssembly`, `Blob`, and
 `URL.createObjectURL`. That covers modern browsers, Electron renderers,
 and mobile WebViews (Capacitor, Cordova, Ionic, iOS WKWebView, Android
-WebView). A Node-direct entry point is not yet ported from v1.
+WebView). Node.js 22 or later also works: the `node` export condition of `@nymproject/mix-tunnel` selects a Node build that runs the wasm on the calling thread. See the mix-tunnel README.

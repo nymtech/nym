@@ -1,6 +1,6 @@
 ## Default request headers [#default-request-headers]
 
-When the caller doesn't set them, `mixFetch` injects four browser-shape headers before the request leaves the tunnel. The shim exists because many CDNs (cloudflare's bot management) and host policies (wikimedia's User-Agent policy) reject requests that look unlike a real browser. Caller-supplied values always win.
+`mixFetch` sets four browser-shape headers before the request leaves the tunnel: three when the caller does not set them, and `Accept-Encoding: identity` always. The shim exists because many CDNs (cloudflare's bot management) and host policies (wikimedia's User-Agent policy) reject requests that look unlike a real browser.
 
 | Header | Injected default |
 |--------|------------------|
@@ -11,7 +11,9 @@ When the caller doesn't set them, `mixFetch` injects four browser-shape headers 
 
 `Accept-Encoding` is forced to `identity` rather than `gzip, deflate, br` because the wasm build has no decompressor. Advertising compression would let the server return a compressed body the wasm build cannot decode, so `Response.text()` or `.json()` would see raw compressed bytes. Responses therefore arrive uncompressed, so large text or JSON bodies transfer more bytes over the slower mixnet path.
 
-To override any of these, set the header in the `init.headers` bag like normal:
+A caller cannot override `Accept-Encoding`: `mixFetch` drops the caller's value and sends `identity`, in the same way that browser `fetch` ignores a caller's `Accept-Encoding`. Libraries that send `accept-encoding: gzip` on every request, such as ethers, therefore still get a body they can parse.
+
+To override the other three, set the header in the `init.headers` bag like normal:
 
 ```ts
 const res = await mixFetch('https://example.com', {

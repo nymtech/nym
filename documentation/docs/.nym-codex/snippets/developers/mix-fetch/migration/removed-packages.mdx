@@ -8,6 +8,6 @@ The five-variant publish (`@nymproject/mix-fetch`, `mix-fetch-full-fat`, `mix-fe
 | `@nymproject/mix-fetch-full-fat` | `@nymproject/mix-fetch` (always inlined) |
 | `@nymproject/mix-fetch-commonjs` | (no CJS build) |
 | `@nymproject/mix-fetch-commonjs-full-fat` | (no CJS build) |
-| `@nymproject/mix-fetch-node-commonjs` | (no Node build) |
+| `@nymproject/mix-fetch-node-commonjs` | `@nymproject/mix-fetch` in Node.js 22 or later (ESM, no CJS build) |
 
-The single v2 package is ESM-only and always inlines its wasm (the v1 `full-fat` behaviour is now the default), so there is no separate bundler-config step. CommonJS and Node builds are not shipped. The Node build in particular is not just a packaging variant: the mixnet transport runs on browser globals (`WebSocket`, Web Worker) inside the wasm, so a Node target would need a runtime-compatibility layer, not a CommonJS rebuild. If you need a CJS or Node variant, open an issue describing the use case.
+The single v2 package is ESM-only and always inlines its wasm (the v1 `full-fat` behaviour is now the default), so there is no separate bundler-config step. A CommonJS build is not shipped. Node.js 22 or later loads the same package: the `node` export condition of `mix-tunnel` selects a Node build that runs the wasm on the calling thread instead of a Web Worker. See [Run in Node.js](snippet:nym/developers/mix-tunnel/get-started/node-js). If you need a CJS variant, open an issue describing the use case.

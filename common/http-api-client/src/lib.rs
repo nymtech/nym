@@ -257,6 +257,16 @@ pub type Params<'a, K, V> = &'a [(K, V)];
 /// Empty collection of HTTP Request Parameters.
 pub const NO_PARAMS: Params<'_, &'_ str, &'_ str> = &[];
 
+/// Which addresses a request may be tried on before giving up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryStrategy {
+    /// Allow enough retries to reach every address of the client, plain and fronted, when the
+    /// failures are ones that switch pools, such as a timeout or a failed connection. A plain server
+    /// error moves to the next address of its own pool and keeps the call there, so it can end the
+    /// call before the fronted pool is tried. An answer that does not decode is not resent either.
+    AllEndpoints,
+}
+
 /// Serialization format for API requests and responses
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SerializationFormat {
@@ -784,7 +794,7 @@ impl ClientBuilder {
     /// request in the case that all are unsuccessful.
     ///
     /// If multiple urls (or fronting configurations if enabled) are available, a retry after a
-    /// failure is sent to the next address. A plain 500 answer is retried on the same address.
+    /// failure, including a plain 500 answer, is sent to the next address.
     #[must_use]
     pub fn with_retries(mut self, retry_limit: usize) -> Self {
         self.retry_limit = retry_limit;
@@ -918,6 +928,37 @@ impl Client {
         }
     }
 
+    /// A handle to this client for one call that retries as `strategy` says; it shares this client's
+    /// rotation state. The budget is enough attempts to reach every address when no other request
+    /// moves the pools meanwhile, not an exact private sequence for this call.
+    #[must_use]
+    pub fn with_retry_strategy(&self, strategy: RetryStrategy) -> Self {
+        let mut client = self.clone();
+        client.retry_limit = match strategy {
+            RetryStrategy::AllEndpoints => self.attempts_to_visit_every_address().saturating_sub(1),
+        };
+        client
+    }
+
+    /// The attempts that reach every address once, given how the front policy picks the pool.
+    fn attempts_to_visit_every_address(&self) -> usize {
+        let plain = self.base_urls.len();
+        #[cfg(feature = "tunneling")]
+        {
+            let fronted = self.fronted_len();
+            if fronted > 0 {
+                let policy = self.front.policy.read();
+                match *policy.unwrap_or_else(std::sync::PoisonError::into_inner) {
+                    FrontPolicy::Off => {}
+                    FrontPolicy::Always => return fronted,
+                    // the pools alternate, starting in either
+                    FrontPolicy::OnRetry => return 2 * plain.max(fronted),
+                }
+            }
+        }
+        plain
+    }
+
     /// Creates a [`ClientBuilder`] to configure a [`Client`].
     ///
     /// This is the same as [`ClientBuilder::new()`].
@@ -945,7 +986,7 @@ impl Client {
             custom_user_agent: None,
 
             #[cfg(feature = "tunneling")]
-            front: self.front.clone(),
+            front: self.front.fresh(),
             retry_limit: self.retry_limit,
 
             #[cfg(target_arch = "wasm32")]
@@ -1045,7 +1086,7 @@ impl Client {
     /// moved since the request was sent. `switch_pool` also hands the next request to the other
     /// pool, which is for failures that look like interference, not for server errors.
     #[cfg_attr(not(feature = "tunneling"), allow(unused_variables))]
-    fn shift(&self, target: &Target<'_>, switch_pool: bool) {
+    fn shift(&self, target: &Target<'_>, switch_pool: bool) -> bool {
         let pool = match target.front {
             Some(_) => &self.fronted_generation,
             None => &self.plain_generation,
@@ -1059,7 +1100,7 @@ impl Client {
             )
             .is_err()
         {
-            return;
+            return false;
         }
         #[cfg(feature = "tunneling")]
         if switch_pool {
@@ -1070,6 +1111,25 @@ impl Client {
             }
         }
         debug!("http client shifting to the next address after a failure");
+        true
+    }
+
+    /// Use when an answer was received but cannot be used: the next request goes to the next different url.
+    pub fn shift_address(&self) {
+        let target = self.target();
+        let fronted = target.front.is_some();
+        if self.shift(&target, fronted) && fronted {
+            let len = self.base_urls.len();
+            let generation = self.plain_generation.load(Ordering::Relaxed);
+            let ahead = (target.host + 1 + len - generation % len) % len;
+            // a plain pool that moved since the read was shifted by someone else already
+            let _ = self.plain_generation.compare_exchange(
+                generation,
+                generation + ahead,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
     }
 
     /// If multiple base urls are available rotate to next (e.g. when the current one resulted in an error)
@@ -1304,14 +1364,13 @@ impl ApiClientCore for Client {
                             }
                         }
                     } else if status == StatusCode::INTERNAL_SERVER_ERROR {
-                        // a plain 500 gets the retries on this address first, then the next call
-                        // uses the next one
+                        // a plain 500 moves on to the next address, a single address is retried
+                        if self.has_other_address(&target) {
+                            self.shift(&target, false);
+                        }
                         if idempotent && attempts < self.retry_limit {
                             attempts += 1;
                             continue;
-                        }
-                        if self.has_other_address(&target) {
-                            self.shift(&target, false);
                         }
                     }
 

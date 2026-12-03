@@ -23,9 +23,11 @@ use tracing::error;
 
 pub(crate) mod agents;
 mod five_hop_mixnet_session_export;
+pub(crate) mod summary;
 pub(crate) mod work;
 
 use agents::KnownAgents;
+use summary::SummaryState;
 use work::{WorkManager, storage_failure};
 
 /// Lifts a stored run into its public shape. A value that will not decode is corruption, for the
@@ -47,6 +49,8 @@ pub(crate) struct AppState {
     pub(crate) storage: NetworkMonitorStorage,
 
     pub(crate) validator_client: SigningClient,
+
+    pub(crate) summary: SummaryState,
 }
 
 impl AppState {
@@ -55,6 +59,7 @@ impl AppState {
         agents: KnownAgents,
         storage: NetworkMonitorStorage,
         validator_client: SigningClient,
+        summary: SummaryState,
     ) -> Self {
         AppState {
             agents,
@@ -64,6 +69,7 @@ impl AppState {
                 five_hop_mixnet: config.five_hop_mixnet_run_config(),
             },
             validator_client,
+            summary,
         }
     }
 

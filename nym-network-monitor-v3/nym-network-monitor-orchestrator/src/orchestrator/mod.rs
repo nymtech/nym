@@ -5,6 +5,7 @@ use crate::aggregation::materialiser::{Materialiser, MaterialiserConfig};
 use crate::http::api::{build_router, run_http_server};
 use crate::http::state::AppState;
 use crate::http::state::agents::KnownAgents;
+use crate::http::state::summary::SummaryState;
 use crate::orchestrator::audit_key_refresher::{AuditKeyRefresher, read_audit_keys};
 use crate::orchestrator::balance_monitor::BalanceMonitor;
 use crate::orchestrator::chain_capability_refresher::ChainCapabilityRefresher;
@@ -380,11 +381,13 @@ impl NetworkMonitorOrchestrator {
             .filter(|a| a.authorised_by.as_str() == address.as_ref())
             .collect::<Vec<_>>();
         let agents_state = KnownAgents::try_from(agents)?;
+        let summary_state = SummaryState::new(self.started_at);
         let app_state = AppState::new(
             &self.config,
             agents_state.clone(),
             self.storage.clone(),
             self.client.clone(),
+            summary_state.clone(),
         );
 
         // 2. build node information refresher
@@ -473,12 +476,15 @@ impl NetworkMonitorOrchestrator {
         );
 
         // 9. build the scheduling-telemetry task: publishes the per-kind capacity picture on its
-        //    own tick, which is short enough to resolve a liveness lease. It owns the in-flight
-        //    gauges too, which the eviction sweep used to publish at its own much coarser cadence.
+        //    own tick, which is short enough to resolve a liveness lease, and stores the summary
+        //    the public routes serve. It owns the in-flight gauges too, which the eviction sweep
+        //    used to publish at its own much coarser cadence.
         let scheduling_telemetry = SchedulingTelemetry::new(
             self.config.telemetry_config(),
             self.storage.clone(),
             agents_state,
+            materialiser.status(),
+            summary_state,
             self.shutdown_manager.clone_shutdown_token(),
         );
 

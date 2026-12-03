@@ -1,6 +1,7 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::aggregation::materialiser::status::FiveHopSessionCounts;
 use crate::orchestrator::prometheus::{PROMETHEUS_METRICS, PrometheusMetric};
 use crate::storage::NetworkMonitorStorage;
 use crate::storage::models::{FiveHopMixnetSession, MixnetEpochFiveHopLiveness};
@@ -44,30 +45,31 @@ impl FiveHopLivenessMaterialiser {
 
     /// Scores the five-hop mixnet sessions of the epoch before `mixnet_epoch` and stores each
     /// mixnode's value under `mixnet_epoch`, beside the values carried forward for the mixnodes it
-    /// did not score.
+    /// did not score. Returns the sessions kept and discarded, `None` for the first epoch.
     pub(super) async fn materialise(
         &self,
         mixnet_epoch: EpochId,
         epoch_start: OffsetDateTime,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<FiveHopSessionCounts>> {
         // the first epoch has none before it
         let Some(measured_epoch) = mixnet_epoch.checked_sub(1) else {
-            return Ok(());
+            return Ok(None);
         };
 
         let measured = self.measured_scores(measured_epoch).await?;
         let carried = self
-            .carried_values(measured_epoch, epoch_start, &measured)
+            .carried_values(measured_epoch, epoch_start, &measured.scores)
             .await?;
         info!(
             mixnet_epoch,
             measured_epoch,
-            scored = measured.len(),
+            scored = measured.scores.len(),
             carried = carried.len(),
             "materialised five-hop liveness"
         );
 
         let mut values: Vec<MixnetEpochFiveHopLiveness> = measured
+            .scores
             .into_iter()
             .map(|(node_id, score)| MixnetEpochFiveHopLiveness {
                 mixnet_epoch: mixnet_epoch as i64,
@@ -81,14 +83,11 @@ impl FiveHopLivenessMaterialiser {
         self.storage
             .batch_insert_mixnet_epoch_five_hop_liveness(&values)
             .await?;
-        Ok(())
+        Ok(Some(measured.sessions))
     }
 
     /// Scores the kept sessions naming `measured_epoch`, and reports how many were kept and discarded.
-    async fn measured_scores(
-        &self,
-        measured_epoch: EpochId,
-    ) -> anyhow::Result<BTreeMap<NodeId, f64>> {
+    async fn measured_scores(&self, measured_epoch: EpochId) -> anyhow::Result<MeasuredScores> {
         let sessions = self
             .storage
             .get_five_hop_mixnet_sessions_of_epoch(measured_epoch)
@@ -99,27 +98,33 @@ impl FiveHopLivenessMaterialiser {
             .filter(|session| session.kept)
             .filter_map(FiveHopMixnetSession::test_messages)
             .collect();
-        let discarded = sessions.len() - kept.len();
+        let counts = FiveHopSessionCounts {
+            kept: kept.len(),
+            discarded: sessions.len() - kept.len(),
+        };
 
         PROMETHEUS_METRICS.set(
             PrometheusMetric::FiveHopLivenessKeptSessions,
-            kept.len() as i64,
+            counts.kept as i64,
         );
         PROMETHEUS_METRICS.set(
             PrometheusMetric::FiveHopLivenessDiscardedSessions,
-            discarded as i64,
+            counts.discarded as i64,
         );
         info!(
             measured_epoch,
-            kept = kept.len(),
-            discarded,
+            kept = counts.kept,
+            discarded = counts.discarded,
             "scoring the epoch's five-hop mixnet sessions"
         );
 
         let one_hop_scores = self.one_hop_scores().await?;
-        Ok(self
-            .strategy
-            .score(&merge_in_send_order(kept), &one_hop_scores))
+        Ok(MeasuredScores {
+            scores: self
+                .strategy
+                .score(&merge_in_send_order(kept), &one_hop_scores),
+            sessions: counts,
+        })
     }
 
     /// The values filed under `previous_epoch`, measured or carried, carried forward into the epoch
@@ -162,6 +167,13 @@ impl FiveHopLivenessMaterialiser {
         }
         Ok(scores)
     }
+}
+
+/// What scoring one epoch's five-hop mixnet sessions produced.
+struct MeasuredScores {
+    scores: BTreeMap<NodeId, f64>,
+
+    sessions: FiveHopSessionCounts,
 }
 
 #[cfg(test)]

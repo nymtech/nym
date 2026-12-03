@@ -82,6 +82,7 @@ pub(crate) async fn run_http_server(
 mod tests {
     use super::*;
     use crate::http::state::agents::KnownAgents;
+    use crate::http::state::summary::SummaryState;
     use crate::orchestrator::config::test_config;
     use crate::signing_client::SigningClient;
     use crate::storage::NetworkMonitorStorage;
@@ -91,11 +92,13 @@ mod tests {
     use nym_crypto::asymmetric::x25519;
     use nym_network_monitor_orchestrator_requests::PROTOCOL_VERSION;
     use nym_network_monitor_orchestrator_requests::models::{
-        AgentAnnounceRequest, AgentMixAddresses, WorkAssignmentRequest,
+        AgentAnnounceRequest, AgentMixAddresses, HealthResponse, SummaryResponse,
+        WorkAssignmentRequest,
     };
     use nym_test_utils::helpers::{dummy_ed25519_keypair, seeded_rng};
     use nym_validator_client::nyxd::bip39;
     use std::time::Duration;
+    use time::OffsetDateTime;
 
     const AGENTS_TOKEN: &str = "agents-token";
     const OPERATOR_TOKEN: &str = "operator-token";
@@ -106,14 +109,24 @@ mod tests {
     // the BIP-39 test vector; building the signing client contacts nothing
     const TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
+    // no telemetry pass has run in the harness, so this is also the window before the first one
     #[tokio::test]
-    async fn without_a_token_only_build_information_answers() {
+    async fn without_a_token_only_the_public_routes_answer() {
         let server = test_server(KnownAgents::default()).await;
 
         server
             .get(&routes::v1::build_information_absolute())
             .await
             .assert_status_ok();
+
+        let health = server.get(&routes::v1::health_absolute()).await;
+        health.assert_status_ok();
+        assert!(health.json::<HealthResponse>().running_behind);
+
+        let summary = server.get(&routes::v1::summary_absolute()).await;
+        summary.assert_status_ok();
+        assert!(summary.json::<SummaryResponse>().summary.is_none());
+
         server
             .get(&routes::v1::results::nym_nodes_absolute())
             .await
@@ -239,6 +252,7 @@ mod tests {
             agents,
             NetworkMonitorStorage::in_memory().await,
             client,
+            SummaryState::new(OffsetDateTime::now_utc()),
         );
 
         let router = build_router(

@@ -6,7 +6,7 @@
 use crate::orchestrator::prometheus::{PROMETHEUS_METRICS, PrometheusMetric};
 use crate::storage::NetworkMonitorStorage;
 use crate::storage::models::TestKind;
-use crate::submission::plan::{EpochPlan, unsent};
+use crate::submission::plan::{Coverage, EpochPlan, unsent};
 use anyhow::Context;
 use nym_validator_client::nyxd::AccountId;
 use nym_validator_client::nyxd::contract_traits::{
@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 use strum::IntoEnumIterator;
 use tracing::info;
 
-mod plan;
+pub(crate) mod plan;
 
 /// Sends each epoch's figures to the performance contract from the orchestrator's own account,
 /// resuming from the contract's cursor rather than from any local record of what landed.
@@ -57,9 +57,9 @@ where
     }
 
     /// Sends whatever of `epoch`'s plan the contract's cursor has not passed yet, one chunk per
-    /// transaction, and returns `Ok` once nothing is left. A failed chunk ends the step, and the next
-    /// one resumes from wherever the cursor then is.
-    pub(crate) async fn submit(&self, epoch: EpochId) -> anyhow::Result<()> {
+    /// transaction, and returns the plan's coverage once nothing is left. A failed chunk ends the
+    /// step, and the next one resumes from wherever the cursor then is.
+    pub(crate) async fn submit(&self, epoch: EpochId) -> anyhow::Result<Coverage> {
         // no entry means the account was retired after startup
         let cursor = self
             .client
@@ -115,7 +115,7 @@ where
             PrometheusMetric::PerformanceSubmissionLastCompleteEpoch,
             i64::from(epoch),
         );
-        Ok(())
+        Ok(coverage)
     }
 }
 

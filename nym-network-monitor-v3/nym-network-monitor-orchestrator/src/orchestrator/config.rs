@@ -393,6 +393,15 @@ impl Config {
         TelemetryConfig {
             refresh_interval: self.metrics_refresh_interval,
             schedules: self.schedules(),
+            liveness_test_interval: self.liveness.test_interval,
+            stress_test_interval: self.test_interval,
+            aggregation_windows: self.aggregation_windows,
+            five_hop_liveness: self.five_hop_liveness,
+            performance_submission_enabled: self.performance_submission_enabled,
+            performance_submission_coverage_threshold: self
+                .performance_submission_coverage_threshold,
+            minimum_node_balance: self.minimum_on_chain_balance.clone(),
+            chain_interactions_penalty: self.chain_interactions_penalty,
         }
     }
 

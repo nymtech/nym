@@ -833,7 +833,8 @@ pub struct HealthResponse {
     /// Seconds since the process started.
     pub uptime: u64,
 
-    /// Whether the latest status in the summary says the monitor is running behind.
+    /// Whether the latest status in the summary says the monitor is running behind, true until the
+    /// first telemetry pass completes.
     pub running_behind: bool,
 }
 
@@ -845,10 +846,18 @@ pub enum HealthStatus {
     Up,
 }
 
-/// The summary the scheduling-telemetry pass rebuilds, each setting beside what it governs.
+/// The answer of `GET /v1/summary`.
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SummaryResponse {
+    /// Absent until the first telemetry pass completes.
+    pub summary: Option<Summary>,
+}
+
+/// The summary the scheduling-telemetry pass rebuilds, each setting beside what it governs.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Summary {
     /// When the telemetry pass built this snapshot.
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String))]
@@ -914,7 +923,7 @@ impl MonitorStatus {
 /// until the next epoch is scored; `materialisation` and `submission` lag by up to an epoch; no check
 /// looks at an individual agent or at the balance.
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChecksPassed {
     /// Passes when at least one agent is alive: within 30 seconds of its last request for work or
     /// of the end of its lease. A failure means the fleet is gone, so nothing is being tested.
@@ -995,8 +1004,8 @@ pub struct TestKindSummary {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     pub head_lateness: Option<Duration>,
 
-    /// Whether the coverage guard omitted this kind from the epoch last submitted, absent while
-    /// submission is off or before its first attempt.
+    /// Whether the coverage guard omitted this kind from `performance_submission.last_complete_epoch`,
+    /// absent while that is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omitted_from_submission: Option<bool>,
 }

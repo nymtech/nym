@@ -131,16 +131,18 @@ Alternatives considered: the summary behind the operator or audit token (the fir
 
 ### 9. The summary is a snapshot the telemetry pass builds
 
-The scheduling-telemetry pass already reads every per-kind figure. It now also assembles the summary and the verdict, stores them in one shared handle in the HTTP state, and sets the verdict gauge. Routes return the stored snapshot. One pass runs before the HTTP server starts, so a summary always exists.
+The scheduling-telemetry pass already reads every per-kind figure. It now also assembles the summary and the verdict, stores them in one shared handle in the HTTP state, and sets the verdict gauge. Routes return the stored snapshot. The first pass runs as the task starts, and until it completes there is no summary: the summary route answers 200 with `summary` null, and the health route reports the monitor as running behind, which a process that has just started is until its first materialisation pass anyway. A 503 was the obvious answer for the summary, but it is what a proxy in front of the orchestrator answers when the orchestrator is down.
 
 Where each part comes from:
 
 - Per-kind figures and agents alive: what the pass already computes.
 - Per-agent figures: one grouped read per pass over the four result tables for the last hour, by the agent column of Decision 16. About 3,000 to 4,000 rows at mainnet size, on the existing test-time index.
-- Materialisation, submission and five-hop state: the materialiser's pass and the submitter record what they did in a shared in-memory status (the epoch and epoch length of the last completed pass and when it completed; the newest fully sent epoch and the kinds omitted; the sessions kept and discarded at the last scoring). These are the values they already publish as gauges.
+- Materialisation, submission and five-hop state: the materialiser, the status's only writer, records what its pass did in a shared in-memory status: the epoch and epoch length of the last pass that materialised and when it completed, recorded after that pass's submission attempt; the newest fully sent epoch with the coverage it was sent under, which the submitter returns; the sessions kept and discarded at the last scoring, which the five-hop step returns. The omitted kinds therefore describe the newest fully sent epoch, where the gauge reports every attempt.
 - Settings: copied from the configuration at start-up.
 
 The existing rule that configuration is not republished as telemetry stands. It is about Prometheus, whose reader has the configuration. The summary's reader does not.
+
+Alternatives considered: a first pass completing before the HTTP server serves, so a summary always exists (`run()` would have to build the HTTP state after the telemetry task, for a window of under a second in which nothing meaningful exists anyway); a 503 before the first pass (indistinguishable from a proxy's answer for an orchestrator that is down); a bare `null` body (unusual, and says nothing by itself).
 
 ### 10. The verdict: five checks, each reported with its result
 
@@ -280,7 +282,7 @@ The specs fix what each route carries. These are the shapes the response types t
 
 `GET /v1/build-information` returns the existing `BinaryBuildInformationOwned`, unchanged.
 
-`GET /v1/health`, always 200:
+`GET /v1/health`, always 200, with `running_behind` true until the first telemetry pass completes:
 
 ```jsonc
 {
@@ -290,7 +292,7 @@ The specs fix what each route carries. These are the shapes the response types t
 }
 ```
 
-`GET /v1/summary`:
+`GET /v1/summary` returns `{ "summary": ... }` holding the object below, with `summary` null until the first telemetry pass completes:
 
 ```jsonc
 {
@@ -313,7 +315,7 @@ The specs fix what each route carries. These are the shapes the response types t
       "enabled": true, "test_interval": "15m", "aggregation_window": "6h",
       "population": 243, "never_tested": 0,
       "pending": 12, "in_flight": 100, "head_lateness": "0s",   // absent while the kind is off
-      "omitted_from_submission": false                          // absent while submission is off, or before its first attempt
+      "omitted_from_submission": false                          // absent while submission is off, or until an epoch is fully sent since start
     },
     "gateway_liveness": {
       "enabled": true, "test_interval": "15m", "aggregation_window": "6h",

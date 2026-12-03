@@ -54,11 +54,11 @@
 
 ## 8. Orchestrator: summary and verdict
 
-- [ ] 8.1 The shared in-memory status: the materialiser records each pass that materialised (its epoch, the epoch length it read, when it completed), after that pass's submission attempt whatever its result, and the five-hop sessions kept and discarded at each scoring; the submitter records the newest fully sent epoch and the kinds omitted
-- [ ] 8.2 The verdict as a function of one telemetry pass's figures, the status and the configuration: the five checks of design Decision 10, each left out when it does not apply
-- [ ] 8.3 The telemetry pass builds the summary (each test's settings and figures, agents alive, per-agent figures, what the materialiser and the submitter recorded, the submission and config-score settings), computes the verdict as the summary's status, sets a new running-behind gauge and stores the snapshot; one pass completes before the HTTP server serves
-- [ ] 8.4 Handlers: health (status, uptime, running behind, always 200) and summary, both from the stored snapshot, routed beside build information outside every layer
-- [ ] 8.5 Tests: health and summary answer a request without a token; every scenario of "The verdict says whether the monitor is running behind, and reports every check it made"; a switched-off kind in the summary; five-hop counts absent until an epoch is scored; submission health absent while submission is off
+- [x] 8.1 The shared in-memory status, written only by the materialiser: each pass that materialised (its epoch, the epoch length it read, when it completed), recorded after that pass's submission attempt whatever its result; the five-hop sessions kept and discarded at each scoring, as the five-hop step returns them; the newest fully sent epoch with the coverage it was sent under, as the submitter returns it
+- [x] 8.2 The verdict as a function of one telemetry pass's figures, the status and the configuration: the five checks of design Decision 10, each left out when it does not apply
+- [x] 8.3 The telemetry pass builds the summary (each test's settings and figures, agents alive, per-agent figures, what the materialiser recorded, the submission and config-score settings), computes the verdict as the summary's status, sets a new running-behind gauge and stores the snapshot
+- [x] 8.4 Handlers: health (status, uptime from the process start, running behind or `true` before the first pass, always 200) and summary (the stored snapshot in its wrapper, absent before the first pass), routed beside build information outside every layer
+- [x] 8.5 Tests: health and summary answer a request without a token; every scenario of "The verdict says whether the monitor is running behind, and reports every check it made"; a switched-off kind in the summary; five-hop counts absent until an epoch is scored; submission health absent while submission is off
 
 ## 9. Agent
 

@@ -371,6 +371,11 @@ pub enum PrometheusMetric {
     ))]
     MetricsTaskTicksTotal,
 
+    #[strum(props(
+        help = "1 while the latest verdict says the monitor is running behind, 0 otherwise, set on every scheduling-telemetry tick. The same answer the public health route gives; the summary route says which check failed"
+    ))]
+    RunningBehind,
+
     // Performance contract submission. Alert when the last complete epoch stops advancing.
     #[strum(props(
         help = "The newest epoch with nothing left to submit to the performance contract. Not advancing for longer than an epoch means submissions are not landing"
@@ -505,6 +510,7 @@ impl PrometheusMetric {
             | PrometheusMetric::TestablePopulation
             | PrometheusMetric::ExcludedNodes
             | PrometheusMetric::AgentsSeenRecently
+            | PrometheusMetric::RunningBehind
             | PrometheusMetric::FiveHopLivenessFitGateways
             | PrometheusMetric::FiveHopLivenessKeptSessions
             | PrometheusMetric::FiveHopLivenessDiscardedSessions
@@ -733,7 +739,7 @@ mod tests {
         // a sanity check for anyone adding new metrics. if this test fails,
         // make sure any methods on `PrometheusMetric` enum don't need updating
         // or require custom Display impl
-        assert_eq!(38, PrometheusMetric::COUNT)
+        assert_eq!(39, PrometheusMetric::COUNT)
     }
 
     #[test]

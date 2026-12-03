@@ -2,7 +2,7 @@
 
 ### Requirement: Build information, health and the summary are served without authentication
 
-The orchestrator SHALL serve three routes that require no token: `GET /v1/build-information`, returning the binary's build information as its `build-info` command prints it; `GET /v1/health`, returning the status, the uptime and whether the monitor is running behind; and `GET /v1/summary`, returning the summary this capability specifies. Each MUST be answered from memory, with no database read and no chain query made on behalf of the request. The health route MUST answer 200 for as long as the orchestrator is serving, whether or not it is running behind.
+The orchestrator SHALL serve three routes that require no token: `GET /v1/build-information`, returning the binary's build information as its `build-info` command prints it; `GET /v1/health`, returning the status, the uptime and whether the monitor is running behind; and `GET /v1/summary`, returning the summary this capability specifies inside an object whose summary is absent until the first telemetry pass completes. Each MUST be answered from memory, with no database read and no chain query made on behalf of the request. The health route MUST answer 200 for as long as the orchestrator is serving, whether or not it is running behind.
 
 The orchestrator's tokens exist to keep callers from loading it with expensive reads, not to keep its state secret, so what costs nothing to serve needs no token. Whether a monitor is running fine can then be checked by anyone, including an uptime monitor and another operator, without the operator token or an audit token. The health route does not turn a monitor that is running behind into an error status, because a supervisor that restarts on a failed health check would then restart an orchestrator for being late, which makes it later.
 
@@ -20,7 +20,7 @@ The orchestrator's tokens exist to keep callers from loading it with expensive r
 
 ### Requirement: The summary is a snapshot rebuilt on every telemetry pass
 
-The scheduling-telemetry task SHALL rebuild the summary on every pass, and the routes SHALL serve the latest one. One pass MUST complete before the HTTP server starts serving, so a summary always exists. The summary MUST carry:
+The scheduling-telemetry task SHALL rebuild the summary on every pass, the first as the task starts, and the routes SHALL serve the latest one. Until the first pass completes there is no summary: the summary route MUST answer 200 with no summary, and the health route MUST report the monitor as running behind. The summary MUST carry:
 
 - when it was built, and when the process started;
 - the verdict, as this capability specifies it, served as the summary's status;
@@ -34,9 +34,16 @@ The scheduling-telemetry task SHALL rebuild the summary on every pass, and the r
 
 A result received nothing when no packet came back on any interface its test kind measures. The per-agent figures exist so that an agent failing most of what it tests stands out against the others: one whose ipv6 path is broken, for example, fails about half of its tests of dual-stack nodes while its neighbours do not. Results stored before agents were recorded carry no agent and are counted for none.
 
+The summary route answers the time before the first pass with a success rather than a 503, because a 503 is what a proxy in front of the orchestrator answers when the orchestrator is down, and the two have to stay distinguishable. The health route reports a monitor with no verdict yet as running behind, which a process that has just started is until its first materialisation pass anyway.
+
 #### Scenario: A summary is never older than one telemetry pass
 - **WHEN** the summary is requested while the telemetry task is running
 - **THEN** it was built no longer ago than one `metrics_refresh_interval`, and says when
+
+#### Scenario: No summary before the first pass
+- **WHEN** the summary is requested before the first telemetry pass completes
+- **THEN** it is answered with 200 and no summary
+- **AND** the health route answers 200 with the running-behind flag set
 
 #### Scenario: A kind that is switched off is still described
 - **WHEN** a test kind is switched off

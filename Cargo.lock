@@ -8664,6 +8664,7 @@ dependencies = [
  "strum_macros 0.28.0",
  "subtle 2.6.1",
  "sysinfo",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",

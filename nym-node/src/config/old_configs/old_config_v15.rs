@@ -349,25 +349,22 @@ mod tests {
     // and written back with the fallback in it. Otherwise no deployed node would ever get one.
     #[tokio::test]
     async fn a_config_file_from_the_previous_release_is_upgraded_on_load() {
-        let dir = std::env::temp_dir().join(format!(
-            "nym-node-v15-upgrade-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("the clock is past the epoch")
-                .as_nanos()
-        ));
-        let config_path = dir.join("config.toml");
+        let dir = tempfile::tempdir().expect("the temp directory is creatable");
+        let config_path = dir.path().join("config.toml");
 
-        let mut cfg = ConfigBuilder::new("test-node".to_string(), config_path.clone(), dir.clone())
-            .build()
-            .expect("the default config builds");
+        let mut cfg = ConfigBuilder::new(
+            "test-node".to_string(),
+            config_path.clone(),
+            dir.path().to_path_buf(),
+        )
+        .build()
+        .expect("the default config builds");
         cfg.nyx.nyxd_urls = urls(&[MAIN]);
         cfg.nyx.nyxd_fallback_urls = Vec::new();
 
         // the previous release wrote the very same file, just without the fallback entry and with
         // the authenticator sections
-        let current = with_authenticator_sections(&cfg.format_to_string(), &dir);
+        let current = with_authenticator_sections(&cfg.format_to_string(), dir.path());
         let entry_start = current
             .find("nyxd_fallback_urls = [")
             .expect("the current format has the fallback entry");
@@ -378,14 +375,12 @@ mod tests {
             + 1;
         let previous = format!("{}{}", &current[..entry_start], &current[entry_end..]);
 
-        std::fs::create_dir_all(&dir).expect("the temp directory is writable");
         std::fs::write(&config_path, previous).expect("the temp directory is writable");
 
         let loaded = try_load_current_config(&config_path)
             .await
             .expect("the previous format must upgrade");
         let rewritten = std::fs::read_to_string(&config_path).expect("the config was saved");
-        std::fs::remove_dir_all(&dir).ok();
 
         assert_eq!(urls(&[LITE]), loaded.nyx.nyxd_urls);
         assert_eq!(urls(&[MAIN]), loaded.nyx.nyxd_fallback_urls);

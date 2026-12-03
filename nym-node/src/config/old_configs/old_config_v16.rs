@@ -211,30 +211,25 @@ gateway_registrations = '{}'
     // file must still load, and come back written without them.
     #[tokio::test]
     async fn a_config_file_with_the_authenticator_sections_is_upgraded_on_load() {
-        let dir = std::env::temp_dir().join(format!(
-            "nym-node-v16-upgrade-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("the clock is past the epoch")
-                .as_nanos()
-        ));
-        let config_path = dir.join("config.toml");
+        let dir = tempfile::tempdir().expect("the temp directory is creatable");
+        let config_path = dir.path().join("config.toml");
 
-        let cfg = ConfigBuilder::new("test-node".to_string(), config_path.clone(), dir.clone())
-            .build()
-            .expect("the default config builds");
+        let cfg = ConfigBuilder::new(
+            "test-node".to_string(),
+            config_path.clone(),
+            dir.path().to_path_buf(),
+        )
+        .build()
+        .expect("the default config builds");
 
-        let previous = with_authenticator_sections(&cfg.format_to_string(), &dir);
+        let previous = with_authenticator_sections(&cfg.format_to_string(), dir.path());
 
-        std::fs::create_dir_all(&dir).expect("the temp directory is writable");
         std::fs::write(&config_path, previous).expect("the temp directory is writable");
 
         let loaded = try_load_current_config(&config_path)
             .await
             .expect("a config with the authenticator sections must upgrade");
         let rewritten = std::fs::read_to_string(&config_path).expect("the config was saved");
-        std::fs::remove_dir_all(&dir).ok();
 
         assert_eq!(cfg.id, loaded.id);
         assert!(

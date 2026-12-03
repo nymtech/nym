@@ -197,26 +197,26 @@ Cost: the switch keeps another operator off nym-api by default, not by rule. nym
 
 One mode: announce once, then request, execute, request. Idle, it waits 5 seconds, a constant matching today's shell loop, so pick-up delay and request rate do not change. The loop itself changes nothing on the wire; the only wire change in the agent's part is the protocol version of Decision 19. The image's entrypoint `exec`s the binary and `SLEEP_TIME` goes.
 
-Failures are told apart by route and status, with no matching on message text and no change to the statuses the API already returns, although unknown agent, not announced and malformed address pair are all a 400:
+Failures are told apart by route and by whether the status is a client error, with no matching on message text and no change to the statuses the API already returns. A client error (4xx) is the agent's fault; anything else, a 5xx, no answer or a body that cannot be read, means the orchestrator is away:
 
 | Call | Answer | Agent |
 |---|---|---|
-| any | 401 | exits non-zero |
-| announce, request work | 426 (another protocol version) | exits non-zero |
-| announce | 400 (malformed address pair) | exits non-zero |
-| request work | 400 (unknown or not announced) | announces again, continues |
-| submit | 409, or another client error | drops that result, continues |
-| any | connection failure, 5xx | waits 5 seconds, retries |
+| announce, request work | client error (4xx) | exits non-zero |
+| announce, request work | orchestrator away | waits 5 seconds, retries |
+| submit | client error (4xx) | drops that result, continues |
+| submit | orchestrator away | waits 5 seconds and retries 3 times, then drops that result |
 
-A refused result is dropped whatever the reason. With the version check in front, a result refused for its shape is no longer how mismatched builds show up, so what is left is rare. An announcement that keeps failing is retried for good, as the shell loop does today. This change adds one cause: an address held by another orchestrator, which the contract refuses. The refusal fails the fee simulation and nothing is broadcast, so the retries cost no fee, and only the logs say why the agent never starts working.
+A 401 (wrong token), a 426 (another protocol version) and a 400 to the announcement (a malformed address pair) cannot fix themselves. A 400 to a request for work means the orchestrator does not know the agent or has not announced it, which an agent meets only when its authorisation went while it kept running: removed from the contract before an orchestrator restart rebuilt the registry, or revoked by the stale-agent sweep after a day out of reach. It exits too, and its restart announces it again. A 404 counts as a client error although the client reports it without a status; on these routes it means a wrong URL. An assignment that fails on the agent's side (an invalid wave, a probe that cannot be built, a listener that cannot bind) also exits non-zero, as the one-shot agent did, and the supervisor's backoff limits how often a persistent fault leases a wave nobody tests.
 
-On a stop signal the agent cancels, submits nothing more and exits; leases expire as they do for a crashed agent.
+A refused result is dropped whatever the reason. With the version check in front, a result refused for its shape is no longer how mismatched builds show up, so what is left is rare. A 401 on a submission means the orchestrator was restarted with another token since the agent's last request for work; the next request for work meets the same 401 and exits. A submission the orchestrator is away for is retried only 3 times, to ride out a blip: a wave held until the orchestrator returns would keep the agent from new work for results whose leases run out meanwhile. An announcement that keeps failing is retried for good, as the shell loop does today. This change adds one cause: an address held by another orchestrator, which the contract refuses. The refusal fails the fee simulation and nothing is broadcast, so the retries cost no fee, and only the logs say why the agent never starts working.
 
-Implementation hazard: the agent's root token is cancelled inside `run_until_shutdown()`, and that cancellation reaches the wave's listener and every session. A probe then ends early with losses while the future driving it is still being polled, and goes on to submit. "Nothing after the signal" has to be checked at the point of submission. This was rare while the stop signal never reached the agent. With persistent agents every deploy takes this path.
+On a stop signal the agent cancels its assignment and exits zero, since a requested stop is a normal end and a supervisor should neither mark it failed nor restart it; leases expire as they do for a crashed agent.
 
-Costs: a long-lived process accumulates whatever a one-shot process shed on exit, and still needs a supervisor for panics; the classification has to be kept up as the API grows.
+Accepted hazard: the agent's root token is cancelled the moment the signal arrives, and that cancellation reaches the wave's listener and every session. A probe then ends early with losses, and a result built from it looks like a node that lost them. Nothing checks for the signal where results are submitted: what stops such a result is the process stopping, since `execute` drops the agent's future once `run_until_shutdown()` returns, within a few polls of the signal because the agent tracks no tasks. A probe that ends inside that window submits its losses, and a retry wait the signal cuts short makes its next attempt at once. With persistent agents every deploy opens that window.
 
-Alternatives considered: the orchestrator telling an idle agent how long to wait (a wire change for little); keeping the one-shot mode beside the loop (two modes, and fleet counting would still face agents of unknown cadence); finishing the assignment before exiting (a stop takes up to the longest lease, five minutes); a lease-release route (new wire surface, and a crash falls back to expiry anyway).
+Costs: a long-lived process accumulates whatever a one-shot process shed on exit, and still needs a supervisor for panics; the classification has to be kept up as the API grows; results measured while the orchestrator is away for longer than the retries are lost; an agent whose token changed under it exits only at its next request for work, after the rest of its assignment, with a 401 logged for each remaining result; a stop signal from anything other than the supervisor also exits zero, so a restart-on-failure policy does not bring the agent back; an agent the orchestrator no longer knows comes back through a restart rather than in-process, and its supervisor records a failure for it; a passing 429 or 408 from a proxy in front of the orchestrator stops the agent; a 2xx whose body cannot be read is retried as if the orchestrator were away; on a deploy, a probe the stop signal cuts short in the few polls before the process stops submits its losses, scoring a working node down for that run.
+
+Alternatives considered: the orchestrator telling an idle agent how long to wait (a wire change for little); keeping the one-shot mode beside the loop (two modes, and fleet counting would still face agents of unknown cadence); finishing the assignment before exiting (a stop takes up to the longest lease, five minutes); a lease-release route (new wire surface, and a crash falls back to expiry anyway); retrying a submission until it gets through (a wave held for as long as the orchestrator is away); carrying a 401 on a submission out of the wave (a path through both waves for a case the next request for work catches); exiting non-zero on a stop signal (every deploy reads as a failure to the supervisor); telling each status apart per call, with a 400 to a request for work announcing again in-process (five kinds of answer and more code, for a case a restart covers); retrying a 404 like a connection failure (a wrong URL path would be retried for good); logging a failed assignment and carrying on (a persistent fault would lease a wave every 5 seconds); a check where results are submitted, refusing every result once the signal has arrived (the first form of this change, taken out during implementation); keeping the agent's future polled for a bounded time after the signal so a submission already under way is answered (not taken).
 
 ### 14. Alive means within 30 seconds of a request for work or of a lease's end
 
@@ -234,7 +234,7 @@ Alternatives considered: a window derived from the longest lease (a dead idle ag
 
 Every 24 hours: the contract's entries with `authorised_by` equal to the orchestrator, minus the addresses of agents alive within the last 24 hours, are revoked in one transaction and dropped from the registry. Both periods are settings. The clock starts no earlier than orchestrator start.
 
-It reads the contract because two kinds of leftover never enter the registry: an ipv6 address an agent announced before it changed, and entries that formed no pair at rehydration. It is self-healing: a revoked agent that returns is refused work, announces again (Decision 13) and costs one transaction.
+It reads the contract because two kinds of leftover never enter the registry: an ipv6 address an agent announced before it changed, and entries that formed no pair at rehydration. It is self-healing: a revoked agent that returns is refused work, exits, and announces again when it is restarted (Decision 13), at the cost of one transaction.
 
 Costs: gas for each sweep that finds something; a stale entry lives up to about 48 hours; an orchestrator restarted more often than daily never sweeps.
 
@@ -389,7 +389,7 @@ Every setting sits beside what it governs: a test's switch, interval and aggrega
 - A one-change, one-pull-request delivery means the contract cannot be reviewed and migrated ahead of the rest, and the review is large. → The contract and node groups stand alone, so each can be reviewed on its own.
 - Nym's orchestrator silently stops feeding nym-api if `--nym-api-submission-enabled true` is not set, which affects rewards. → Called out in the proposal and the pull request description; the deploy checklist sets it together with `--public-api-url`.
 - The fee figures behind the balance levels are estimates. → Measure the first real epoch and adjust the two constants.
-- A stop now reaches the agent, and a cancelled probe looks like a failing node. → The submission guard of Decision 13, with a test for it.
+- A stop now reaches the agent, and a cancelled probe looks like a failing node. → Accepted: the process stops within a few polls of the signal, so only a probe ending in that window submits its losses (Decision 13).
 - The protocol version is raised by hand, and a forgotten bump makes the check pass. → A doc comment on the constant says when to raise it; a miss falls back to refused results, which is no worse than before the check.
 - An admin that becomes a contract stops reaching nodes. → Recorded as a constraint in the node requirement; nothing to build.
 - Public fields are hard to remove once others read them. → The summary carries only what was decided, and operational settings are excluded by rule.

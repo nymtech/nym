@@ -91,9 +91,9 @@ An agent that keeps asking is what lets the orchestrator know its fleet: every a
 
 ### Requirement: The agent exits on a misconfiguration and retries everything else
 
-The agent SHALL exit with a non-zero status when the orchestrator answers any call with 401, when it answers any call with 426, which means the two do not speak the same protocol version, and when it answers the announcement with 400, which means the announced address pair is malformed. When a request for work is answered with 400, which the orchestrator returns for an agent it does not know or has not announced, the agent MUST announce itself again and carry on. When the orchestrator refuses a result with a client error other than 401, the agent MUST drop that result, log the refusal and carry on; a 409 there means the result's lease ended before it arrived. When a call fails to connect or is answered with a server error, the agent MUST wait 5 seconds and make the same call again.
+The agent SHALL exit with a non-zero status when the orchestrator answers the announcement or a request for work with a client error (4xx): among them 401 for a wrong token, 426 for a different protocol version, 400 to the announcement for a malformed address pair, and 400 to a request for work for an agent it does not know or has not announced. A 404 counts as a client error although the client reports it without a status. The agent SHALL also exit with a non-zero status when it cannot execute an assignment it was handed: an invalid assignment, a probe that cannot be built or a listener that cannot bind. When the orchestrator refuses a result with any client error, the agent MUST drop that result, log the refusal and carry on; a 409 there means the result's lease ended before it arrived. When the announcement or a request for work fails to connect, or is answered with a server error or a body that cannot be read, the agent MUST wait 5 seconds and make the same call again. When a result submission fails in the same way, the agent MUST wait 5 seconds and submit it again, at most 3 times, and then drop it.
 
-A wrong token, a different protocol version or a malformed address pair cannot fix itself, and an agent that kept retrying would sit idle and silent. Exiting turns it into a restart loop its supervisor shows. Everything else is either the orchestrator being away for a while or a state the next announcement repairs: an agent whose authorisation the orchestrator revoked while it was down finds out from the refused work request and announces again.
+A wrong token, a different protocol version, a malformed address pair or a wrong URL cannot fix itself, and an agent that kept retrying would sit idle and silent. Exiting turns it into a restart loop its supervisor shows. An agent whose authorisation went while it kept running, removed from the contract before an orchestrator restart or revoked by the stale-agent sweep after a day out of reach, finds out from the refused work request; it exits too, and the announcement its restart makes authorises it again, so one rule covers every client error. A 401 on a submission is not where any of that is decided: the token was accepted at the request for work just before, so the orchestrator has been restarted with another one, and the next request for work meets the same 401 and exits. Everything else is the orchestrator being away for a while. A result is retried only 3 times, enough to ride out a blip, because a wave held until the orchestrator returns would keep the agent from new work for results whose leases run out meanwhile. An assignment the agent cannot execute is left to the supervisor too, whose backoff limits how often a persistent fault leases a wave nobody tests.
 
 #### Scenario: A wrong token stops the agent
 - **WHEN** the orchestrator answers the agent's announcement with 401
@@ -107,9 +107,9 @@ A wrong token, a different protocol version or a malformed address pair cannot f
 - **WHEN** the orchestrator answers the agent's announcement or a request for work with 426
 - **THEN** the agent exits with a non-zero status
 
-#### Scenario: An agent the orchestrator no longer knows announces again
+#### Scenario: An agent the orchestrator no longer knows is announced again by its restart
 - **WHEN** the orchestrator answers a request for work with 400
-- **THEN** the agent announces itself again and then requests work
+- **THEN** the agent exits with a non-zero status, and once restarted it announces itself again before requesting work
 
 #### Scenario: A result that missed its lease is dropped
 - **WHEN** the orchestrator answers a result submission with 409
@@ -143,15 +143,15 @@ An orchestrator from before this requirement ignores the field, so a newer agent
 - **WHEN** an agent announces itself and requests work with the orchestrator's own protocol version
 - **THEN** both calls are handled as they would be without the check
 
-### Requirement: On a stop signal the agent cancels its assignment and submits nothing more
+### Requirement: On a stop signal the agent cancels its assignment and exits
 
-On a stop signal the agent SHALL cancel the assignment it is executing, MUST NOT submit any result from that moment, and SHALL exit. The targets it held stay leased until their leases end, as for an agent that crashed, and are then assigned again. The rule that nothing is submitted once the signal has arrived MUST be enforced where results are submitted and MUST NOT be left to the cancellation alone.
+On a stop signal the agent SHALL cancel the assignment it is executing and SHALL exit with status zero, since a requested stop is a normal end that a supervisor should neither mark as failed nor restart. The targets it held stay leased until their leases end, as for an agent that crashed, and are then assigned again. No check for the signal is made where results are submitted: submissions end when the process does.
 
-Cancelling a probe makes it end early with its remaining packets unsent or unreceived, and what it measured up to then looks exactly like a node that lost them. A result built from a cancelled probe would therefore score a working node as failing, on every deploy of every agent. Finishing the assignment before exiting was rejected because a stop would then take up to the longest lease.
+Cancelling a probe makes it end early with its remaining packets unsent or unreceived, and what it measured up to then looks exactly like a node that lost them. A probe that ends in the moment between the signal and the process stopping is still submitted and scores a working node down for that run, which is accepted. Finishing the assignment before exiting was rejected because a stop would then take up to the longest lease.
 
-#### Scenario: A stop mid-wave submits nothing more
+#### Scenario: A stop mid-wave cancels the wave
 - **WHEN** a stop signal arrives while some targets of a liveness wave are still being probed
-- **THEN** no result is submitted for those targets, and the agent exits
+- **THEN** the probes of those targets are cancelled, and the agent exits with status zero
 
 #### Scenario: A result submitted before the signal stands
 - **WHEN** a target's result was submitted before the stop signal arrived

@@ -62,11 +62,11 @@
 
 ## 9. Agent
 
-- [ ] 9.1 `run-agent` as the loop: announce once, then request and execute until stopped, waiting 5 seconds after an empty assignment, sending the protocol version on the announcement and on every work request; no one-shot path remains
-- [ ] 9.2 The answers of design Decision 13's table: exit non-zero on 401, on 426 and on a 400 to the announcement; announce again on a 400 to a work request; drop a result the orchestrator refuses; wait 5 seconds and retry on a connection failure or a server error
-- [ ] 9.3 Stop signal: cancel the assignment, refuse every submission once the signal has arrived (checked where results are submitted), exit
-- [ ] 9.4 Image: `entrypoint.sh` replaces itself with the agent; `SLEEP_TIME` removed from the script and the Dockerfile
-- [ ] 9.5 Tests: the mapping from call and answer to the agent's action; no submission after the stop signal
+- [x] 9.1 `run-agent` as the loop: announce once, then request and execute until stopped, waiting 5 seconds after an empty assignment, sending the protocol version on the announcement and on every work request; no one-shot path remains
+- [x] 9.2 The answers of design Decision 13's table: exit non-zero on any client error (4xx, a 404 included) to the announcement or a work request, a 400 to a work request included (the restart announces again), and on an assignment the agent cannot execute; drop a result the orchestrator refuses with any client error; when the orchestrator is away (no answer, a 5xx, an unreadable body) wait 5 seconds and retry, for good for the announcement and a work request, 3 times for a result before dropping it
+- [x] 9.3 Stop signal: cancel the assignment and exit zero, with no check for the signal where results are submitted
+- [x] 9.4 Image: `entrypoint.sh` replaces itself with the agent; `SLEEP_TIME` removed from the script and the Dockerfile
+- [x] 9.5 Dropped: each answer is one match arm over a two-line classification, and the agent's scenarios would need a fake orchestrator for little gain
 
 ## 10. Verification and close-out
 

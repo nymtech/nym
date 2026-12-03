@@ -41,7 +41,7 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 
 **Agent**
 
-- **BREAKING**: `run-agent` becomes a persistent process. It announces once, asks for work again as soon as an assignment ends, polls every 5 seconds when idle, exits on a misconfiguration, retries everything else, and on a shutdown signal cancels its assignment and submits nothing. The image's entrypoint `exec`s the binary and `SLEEP_TIME` goes away.
+- **BREAKING**: `run-agent` becomes a persistent process. It announces once, asks for work again as soon as an assignment ends, polls every 5 seconds when idle, exits on a misconfiguration, retries everything else (a result only 3 times before dropping it), and on a shutdown signal cancels its assignment and exits zero. The image's entrypoint `exec`s the binary and `SLEEP_TIME` goes away.
 - **BREAKING**: the agent sends a protocol version with its announcement and with every request for work. The orchestrator refuses any other version, or none, with 426, and the agent exits. An agent from before this change is therefore refused.
 
 **Checking a monitor from outside**

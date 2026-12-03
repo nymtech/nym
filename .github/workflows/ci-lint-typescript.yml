@@ -61,3 +61,10 @@ jobs:
 
       - name: Typecheck with tsc
         run: pnpm tsc
+
+      # No network: the mix-tunnel Node build resolves and loads its wasm, and
+      # MixWebSocket parses the close info the wasm sends.
+      - name: Node checks
+        run: |
+          pnpm --filter @nymproject/mix-tunnel --fail-if-no-match test:node
+          pnpm --filter @nymproject/mix-websocket --fail-if-no-match test

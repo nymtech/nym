@@ -42,7 +42,9 @@
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
     "start": "tsc -w",
-    "tsc": "tsc --noEmit true"
+    "tsc": "tsc --noEmit true",
+    "test:node": "node scripts/node-check.mjs",
+    "test:node:smoke": "node scripts/node-smoke.mjs"
   },
   "dependencies": {
     "fake-indexeddb": "^6.0.0"

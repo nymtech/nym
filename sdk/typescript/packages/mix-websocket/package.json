@@ -29,7 +29,8 @@
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
     "start": "tsc -w",
-    "tsc": "tsc --noEmit true"
+    "tsc": "tsc --noEmit true",
+    "test": "node --test test/close.test.mjs"
   },
   "dependencies": {
     "@nymproject/mix-tunnel": "workspace:*"

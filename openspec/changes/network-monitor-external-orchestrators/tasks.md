@@ -17,7 +17,7 @@
 
 - [x] 3.1 New workspace crate `common/jwt` (`nym-jwt`): issue a token for an audience and a lifetime, verify one against a key and an expected audience; EdDSA only, audience required, the key always the caller's
 - [x] 3.2 Tests for the five scenarios of "An audit token is an Ed25519 JWT naming its audience and its expiry", with keys from `nym_test_utils`
-- [x] 3.3 `nym-http-api-common`: a `jwt` feature; the layer holds a list of accepted tokens checked in order, each a static token or a JWT entry naming the verification keys handle (cloneable, one writer, holding a set) and the audience; `AuthLayer::new` takes one accepted token, `AuthLayer::accepting` the list; a JWT is checked against each held key, no key held refuses; an empty bearer value is always refused
+- [x] 3.3 `nym-http-api-common`: a `jwt` feature; the layer holds a list of accepted tokens checked in order, each a static token or a JWT entry naming the verification keys handle (cloneable, one writer, holding a set) and the audience; `AuthLayer::new` takes one accepted token, `AuthLayer::builder` starts from one and `.or(...)` adds each further one (replaced `AuthLayer::accepting` during 7.4); a JWT is checked against each held key, no key held refuses; an empty bearer value is always refused
 - [x] 3.4 Remove the two debug log lines in `bearer_auth.rs` that print the header value and the parsed token
 - [x] 3.5 Tests for the scenarios of "The shared bearer layer accepts an audit token beside its static token when configured to" that need no log capture
 
@@ -44,21 +44,21 @@
 
 ## 7. Orchestrator: audit keys, balance and routes
 
-- [ ] 7.1 The audit-key refresher task: read `AuditKeys {}` on its interval into the bearer layer's key handle, keeping the held set when a read fails
-- [ ] 7.2 The balance monitor task: read the balance on its interval, set a new balance gauge, warn or log an error against the two levels (constants: warning 100 NYM, shared with 5.2, and error 20 NYM)
-- [ ] 7.3 Requests crate: route constants and response types for build information, health and the summary, in the shapes the design gives under "Public response shapes", with their OpenAPI schemas; the checks type documents each field with what its check verifies, what a failure means and when the field is absent, and carries the reader's notes on the type, all taken from design Decision 10
-- [ ] 7.4 Router: build information, health and summary outside both layers; results and aggregates behind the operator token or an audit token whose audience is the orchestrator's identity key; Prometheus behind the operator token alone; the agent routes unchanged
-- [ ] 7.5 Tests over the built router: no token reaches the public routes and not the results; an audit token reaches results and aggregates and neither Prometheus nor the agent routes
-- [ ] 7.6 Protocol version: the constant in the requests crate, starting at 1, with a doc comment saying when to raise it; an optional `protocol_version` field on the announce and work requests; the announce and work handlers answer 426, naming both versions, to any other value or to none, before caching, sending a transaction, recording the request or handing out work
-- [ ] 7.7 Tests for the four scenarios of "An agent and its orchestrator speak the same protocol version or do not speak"
+- [x] 7.1 The audit-key refresher task: read `AuditKeys {}` on its interval into the bearer layer's key handle, keeping the held set when a read fails
+- [x] 7.2 The balance monitor task: read the balance on its interval, set a new balance gauge, warn or log an error against the two levels (constants: warning 100 NYM, shared with 5.2, and error 20 NYM)
+- [x] 7.3 Requests crate: route constants and response types for build information, health and the summary, in the shapes the design gives under "Public response shapes", with their OpenAPI schemas; the checks type documents each field with what its check verifies, what a failure means and when the field is absent, and carries the reader's notes on the type, all taken from design Decision 10
+- [x] 7.4 Router: build information outside every layer (health and summary join it in 8.4, with their handlers); results and aggregates behind the operator token or an audit token whose audience is the orchestrator's identity key; Prometheus behind the operator token alone; the agent routes unchanged
+- [x] 7.5 Tests over the built router: no token reaches build information and not the results; an audit token reaches results and aggregates and neither Prometheus nor the agent routes
+- [x] 7.6 Protocol version: the constant in the requests crate, starting at 1, with a doc comment saying when to raise it; a required `protocol_version` field on the announce and work requests (a request without one fails to deserialise, 422); the announce and work handlers answer 426, naming both versions, to any other value, before caching, sending a transaction, recording the request or handing out work
+- [x] 7.7 Tests for the four scenarios of "An agent and its orchestrator speak the same protocol version or do not speak"
 
 ## 8. Orchestrator: summary and verdict
 
 - [ ] 8.1 The shared in-memory status: the materialiser records each pass that materialised (its epoch, the epoch length it read, when it completed), after that pass's submission attempt whatever its result, and the five-hop sessions kept and discarded at each scoring; the submitter records the newest fully sent epoch and the kinds omitted
 - [ ] 8.2 The verdict as a function of one telemetry pass's figures, the status and the configuration: the five checks of design Decision 10, each left out when it does not apply
-- [ ] 8.3 The telemetry pass builds the summary (per-kind figures, agents alive, per-agent figures, the status, the settings of the two groups), computes the verdict, sets a new running-behind gauge and stores the snapshot; one pass completes before the HTTP server serves
-- [ ] 8.4 Handlers: health (status, uptime, running behind, always 200) and summary, both from the stored snapshot
-- [ ] 8.5 Tests: every scenario of "The verdict says whether the monitor is running behind, and reports every check it made"; a switched-off kind in the summary; five-hop counts absent until an epoch is scored; submission health absent while submission is off
+- [ ] 8.3 The telemetry pass builds the summary (each test's settings and figures, agents alive, per-agent figures, what the materialiser and the submitter recorded, the submission and config-score settings), computes the verdict as the summary's status, sets a new running-behind gauge and stores the snapshot; one pass completes before the HTTP server serves
+- [ ] 8.4 Handlers: health (status, uptime, running behind, always 200) and summary, both from the stored snapshot, routed beside build information outside every layer
+- [ ] 8.5 Tests: health and summary answer a request without a token; every scenario of "The verdict says whether the monitor is running behind, and reports every check it made"; a switched-off kind in the summary; five-hop counts absent until an epoch is scored; submission health absent while submission is off
 
 ## 9. Agent
 

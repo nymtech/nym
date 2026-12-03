@@ -28,6 +28,11 @@ pub(crate) enum ApiError {
     #[error("agent hasn't been announced to the contract - can't assign testruns")]
     AgentNotAnnounced,
 
+    #[error(
+        "the agent speaks protocol version {agent} and this orchestrator speaks {orchestrator} - deploy the agent and the orchestrator from the same version"
+    )]
+    ProtocolVersionMismatch { agent: u32, orchestrator: u32 },
+
     #[error("no test run found with the requested id")]
     TestRunNotFound,
 
@@ -69,6 +74,7 @@ impl ApiError {
             // conflict with current state rather than a client error
             TestRunLeaseExpired | FiveHopMixnetRunNotInFlight => StatusCode::CONFLICT,
             TestRunNotFound | NymNodeNotFound => StatusCode::NOT_FOUND,
+            ProtocolVersionMismatch { .. } => StatusCode::UPGRADE_REQUIRED,
             ContractFailure | StorageFailure | MalformedStoredData => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }

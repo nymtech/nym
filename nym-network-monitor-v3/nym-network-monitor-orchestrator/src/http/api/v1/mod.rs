@@ -10,23 +10,28 @@ pub(crate) mod agent;
 pub(crate) mod aggregates;
 pub(crate) mod error;
 pub(crate) mod metrics;
+pub(crate) mod public;
 pub(crate) mod results;
 
-/// Assembles the v1 API router, nesting agent, metrics, and results sub-routers
-/// under their respective path prefixes. Metrics and results share the same
-/// bearer-auth layer.
+/// Assembles the v1 API router: the public routes without a token, and the agent, metrics, and
+/// results with aggregates sub-routers each behind its own bearer-auth layer.
 pub(crate) fn routes(
     agents_auth: AuthLayer,
-    metrics_and_results_auth: AuthLayer,
+    metrics_auth: AuthLayer,
+    results_auth: AuthLayer,
 ) -> Router<AppState> {
     Router::new()
+        .merge(public::routes())
         .nest(routes::v1::AGENT, agent::routes(agents_auth))
+        .nest(
+            routes::v1::METRICS,
+            metrics::routes().route_layer(metrics_auth),
+        )
         .merge(
             Router::new()
-                .nest(routes::v1::METRICS, metrics::routes())
                 .nest(routes::v1::RESULTS, results::routes())
                 .nest(routes::v1::AGGREGATES, aggregates::routes())
-                .route_layer(metrics_and_results_auth),
+                .route_layer(results_auth),
         )
 }
 
@@ -43,6 +48,6 @@ mod tests {
     #[test]
     fn v1_router_builds_without_panic() {
         let dummy_auth = || AuthLayer::new(Arc::new(Zeroizing::new(String::new())));
-        let _ = routes(dummy_auth(), dummy_auth());
+        let _ = routes(dummy_auth(), dummy_auth(), dummy_auth());
     }
 }

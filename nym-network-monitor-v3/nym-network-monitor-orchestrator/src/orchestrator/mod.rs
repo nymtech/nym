@@ -5,7 +5,8 @@ use crate::aggregation::materialiser::{Materialiser, MaterialiserConfig};
 use crate::http::api::{build_router, run_http_server};
 use crate::http::state::AppState;
 use crate::http::state::agents::KnownAgents;
-use crate::orchestrator::audit_key_refresher::read_audit_keys;
+use crate::orchestrator::audit_key_refresher::{AuditKeyRefresher, read_audit_keys};
+use crate::orchestrator::balance_monitor::BalanceMonitor;
 use crate::orchestrator::chain_capability_refresher::ChainCapabilityRefresher;
 use crate::orchestrator::config::Config;
 use crate::orchestrator::node_refresher::NodeRefresher;
@@ -37,6 +38,7 @@ use tracing::{info, warn};
 use zeroize::Zeroizing;
 
 mod audit_key_refresher;
+mod balance_monitor;
 mod chain_capability_refresher;
 pub(crate) mod config;
 mod node_refresher;
@@ -398,6 +400,8 @@ impl NetworkMonitorOrchestrator {
             app_state,
             self.agents_http_auth_token.clone(),
             self.metrics_and_results_http_auth_token.clone(),
+            self.audit_keys.clone(),
+            *self.identity_keys.public_key(),
         );
 
         // 4. build task for evicting stale test run results
@@ -434,17 +438,17 @@ impl NetworkMonitorOrchestrator {
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 5b. build the chain-capability refresher: keeps each node's on-chain standing (balance +
-        //     feegrant) warm in its own cache so config-score materialisation only ever reads it. Its
-        //     balances are queried in the denom of the minimum-balance config.
+        // 6. build the chain-capability refresher: keeps each node's on-chain standing (balance +
+        //    feegrant) warm in its own cache so config-score materialisation only ever reads it.
+        //    Its balances are queried in the denom of the minimum-balance config.
         let chain_capability_refresher = ChainCapabilityRefresher::new(
             self.config.chain_capability_config(),
-            query_client,
+            query_client.clone_query_client(),
             self.storage.clone(),
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 6. build task for submitting accumulated results to the nym-api, while that is enabled
+        // 7. build task for submitting accumulated results to the nym-api, while that is enabled
         let result_submitter = if self.config.nym_api_submission_enabled {
             Some(ResultSubmitter::new(
                 self.client.read().await.nym_api.clone(),
@@ -458,19 +462,19 @@ impl NetworkMonitorOrchestrator {
             None
         };
 
-        // 6a. build the stale-agent sweep, which revokes this orchestrator's agents that have gone
+        // 8. build the stale-agent sweep, which revokes this orchestrator's agents that have gone
         let stale_agent_sweep = StaleAgentSweep::new(
             self.config.stale_agent_sweep_config(),
             self.client.clone(),
             agents_state.clone(),
-            address,
+            address.clone(),
             self.started_at,
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 6b. build the scheduling-telemetry task: publishes the per-kind capacity picture on its
-        //     own tick, which is short enough to resolve a liveness lease. It owns the in-flight
-        //     gauges too, which the eviction sweep used to publish at its own much coarser cadence.
+        // 9. build the scheduling-telemetry task: publishes the per-kind capacity picture on its
+        //    own tick, which is short enough to resolve a liveness lease. It owns the in-flight
+        //    gauges too, which the eviction sweep used to publish at its own much coarser cadence.
         let scheduling_telemetry = SchedulingTelemetry::new(
             self.config.telemetry_config(),
             self.storage.clone(),
@@ -478,17 +482,34 @@ impl NetworkMonitorOrchestrator {
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 7. release any leases left behind by a prior crashed/restarted orchestrator before
-        //    starting anything else, so those nodes are assignable before agents start polling for
-        //    work. Retention pruning is not part of this: nothing is waiting on it, and it is the
-        //    expensive half. Note: this is a blocking call — a hung DB at start-up will prevent the
-        //    orchestrator from serving, which is the desired fail-fast here.
+        // 10. build the audit-key refresher, the one writer of the keys audit tokens are verified
+        //     against
+        let audit_key_refresher = AuditKeyRefresher::new(
+            self.config.audit_key_refresh_interval,
+            query_client.clone_query_client(),
+            self.audit_keys.clone(),
+            self.shutdown_manager.clone_shutdown_token(),
+        );
+
+        // 11. build the balance monitor, which watches the account paying the transaction fees
+        let balance_monitor = BalanceMonitor::new(
+            self.config.balance_check_interval,
+            query_client,
+            address,
+            self.shutdown_manager.clone_shutdown_token(),
+        );
+
+        // 12. release any leases left behind by a prior crashed/restarted orchestrator before
+        //     starting anything else, so those nodes are assignable before agents start polling for
+        //     work. Retention pruning is not part of this: nothing is waiting on it, and it is the
+        //     expensive half. Note: this is a blocking call — a hung DB at start-up will prevent
+        //     the orchestrator from serving, which is the desired fail-fast here.
         stale_results_eviction
             .release_expired_leases()
             .await
             .context("failed to release expired testrun leases")?;
 
-        // 8. start all the tasks
+        // 13. start all the tasks
         // http server
         let http_server_fut = run_http_server(
             http_router,
@@ -533,6 +554,16 @@ impl NetworkMonitorOrchestrator {
         self.shutdown_manager.try_spawn_named(
             async move { stale_agent_sweep.run().await },
             "stale-agent-sweep",
+        );
+        // audit keys, read again from the contract
+        self.shutdown_manager.try_spawn_named(
+            async move { audit_key_refresher.run().await },
+            "audit-key-refresher",
+        );
+        // the orchestrator's own balance
+        self.shutdown_manager.try_spawn_named(
+            async move { balance_monitor.run().await },
+            "balance-monitor",
         );
 
         self.shutdown_manager.run_until_shutdown().await;

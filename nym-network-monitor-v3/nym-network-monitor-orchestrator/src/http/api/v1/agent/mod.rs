@@ -15,12 +15,26 @@ use nym_network_monitor_orchestrator_requests::models::{
     AgentAnnounceRequest, AgentAnnounceResponse, OneHopMixnetResult, WorkAssignmentRequest,
     WorkAssignmentResponse, WorkResultSubmissionRequest, WorkResultSubmissionResponse,
 };
-use nym_network_monitor_orchestrator_requests::routes;
+use nym_network_monitor_orchestrator_requests::{PROTOCOL_VERSION, routes};
 use nym_validator_client::nyxd::Coin;
 use nym_validator_client::nyxd::contract_traits::NymContractsProvider;
 use nym_validator_client::nyxd::nym_network_monitors_contract_common::ExecuteMsg as NetworkMonitorsExecuteMsg;
-use std::net::SocketAddr;
-use tracing::{error, info};
+use std::net::{IpAddr, SocketAddr};
+use tracing::{error, info, warn};
+
+/// Refuses a request from an agent built with another protocol version than this orchestrator.
+fn check_protocol_version(pod_ip: IpAddr, agent_version: u32) -> Result<(), ApiError> {
+    if agent_version != PROTOCOL_VERSION {
+        warn!(
+            "refused the agent at {pod_ip}: it speaks protocol version {agent_version}, this orchestrator {PROTOCOL_VERSION}"
+        );
+        return Err(ApiError::ProtocolVersionMismatch {
+            agent: agent_version,
+            orchestrator: PROTOCOL_VERSION,
+        });
+    }
+    Ok(())
+}
 
 #[utoipa::path(
     operation_id = "v1_agent_announce",
@@ -35,6 +49,7 @@ use tracing::{error, info};
             (AgentAnnounceResponse = "application/json"),
         )),
         (status = 400, description = "the announced addresses were not a plain ipv4/ipv6 pair"),
+        (status = 426, description = "the agent speaks another protocol version than this orchestrator"),
         (status = 500, description = "failed to announce agent to the network monitors contract"),
     )
 )]
@@ -53,9 +68,12 @@ async fn announce_agent(
     let pod_ip = addr.ip();
     info!("received announce request from pod at {pod_ip}: {body:?}");
 
+    // 1. refuse an agent of another protocol version before anything is cached, sent or counted
+    check_protocol_version(pod_ip, body.protocol_version)?;
+
     PROMETHEUS_METRICS.inc(PrometheusMetric::AgentAnnounceRequests);
 
-    // 1. make sure the agent announced one address of each family. anything else (a swapped pair,
+    // 2. make sure the agent announced one address of each family. anything else (a swapped pair,
     //    the same address twice, or an ipv4-mapped ipv6 address) would authorise addresses that
     //    don't match what the nodes will actually see, so it's rejected rather than normalised
     if !body.mix_addresses.has_distinct_families() {
@@ -70,7 +88,7 @@ async fn announce_agent(
         return Err(ApiError::MalformedAgentAddresses);
     }
 
-    // 2. upsert the agent in the cache and learn whether it has already been announced
+    // 3. upsert the agent in the cache and learn whether it has already been announced
     let already_announced = state
         .agents
         .try_announce_agent(
@@ -80,7 +98,7 @@ async fn announce_agent(
         )
         .await;
 
-    // 3. if the agent was already announced, skip the contract tx
+    // 4. if the agent was already announced, skip the contract tx
     if already_announced {
         info!("agent at {pod_ip} is already announced, skipping contract tx");
         PROMETHEUS_METRICS.inc_for_announce_outcome(
@@ -90,7 +108,7 @@ async fn announce_agent(
         return Ok(Json(AgentAnnounceResponse {}));
     }
 
-    // 4. attempt to announce the agent to the network monitors contract.
+    // 5. attempt to announce the agent to the network monitors contract.
     //    both of its addresses are authorised within a single transaction so that the agent is
     //    never left with only one of them authorised
     let msgs: Vec<(NetworkMonitorsExecuteMsg, Vec<Coin>)> =
@@ -151,7 +169,7 @@ async fn announce_agent(
         AnnounceOutcome::ContractSuccess,
     );
 
-    // 5. mark the agent as announced so subsequent calls are no-ops
+    // 6. mark the agent as announced so subsequent calls are no-ops
     state
         .agents
         .mark_announced(
@@ -177,6 +195,7 @@ async fn announce_agent(
             (WorkAssignmentResponse = "application/json"),
         )),
         (status = 400, description = "agent not found in cache, or agent has not yet been announced to the contract"),
+        (status = 426, description = "the agent speaks another protocol version than this orchestrator"),
         (status = 500, description = "failed to read from storage, or a stored field could not be decoded"),
     )
 )]
@@ -194,9 +213,13 @@ async fn request_work_assignment(
 ) -> Result<Json<WorkAssignmentResponse>, ApiError> {
     let pod_ip = addr.ip();
     info!("received work assignment request from pod at {pod_ip}");
+
+    // 1. refuse an agent of another protocol version before its request is recorded or counted
+    check_protocol_version(pod_ip, body.protocol_version)?;
+
     PROMETHEUS_METRICS.inc(PrometheusMetric::AgentTestrunRequests);
 
-    // 1. ensure the agent still exists in our announced cache
+    // 2. ensure the agent still exists in our announced cache
     // in case there was a weird network failure between the calls
     let Some(agent) = state
         .agents
@@ -218,7 +241,7 @@ async fn request_work_assignment(
         return Err(ApiError::AgentNotAnnounced);
     }
 
-    // 2. hand out a due five-hop mixnet run, else the most overdue one-hop kind, recorded against
+    // 3. hand out a due five-hop mixnet run, else the most overdue one-hop kind, recorded against
     // the ipv4 address the agent is known by
     let assignment = state.assign_work(body.mix_addresses.v4).await?;
     // a one-hop assignment is counted per kind where it is built, and a five-hop mixnet run is not

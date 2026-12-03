@@ -37,7 +37,7 @@ use nym_validator_client::client::NodeId;
     ),
     path = "/testrun/{kind}/{id}",
     context_path = "/v1/results",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (TestRunData = "application/json"),
@@ -70,7 +70,7 @@ async fn get_testrun_by_id(
     params(("node_id" = u32, Path, description = "Mixnet-contract node id")),
     path = "/nym-node/{node_id}",
     context_path = "/v1/results",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (NymNodeWithTestRuns = "application/json"),
@@ -106,7 +106,7 @@ async fn get_nym_node_by_id(
     params(Pagination),
     path = "/testruns-in-progress",
     context_path = "/v1/results",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (PagedResult<TestRunInProgressData> = "application/json"),
@@ -139,7 +139,7 @@ async fn get_testruns_in_progress(
     ),
     path = "/testruns/{kind}",
     context_path = "/v1/results",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (PagedResult<TestRunData> = "application/json"),
@@ -170,7 +170,7 @@ async fn get_testruns(
     params(Pagination),
     path = "/nym-nodes",
     context_path = "/v1/results",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (PagedResult<NymNodeData> = "application/json"),
@@ -203,7 +203,7 @@ async fn get_nym_nodes(
     ),
     path = "/nym-node/{node_id}/testruns/{kind}",
     context_path = "/v1/results",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (PagedResult<TestRunData> = "application/json"),
@@ -239,7 +239,7 @@ async fn get_nym_node_testruns(
     params(("mixnet_epoch" = u32, Path, description = "Absolute mixnet epoch id the sessions ran in")),
     path = "/five-hop-mixnet-sessions/epoch/{mixnet_epoch}",
     context_path = "/v1/results",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (Vec<FiveHopMixnetSessionData> = "application/json"),

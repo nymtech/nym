@@ -75,5 +75,5 @@ Network monitor v3 has only ever been run by Nym: one orchestrator, its agents, 
 - nym-api: no code change. It stops receiving results from any orchestrator whose deployment does not set `--nym-api-submission-enabled true`, and its legacy scoring reads those results, so forgetting the switch on Nym's orchestrator is reward-affecting.
 - Scoring: nothing in how a node is measured, aggregated or submitted changes.
 - Cost for operators: submission fees are estimated at 10 to 16 NYM a day at about 1,000 nodes, paid by each operator.
-- Deployment order: nym-nodes at any time, then the contract migration, then orchestrators and agents together.
+- Deployment order: the contract migration, then orchestrators and agents together, then nym-nodes.
 - Outside this change: Nym's collector and dashboards, operator documentation, publishing binaries, and whether Nym runs two orchestrators of its own before the first external one submits.

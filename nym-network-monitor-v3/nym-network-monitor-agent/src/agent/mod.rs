@@ -9,6 +9,7 @@ use crate::agent::tested_node::{TestedGatewayDetails, TestedNodeDetails};
 use crate::agent::wave::{MixnetWave, ProbeReport};
 use anyhow::{Context, bail};
 use nym_crypto::asymmetric::{ed25519, x25519};
+use nym_network_monitor_orchestrator_requests::PROTOCOL_VERSION;
 use nym_network_monitor_orchestrator_requests::client::OrchestratorClient;
 use nym_network_monitor_orchestrator_requests::models::{
     AgentAnnounceRequest, AgentMixAddresses, FiveHopMixnetAssignment, GatewayProbeTarget,
@@ -115,6 +116,7 @@ impl NetworkMonitorAgent {
                 // we're always using the latest noise version available
                 noise_version: LATEST_NOISE_VERSION.into(),
                 ed25519_identity: *self.client_identity.public_key(),
+                protocol_version: PROTOCOL_VERSION,
             })
             .await?;
         Ok(())
@@ -244,6 +246,7 @@ impl NetworkMonitorAgent {
         let request = WorkAssignmentRequest {
             mix_addresses: self.mix_addresses(),
             x25519_noise_key: *self.noise_key.public_key(),
+            protocol_version: PROTOCOL_VERSION,
         };
 
         // 1. query the orchestrator for a work assignment

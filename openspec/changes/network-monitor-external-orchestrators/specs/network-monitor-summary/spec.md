@@ -23,7 +23,7 @@ The orchestrator's tokens exist to keep callers from loading it with expensive r
 The scheduling-telemetry task SHALL rebuild the summary on every pass, and the routes SHALL serve the latest one. One pass MUST complete before the HTTP server starts serving, so a summary always exists. The summary MUST carry:
 
 - when it was built, and when the process started;
-- the verdict, as this capability specifies it;
+- the verdict, as this capability specifies it, served as the summary's status;
 - for every test kind, the testable population and the number of nodes never tested, and for every kind that is switched on also the number pending, the number in flight and the head lateness, each the figure the telemetry of `nym-network-monitor` publishes;
 - the number of agents alive, as `nym-network-monitor` defines an alive agent;
 - for every agent that returned a one-hop result in the last hour, named by the ipv4 mixnet address it announced, the number of those results and how many of them received nothing;
@@ -48,7 +48,7 @@ A result received nothing when no packet came back on any interface its test kin
 
 #### Scenario: Submission health is absent while submission is off
 - **WHEN** submission to the performance contract is off
-- **THEN** the summary says so in its settings and carries no submitted epoch and no omitted kinds
+- **THEN** the summary says submission is off, and carries no submitted epoch and no omitted kind
 
 #### Scenario: Five-hop counts are absent until an epoch is scored
 - **WHEN** the orchestrator restarts in the middle of an epoch it had already materialised
@@ -107,7 +107,7 @@ Each check looks at what a monitor that works has always done by now, which make
 
 ### Requirement: The summary carries the settings that decide what the monitor measures and submits
 
-The summary SHALL carry, as the orchestrator was configured at start-up:
+The summary SHALL carry, as the orchestrator was configured at start-up, each beside what it governs (a test's settings with that test's figures, the submission settings with the submission figures):
 
 - for each of the four test kinds, whether it is switched on and its test interval;
 - for five-hop liveness, whether it is switched on and its run interval;
@@ -125,7 +125,7 @@ The list is incomplete by construction. Every test profile (the stress rates and
 
 #### Scenario: A reader can tell switched off from broken
 - **WHEN** the summary carries no pending figure for mixnode stress
-- **THEN** its settings say whether mixnode stress is switched off
+- **THEN** the mixnode stress entry says whether it is switched off
 
 #### Scenario: Two monitors' settings can be compared
 - **WHEN** two orchestrators run with different liveness aggregation windows
@@ -139,7 +139,7 @@ The list is incomplete by construction. Every test profile (the stress rates and
 
 No unauthenticated route SHALL serve a figure that changes when one five-hop mixnet run is drawn, handed out, submitted or timed out. What the summary says about five-hop liveness MUST change at most once per epoch, as that epoch is scored. In particular the orchestrator MUST NOT publicly serve when a run last started or was last submitted, a count of runs or sessions over a rolling window, or the number of gateways fit to carry a run, which is recomputed at every draw.
 
-A five-hop run is worth something because a node cannot tell when it is being measured: the run's traffic is a client's. The run interval is public in the summary's settings, so the moment of any one run would give away every later one. The same reasoning is one more reason the runs of an individual node stay behind a token: a node's last test time and the public test interval give its next.
+A five-hop run is worth something because a node cannot tell when it is being measured: the run's traffic is a client's. The run interval is public in the summary, so the moment of any one run would give away every later one. The same reasoning is one more reason the runs of an individual node stay behind a token: a node's last test time and the public test interval give its next.
 
 #### Scenario: The five-hop counts change once an epoch
 - **WHEN** five-hop runs are handed out and submitted throughout an epoch

@@ -100,7 +100,7 @@ Alternatives considered: the functions in `nym-http-api-common` (issuing tokens 
 
 ### 7. The shared bearer layer gains an optional JWT mode
 
-The layer holds a list of accepted tokens and lets a request through when its bearer value matches any of them, checked in order. An accepted token is either a static token, compared in constant time, or, compiled only under a new `jwt` feature, a JWT for an expected audience verified against a handle to the verification keys, where a handle holding no key refuses. `AuthLayer::new` takes one accepted token and a static token converts into one, so the four other users compile unchanged; `AuthLayer::accepting` takes the list, which the orchestrator gives as its operator token followed by the JWT entry. The handle is a cloneable wrapper over a lock, with one writer, the orchestrator's refresh task.
+The layer holds a list of accepted tokens and lets a request through when its bearer value matches any of them, checked in order. An accepted token is either a static token, compared in constant time, or, compiled only under a new `jwt` feature, a JWT for an expected audience verified against a handle to the verification keys, where a handle holding no key refuses. `AuthLayer::new` takes one accepted token and a static token converts into one, so the four other users compile unchanged; `AuthLayer::builder` starts from one accepted token, `.or(...)` adds each further one and `.build()` makes the layer, which the orchestrator uses for its operator token followed by the JWT entry. Starting from a token means no layer is built that refuses everything, and the builder's list is moved into the layer, not copied. The handle is a cloneable wrapper over a lock, with one writer, the orchestrator's refresh task.
 
 It has to be one layer. Stacked tower layers each have to pass, and the requirement is that either credential suffices.
 
@@ -110,7 +110,7 @@ The same file logs the raw header and the parsed token at debug level today. Bot
 
 Costs: optional crypto dependencies in a published crate, the first `nym-*` dependency of `nym-http-api-common`, and a larger test matrix; an operator running nym-credential-proxy, nym-api or nym-node with an empty token gets 401 on the routes behind it after upgrading.
 
-Alternatives considered: a builder call adding the JWT mode to a static-token layer (no layer could accept a JWT alone, and the optional setting was duplicated in the layer and its service); `arc-swap` for the handle (reads without a lock, but one more dependency in a published crate for a set written every 10 minutes).
+Alternatives considered: a builder call adding the JWT mode to a static-token layer (no layer could accept a JWT alone, and the optional setting was duplicated in the layer and its service; the builder now used only collects accepted tokens, so neither applies); a constructor taking the whole list (`AuthLayer::accepting`, the first shape: verbose at the call site, and an empty list built a layer refusing everything); `Arc::make_mut` to add to a built layer (copies the list whenever the layer was cloned, which is easy to miss); `arc-swap` for the handle (reads without a lock, but one more dependency in a published crate for a set written every 10 minutes).
 
 ### 8. Public when served from memory, a token when it reads the database
 
@@ -144,7 +144,7 @@ The existing rule that configuration is not republished as telemetry stands. It 
 
 ### 10. The verdict: five checks, each reported with its result
 
-The verdict lists every check that applies with a boolean saying whether it passed, under `checks_passed`, and `running_behind` is true when any of them is false. A check that does not apply is absent. A list of failed names only was the first shape: it carries the same information, but an empty list does not say which checks were made, and it was the one part of the summary that existed only when something was wrong.
+The verdict lists every check that applies with a boolean saying whether it passed, under `checks_passed`, and `running_behind` is true when any of them is false. A check that does not apply is absent. The summary serves the verdict as its `status`. A list of failed names only was the first shape: it carries the same information, but an empty list does not say which checks were made, and it was the one part of the summary that existed only when something was wrong.
 
 | Name | Passes when | A failure means | Applies |
 |---|---|---|---|
@@ -266,11 +266,11 @@ Alternative considered: tolerating an old contract (matching on error strings, f
 
 ### 19. Agent and orchestrator check a protocol version
 
-One number, a constant in the requests crate both binaries build against, starting at 1 and raised by hand whenever a request, an assignment or a result changes incompatibly. The agent sends it as a `protocol_version` field on its announcement and on every work request. The orchestrator answers 426 to any other value, or to none, before touching state, with a body naming both versions, and the agent exits.
+One number, a constant in the requests crate both binaries build against, starting at 1 and raised by hand whenever a request, an assignment or a result changes incompatibly. The agent sends it as a `protocol_version` field on its announcement and on every work request. The orchestrator answers 426 to any other value, before touching state, with a body naming both versions, and the agent exits.
 
-Both first messages carry it because a persistent agent announces once: an orchestrator replaced under a running fleet has to catch the agents at their next request for work. Every assignment starts with such a request, so an agent that failed the check never produces a result, and results carry no version. Equality rather than a supported range, since the two are deployed together. The field is optional on the wire so that an agent from before it gets the 426 and not a deserialisation error.
+Both first messages carry it because a persistent agent announces once: an orchestrator replaced under a running fleet has to catch the agents at their next request for work. Every assignment starts with such a request, so an agent that failed the check never produces a result, and results carry no version. Equality rather than a supported range, since the two are deployed together. The field is required: a request from an agent built before it carries none, cannot be read, and is refused with 422 before the handler runs. Orchestrators and agents are redeployed together, so such an agent exists only for the minutes of a redeploy, and the type does not carry a case that never happens after it.
 
-Costs: a wire change, so agents from before this change are refused; the constant is raised by hand, and forgetting to leaves the check passing, which is today's behaviour; no mixed fleet during a rolling upgrade, since agents on the old version exit and restart until upgraded; a newer agent against an orchestrator from before this change is not checked.
+Costs: a wire change, so agents from before this change are refused, with 422 rather than 426 and without a log line on the orchestrator; the constant is raised by hand, and forgetting to leaves the check passing, which is today's behaviour; no mixed fleet during a rolling upgrade, since agents on the old version exit and restart until upgraded; a newer agent against an orchestrator from before this change is not checked.
 
 Alternatives considered: comparing the `User-Agent` the agent's client already sends, which carries the workspace version (no wire change, but that version moves with releases and not with the wire types, so it refuses agents needlessly and misses a change within one release); no check, leaving a mismatch to show as refused results; exiting on a result refused for its shape (one odd result in a wave would abandon the rest of it).
 
@@ -294,10 +294,10 @@ The specs fix what each route carries. These are the shapes the response types t
 
 ```jsonc
 {
-  "built_at": "2026-12-01T12:00:15Z",
+  "snapshot_at": "2026-12-01T12:00:15Z",   // when the telemetry pass built it
   "started_at": "2026-11-30T09:12:24Z",
 
-  "verdict": {
+  "status": {                      // the verdict
     "running_behind": true,
     "checks_passed": {             // one entry per check that applies
       "agents": true,
@@ -308,12 +308,43 @@ The specs fix what each route carries. These are the shapes the response types t
     }
   },
 
-  "test_kinds": {
-    "mixnode_liveness": { "population": 243, "never_tested": 0, "pending": 12, "in_flight": 100, "head_lateness": "0s" },
-    "gateway_liveness": { "population": 538, "never_tested": 1, "pending": 30, "in_flight": 50,  "head_lateness": "0s" },
-    "mixnode_stress":   { "population": 243, "never_tested": 0, "pending": 4,  "in_flight": 1,   "head_lateness": "0s" },
-    "gateway_stress":   { "population": 538, "never_tested": 3, "pending": 41, "in_flight": 2,   "head_lateness": "2h 14m" }
-    // a switched-off kind carries only population and never_tested
+  "tests": {
+    "mixnode_liveness": {
+      "enabled": true, "test_interval": "15m", "aggregation_window": "6h",
+      "population": 243, "never_tested": 0,
+      "pending": 12, "in_flight": 100, "head_lateness": "0s",   // absent while the kind is off
+      "omitted_from_submission": false                          // absent while submission is off, or before its first attempt
+    },
+    "gateway_liveness": {
+      "enabled": true, "test_interval": "15m", "aggregation_window": "6h",
+      "population": 538, "never_tested": 1,
+      "pending": 30, "in_flight": 50, "head_lateness": "0s",
+      "omitted_from_submission": false
+    },
+    "mixnode_stress": {
+      "enabled": true, "test_interval": "2h", "aggregation_window": "24h",
+      "population": 243, "never_tested": 0,
+      "pending": 4, "in_flight": 1, "head_lateness": "0s",
+      "omitted_from_submission": false
+    },
+    "gateway_stress": {
+      "enabled": true, "test_interval": "2h", "aggregation_window": "24h",
+      "population": 538, "never_tested": 3,
+      "pending": 41, "in_flight": 2, "head_lateness": "2h 14m",
+      "omitted_from_submission": true
+    },
+    "five_hop_liveness": {
+      "enabled": true,
+      "run_interval": "5m",
+      "gateways_per_run": 2,
+      "min_gateway_score": 1.0,
+      "min_gateway_share": 0.4,
+      "fallback_min_gateway_score": 0.98,
+      "session_loss_margin": 0.05,
+      "decay_per_epoch": 0.1,
+      "kept_sessions": 22,         // these two absent while off, or until an epoch is scored since start
+      "discarded_sessions": 2
+    }
   },
 
   "agents": {
@@ -324,48 +355,19 @@ The specs fix what each route carries. These are the shapes the response types t
     ]
   },
 
-  "latest_materialised_epoch": 28114,
+  "latest_materialised_epoch": 28114,   // absent until a materialisation pass completes
 
-  "performance_submission": {      // absent while submission is off
-    "last_complete_epoch": 28114,
-    "omitted": {
-      "mixnode_liveness": false,
-      "gateway_liveness": false,
-      "mixnode_stress": false,
-      "gateway_stress": true
-    }
+  "performance_submission": {
+    "enabled": true,
+    "coverage_threshold": 0.5,
+    "last_complete_epoch": 28114   // absent while submission is off, or until an epoch is fully sent since start
   },
 
-  "five_hop_liveness": {           // absent while off, or until an epoch is scored since start
-    "kept_sessions": 22,
-    "discarded_sessions": 2
-  },
-
-  "settings": {
-    "test_kinds": {
-      "mixnode_liveness": { "enabled": true, "test_interval": "15m" },
-      "gateway_liveness": { "enabled": true, "test_interval": "15m" },
-      "mixnode_stress":   { "enabled": true, "test_interval": "2h" },
-      "gateway_stress":   { "enabled": true, "test_interval": "2h" }
-    },
-    "five_hop_liveness": {
-      "enabled": true,
-      "run_interval": "5m",
-      "gateways_per_run": 2,
-      "min_gateway_score": 1.0,
-      "min_gateway_share": 0.4,
-      "fallback_min_gateway_score": 0.98,
-      "session_loss_margin": 0.05,
-      "decay_per_epoch": 0.1
-    },
-    "performance_submission": { "enabled": true, "coverage_threshold": 0.5 },
-    "aggregation_windows": { "stress": "24h", "liveness": "6h" },
-    "config_score": { "minimum_node_balance": "1000000unym", "chain_interactions_penalty": 0.2 }
-  }
+  "config_score": { "minimum_node_balance": "1000000unym", "chain_interactions_penalty": 0.2 }
 }
 ```
 
-`performance_submission` is submission to the performance contract. Nothing about nym-api is on a public route.
+Every setting sits beside what it governs: a test's switch, interval and aggregation window in that test's entry, the submission settings under `performance_submission`. The two liveness kinds share one aggregation window, and so do the two stress kinds, so each window appears twice. `performance_submission` is submission to the performance contract. Nothing about nym-api is on a public route.
 
 ### Names
 
@@ -382,7 +384,7 @@ The specs fix what each route carries. These are the shapes the response types t
 
 ## Risks / Trade-offs
 
-- A one-change, one-pull-request delivery means the contract cannot be reviewed and migrated ahead of the rest, and the review is large. → The task groups follow the deployment order, and the contract and node groups stand alone.
+- A one-change, one-pull-request delivery means the contract cannot be reviewed and migrated ahead of the rest, and the review is large. → The contract and node groups stand alone, so each can be reviewed on its own.
 - Nym's orchestrator silently stops feeding nym-api if `--nym-api-submission-enabled true` is not set, which affects rewards. → Called out in the proposal and the pull request description; the deploy checklist sets it together with `--public-api-url`.
 - The fee figures behind the balance levels are estimates. → Measure the first real epoch and adjust the two constants.
 - A stop now reaches the agent, and a cancelled probe looks like a failing node. → The submission guard of Decision 13, with a test for it.
@@ -390,16 +392,16 @@ The specs fix what each route carries. These are the shapes the response types t
 - An admin that becomes a contract stops reaching nodes. → Recorded as a constraint in the node requirement; nothing to build.
 - Public fields are hard to remove once others read them. → The summary carries only what was decided, and operational settings are excluded by rule.
 - A captured audit token is replayable at one orchestrator until it expires. → Audience binding limits it to that orchestrator; lifetimes are short by the issuer's choice; removing the key that signed it revokes it.
-- A node that predates the two new contract messages logs a parse error for each. → Harmless; upgrading nodes first removes the noise.
+- Nodes are upgraded last, and until then a node logs a parse error for each new contract message and does not mirror the revocation of an orchestrator. → The log lines are harmless; an orchestrator revoked before a node is upgraded keeps its agents' privileges on that node until it restarts, as today.
 - With two monitors, each moves every committed score by half its deviation from the other. → Not addressed here; see Open Questions.
 
 ## Migration Plan
 
-1. nym-nodes, at any time. They gain the cascade mirror and parse the new messages.
-2. The contract, migrated by the admin multisig. No data changes. The admin then adds Nym's audit key, and later any community member's.
-3. Orchestrators and agents together. For each orchestrator: fund the account to at least 100 NYM, set `--public-api-url`, set `--nym-api-submission-enabled true` where it must keep posting to nym-api (Nym's), drop `--agent-liveness-window`. Run agents under a supervisor that restarts them, and drop `SLEEP_TIME`.
+1. The contract, migrated by the admin multisig. No data changes. The admin then adds Nym's audit key, and later any community member's.
+2. Orchestrators and agents together. For each orchestrator: fund the account to at least 100 NYM, set `--public-api-url`, set `--nym-api-submission-enabled true` where it must keep posting to nym-api (Nym's), drop `--agent-liveness-window`. Run agents under a supervisor that restarts them, and drop `SLEEP_TIME`.
+3. nym-nodes. They gain the cascade mirror and parse the new messages.
 
-An orchestrator of this change does not start against the old contract, so step 2 precedes step 3. It refuses agents from before this change, which send no protocol version, so within step 3 an orchestrator's agents are upgraded with it. The orchestrator's database migration only adds nullable columns.
+An orchestrator of this change does not start against the old contract, so step 1 precedes step 2. It refuses agents from before this change, which send no protocol version, so within step 2 an orchestrator's agents are upgraded with it. The orchestrator's database migration only adds nullable columns. Nodes come last: until a node is upgraded it logs a parse error for each new contract message, and an orchestrator revoked in the meantime keeps its agents' privileges on that node until it restarts, which is today's behaviour.
 
 Rollback: orchestrators and agents can return to the previous build against the migrated contract; the added columns are ignored. The contract's narrowed rules cannot be rolled back without another migration, and nothing in the previous orchestrator relied on what they forbid.
 

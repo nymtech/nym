@@ -25,14 +25,35 @@ pub struct AuthLayer {
 impl AuthLayer {
     /// Accept a request whose bearer value matches `accepted`.
     pub fn new(accepted: impl Into<AcceptedToken>) -> Self {
-        AuthLayer::accepting(vec![accepted.into()])
+        AuthLayer::builder(accepted).build()
     }
 
-    /// Accept a request whose bearer value matches any of `accepted`, checked in order.
+    /// Start a layer accepting `accepted`, to which more accepted tokens can be added.
+    pub fn builder(accepted: impl Into<AcceptedToken>) -> AuthLayerBuilder {
+        AuthLayerBuilder {
+            accepted: vec![accepted.into()],
+        }
+    }
+}
+
+/// Collects the tokens an [`AuthLayer`] accepts, checked in the order added.
+#[derive(Debug)]
+pub struct AuthLayerBuilder {
+    accepted: Vec<AcceptedToken>,
+}
+
+impl AuthLayerBuilder {
+    /// Also accept `accepted`.
     #[must_use]
-    pub fn accepting(accepted: Vec<AcceptedToken>) -> Self {
+    pub fn or(mut self, accepted: impl Into<AcceptedToken>) -> Self {
+        self.accepted.push(accepted.into());
+        self
+    }
+
+    #[must_use]
+    pub fn build(self) -> AuthLayer {
         AuthLayer {
-            accepted: accepted.into(),
+            accepted: self.accepted.into(),
         }
     }
 }
@@ -202,7 +223,7 @@ mod tests {
 
     #[test]
     fn empty_bearer_value_is_refused() {
-        let layer = AuthLayer::accepting(vec![static_token("")]);
+        let layer = AuthLayer::new(static_token(""));
 
         assert!(!accepts(&layer, "Bearer"));
         assert!(!accepts(&layer, "Bearer "));
@@ -225,13 +246,12 @@ mod tests {
             verification_keys: VerificationKeys,
             audience: ed25519::PublicKey,
         ) -> AuthLayer {
-            AuthLayer::accepting(vec![
-                static_token(STATIC_TOKEN),
-                AcceptedToken::Jwt {
+            AuthLayer::builder(static_token(STATIC_TOKEN))
+                .or(AcceptedToken::Jwt {
                     verification_keys,
                     audience,
-                },
-            ])
+                })
+                .build()
         }
 
         #[test]

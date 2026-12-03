@@ -381,6 +381,11 @@ pub enum PrometheusMetric {
         help = "1 when the coverage guard omitted a kind from the last submitted epoch, as too few eligible nodes had a reachable aggregate. A gateway-only node whose kind is omitted submits nothing"
     ))]
     PerformanceSubmissionKindOmitted,
+
+    #[strum(props(
+        help = "The orchestrator's own balance, in unym, which pays its transaction fees. Read on the balance check interval; a failed read leaves the last value"
+    ))]
+    OrchestratorBalanceUnym,
 }
 
 impl PrometheusMetric {
@@ -502,7 +507,8 @@ impl PrometheusMetric {
             | PrometheusMetric::AgentsSeenRecently
             | PrometheusMetric::FiveHopLivenessFitGateways
             | PrometheusMetric::FiveHopLivenessKeptSessions
-            | PrometheusMetric::FiveHopLivenessDiscardedSessions => int_gauge(&name, help, labels),
+            | PrometheusMetric::FiveHopLivenessDiscardedSessions
+            | PrometheusMetric::OrchestratorBalanceUnym => int_gauge(&name, help, labels),
             // a required rate is a small fraction of an assignment per second, so an integer gauge
             // would read zero for every realistic population
             PrometheusMetric::RequiredAssignmentRate => float_gauge(&name, help, labels),
@@ -727,7 +733,7 @@ mod tests {
         // a sanity check for anyone adding new metrics. if this test fails,
         // make sure any methods on `PrometheusMetric` enum don't need updating
         // or require custom Display impl
-        assert_eq!(37, PrometheusMetric::COUNT)
+        assert_eq!(38, PrometheusMetric::COUNT)
     }
 
     #[test]

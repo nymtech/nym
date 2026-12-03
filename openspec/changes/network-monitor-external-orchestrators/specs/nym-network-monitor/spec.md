@@ -121,7 +121,7 @@ A wrong token, a different protocol version or a malformed address pair cannot f
 
 ### Requirement: An agent and its orchestrator speak the same protocol version or do not speak
 
-The crate that defines the requests and responses exchanged by the agent and the orchestrator SHALL define one protocol version, a number that MUST be raised whenever a request, an assignment or a result changes in a way a build of the other side from before the change cannot read. The agent MUST send the version it was built with on its announcement and on every request for work. The orchestrator MUST refuse an announcement or a request for work that carries a different version, or none, with 426 and a body naming both versions, before touching any state: nothing is cached, no transaction is sent, no assignment is handed out, and the agent is not recorded as having asked for work. The version is not sent with a result, and MUST NOT be served on any route.
+The crate that defines the requests and responses exchanged by the agent and the orchestrator SHALL define one protocol version, a number that MUST be raised whenever a request, an assignment or a result changes in a way a build of the other side from before the change cannot read. The agent MUST send the version it was built with on its announcement and on every request for work. The orchestrator MUST refuse an announcement or a request for work that carries a different version with 426 and a body naming both versions, before touching any state: nothing is cached, no transaction is sent, no assignment is handed out, and the agent is not recorded as having asked for work. The version is a required field, so a request without one cannot be read and is refused with 422, as any malformed request is. The version is not sent with a result, and MUST NOT be served on any route.
 
 Two builds that disagree about the shape of an assignment or a result otherwise find out one refused result at a time, with the agent busy measuring what the orchestrator then throws away. Checked at the first message, the disagreement stops the agent at once, and its supervisor shows it. The check is on every request for work and not only on the announcement because a persistent agent announces once: an orchestrator replaced underneath a running fleet would otherwise never look again. Results need no check, since an agent that failed it holds no assignment. The versions have to be equal, not merely compatible, because an orchestrator and its agents are deployed together, and one rule is easier to keep true than a range. The version the agent's client already sends in its `User-Agent` is the workspace's, which moves with releases and not with these types, so it is not what is compared.
 
@@ -137,7 +137,7 @@ An orchestrator from before this requirement ignores the field, so a newer agent
 
 #### Scenario: An agent that sends no version is refused
 - **WHEN** an agent built before the version existed announces itself or requests work
-- **THEN** the orchestrator answers 426
+- **THEN** its request cannot be read and is refused with 422, and nothing is cached, written on-chain or recorded
 
 #### Scenario: Matching versions go unnoticed
 - **WHEN** an agent announces itself and requests work with the orchestrator's own protocol version

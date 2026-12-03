@@ -16,8 +16,17 @@ if (raw.status !== 200) {
   process.exit(1);
 }
 const viaMixnet = JSON.parse(new TextDecoder().decode(raw.body)).ip;
-const direct = (await (await fetch(ECHO)).json()).ip;
+const directRes = await fetch(ECHO);
+if (directRes.status !== 200) {
+  console.error(`direct request returned HTTP ${directRes.status}`);
+  process.exit(1);
+}
+const direct = (await directRes.json()).ip;
 console.log(`exit IP ${viaMixnet}, direct IP ${direct}`);
+if (typeof direct !== 'string' || direct === '') {
+  console.error(`direct request returned no IP: ${direct}`);
+  process.exit(1);
+}
 
 await disconnectMixTunnel();
 if (typeof viaMixnet !== 'string' || viaMixnet === '' || viaMixnet === direct) {

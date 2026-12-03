@@ -64,7 +64,7 @@ async function main(argv: string[]): Promise<void> {
   // The manifest names HEAD, so the pushed files must be the files of HEAD.
   // The cited source files are read by extractCode, so they must match HEAD too.
   const sources = [...new Set(codeCitations(repo).map((c) => c.id.slice(repo.repo.length + 1, c.id.indexOf('#'))))];
-  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs', ...sources);
+  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, path.join(repo.dir, 'edges.json')), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs', ...sources);
   if (dirty) throw new Error(`commit or remove these changes first, or the push will not match HEAD:\n${dirty}`);
 
   const built = await buildAll(repo);

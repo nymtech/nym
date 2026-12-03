@@ -105,9 +105,7 @@ Notable differences:
 - **Runtime target**: v2 ships a single ESM bundle that runs in any environment
   exposing `Worker`, `WebAssembly`, `Blob`, and `URL.createObjectURL`. That
   covers modern browsers, Electron renderers, and mobile WebViews (Capacitor,
-  Cordova, Ionic, iOS WKWebView, Android WebView). The v1
-  `@nymproject/mix-fetch-node` companion for Node is not yet ported to the
-  smolmix backend.
+  Cordova, Ionic, iOS WKWebView, Android WebView). Node.js 22 or later loads the same package through the `node` export condition of `@nymproject/mix-tunnel`; it replaces the v1 `@nymproject/mix-fetch-node` companion.
 
 See `@nymproject/mix-tunnel`'s `SetupMixTunnelOpts` for the full v2 options
 surface.
@@ -121,7 +119,7 @@ esbuild).
 Runs in any environment exposing `Worker`, `WebAssembly`, `Blob`, and
 `URL.createObjectURL`. That covers modern browsers, Electron renderers,
 and mobile WebViews (Capacitor, Cordova, Ionic, iOS WKWebView, Android
-WebView). A Node-direct entry point is not yet ported from v1.
+WebView). Node.js 22 or later also works: the `node` export condition of `@nymproject/mix-tunnel` selects a Node build that runs the wasm on the calling thread. See the mix-tunnel README.
 
 The wasm payload lives inside `@nymproject/mix-tunnel`, so your bundler
 will surface a single large chunk. Plan code-splitting around it

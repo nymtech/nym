@@ -1,0 +1,10 @@
+## How the server ranks results [#how-the-server-ranks-results]
+
+The server turns your query into a vector with the model of the index it searches. It then gives each chunk a score: the cosine similarity between the two vectors. A score near 1 means the texts are close in meaning.
+
+- The server returns the chunks with the highest scores, best first: 6 by default, 20 at most (`topK`).
+- `search_docs` searches the docs index and `search_code` the code index. Each index has its own model, so a score from one index does not compare with a score from the other.
+- A test chunk loses 0.05 from its score. Production code ranks above a test chunk unless the test chunk's similarity is more than 0.05 higher.
+- The server drops a chunk with a score below zero, and applies no other floor. A query on a topic the docs do not cover still returns the nearest chunks. The agent must read them and decide if they answer the question.
+
+The ranking uses only the vectors and the test flag. It does not use keywords, page popularity or the date of a change. The results do not show their scores.

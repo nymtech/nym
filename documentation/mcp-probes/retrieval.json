@@ -1,6 +1,40 @@
 {
   "version": 1,
   "name": "nym-retrieval",
+  "store": {
+    "repo": "nym",
+    "github": "nymtech/nym",
+    "tracks": {
+      "docs": {
+        "branch": "develop"
+      },
+      "code": {
+        "release": "latest"
+      }
+    },
+    "roots": [
+      "smolmix",
+      "smoldvpn",
+      "sdk/rust",
+      "sdk/typescript/packages",
+      "sdk/typescript/examples",
+      "sdk/ffi",
+      "wasm/smolmix",
+      "wasm/client",
+      "wasm/zknym-lib",
+      "common/nymsphinx",
+      "common/smol-core",
+      "common/client-core",
+      "common/client-libs",
+      "clients/native",
+      "clients/socks5",
+      "service-providers/ip-packet-router",
+      "service-providers/network-requester",
+      "common/gateway-requests",
+      "common/credentials",
+      "nym-node"
+    ]
+  },
   "probes": [
     {
       "group": "Retrieval",
@@ -113,6 +147,16 @@
         "topK": 5
       },
       "match": "NetworkRequesterSelector"
+    },
+    {
+      "group": "Code search",
+      "label": "nym code links point at a release tag",
+      "tool": "search_code",
+      "args": {
+        "query": "MixnetClient connect_new",
+        "topK": 3
+      },
+      "match": "github\\.com/nymtech/nym/blob/nym-binaries-v[0-9]"
     },
     {
       "group": "Index coverage",

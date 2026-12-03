@@ -1,0 +1,7 @@
+## Read a whole section [#read-a-whole-section]
+
+The indexer splits a docs section over about 2,400 characters into parts, and the index holds each part as a chunk. A search can return one part of a section.
+
+`get_section` returns the whole section. Give it the URL of a `search_docs` result. The server finds every part with that URL and joins the parts in order. `get_section` reads the docs index only: a `search_code` result already holds its whole item, or one part of a long item, with a link to its line on GitHub.
+
+If no section matches the reference, the tool says so in its result.

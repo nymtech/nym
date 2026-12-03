@@ -17,14 +17,14 @@ Two pages cover the same ground for readers: [`/docs/use-with-ai/mcp`](docs/cont
 The index is in a Postgres store with pgvector. Each producer repository writes its own shards from its own CI. The route searches every shard of a modality with one SQL query.
 
 ```text
-nym CI (push to develop)                 nym-vpn-client CI (published release)
+nym CI (develop push; binaries release)  nym-vpn-client CI (published release)
 cd-retrieval-store.yml                   cd-retrieval-store.yml
   @nymproject/retrieval-indexer            @nymproject/retrieval-indexer
   chunk; embed only changed chunks         chunk; embed only changed chunks
   (Voyage, input_type "document")          (Voyage, input_type "document")
      │ writer role                              │ writer role
-     │ nym/docs, nym/code                       │ nym-vpn-client/code,
-     │ links at develop                         │ nym-vpn-client/docs,
+     │ nym/docs from develop,                   │ nym-vpn-client/code,
+     │ nym/code at the release tag              │ nym-vpn-client/docs,
      │                                          │ links at the release tag
      ▼                                          ▼
 ┌──────────────────────────────────────────────────────────────┐
@@ -44,6 +44,16 @@ cd-retrieval-store.yml                   cd-retrieval-store.yml
 ```
 
 The shared package [`@nymproject/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer) holds the chunkers, the embedder and its cache, the store schema, the write transaction and the search queries. This repository holds the nym side: the page walk, the nym content rules, the nym producer workflow, the route and the tools. The docs build does not embed and holds no index.
+
+The package's own documentation, at the version this repository pins:
+
+| Document | Covers |
+|---|---|
+| [README](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/README.md) | Install, the modules, the store set-up, the probe-file format, the store checks, the producers, and how to index a new repository |
+| [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/how-it-works.md) | The walk, the chunkers, the embed text and cache key, the store write, search and the checks |
+| [API](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/api.md) | Each export |
+
+When you bump the pin in `docs/package.json`, change the version in these links too.
 
 The reasons for a store, and not an index in the function bundle:
 
@@ -138,12 +148,7 @@ generate-index.mjs ─► public/docs-index.json ─► write-store.mts ─► n
 
 The MCP sees a snippet only as text inside a page section. A snippet has no row of its own, and a hit is always a page section with the page URL and the heading anchor. The snippet records (`lib/snippets/records.mts`) feed the codex push, the `ci-codex-snippets` checks and `benchmark.mts`; the MCP does not read them. `generate-page-markdown.mjs` inlines the snippets in the same way for the Markdown copy of each page.
 
-The chunker must get four things right:
-
-- **Fences.** A `## comment` inside a bash example is not a heading. The MDX strip and the heading split both track fences.
-- **Anchor de-duplication.** CLI pages repeat "Options" and "Usage" once for each subcommand. The chunker adds `-1`, `-2` suffixes to repeated slugs, as Nextra does, so each deep link opens the section that the chunk quotes.
-- **A hard character cap.** `MAX_CHARS` (2,400) splits a long section into `id~0`, `id~1` parts. The generated Fig completion pages are skipped.
-- **Deep links.** Each chunk has the URL of its own section, so a citation opens the section, not the page.
+The package's chunker owns the rules for fences, repeated heading anchors, the 2,400-character cap and the `id~n` parts: see [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/how-it-works.md) in `nymtech/retrieval-indexer`.
 
 ### Code: the source tree
 
@@ -152,7 +157,8 @@ documentation/indexed-sources.mjs  ROOTS
   ▼
 collectSourceFiles: skips build output, dependencies and files over the size cap
 chunkCodeFile:      tree-sitter for Rust, TypeScript, JavaScript, Go and Python
-                    (one chunk for each top-level item); a line rule for Kotlin and Swift
+                    (one chunk for each top-level item); a line rule for Kotlin and Swift;
+                    a file header of only imports gives no chunk
 assertNoSilentDrops, assertRootsYieldChunks: the run fails on an unknown
                     language or on a root that gives no chunks
   ▼
@@ -187,7 +193,7 @@ REQUEST (/docs/api/mcp on Vercel)                   │
   SQL in the store: cosine over the modality, top K │
 ```
 
-The embed text of a chunk is its title, heading and text. It holds no git ref, so a new commit re-embeds only the chunks whose text changed. Anything that moves chunk boundaries (`MAX_CHARS`, the splitting rules) changes most hashes, so expect a long first run after chunker work. The cache key holds the model and the dimension, so a model change does not mix two vector spaces.
+The embed text of a chunk is its title, heading and text, with no git ref, so a new commit re-embeds only the chunks whose text changed. A change to the chunk boundaries changes most hashes, so expect a long first run after a package bump that changes the chunker. The package docs describe the cache key, the batching and the retries: [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/how-it-works.md).
 
 Two kinds of text leave the Nym side: each changed chunk of the public docs and code at write time, and the query text of each search. The live tools call the Nym API directly and use no index.
 
@@ -202,25 +208,49 @@ Two kinds of text leave the Nym side: each changed chunk of the public docs and 
 | Role | Used by | Can do |
 |---|---|---|
 | owner | the `store-migrate` workflow of `nymtech/retrieval-indexer`, which a person runs | Create the extension and the tables, and apply migrations |
-| writer | producer CI: nym on pushes to develop, nym-vpn-client on each published `nym-vpn-v*` release | Read and change rows in `chunks` and `shards` |
+| writer | producer CI: nym docs on pushes to develop and nym code on each published `nym-binaries-v*` release, nym-vpn-client on each published `nym-vpn-v*` release | Read and change rows in `chunks` and `shards` |
 | reader | `/api/mcp` on Vercel, production and preview | Read `chunks` and `shards` only |
 
-nym writes from develop, because Vercel builds nym.com/docs from develop. A run from another branch would put unmerged content in the public index. nym-vpn-client writes its newest published release, with links at the tag, because users run releases and a tag link does not move. Its workflow runs on a published release and by dispatch with a tag, and writes only when the tag is the newest release.
+nym writes its docs shard from develop, because Vercel builds nym.com/docs from develop. A run from another branch would put unmerged content in the public index. nym writes its code shard, and nym-vpn-client both its shards, from the newest published release, with links at the tag, because users run releases and a tag link does not move. Its workflow runs on a published release and by dispatch with a tag, and writes only when the tag is the newest release.
 
 One writer role serves all producers. A role for each producer could not be limited to its own shard without row-level security. The store holds only public content, so the reader credential discloses nothing that is not already public. The writer credential can change what agents read, so only the producer repositories' CI holds it.
 
 ### The nym write
 
-`cd-retrieval-store.yml` runs on each push to develop when the repository variable `RETRIEVAL_STORE_ENABLED` is `1`:
+`cd-retrieval-store.yml` has one job for each shard. Both run only when the repository variable `RETRIEVAL_STORE_ENABLED` is `1`.
+
+| Job | Runs on | Writes |
+|---|---|---|
+| `docs` | each push to develop, or a dispatch from develop with `shard` `both` or `docs` | `nym/docs` from develop's head |
+| `code` | each published `nym-binaries-v*` release that is not a pre-release, or a dispatch from develop with `shard` `both` or `code` | `nym/code` from the newest release, with links at its tag |
+
+The `docs` job:
 
 1. Restore the embedding cache.
-2. `generate-index.mjs` and `generate-code-index.mjs` write `public/docs-index.json` and `public/code-index.json` with vectors. `REQUIRE_EMBEDDINGS=1` makes them fail instead of writing files without vectors.
-3. Save the cache, also when a generator fails partway, so a failed run keeps the embeddings it paid for.
+2. `generate-index.mjs` writes `public/docs-index.json` with vectors. `REQUIRE_EMBEDDINGS=1` makes it fail instead of writing a file without vectors.
+3. Save the cache, also when the generator fails partway, so a failed run keeps the embeddings it paid for.
 4. Check that the commit is still develop's head, so a rerun of an old run does not write old content over new content.
-5. `write-store.mts` writes the `nym/docs` and `nym/code` shards with the vectors from the two files. It embeds nothing itself.
-6. Run `mcp-probes/retrieval.json` against production, so a write that leaves a root unsearchable fails the run.
+5. `write-store.mts docs` writes the `nym/docs` shard with the vectors from the file. It embeds nothing itself.
+6. Run `mcp-probes/retrieval.json` against production, so a write that leaves the docs unsearchable fails the run.
 
-Each secret is set only on the step that uses it, so it is not in the environment of `pnpm i` or of the third-party actions. The workflow's `concurrency` group queues a second push behind the first.
+The `code` job:
+
+1. Check that the tag is the newest release, so a late run of an old release does not write old code over new code. A dispatch uses the newest release.
+2. Check out the tag into `source/`.
+3. `generate-code-index.mjs` walks `source/` with `RETRIEVAL_SOURCE_DIR` and links at the tag with `RETRIEVAL_SOURCE_REF`. The roots come from the workflow's own checkout, so they match `store.roots` in the probe file.
+4. Restore and save the cache as in the `docs` job. The vectors are keyed by chunk text, not by ref, so the code of a release reuses the vectors of earlier runs.
+5. `write-store.mts code` writes the `nym/code` shard, with the tag's commit as its source revision.
+6. Run `mcp-probes/retrieval.json` against production.
+
+A release event runs the workflow file as it is at the tagged commit. A release whose commit does not hold the `code` job starts no write, so dispatch one from develop with `shard` `code`:
+
+```sh
+gh workflow run cd-retrieval-store.yml -R nymtech/nym --ref develop -f shard=code
+```
+
+A new root in `indexed-sources.mjs` has chunks only from the first release that holds it. Until that release, its `path` probe and its coverage check fail.
+
+Each secret is set only on the step that uses it, so it is not in the environment of `pnpm i` or of the third-party actions. Each job has its own `concurrency` group, which queues a second run of that shard behind the first. A develop push cannot replace a pending release write.
 
 ### The data model
 
@@ -229,9 +259,7 @@ The package defines the schema, as node-pg-migrate SQL files in its `migrations/
 - `shards` has one row for each (repository, modality): the model, the vector dimension, the source revision and the time of the last run.
 - `chunks` has one row for each chunk: the text, the deep link, the shard, a content hash and the vector.
 
-A run (`indexShards`) writes one or more shards of one modality in one transaction. It embeds only the chunks whose content hash changed, deletes the chunks that left each shard, and leaves other shards alone. A store-wide advisory lock serialises the transactions. A run embeds before it takes the lock, and then checks that no other run changed its shard meanwhile. If one did, the run fails with "another run changed it while this one was embedding; run again". A shrink guard refuses a run that would delete a large part of a shard, unless the run allows it. All shards of a modality must use one model.
-
-A chunk that gets a new id is embedded again, even with the same text, because the store compares hashes by id.
+A run writes a shard in one transaction: it embeds only the chunks whose content hash changed and deletes the chunks that left the shard. A run fails with "another run changed it while this one was embedding; run again" when another run changed the same shard first, and a shrink guard refuses a run that would leave a shard with fewer than 80% of its rows unless the dispatch sets `allow_shrink`. The package docs describe the transaction, the lock, the guards and the API: [How it works](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/how-it-works.md) and [API](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/docs/api.md).
 
 ### Size and query cost
 
@@ -245,15 +273,15 @@ All paths are under `documentation/`.
 
 | File | What it does | Test |
 |---|---|---|
-| `indexed-sources.mjs` | `ROOTS`: the source trees that the code index reads | `docs/lib/retrieval/index-coverage.test.ts`: each root has a `path` probe, and each probe is under a root |
+| `indexed-sources.mjs` | `ROOTS`: the source trees that the code index reads | `docs/lib/retrieval/index-coverage.test.ts`: each root has a `path` probe, each probe is under a root, and the probe file's `store.roots` equals `ROOTS` |
 | `scripts/next-scripts/generate-index.mjs` | Writes `public/docs-index.json`: walks the pages, chunks them, embeds the changed chunks | `docs/lib/retrieval/coverage.test.ts` |
-| `scripts/next-scripts/generate-code-index.mjs` | Writes `public/code-index.json` from `ROOTS` with the tree-sitter chunker | `index-coverage.test.ts`; the run fails on a root with no chunks or an unknown language |
+| `scripts/next-scripts/generate-code-index.mjs` | Writes `public/code-index.json` from `ROOTS` with the tree-sitter chunker. It walks `RETRIEVAL_SOURCE_DIR` and links at `RETRIEVAL_SOURCE_REF` when they are set, and this checkout at develop when they are not | `index-coverage.test.ts`; the run fails on a root with no chunks or an unknown language |
 | `docs/lib/retrieval/pages-source.mjs` | The page walk: reads the content tree in `_meta.js` order, inlines the snippets, strips MDX, makes root links absolute, gives one record for each page | `pages-source.test.ts`, `coverage.test.ts` |
 | `docs/lib/retrieval/projections.mjs` | Turns component-rendered content (the threat-model actors, vectors and scenarios) into text | `projections.test.ts` |
 | `docs/lib/retrieval/ts-data.mjs` | Loads a TypeScript data module (`lib/privacy-model/*.ts`) from a plain Node script | `projections.test.ts` |
 | `docs/lib/retrieval/embed-key.mts` | The nym rule for the Voyage key: a run with `REQUIRE_EMBEDDINGS` or on Vercel fails without it; elsewhere the generators warn and write no vectors | |
 | `docs/lib/retrieval/indexer.mts` | Re-exports the package for the scripts outside `documentation/docs` | |
-| `docs/lib/retrieval/write-store.mts` | Writes the `nym/docs` and `nym/code` shards from the two index files | `write-store.test.ts` |
+| `docs/lib/retrieval/write-store.mts` | Writes one shard, `docs` or `code`, from its index file, with `RETRIEVAL_SOURCE_REV` (or `GITHUB_SHA`) as its source revision | `write-store.test.ts` |
 | `../.github/workflows/cd-retrieval-store.yml` | The nym producer (see "The nym write") | Its post-write check |
 
 ### Request side
@@ -273,7 +301,7 @@ All paths are under `documentation/`.
 | File | What it does |
 |---|---|
 | `mcp-probes/server.json` | Probes for the tool list, config validation, the live tools and the error cases |
-| `mcp-probes/retrieval.json` | Probes for what the store serves: docs retrieval, a `get_section` round trip, code search, and a `path` probe for each root |
+| `mcp-probes/retrieval.json` | Probes for what the store serves: docs retrieval, a `get_section` round trip, code search, and a `path` probe for each root. Its `store` block declares what nym writes: the docs shard tracks the develop head, the code shard the newest release, and `roots` lists `ROOTS`. The `mcp-checks` workflow of `nymtech/retrieval-indexer` reads it each day to check that each nym shard is built from the commit it tracks and that each root holds chunks |
 | `scripts/check-mcp-server.sh` | Runs both probe files against a deployment with `retrieval-mcp-check` from the package |
 | `scripts/next-scripts/check-retrieval-scores.mjs` | Prints the scores of on-topic and off-topic queries against a local `docs-index.json` |
 | `docs/lib/snippets/benchmark.mts` | hit@k and MRR of a labelled query set |
@@ -403,7 +431,7 @@ Three places run the probe files, and none blocks another repository:
 |---|---|---|
 | The store is unreachable or slow | `search_docs`, `search_code` and `get_section` return a tool error. The live tools keep working | Each query fails on its own limit: 5 s to connect, 5 s `statement_timeout` (`canceling statement due to statement timeout`), 8 s `query_timeout` (`Query read timeout`). A tool call that runs two queries can take twice as long. When both pooled connections are busy, a third call waits up to 5 s |
 | No shard for a modality, or a shard with another model | The search of that modality returns a tool error, not an empty result | The error names the modality, and for another model, both models |
-| A producer stops writing | Its shard ages, and the answers drift from the source | `staleShards` in the package reports the age of each shard. A write that leaves a root unsearchable fails the producer's run at its post-write check |
+| A producer stops writing | Its shard ages, and the answers drift from the source | The store checks of `mcp-checks` in `nymtech/retrieval-indexer` fail when a shard is not built from the commit that its producer tracks. A write that leaves a root unsearchable fails the producer's run at its post-write check |
 | Two runs write the same shard at once | One fails and must run again | The CI `concurrency` group prevents it |
 | The model of a modality changes | Every shard of the modality needs new vectors. One producer cannot switch alone: the package rejects its run while other shards keep the old model | Turn writes off in each producer of the modality (`RETRIEVAL_STORE_ENABLED=0`). Write all shards of the modality by hand in one `indexShards` call with the new model. Do not delete the shards first: the delete cascades to their chunks. Change the model in `pages/api/mcp.ts` and `write-store.mts` in one PR and deploy it. Searches of that modality return an error between the write and the deploy. Then turn writes on again |
 | The store is lost | The index is gone until the producers write again | Create the database, the roles and the schema (`bootstrap/init.sql` and the `store-migrate` workflow in [`nymtech/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer)), then run each producer once. The cost is one full embedding run |

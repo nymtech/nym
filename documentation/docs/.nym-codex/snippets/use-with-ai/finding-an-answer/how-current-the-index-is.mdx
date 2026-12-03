@@ -1,0 +1,15 @@
+## How current the index is [#how-current-the-index-is]
+
+Each repository writes its own part of the index from its own CI.
+
+| Part of the index | Written | Links point at |
+|---|---|---|
+| Nym docs | After each merge to the `develop` branch, which the docs site is built from | The docs site |
+| Nym source code | After each Nym binaries release | GitHub at that release's tag |
+| NymVPN client docs and source code | After each NymVPN release | GitHub at that release's tag |
+
+The Nym docs can describe a change that is merged but not yet released. `search_code` returns the code of the last release that was written to the index. A release is in the index only after its write succeeds, so the indexed release can be older than the newest release.
+
+A write embeds only the chunks that changed, and removes the chunks of deleted text.
+
+The [retrieval-indexer](https://github.com/nymtech/retrieval-indexer) repository runs checks against this server each day. A fixed set of queries must find their expected pages and files. Each part of the index must be built from the commit that its repository tracks, and each indexed source folder must hold chunks. A failure opens an issue in the retrieval-indexer repository. Its [README](https://github.com/nymtech/retrieval-indexer#readme) explains how the index is built and checked.

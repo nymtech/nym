@@ -137,7 +137,7 @@ Each OpenSpec requirement in `openspec/specs/` is a record (`lib/snippets/opensp
 | `ci-docs-linkcheck` | A push to the docs | A broken link to a local page or file (lychee, `scheme = ["file"]`). It does not check external links |
 | `ci-docs-typedoc-fresh` | A change to the TypeScript SDK sources | A committed TypeDoc reference that differs from a fresh build |
 | `ci-docs-autodoc` | By hand only (`workflow_dispatch`) | It does not check the docs. It writes the `--help` output of each binary and commits it |
-| `cd-retrieval-store` | A push to develop | An index build or a store write that fails, or a retrieval probe that fails against production after the write. It writes the nym docs and code shards |
+| `cd-retrieval-store` | A push to develop, a published `nym-binaries-v*` release, or a dispatch from develop | An index build or a store write that fails, or a retrieval probe that fails against production after the write. A push writes the nym docs shard. A release writes the nym code shard. A dispatch writes the shards that it names |
 
 Some facts have a generator, so they need no checker:
 - tsify generates the TypeScript types that cross the wasm boundary.
@@ -158,6 +158,6 @@ Some facts have a generator, so they need no checker:
 | Runbook lint and anchor check | `documentation/docs/lib/archetypes/` |
 | Threat model data | `documentation/docs/lib/privacy-model/` |
 | Retrieval and MCP | `documentation/docs/lib/retrieval/`, `documentation/docs/lib/mcp/`, `documentation/docs/pages/api/mcp.ts` |
-| The shared indexer package | [`nymtech/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer) |
+| The shared indexer package | [`nymtech/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer): its [README](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/README.md) at the pinned version |
 | Design of the snippets, the store and the coverage gate | `openspec/changes/` |
 | Writing style | `documentation/docs/STE-STYLE.md` |

@@ -99,7 +99,7 @@ The `network-monitors` contract SHALL maintain a chain-backed authorisation hier
 
 On `instantiate`, the contract MUST set the admin to the message sender (`info.sender`), NOT to a field of the message, and MUST save exactly one initial orchestrator taken from `InstantiateMsg { orchestrator_address }` with `identity_key = None`, `api_url = None` and `authorised_at = env.block.time`. `instantiate` MUST also record the cw2 contract name (`crate:nym-network-monitors-contract`) and version and set build information. No other configuration is stored, and no audit key is stored.
 
-An `AuthorisedNetworkMonitorOrchestrator` MUST carry `{ address, identity_key: Option<String>, authorised_at, api_url: Option<String> }`; an `AuthorisedNetworkMonitor` (agent) MUST carry `{ mixnet_address: SocketAddr, authorised_by, authorised_at, bs58_x25519_noise, noise_version }`.
+An `AuthorisedNetworkMonitorOrchestrator` MUST carry `{ address, identity_key: Option<String>, authorised_at, api_url: Option<String> }`; an `AuthorisedNetworkMonitor` (agent) MUST carry `{ mixnet_address: SocketAddr, authorised_by, authorised_at, bs58_x25519_noise, noise_version, bs58_ed25519_identity: Option<String> }`.
 
 #### Scenario: Instantiation seeds the admin and the first orchestrator
 - **WHEN** the contract is instantiated by an account with `InstantiateMsg { orchestrator_address }`

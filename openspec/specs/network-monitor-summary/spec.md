@@ -1,5 +1,8 @@
-## ADDED Requirements
+# network-monitor-summary Specification
 
+## Purpose
+How anyone can tell from outside whether a network monitor is running well: the orchestrator's unauthenticated build-information, health and summary routes, the verdict computed from five checks and published to the operator as a gauge, the figures and settings the summary carries, and the rule that nothing public moves in step with a single five-hop run.
+## Requirements
 ### Requirement: Build information, health and the summary are served without authentication
 
 The orchestrator SHALL serve three routes that require no token: `GET /v1/build-information`, returning the binary's build information as its `build-info` command prints it; `GET /v1/health`, returning the status, the uptime and whether the monitor is running behind; and `GET /v1/summary`, returning the summary this capability specifies inside an object whose summary is absent until the first telemetry pass completes. Each MUST be answered from memory, with no database read and no chain query made on behalf of the request. The health route MUST answer 200 for as long as the orchestrator is serving, whether or not it is running behind.
@@ -20,7 +23,7 @@ The orchestrator's tokens exist to keep callers from loading it with expensive r
 
 ### Requirement: The summary is a snapshot rebuilt on every telemetry pass
 
-The scheduling-telemetry task SHALL rebuild the summary on every pass, the first as the task starts, and the routes SHALL serve the latest one. Until the first pass completes there is no summary: the summary route MUST answer 200 with no summary, and the health route MUST report the monitor as running behind. The summary MUST carry:
+The scheduling-telemetry task SHALL rebuild the summary on every pass, the first as the task starts, and the routes SHALL serve the latest one. A pass that fails leaves the previous summary in place. Until the first pass completes there is no summary: the summary route MUST answer 200 with no summary, and the health route MUST report the monitor as running behind. The summary MUST carry:
 
 - when it was built, and when the process started;
 - the verdict, as this capability specifies it, served as the summary's status;
@@ -36,9 +39,9 @@ A result received nothing when no packet came back on any interface its test kin
 
 The summary route answers the time before the first pass with a success rather than a 503, because a 503 is what a proxy in front of the orchestrator answers when the orchestrator is down, and the two have to stay distinguishable. The health route reports a monitor with no verdict yet as running behind, which a process that has just started is until its first materialisation pass anyway.
 
-#### Scenario: A summary is never older than one telemetry pass
+#### Scenario: A summary says when it was built
 - **WHEN** the summary is requested while the telemetry task is running
-- **THEN** it was built no longer ago than one `metrics_refresh_interval`, and says when
+- **THEN** it is the one the latest successful pass built, and says when; a pass that fails leaves the previous one in place
 
 #### Scenario: No summary before the first pass
 - **WHEN** the summary is requested before the first telemetry pass completes

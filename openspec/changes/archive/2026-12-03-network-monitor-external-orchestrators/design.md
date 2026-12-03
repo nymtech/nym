@@ -407,6 +407,55 @@ An orchestrator of this change does not start against the old contract, so step 
 
 Rollback: orchestrators and agents can return to the previous build against the migrated contract; the added columns are ignored. The contract's narrowed rules cannot be rolled back without another migration, and nothing in the previous orchestrator relied on what they forbid.
 
+## Scenarios left untested
+
+Every scenario this change adds or changes was read against the code. Those below have no test, or only a partial one, each by choice and for the reason given. Most of the rest of the orchestrator's untested ones would need a fake of the chain or of nym-api, which the orchestrator has no harness for; the agent has no tests of this change at all, since every scenario beyond a two-line classification would need a fake orchestrator over HTTP, a test-agent builder and paused time.
+
+**network-monitors-contract**
+
+- "Audit keys are no tier of their own": structural, since no handler reads the audit-key set to decide who may do what.
+- "A new variant no node acts on costs an un-upgraded node a log line": the node's contract watcher has no test harness.
+- "Membership is derived by paging": structural, since there is no membership query.
+- "Instantiation seeds the admin and the first orchestrator" (partly): the seeded entry's `api_url` is checked, its identity key and authorisation time are not.
+- "Re-authorising the same agent renews the entry" (partly): every renewal in the tests resends the same noise key and version, so their overwrite is not asserted.
+- "An orchestrator entry predating the API URL remains readable" (partly): `AuditKeys {}` returning no key is checked on a fresh contract only, which equals a migrated one for that new map.
+
+**nym-network-monitor**
+
+- "Revoking an orchestrator removes its agents from a running node" (partly) and "An agent authorised while the node ran is removed with its orchestrator" (partly): the registry side is tested; the watcher's handling of the event and the sender it passes are not, since the watcher has no test harness. The QA checklist revokes a test orchestrator.
+- "An orchestrator not posting to nym-api starts without nym-api's recognition", "An orchestrator posting to nym-api is gated as before", "The identity key is announced either way": they need the orchestrator's start-up against a scripted chain and nym-api.
+- "Start-up fails without a public URL": clap's required argument, dependency behaviour. "An unchanged URL sends no transaction" and "A changed URL is announced before serving": they need a chain.
+- "Insufficient balance aborts startup" and "A restart at a low balance does not start": one comparison behind a chain read.
+- "The full task set is spawned after gating" and "No result submitter runs while nym-api submission is off": `run()` needs a chain to rehydrate its agents and gives no handle on the tasks it spawns.
+- "Defaults match the documented values": a test would pin each default to its literal.
+- "An agent that has gone is revoked" (partly), "Nothing is revoked on the strength of a restart", "A leftover entry outside the registry is revoked" (the restart half), "Another orchestrator's agents are not touched": the selection is tested; the single transaction, the restart guard and the `authorised_by` filter need a signing client or a chain read.
+- "A low balance is warned about", "A very low balance is an error and not a stop", "A topped-up account clears within one interval": two comparisons whose only output is a log line. "The balance is on no public or audit route": structural, the public and audit types carry no balance.
+- "A testrun in progress names its agent" (partly): the stored row is checked, the route's conversion of it is not. "An older testrun has no agent": only sqlx decoding a NULL.
+- "An agent that sends no version is refused": axum's `Json` extractor answers 422, dependency behaviour. "Matching versions go unnoticed" (the announcement half): a matching announcement goes on to a contract transaction, which needs a chain.
+- "Losing part of the fleet is visible before it hurts", "An agent that stops asking for work leaves the count", "A restarted agent on a new address is not double counted": one test covers the three. No test checks that a hand-out records its kind's lease; the lease is set directly.
+- The agent: "An assignment is followed by the next request", "An idle agent polls every five seconds", "A route run is executed and submitted once" (the loop's shape); "A wrong token stops the agent", "A malformed address pair stops the agent", "A different protocol version stops the agent", "An agent the orchestrator no longer knows is announced again by its restart" (one match arm each over the two-line client-error classification; the re-announcement is the supervisor's); "A result that missed its lease is dropped" (a submission returns nothing); "An orchestrator that is away is waited for" and the three submission retries (a loop and a bound); "A stop mid-wave cancels the wave" (the existing child-token wiring); "A result submitted before the signal stands" and "The interrupted targets are tested again" (the orchestrator's existing behaviour); the image replacing itself with the agent (no shell-test harness; checked by hand).
+
+**network-monitor-audit-access**
+
+- "An added key takes effect within one refresh interval" (partly) and "A removed key stops working within one refresh interval": the layer accepting a key stored into its handle is tested; the refresher storing what it read, the interval, and a shrinking set are not. The refresher needs a fake chain.
+- "A failed refresh keeps the keys already held": a two-arm `match`; the layer's side is tested.
+- "A contract without the query stops start-up": it needs the orchestrator's start-up against a fake chain.
+- "A presented secret is not logged": it needs log capture.
+- "An audit token does not open the agent routes" (partly): checked on the work request, not on the announcement, which sits behind the same layer.
+
+**network-monitor-summary**
+
+- "A monitor running behind is still healthy to a supervisor" (partly): checked before the first pass only; the health handler has no status branch.
+- "A flood of summary requests reads no database": structural, the handlers take only the summary handle.
+- "A summary says when it was built": the timing is the tokio interval's, and `run()` is unchanged.
+- "An agent failing its tests stands out": the per-agent counts are tested in storage; the pass copies them.
+- "A stalled epoch transition is not the monitor's fault": the check has no input from the epoch's due time.
+- "Two monitors' settings can be compared", "Operational settings are not published", "The fit-gateway count is not public": structural, the summary type's fields.
+- "The gauge follows the verdict": one line, and the process-wide registry makes a gauge assertion race with parallel passes.
+- Also untested: a materialiser pass whose submission fails still being recorded (it needs a mixnet fake answering the contract's state and version history), and a submission being recorded only once fully sent (the record follows the submission's `?`; the submitter's tests check that a failed chunk returns an error).
+
+Scenarios carried over unchanged keep the coverage they had. Gaps among them predate this change and are left as found: in the contract, a malformed noise key's invalid-base58 and 33-byte cases, one agent's two addresses revoked independently, the migration scenarios (no test calls `migrate`), and the un-upgraded-node scenarios; in `nym-network-monitor`, the authorisation and identity gates at start-up, the separation of the two tokens, a zero packet delay, the agent's own pair validation and one stress profile's retuning; in five-hop liveness, the discarded sessions' messages in the export and "The export is what was scored", which holds by construction.
+
 ## Open Questions
 
 - Whether Nym runs two orchestrators of its own before the first external one submits. Left to onboarding time.

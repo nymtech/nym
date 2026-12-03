@@ -309,9 +309,6 @@ upstream_exit_policy_url = '{{ service_providers.upstream_exit_policy_url }}'
 [service_providers.ip_packet_router]
 # currently empty (there are some debug options one might want to configure)
 
-[service_providers.authenticator]
-# currently empty (there are some debug options one might want to configure)
-
 [service_providers.storage_paths]
 
 # Path to sqlite database containing all persistent data: messages for offline clients,
@@ -372,33 +369,6 @@ reply_surb_database = '{{ service_providers.storage_paths.ip_packet_router.reply
 # but in this case it just has the basic information of "we're using custom gateway".
 # Due to how clients are started up, this file has to exist.
 gateway_registrations = '{{ service_providers.storage_paths.ip_packet_router.gateway_registrations }}'
-
-[service_providers.storage_paths.authenticator]
-# Path to file containing authenticator ed25519 identity private key.
-private_ed25519_identity_key_file = '{{ service_providers.storage_paths.authenticator.private_ed25519_identity_key_file }}'
-
-# Path to file containing authenticator ed25519 identity public key.
-public_ed25519_identity_key_file = '{{ service_providers.storage_paths.authenticator.public_ed25519_identity_key_file }}'
-
-# Path to file containing authenticator x25519 diffie hellman private key.
-private_x25519_diffie_hellman_key_file = '{{ service_providers.storage_paths.authenticator.private_x25519_diffie_hellman_key_file }}'
-
-# Path to file containing authenticator x25519 diffie hellman public key.
-public_x25519_diffie_hellman_key_file = '{{ service_providers.storage_paths.authenticator.public_x25519_diffie_hellman_key_file }}'
-
-# Path to file containing key used for encrypting and decrypting the content of an
-# acknowledgement so that nobody besides the client knows which packet it refers to.
-ack_key_file = '{{ service_providers.storage_paths.authenticator.ack_key_file }}'
-
-# Path to the persistent store for received reply surbs, unused encryption keys and used sender tags.
-reply_surb_database = '{{ service_providers.storage_paths.authenticator.reply_surb_database }}'
-
-# Normally this is a path to the file containing information about gateways used by this client,
-# i.e. details such as their public keys, owner addresses or the network information.
-# but in this case it just has the basic information of "we're using custom gateway".
-# Due to how clients are started up, this file has to exist.
-gateway_registrations = '{{ service_providers.storage_paths.authenticator.gateway_registrations }}'
-
 
 "#;
 

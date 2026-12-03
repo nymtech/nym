@@ -16,7 +16,7 @@ pub enum ProtocolError {
 pub enum ServiceProviderType {
     NetworkRequester = 0,
     IpPacketRouter = 1,
-    Authenticator = 2,
+    // 2 was the authenticator, which no node runs any more: never reuse it
 }
 
 impl fmt::Display for ServiceProviderType {
@@ -24,7 +24,6 @@ impl fmt::Display for ServiceProviderType {
         match self {
             Self::NetworkRequester => write!(f, "NetworkRequester"),
             Self::IpPacketRouter => write!(f, "IpPacketRouter"),
-            Self::Authenticator => write!(f, "Authenticator"),
         }
     }
 }
@@ -36,7 +35,6 @@ impl TryFrom<u8> for ServiceProviderType {
         match value {
             0 => Ok(Self::NetworkRequester),
             1 => Ok(Self::IpPacketRouter),
-            2 => Ok(Self::Authenticator),
             _ => Err(ProtocolError::InvalidServiceProviderType(value)),
         }
     }
@@ -45,7 +43,6 @@ impl TryFrom<u8> for ServiceProviderType {
 pub trait ServiceProviderTypeExt {
     fn is_network_requester(&self) -> bool;
     fn is_ip_packet_router(&self) -> bool;
-    fn is_authenticator(&self) -> bool;
 }
 
 impl ServiceProviderTypeExt for ServiceProviderType {
@@ -56,10 +53,6 @@ impl ServiceProviderTypeExt for ServiceProviderType {
     fn is_ip_packet_router(&self) -> bool {
         matches!(self, Self::IpPacketRouter)
     }
-
-    fn is_authenticator(&self) -> bool {
-        matches!(self, Self::Authenticator)
-    }
 }
 
 impl ServiceProviderTypeExt for u8 {
@@ -69,10 +62,6 @@ impl ServiceProviderTypeExt for u8 {
 
     fn is_ip_packet_router(&self) -> bool {
         ServiceProviderType::IpPacketRouter as u8 == *self
-    }
-
-    fn is_authenticator(&self) -> bool {
-        ServiceProviderType::Authenticator as u8 == *self
     }
 }
 

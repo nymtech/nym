@@ -339,9 +339,9 @@ use nym_api_requests::models::described::type_translation::{
     LewesProtocolDetailsV1, SphinxKeyV1, WebSocketsV1,
 };
 use nym_api_requests::models::described::v2::{
-    AuthenticatorDetailsV2, DeclaredRolesV2, DescribedNodeTypeV2, HostInformationV2, HostKeysV2,
-    IpPacketRouterDetailsV2, NetworkRequesterDetailsV2, NymNodeAuxiliaryDetailsV2, NymNodeDataV2,
-    NymNodeDescriptionV2, WireguardDetailsV2,
+    DeclaredRolesV2, DescribedNodeTypeV2, HostInformationV2, HostKeysV2, IpPacketRouterDetailsV2,
+    NetworkRequesterDetailsV2, NymNodeAuxiliaryDetailsV2, NymNodeDataV2, NymNodeDescriptionV2,
+    WireguardDetailsV2,
 };
 use nym_bin_common::build_information::BinaryBuildInformationOwned;
 use nym_mixnet_contract_common::NodeId;
@@ -725,7 +725,8 @@ impl From<NymNodeDescriptionDeHelper> for NymNodeDescriptionV2 {
                 build_information: helper.description.build_information,
                 network_requester: helper.description.network_requester,
                 ip_packet_router: helper.description.ip_packet_router,
-                authenticator: helper.description.authenticator,
+                // no node runs an authenticator: always empty, kept for the frozen bincode layout
+                authenticator: None,
                 wireguard: helper.description.wireguard,
                 lewes_protocol: helper.description.lewes_protocol,
                 mixnet_websockets: helper.description.mixnet_websockets,
@@ -757,9 +758,6 @@ pub struct NymNodeDataDeHelper {
 
     #[serde(default)]
     pub ip_packet_router: Option<IpPacketRouterDetailsV2>,
-
-    #[serde(default)]
-    pub authenticator: Option<AuthenticatorDetailsV2>,
 
     #[serde(default)]
     pub wireguard: Option<WireguardDetailsV2>,

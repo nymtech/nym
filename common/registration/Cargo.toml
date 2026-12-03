@@ -21,7 +21,6 @@ thiserror = { workspace = true }
 time = { workspace = true }
 tracing = { workspace = true }
 
-nym-authenticator-requests = { workspace = true }
 nym-credentials-interface = { workspace = true }
 nym-crypto = { workspace = true }
 nym-ip-packet-requests = { workspace = true, default-features = true }

@@ -4,9 +4,8 @@
 use crate::config::Config;
 use crate::error::GatewayError;
 use crate::node::client_handling::websocket;
-use crate::node::internal_service_providers::authenticator::Authenticator;
 use crate::node::internal_service_providers::{
-    authenticator, ExitServiceProviders, ServiceProviderBeingBuilt, SpMessageRouterBuilder,
+    ExitServiceProviders, ServiceProviderBeingBuilt, SpMessageRouterBuilder,
 };
 use crate::node::stale_data_cleaner::StaleMessagesCleaner;
 use crate::node::wireguard::{PeerManager, PeerRegistrator};
@@ -67,13 +66,6 @@ pub struct LocalIpPacketRouterOpts {
     pub custom_mixnet_path: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone)]
-pub struct LocalAuthenticatorOpts {
-    pub config: authenticator::Config,
-
-    pub custom_mixnet_path: Option<PathBuf>,
-}
-
 pub struct GatewayTasksBuilder {
     config: Config,
 
@@ -83,9 +75,6 @@ pub struct GatewayTasksBuilder {
 
     ip_packet_router_opts: Option<LocalIpPacketRouterOpts>,
 
-    authenticator_opts: Option<LocalAuthenticatorOpts>,
-
-    // TODO: combine with authenticator, since you have to start both
     wireguard_data: Option<nym_wireguard::WireguardData>,
 
     user_agent: UserAgent,
@@ -140,7 +129,6 @@ impl GatewayTasksBuilder {
             network,
             network_requester_opts: None,
             ip_packet_router_opts: None,
-            authenticator_opts: None,
             wireguard_data: None,
             user_agent,
             identity_keypair: identity,
@@ -170,10 +158,6 @@ impl GatewayTasksBuilder {
         ip_packet_router_opts: Option<LocalIpPacketRouterOpts>,
     ) {
         self.ip_packet_router_opts = ip_packet_router_opts;
-    }
-
-    pub fn set_authenticator_opts(&mut self, authenticator_opts: Option<LocalAuthenticatorOpts>) {
-        self.authenticator_opts = authenticator_opts;
     }
 
     pub fn set_wireguard_data(&mut self, wireguard_data: nym_wireguard::WireguardData) {
@@ -435,55 +419,6 @@ impl GatewayTasksBuilder {
 
         self.wireguard_networks = Some(used_private_network_ips);
         Ok(peers)
-    }
-
-    pub async fn build_wireguard_authenticator(
-        &mut self,
-        peer_registrator: PeerRegistrator,
-        upgrade_mode_common: UpgradeModeDetails,
-        topology_provider: Box<dyn TopologyProvider + Send + Sync>,
-    ) -> Result<ServiceProviderBeingBuilt<Authenticator>, GatewayError> {
-        let Some(opts) = &self.authenticator_opts else {
-            return Err(GatewayError::UnspecifiedAuthenticatorConfig);
-        };
-        let Some(wireguard_data) = &self.wireguard_data else {
-            return Err(GatewayError::InternalWireguardError(
-                "wireguard not set".to_string(),
-            ));
-        };
-
-        let mut message_router_builder = SpMessageRouterBuilder::new(
-            *self.identity_keypair.public_key(),
-            self.mix_packet_sender.clone(),
-        );
-        let transceiver = message_router_builder.gateway_transceiver();
-
-        let (on_start_tx, on_start_rx) = oneshot::channel();
-
-        let mut authenticator_server = Authenticator::new(
-            opts.config.clone(),
-            peer_registrator,
-            upgrade_mode_common,
-            wireguard_data.inner.clone(),
-            self.shutdown_tracker.clone(),
-        )
-        .with_custom_gateway_transceiver(transceiver)
-        .with_wait_for_gateway(true)
-        .with_wait_for_initial_topology(true)
-        .with_minimum_gateway_performance(0)
-        .with_custom_topology_provider(topology_provider)
-        .with_on_start(on_start_tx);
-
-        if let Some(custom_mixnet) = &opts.custom_mixnet_path {
-            authenticator_server = authenticator_server.with_stored_topology(custom_mixnet)?
-        }
-
-        Ok(ServiceProviderBeingBuilt::new(
-            on_start_rx,
-            authenticator_server,
-            message_router_builder,
-            self.shutdown_tracker.clone(),
-        ))
     }
 
     pub fn build_stale_messages_cleaner(&self) -> StaleMessagesCleaner {

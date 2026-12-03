@@ -4,10 +4,9 @@
 use crate::models::described::type_translation::LewesProtocolDetailsV1;
 use crate::models::described::v1::NymNodeDescriptionV1;
 use crate::models::described::v2::{
-    AnnouncePortsV2, AuthenticatorDetailsV2, DeclaredRolesV2, DescribedNodeTypeV2,
-    HostInformationV2, HostKeysV2, IpPacketRouterDetailsV2, NetworkRequesterDetailsV2,
-    NymNodeAuxiliaryDetailsV2, NymNodeDataV2, NymNodeDescriptionV2, SphinxKeyV2,
-    VersionedNoiseKeyV2, WebSocketsV2, WireguardDetailsV2,
+    AnnouncePortsV2, DeclaredRolesV2, DescribedNodeTypeV2, HostInformationV2, HostKeysV2,
+    IpPacketRouterDetailsV2, NetworkRequesterDetailsV2, NymNodeAuxiliaryDetailsV2, NymNodeDataV2,
+    NymNodeDescriptionV2, SphinxKeyV2, VersionedNoiseKeyV2, WebSocketsV2, WireguardDetailsV2,
 };
 use crate::models::{BinaryBuildInformationOwned, OffsetDateTimeJsonSchemaWrapper};
 use crate::nym_nodes::{
@@ -29,7 +28,6 @@ pub type HostInformationV3 = HostInformationV2;
 pub type DeclaredRolesV3 = DeclaredRolesV2;
 pub type NetworkRequesterDetailsV3 = NetworkRequesterDetailsV2;
 pub type IpPacketRouterDetailsV3 = IpPacketRouterDetailsV2;
-pub type AuthenticatorDetailsV3 = AuthenticatorDetailsV2;
 pub type WireguardDetailsV3 = WireguardDetailsV2;
 pub type WebSocketsV3 = WebSocketsV2;
 pub type DescribedNodeTypeV3 = DescribedNodeTypeV2;
@@ -257,9 +255,6 @@ pub struct NymNodeDataV3 {
     pub ip_packet_router: Option<IpPacketRouterDetailsV3>,
 
     #[serde(default)]
-    pub authenticator: Option<AuthenticatorDetailsV3>,
-
-    #[serde(default)]
     pub wireguard: Option<WireguardDetailsV3>,
 
     // for now we only care about their ws/wss situation, nothing more
@@ -295,7 +290,8 @@ impl From<NymNodeDataV3> for NymNodeDataV2 {
             build_information: data.build_information,
             network_requester: data.network_requester,
             ip_packet_router: data.ip_packet_router,
-            authenticator: data.authenticator,
+            // no node runs an authenticator: always empty, kept for the frozen bincode layout
+            authenticator: None,
             wireguard: data.wireguard,
             mixnet_websockets: data.mixnet_websockets,
             lewes_protocol: data.lewes_protocol,
@@ -432,9 +428,6 @@ pub fn mock_nym_node_description(seed: u64) -> NymNodeDescriptionV3 {
                 uses_exit_policy: true,
             }),
             ip_packet_router: Some(IpPacketRouterDetailsV3 {
-                address: "FhtkzizQg2JbZ19kGkRKXdjV2QnFbT5ww88ZAKaD4nkF.7Remi4UVYzn1yL3qYtEcQBGh6tzTYxMdYB4uqyHVc5Z4@62F81C9GrHDRja9WCqozemRFSzFPMecY85MbGwn6efve".to_string(),
-            }),
-            authenticator: Some(AuthenticatorDetailsV3 {
                 address: "FhtkzizQg2JbZ19kGkRKXdjV2QnFbT5ww88ZAKaD4nkF.7Remi4UVYzn1yL3qYtEcQBGh6tzTYxMdYB4uqyHVc5Z4@62F81C9GrHDRja9WCqozemRFSzFPMecY85MbGwn6efve".to_string(),
             }),
             wireguard: Some(WireguardDetailsV3 {

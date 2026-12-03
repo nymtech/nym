@@ -42,8 +42,6 @@ utoipa = { workspace = true, optional = true }
 
 
 nym-api-requests = { path = "../nym-api/nym-api-requests" }
-nym-authenticator-client = { workspace = true }
-nym-authenticator-requests = { workspace = true }
 nym-bandwidth-controller = { workspace = true }
 nym-bandwidth-fetcher = { workspace = true }
 nym-bin-common = { workspace = true }
@@ -51,6 +49,7 @@ nym-bridges = { workspace = true }
 nym-client-core = { workspace = true }
 nym-config = { workspace = true }
 nym-connection-monitor = { path = "../common/nym-connection-monitor" }
+nym-credential-storage = { workspace = true, features = ["persistent-storage"] }
 nym-credentials = { workspace = true }
 nym-credentials-interface = { workspace = true }
 nym-crypto = { workspace = true, features = ["rand"] }

@@ -26,19 +26,18 @@ Select phases with `--test-mode` (default: `core`). NS-Agents force `all`.
 
 | Mode | Description |
 |------|-------------|
-| `core` | Mixnet entry/exit pings + WireGuard via authenticator (default) |
-| `wg-mix` | WireGuard via authenticator only |
-| `wg-lp` | Entry LP + Exit LP (nested forwarding) + WireGuard |
+| `core` | Mixnet entry/exit pings + WireGuard registered over LP (default) |
+| `wg-lp` | WireGuard registered over LP, and the LP registration test |
 | `lp-only` | LP registration only (no WireGuard) |
 | `socks5-only` | SOCKS5 network-requester HTTPS probe |
-| `bridges-only` | Published bridge transports via WG forward path (needs mixnet + credentials) |
-| `all` | Mixnet, WireGuard via authenticator, bridges, LP, and SOCKS5 |
+| `bridges-only` | Published bridge transports via WG forward path (needs credentials) |
+| `all` | Mixnet, WireGuard, bridges, LP, and SOCKS5 |
 
 Bridge results are informational: they are not used by the directory visual score.
 `bridges-only` / `all` register a WG peer so the probe can prove traffic through
-each transport, not only that the dial connects. Use a real mnemonic for
-authenticator registration; `--use-mock-ecash` is for LP mock gateways and is
-not sufficient for the authenticator path.
+each transport, not only that the dial connects. WireGuard peers, for the
+WireGuard and bridge phases alike, are registered over LP: a node without LP
+data skips the WireGuard phase.
 
 ## Usage
 
@@ -65,7 +64,7 @@ not sufficient for the authenticator path.
 # Amnezia WireGuard args (appended to the WG config)
 ./nym-gateway-probe -c path/to/network.env run \
   -g "qj3GgGYg..." \
-  --test-mode wg-mix \
+  --test-mode wg-lp \
   --mnemonic "$TEST_MNEMONIC" \
   --amnezia-args "jc=4
 jmin=40
@@ -75,8 +74,8 @@ jmax=70
 
 ### Local / unannounced (`run-local`)
 
-Probe by IP without directory lookup. Mixnet and authenticator-WG phases that
-need topology are limited; LP can still run when the node exposes it.
+Probe by IP without directory lookup. Mixnet phases that need topology are
+limited; LP and WireGuard can still run when the node exposes LP.
 
 ```sh
 ./nym-gateway-probe -c path/to/network.env run-local \

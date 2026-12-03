@@ -23,7 +23,6 @@ pub async fn execute(args: Args) -> anyhow::Result<()> {
 
     let storage_paths = &config.service_providers.storage_paths;
     for db_path in [
-        &storage_paths.authenticator.gateway_registrations,
         &storage_paths.ip_packet_router.gateway_registrations,
         &storage_paths.network_requester.gateway_registrations,
     ] {

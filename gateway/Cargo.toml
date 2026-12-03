@@ -75,7 +75,6 @@ nym-wireguard = { workspace = true }
 nym-wireguard-private-metadata-server = { workspace = true }
 nym-wireguard-types = { workspace = true }
 
-nym-authenticator-requests = { workspace = true }
 nym-client-core = { workspace = true, features = ["cli"] }
 nym-id = { workspace = true }
 nym-service-provider-requests-common = { workspace = true }

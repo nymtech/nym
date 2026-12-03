@@ -74,14 +74,11 @@ impl PeerRegistrator {
         psk: Key,
         ip_allocation: IpPair,
     ) -> PendingRegistration {
-        let nonce: u64 = fastrand::u64(..);
-
         PendingRegistration {
             requested_on: Instant::now(),
             data: PendingRegistrationData {
-                nonce,
                 peer_key: peer,
-                psk: Some(psk),
+                psk,
                 wireguard_config: WireguardRegistrationData {
                     public_key: *self.keypair().public_key(),
                     port: self.wg_port(),

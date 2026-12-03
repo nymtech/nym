@@ -23,30 +23,20 @@ impl RegistrationClientBuilder {
         Self { config }
     }
 
-    pub fn use_lp(&self) -> bool {
-        let lp_enabled = self.config.enable_lp_registration;
-        let lp_info_available = self.config.entry_node.node.lp_data.is_some()
-            && self.config.exit_node.node.lp_data.is_some();
-        // To remove when LP supports Mixnet registration
-        let wireguard_mode = self.config.mode == RegistrationMode::Wireguard;
-        let use_lp = lp_enabled && lp_info_available && wireguard_mode;
-        if !use_lp && lp_enabled {
-            tracing::warn!(
-                "LP is enabled but can't be used: Missing LP information: {lp_info_available}, wireguard mode: {wireguard_mode}"
-            );
-        }
-        use_lp
-    }
-
+    /// Wireguard registers over LP and mixnet over the mixnet. A node without LP data fails a
+    /// wireguard registration rather than falling back to anything.
     pub async fn build(self) -> Result<RegistrationClient, RegistrationClientError> {
-        if self.use_lp() {
-            tracing::debug!("Using LP for registration");
-            Ok(RegistrationClient::Lp(Box::new(self.build_lp().await?)))
-        } else {
-            tracing::debug!("Using Mixnet for registration");
-            Ok(RegistrationClient::Mixnet(Box::new(
-                self.build_mixnet().await?,
-            )))
+        match self.config.mode {
+            RegistrationMode::Wireguard => {
+                tracing::debug!("Using LP for registration");
+                Ok(RegistrationClient::Lp(Box::new(self.build_lp().await?)))
+            }
+            RegistrationMode::Mixnet => {
+                tracing::debug!("Using Mixnet for registration");
+                Ok(RegistrationClient::Mixnet(Box::new(
+                    self.build_mixnet().await?,
+                )))
+            }
         }
     }
 
@@ -59,8 +49,6 @@ impl RegistrationClientBuilder {
         let (event_tx, event_rx) = mpsc::unbounded();
 
         let mixnet_client_startup_timeout = self.config.mixnet_client_startup_timeout;
-
-        let bc_request_sender = self.config.bandwidth_request_sender.clone();
 
         let builder =
             MixnetClientBuilder::new_with_storage(storage).event_tx(EventSender(event_tx));
@@ -85,7 +73,6 @@ impl RegistrationClientBuilder {
             config,
             cancel_token,
             mixnet_client_address,
-            bandwidth_provider: Box::new(bc_request_sender),
             event_rx,
         })
     }

@@ -10,8 +10,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 use tracing::{trace, warn};
 
-mod compat;
-
 #[cfg(test)]
 use mock_instant::thread_local::Instant;
 #[cfg(not(test))]

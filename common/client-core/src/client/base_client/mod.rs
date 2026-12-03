@@ -69,10 +69,6 @@ use tokio::sync::mpsc::Sender;
 #[cfg(debug_assertions)]
 use nym_wasm_utils::console_log;
 
-/// Default number of retries for Nym API requests when using network details with domain fronting.
-/// This allows the client to try alternative URLs if the primary endpoint is unavailable.
-const DEFAULT_NYM_API_RETRIES: usize = 3;
-
 #[cfg(all(
     not(target_arch = "wasm32"),
     feature = "fs-surb-storage",
@@ -908,14 +904,18 @@ where
 
                 let mut builder =
                     nym_http_api_client::ClientBuilder::new_with_fronted_urls(nym_api_urls.clone())
-                        .map_err(ClientCoreError::from)?
-                        .with_retries(DEFAULT_NYM_API_RETRIES);
+                        .map_err(ClientCoreError::from)?;
 
                 if let Some(user_agent) = user_agent {
                     builder = builder.with_user_agent(user_agent);
                 }
 
-                return builder.build().map_err(ClientCoreError::from);
+                return builder
+                    .build()
+                    .map(|c| {
+                        c.with_retry_strategy(nym_http_api_client::RetryStrategy::AllEndpoints)
+                    })
+                    .map_err(ClientCoreError::from);
             }
         }
 
@@ -941,14 +941,16 @@ where
 
         let mut builder = nym_http_api_client::ClientBuilder::new_with_fronted_urls(api_urls)
             .map_err(ClientCoreError::from)?
-            .with_retries(DEFAULT_NYM_API_RETRIES)
             .with_bincode();
 
         if let Some(user_agent) = user_agent {
             builder = builder.with_user_agent(user_agent);
         }
 
-        builder.build().map_err(ClientCoreError::from)
+        builder
+            .build()
+            .map(|c| c.with_retry_strategy(nym_http_api_client::RetryStrategy::AllEndpoints))
+            .map_err(ClientCoreError::from)
     }
 
     async fn determine_key_rotation_state(
@@ -1204,7 +1206,6 @@ pub struct BaseClient {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use nym_network_defaults::{ApiUrl, NymNetworkDetails};
 
     #[test]
@@ -1243,11 +1244,5 @@ mod tests {
                 .unwrap()
                 .contains(&"vercel.app".to_string())
         );
-    }
-
-    #[test]
-    fn test_default_nym_api_retries_constant() {
-        // Verify the retry constant is set correctly
-        assert_eq!(DEFAULT_NYM_API_RETRIES, 3);
     }
 }

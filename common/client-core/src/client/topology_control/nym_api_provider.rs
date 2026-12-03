@@ -90,8 +90,10 @@ impl NymApiTopologyProvider {
         if rewarded_set.epoch_id != metadata.absolute_epoch_id {
             // while technically the requests did succeed, they still returned data across epochs
             // so the responses were internally inconsistent
+            let url = self.validator_client.current_url().clone().into();
+            self.validator_client.shift_address();
             return Err(NymAPIError::InternalResponseInconsistency {
-                url: self.validator_client.current_url().clone().into(),
+                url,
                 details: format!(
                     "retrieved rewarded set information for different epoch than the nodes details {} and {}",
                     rewarded_set.epoch_id, metadata.absolute_epoch_id
@@ -148,17 +150,18 @@ impl NymApiTopologyProvider {
 
             // while technically the requests did succeed, they still returned data across epochs
             // so the responses were internally inconsistent
-            return Err(NymAPIError::InternalResponseInconsistency {
-                url: self.validator_client.current_url().clone().into(),
-                details: msg,
-            });
+            let url = self.validator_client.current_url().clone().into();
+            self.validator_client.shift_address();
+            return Err(NymAPIError::InternalResponseInconsistency { url, details: msg });
         }
 
         // finally, compare epoch for the rewarded set and the nodes
         // (we might have got rewarded set for epoch 123, but mixnodes AND gateways for 124
         if rewarded_set.epoch_id != metadata.absolute_epoch_id {
+            let url = self.validator_client.current_url().clone().into();
+            self.validator_client.shift_address();
             return Err(NymAPIError::InternalResponseInconsistency {
-                url: self.validator_client.current_url().clone().into(),
+                url,
                 details: format!(
                     "retrieved rewarded set information for different epoch than the nodes details {} and {}",
                     rewarded_set.epoch_id, metadata.absolute_epoch_id

@@ -1,13 +1,13 @@
 # `.nym-codex/`: the snippets of the Nym docs
 
-A page of the docs site (`documentation/docs/content/`) can hold its text in snippets: one file for each section, here in `snippets/`. The page imports them in order. Other sites (codex) import the same files, so a change to a snippet reaches each site that shows it.
+A page of the docs site (`documentation/docs/content/`) can hold its text in snippets: one file for each section, here in `snippets/`. The page imports them in order. The push (`lib/snippets/push.mts`) puts the same files, and a record for each, in codex, the archive that other readers use, so a change to a snippet reaches each of them.
 
 | Path | Content |
 |------|---------|
 | `snippets/` | The snippets: one `.mdx` file for each section, and one `.mmd` file for each diagram. The path is the id: `snippets/developers/rust/intro.mdx` is `nym/developers/rust/intro`. |
 | `manifest.json` | The sites that import snippets: the page root of each, and the components a snippet may use there. |
 | `edges.json` | Edges on records that have no frontmatter, as `{ from, to, rel }`: for example a `realises` edge from a code item to a requirement. |
-| `pages/` | Pages written for codex by the split of the pilot section. |
+| `pages/` | The five Nym network specification pages of the pilot split. The push does not send them, because codex holds no pages. Task 13.1 moves them to the docs site. |
 | `build/` | Files that `predev` and the build write: `model.jsonl` (the threat-model records) and `links-docs.json` (the route of each snippet on the docs site). Git ignores it. |
 
 All commands below run from `documentation/docs`. The section "Snippets and records" of `documentation/README.md` explains the structure, the records, and the messages of the threat-model step of the build.

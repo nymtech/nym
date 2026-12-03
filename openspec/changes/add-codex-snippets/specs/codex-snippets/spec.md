@@ -242,12 +242,17 @@ The source repository SHALL commit no extracted code body and no other generated
 
 ### Requirement: The push replaces the repository's paths in codex
 
-On merge to the branch that the push follows (`develop` for the pilot; P18 can change it to release tags), a job SHALL build the records at the merged commit. The job SHALL write that commit to `snippets/<repo>/manifest.json`. The job SHALL replace `snippets/<repo>/` in codex in full, with the snippet files, the records, and a link map, `snippets/<repo>/pages.json`, from snippet id to page path and anchor, from the import lines of the pages of the repository's site. The job SHALL write no other path in codex. Before it pushes, the job SHALL read `.github/snippet-owners.json` from the codex default branch, and SHALL stop with no push when its repository is not on it as public. The job SHALL open no pull request in codex. The job SHALL merge its branch only when the codex checks pass, and SHALL delete the branch when they fail. Two runs SHALL NOT overlap. A run SHALL stop when the commit in the codex manifest is not an ancestor of the commit it pushes.
+On merge to the branch that the push follows (`develop` for the pilot; P18 can change it to release tags), a job SHALL build the records at the merged commit. The job SHALL write that commit to `snippets/<repo>/manifest.json`. The job SHALL replace `snippets/<repo>/` in codex in full, with the snippet files, the records, and a link map, `snippets/<repo>/pages.json`, from snippet id to page path and anchor, from the import lines of the pages of the repository's docs site. The job SHALL replace `openspec/<repo>/specs/` in codex in full, with each `openspec/specs/<spec>/spec.md` of the repository as it is. The job SHALL write no other path in codex. Before it pushes, the job SHALL read `.github/snippet-owners.json` from the codex default branch, and SHALL stop with no push when its repository is not on it as public. The job SHALL open no pull request in codex. The job SHALL merge its branch only when the codex checks pass, and SHALL delete the branch when they fail. Two runs SHALL NOT overlap. A run SHALL stop when the commit in the codex manifest is not an ancestor of the commit it pushes.
 
 #### Scenario: A deleted snippet leaves codex
 
 - **WHEN** a merged PR deletes a snippet file and removes it from each page
 - **THEN** the next push removes its file and its record from codex
+
+#### Scenario: A deleted specification leaves codex
+
+- **WHEN** a merged PR deletes `openspec/specs/<spec>/` in the repository
+- **THEN** the next push removes `openspec/<repo>/specs/<spec>/` from codex
 
 #### Scenario: A code excerpt links to its commit
 
@@ -477,11 +482,16 @@ A public repository SHALL push to codex. No other repository SHALL push to codex
 
 ### Requirement: codex holds data and no site
 
-codex SHALL hold the records, snippet files, link maps, and manifests of each repository under `snippets/<repo>/`, the viewpoints under `viewpoints/`, and the generated views under `views/`. codex SHALL hold no pages and no site build. On each push branch and on the default branch, the codex checks SHALL fail on a change to a path that `.github/snippet-owners.json` does not assign to the pusher (a producer's `snippets/<repo>/`, or `viewpoints/` and `views/` for the view generator), on a line that is not a record of its file's kind, on a record id that does not start with `<repo>/`, on an edge to an id that no `snippets/*/` provides, on a link map entry for an id with no record, and on a manifest with no source commit.
+codex SHALL hold the records, snippet files, link maps, and manifests of each repository under `snippets/<repo>/`, the OpenSpec specifications of each repository under `openspec/<repo>/specs/`, the viewpoints under `viewpoints/`, and the generated views under `views/`. codex SHALL also hold, as codex-owned data, content that no repository holds, under paths that `.github/snippet-owners.json` assigns to no one, and only a pull request SHALL change those paths. codex SHALL hold no site build and no copy of content that a producer pushes. On each push branch and on the default branch, the codex checks SHALL fail on a change to a path that `.github/snippet-owners.json` does not assign to the pusher (a producer's `snippets/<repo>/` and `openspec/<repo>/`, or `viewpoints/` and `views/` for the view generator), on a line that is not a record of its file's kind, on a record id that does not start with `<repo>/`, on an edge to an id that no `snippets/*/` provides, on a link map entry for an id with no record, on a manifest with no source commit, and on a specification with no requirement.
 
 #### Scenario: A push outside the owned path
 
 - **WHEN** the nym push branch changes a file under `snippets/nym-vpn-client/` or `views/`
+- **THEN** the codex checks fail and name the path
+
+#### Scenario: A push to a codex-owned path
+
+- **WHEN** the nym push branch changes a file under `papers/`, which no repository owns
 - **THEN** the codex checks fail and name the path
 
 #### Scenario: A link map entry with no record

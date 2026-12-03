@@ -150,14 +150,18 @@ impl<R: Rng> NymNodeProcessingPipeline<LpFrame, NymNodeRoutingAddress> for NymNo
                             );
                             self.state.internal_sp_undeliverable();
                         }
-                        // not hosted is unreachable: checked just above, on a map fixed at startup
+                        // not hosted is unreachable: checked just above, on a map fixed at startup.
+                        // A provider that stops takes the node down, so gone is expected once
+                        // shutdown has begun and only worth a warning before it
                         Err(SpDeliveryError::Gone | SpDeliveryError::NotHosted) => {
-                            warn!(
-                                event = "packet.dropped.service_provider_undeliverable",
-                                client = %client_address,
-                                "dropping packet: the service provider is no longer accepting packets"
-                            );
-                            self.state.internal_sp_undeliverable();
+                            if !self.state.shutdown_token.is_cancelled() {
+                                warn!(
+                                    event = "packet.dropped.service_provider_undeliverable",
+                                    client = %client_address,
+                                    "dropping packet: the service provider is no longer accepting packets"
+                                );
+                                self.state.internal_sp_undeliverable();
+                            }
                         }
                     }
                     Vec::new()

@@ -34,7 +34,7 @@ use nym_sphinx::preparer::FragmentPreparer;
 use rand::{CryptoRng, Rng, RngExt};
 use tracing::warn;
 
-use crate::lp::error::LpProviderError;
+use std::convert::Infallible;
 
 /// Wraps outbound messages for a provider on the LP path.
 ///
@@ -238,7 +238,7 @@ where
 /// Nothing: there is no session to encrypt on, and the frame is already what the gateway wants.
 impl<R> Transport<LpFrame> for SpOutboundPipeline<R> {
     type Frame = LpFrame;
-    type Error = LpProviderError;
+    type Error = Infallible;
     const OVERHEAD_SIZE: usize = 0;
 
     fn to_transport_packet(

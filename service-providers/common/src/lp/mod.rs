@@ -18,7 +18,6 @@
 //! reassembler holds *that* provider's half-finished messages, so there is nothing here that three
 //! providers could usefully share an instance of.
 
-pub mod error;
 pub mod handler;
 
 use std::sync::Arc;
@@ -31,7 +30,6 @@ use nym_pemstore::KeyPairPath;
 use nym_task::ShutdownTracker;
 
 use crate::embedded::EmbeddedLp;
-use crate::lp::error::LpProviderError;
 use crate::lp::handler::pipeline::{SpInboundPipeline, SpOutboundPipeline};
 use crate::lp::handler::{ProviderLink, SpLpDataSetup};
 
@@ -47,12 +45,11 @@ pub fn start_lp_data_plane(
     debug_config: DebugConfig,
     shutdown: &ShutdownTracker,
     provider: &'static str,
-) -> Result<ProviderLink, LpProviderError> {
+) -> std::io::Result<ProviderLink> {
     let encryption_keys: x25519::KeyPair = nym_pemstore::load_keypair(&KeyPairPath::new(
         paths.keys.private_encryption_key().to_path_buf(),
         paths.keys.public_encryption_key().to_path_buf(),
-    ))
-    .map_err(|source| LpProviderError::UnreadableKeys { provider, source })?;
+    ))?;
 
     let (plane, channels) = SpLpDataSetup::new(
         SpInboundPipeline::new(Arc::new(encryption_keys)),

@@ -145,13 +145,22 @@ where
     ) -> Result<StartedServiceProvider<T>, GatewayError> {
         let sp_builder = self.sp_builder;
         let setup = self.setup;
+        let shutdown = self.shutdown_tracker.clone_shutdown_token();
         self.shutdown_tracker.try_spawn_named(
             async move {
-                if let Err(err) = sp_builder.run_embedded(setup).await {
-                    error!(
-                        "the {} service provider encountered an error: {err}",
+                // A provider that stops takes the node down with it, panics included: the node
+                // would otherwise keep advertising it while dropping every packet sent its way
+                let _guard = shutdown.clone().drop_guard();
+                match sp_builder.run_embedded(setup).await {
+                    Err(err) => error!(
+                        "the {} service provider encountered an error: {err}; shutting down",
                         T::NAME
-                    )
+                    ),
+                    Ok(()) if !shutdown.is_cancelled() => error!(
+                        "the {} service provider stopped outside of shutdown; shutting down",
+                        T::NAME
+                    ),
+                    Ok(()) => {}
                 }
             },
             &format!("{}::Provider", T::NAME),

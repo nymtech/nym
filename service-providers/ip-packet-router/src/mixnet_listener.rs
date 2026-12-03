@@ -566,7 +566,7 @@ impl MixnetListener {
         }
     }
 
-    pub(crate) async fn run(mut self) -> Result<()> {
+    pub(crate) async fn run(mut self) {
         let mut disconnect_timer = tokio::time::interval(DISCONNECT_TIMER_INTERVAL);
 
         loop {
@@ -580,12 +580,9 @@ impl MixnetListener {
                     self.handle_disconnect_timer().await;
                 },
                 msg = self.mixnet_client.next() => {
-                    if let Some(msg) = msg {
-                        self.on_message(msg, RequestPath::Legacy).await;
-                    } else {
-                        log::trace!("IpPacketRouter [main loop]: stopping since channel closed");
+                    if !self.handle_legacy_message(msg).await {
                         break;
-                    };
+                    }
                 },
                 // standalone has no data plane, and this arm never fires for it
                 msg = async {
@@ -594,18 +591,33 @@ impl MixnetListener {
                         None => std::future::pending().await,
                     }
                 } => {
-                    if let Some(msg) = msg {
-                        self.on_message(msg, RequestPath::Lp).await;
-                    } else {
-                        log::trace!("IpPacketRouter [main loop]: stopping since the LP data plane closed");
+                    if !self.handle_lp_message(msg).await {
                         break;
-                    };
+                    }
                 },
-
             }
         }
         log::debug!("IpPacketRouter: stopping");
-        Ok(())
+    }
+
+    async fn handle_legacy_message(&mut self, message: Option<ReconstructedMessage>) -> bool {
+        if let Some(msg) = message {
+            self.on_message(msg, RequestPath::Legacy).await;
+            true
+        } else {
+            log::trace!("IpPacketRouter::handle_legacy_message: Legacy channel closed");
+            false
+        }
+    }
+
+    async fn handle_lp_message(&mut self, message: Option<ReconstructedMessage>) -> bool {
+        if let Some(msg) = message {
+            self.on_message(msg, RequestPath::Lp).await;
+            true
+        } else {
+            log::trace!("IpPacketRouter::handle_lp_message: LP data plane closed");
+            false
+        }
     }
 }
 

@@ -37,8 +37,9 @@ use nym_socks5_requests::{
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::params::{PacketSize, PacketType};
+use nym_sphinx::receiver::ReconstructedMessage;
 use nym_task::ShutdownTracker;
-use nym_task::connections::{ConnectionCommandSender, LaneQueueLengths};
+use nym_task::connections::LaneQueueLengths;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -75,19 +76,14 @@ pub struct NRServiceProviderBuilder {
     on_start: Option<oneshot::Sender<OnStartData>>,
 }
 
-/// Requests that come through the mixnet client, and the connections they open.
+/// Requests that come through the mixnet client.
 struct LegacyPath {
     client: nym_sdk::mixnet::MixnetClient,
-    controller: ControllerSender,
 }
 
-/// Requests that come over LP, and the connections they open.
-///
-/// A connection never changes path, so each path keeps its own controller: connection ids from
-/// different paths cannot collide, and each controller announces closes to its own transport.
+/// Requests that come over LP.
 struct LpPath {
     link: ProviderLink,
-    controller: ControllerSender,
 }
 
 pub struct NRServiceProvider {
@@ -98,6 +94,12 @@ pub struct NRServiceProvider {
 
     // Not yet available on standalone SPs
     lp: Option<LpPath>,
+
+    /// The connections opened over either path.
+    ///
+    /// Closes are announced to the legacy client, which drops what it still has queued for them.
+    /// One opened over LP has no lane there, so its close is a no-op.
+    controller: ControllerSender,
 
     mix_input_sender: MixProxySender<MixnetMessage>,
 
@@ -186,7 +188,7 @@ impl NRServiceProvider {
                 self.handle_proxy_connect(request_version, sender, req, path)
                     .await
             }
-            Socks5RequestContent::Send(req) => self.handle_proxy_send(req, path),
+            Socks5RequestContent::Send(req) => self.handle_proxy_send(req),
             Socks5RequestContent::Query(query) => return self.handle_query(query),
         }
 
@@ -291,7 +293,10 @@ impl NRServiceProviderBuilder {
             self.config.base.debug,
             &self.shutdown,
             "network requester",
-        )?)
+        )
+        .inspect_err(|err| {
+            error!("network requester: could not read the keys its LP pipelines peel with: {err}")
+        })?)
     }
 
     async fn connect_mixnet_client(
@@ -310,18 +315,6 @@ impl NRServiceProviderBuilder {
         .await
     }
 
-    /// A controller for the connections opened over one path, announcing closes to `close_hook`.
-    fn spawn_controller(&self, close_hook: Option<ConnectionCommandSender>) -> ControllerSender {
-        let (mut controller, controller_sender) =
-            Controller::new(close_hook, self.shutdown.clone_shutdown_token());
-
-        tokio::spawn(async move {
-            controller.run().await;
-        });
-
-        controller_sender
-    }
-
     /// Everything after the paths are up, the same whichever of them there are.
     async fn start(
         self,
@@ -334,16 +327,16 @@ impl NRServiceProviderBuilder {
         // going to be used by `mixnet_response_listener`
         let (mix_input_sender, mix_input_receiver) = tokio::sync::mpsc::channel::<MixnetMessage>(1);
 
-        // the legacy client drops what it still has queued for a closed connection
-        let legacy = LegacyPath {
-            controller: self.spawn_controller(Some(client.connection_command_sender())),
-            client,
-        };
-        // LP has no per-connection lanes yet, so nothing to tell it about closes
-        let lp = lp.map(|link| LpPath {
-            controller: self.spawn_controller(None),
-            link,
+        let (mut controller, controller_sender) = Controller::new(
+            client.connection_command_sender(),
+            self.shutdown.clone_shutdown_token(),
+        );
+        tokio::spawn(async move {
+            controller.run().await;
         });
+
+        let legacy = LegacyPath { client };
+        let lp = lp.map(|link| LpPath { link });
 
         let mixnet_client_sender = legacy.client.split_sender();
         let lp_sender = lp.as_ref().map(|path| path.link.outbound.clone());
@@ -367,6 +360,7 @@ impl NRServiceProviderBuilder {
             request_filter: request_filter.clone(),
             legacy,
             lp,
+            controller: controller_sender,
             mix_input_sender,
             shutdown: self.shutdown,
         };
@@ -384,12 +378,13 @@ impl NRServiceProviderBuilder {
             }
         }
 
-        service_provider.run().await
+        service_provider.run().await;
+        Ok(())
     }
 }
 
 impl NRServiceProvider {
-    async fn run(&mut self) -> Result<(), NetworkRequesterError> {
+    async fn run(&mut self) {
         let shutdown = self.shutdown.clone_shutdown_token();
         loop {
             tokio::select! {
@@ -398,11 +393,9 @@ impl NRServiceProvider {
                     debug!("NRServiceProvider [main loop]: received shutdown");
                     break
                 },
-                msg = self.legacy.client.next() => match msg {
-                    Some(msg) => self.on_message(msg.message, msg.sender_tag, RequestPath::Legacy).await,
-                    None => {
-                        log::trace!("NRServiceProvider::run: Stopping since channel closed");
-                        break;
+                msg = self.legacy.client.next() => {
+                    if !self.handle_legacy_message(msg).await {
+                        break
                     }
                 },
                 // the same requests, arriving the other way
@@ -411,17 +404,35 @@ impl NRServiceProvider {
                         Some(lp) => lp.link.inbound.recv().await,
                         None => std::future::pending().await,
                     }
-                } => match msg {
-                    Some(msg) => self.on_message(msg.message, msg.sender_tag, RequestPath::Lp).await,
-                    None => {
-                        log::trace!("NRServiceProvider::run: Stopping since the LP data plane closed");
-                        break;
+                } => {
+                    if !self.handle_lp_message(msg).await {
+                        break
                     }
                 },
             }
         }
+    }
 
-        Ok(())
+    async fn handle_legacy_message(&mut self, message: Option<ReconstructedMessage>) -> bool {
+        if let Some(msg) = message {
+            self.on_message(msg.message, msg.sender_tag, RequestPath::Legacy)
+                .await;
+            true
+        } else {
+            log::trace!("NRServiceProvider::handle_legacy_message: Legacy channel closed");
+            false
+        }
+    }
+
+    async fn handle_lp_message(&mut self, message: Option<ReconstructedMessage>) -> bool {
+        if let Some(msg) = message {
+            self.on_message(msg.message, msg.sender_tag, RequestPath::Lp)
+                .await;
+            true
+        } else {
+            log::trace!("NRServiceProvider::handle_lp_message: LP data plane closed");
+            false
+        }
     }
 
     /// One request, from whichever transport carried it.
@@ -594,20 +605,13 @@ impl NRServiceProvider {
             .secondary_packet_size
             .unwrap_or(traffic_config.primary_packet_size);
 
-        // the connection belongs to the path it opened on, and is throttled by that path's lanes
-        let (controller_sender_clone, lane_queue_lengths_clone) = match (path, &self.lp) {
-            (RequestPath::Legacy, _) => (
-                self.legacy.controller.clone(),
-                self.legacy.client.shared_lane_queue_lengths(),
-            ),
+        // the connection is throttled by the lanes of the path it opened on
+        let lane_queue_lengths_clone = match path {
+            RequestPath::Legacy => self.legacy.client.shared_lane_queue_lengths(),
             // LP has no lanes yet, so its proxies see empty queues and are never held back
-            (RequestPath::Lp, Some(lp)) => (lp.controller.clone(), LaneQueueLengths::new()),
-            // only the LP arm in `run` produces these, and it never fires without an LP path
-            (RequestPath::Lp, None) => {
-                log::error!("a connection was requested over LP, but this provider has no LP path");
-                return;
-            }
+            RequestPath::Lp => LaneQueueLengths::new(),
         };
+        let controller_sender_clone = self.controller.clone();
         let mix_input_sender_clone = self.mix_input_sender.clone();
 
         // we're just cloning the underlying pointer, nothing expensive is happening here
@@ -652,18 +656,9 @@ impl NRServiceProvider {
         });
     }
 
-    fn handle_proxy_send(&mut self, req: SendRequest, path: RequestPath) {
-        let controller = match (path, &self.lp) {
-            (RequestPath::Legacy, _) => &self.legacy.controller,
-            (RequestPath::Lp, Some(lp)) => &lp.controller,
-            // only the LP arm in `run` produces these, and it never fires without an LP path
-            (RequestPath::Lp, None) => {
-                log::error!("data arrived over LP, but this provider has no LP path");
-                return;
-            }
-        };
-
-        controller.unbounded_send(ControllerCommand::new_send(req.data))
+    fn handle_proxy_send(&mut self, req: SendRequest) {
+        self.controller
+            .unbounded_send(ControllerCommand::new_send(req.data))
     }
 
     fn handle_query(

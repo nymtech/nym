@@ -22,12 +22,13 @@ use nym_sphinx_addressing::{ClientAddress, nodes::NymNodeRoutingAddress};
 use nym_sphinx_framing::processing::PacketProcessingError;
 use nym_sphinx_params::SphinxKeyRotation;
 use nym_task::ShutdownToken;
+use std::{net::SocketAddr, time::Duration};
+use tracing::{Span, warn};
+
 #[cfg(feature = "mix-sim")]
 use std::collections::HashMap;
-use std::{net::SocketAddr, time::Duration};
 #[cfg(feature = "mix-sim")]
 use tokio::sync::mpsc;
-use tracing::{Span, warn};
 
 #[derive(Clone, Copy)]
 pub struct ProcessingConfig {

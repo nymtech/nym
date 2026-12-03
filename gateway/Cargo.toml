@@ -24,6 +24,7 @@ bincode = { workspace = true }
 async-trait = { workspace = true }
 bip39 = { workspace = true }
 bs58 = { workspace = true }
+crossbeam-channel = { workspace = true }
 dashmap = { workspace = true }
 fastrand = { workspace = true }
 futures = { workspace = true }

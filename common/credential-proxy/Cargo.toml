@@ -39,7 +39,8 @@ nym-credentials = { workspace = true }
 nym-crypto = { workspace = true, features = ["asymmetric", "rand", "serde"] }
 nym-credentials-interface = { workspace = true }
 nym-credential-proxy-requests = { workspace = true, features = ["query-types"] }
-nym-ecash-signer-check = { workspace = true }
+# declared directly so default features (tls-ring) stay off under aws-lc-rs
+nym-ecash-signer-check = { version = "3.0.1", path = "../ecash-signer-check", default-features = false }
 nym-ecash-contract-common = { workspace = true }
 nym-compact-ecash = { workspace = true }
 nym-validator-client = { workspace = true }
@@ -55,6 +56,11 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 anyhow = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
+
+[features]
+default = ["tls-ring"]
+# ring as the rustls crypto provider; turn default features off to use aws-lc-rs
+tls-ring = ["nym-http-api-client/tls-ring"]
 
 [lints]
 workspace = true

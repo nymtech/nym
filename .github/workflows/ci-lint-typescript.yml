@@ -61,6 +61,7 @@ jobs:
         run: |
           node sdk/typescript/packages/mix-tunnel/scripts/node-check.mjs
           node --test sdk/typescript/packages/mix-websocket/test/close.test.mjs
+          node --test sdk/typescript/packages/mix-fetch/test/request.test.mjs sdk/typescript/packages/mix-fetch/test/get-url.test.mjs
 
       - name: Install again
         run: pnpm i

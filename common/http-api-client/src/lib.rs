@@ -173,6 +173,7 @@ use std::{
     time::Duration,
 };
 use thiserror::Error;
+use tokio::sync::watch;
 use tracing::{debug, instrument, warn};
 
 use std::sync::{Arc, LazyLock};
@@ -182,6 +183,7 @@ mod fronted;
 #[cfg(feature = "tunneling")]
 pub use fronted::FrontPolicy;
 mod host_header;
+pub use host_header::MANAGED_MARKER_HEADER;
 mod url;
 pub use url::{IntoUrl, Url};
 mod user_agent;
@@ -871,6 +873,7 @@ impl ClientBuilder {
             base_urls: self.urls,
             plain_generation: Arc::new(AtomicUsize::new(0)),
             fronted_generation: Arc::new(AtomicUsize::new(0)),
+            address_state: Arc::new(watch::Sender::new(AddressState::default())),
             reqwest_client,
             custom_user_agent: self.custom_user_agent,
 
@@ -896,6 +899,7 @@ pub struct Client {
     plain_generation: Arc<AtomicUsize>,
     /// Shifts of the fronted pool (every front of every base url).
     fronted_generation: Arc<AtomicUsize>,
+    address_state: Arc<watch::Sender<AddressState>>,
     reqwest_client: Option<reqwest::Client>,
     custom_user_agent: Option<HeaderValue>,
 
@@ -989,6 +993,7 @@ impl Client {
     pub fn change_base_urls(&mut self, new_urls: Vec<Url>) {
         self.plain_generation.store(0, Ordering::Relaxed);
         self.fronted_generation.store(0, Ordering::Relaxed);
+        self.address_state.send_replace(AddressState::default());
         self.base_urls = new_urls
     }
 
@@ -998,6 +1003,7 @@ impl Client {
             base_urls: vec![new_url],
             plain_generation: Arc::new(Default::default()),
             fronted_generation: Arc::new(Default::default()),
+            address_state: Arc::new(watch::Sender::new(AddressState::default())),
             reqwest_client: None,
             custom_user_agent: None,
 
@@ -1010,6 +1016,54 @@ impl Client {
             request_timeout: self.request_timeout,
             serialization: self.serialization,
         }
+    }
+
+    /// Follows the address the client moves to after a failure. `attempt` is back to 0 once a
+    /// response is returned. Clones share it.
+    pub fn address_state(&self) -> watch::Receiver<AddressState> {
+        self.address_state.subscribe()
+    }
+
+    /// Starts the next request at a position read from `address_state()` of an earlier client.
+    /// Ignored, returning false, when the address list is not the one the position came from.
+    pub fn start_at(&self, position: AddressState) -> bool {
+        if position.pool != self.pool_len(position.fronted) {
+            return false;
+        }
+        if position.fronted {
+            self.fronted_generation
+                .store(position.generation, Ordering::Relaxed);
+            #[cfg(feature = "tunneling")]
+            self.front.retry_enable();
+        } else {
+            self.plain_generation
+                .store(position.generation, Ordering::Relaxed);
+        }
+        self.publish_address(false);
+        true
+    }
+
+    fn pool_len(&self, fronted: bool) -> usize {
+        #[cfg(feature = "tunneling")]
+        if fronted {
+            return self.fronted_len();
+        }
+        let _ = fronted;
+        self.base_urls.len()
+    }
+
+    /// Records where the next request goes; `shifted` counts a move to the next address.
+    fn publish_address(&self, shifted: bool) {
+        let target = self.target();
+        let total = self.attempts_to_visit_every_address();
+        self.address_state.send_modify(|state| {
+            state.fronted = target.front.is_some();
+            state.host = target.host;
+            state.generation = target.generation;
+            state.pool = self.pool_len(target.front.is_some());
+            state.attempt += usize::from(shifted);
+            state.total = total;
+        });
     }
 
     /// Get the host the next request goes to.
@@ -1127,6 +1181,7 @@ impl Client {
                 self.front.retry_enable();
             }
         }
+        self.publish_address(true);
         debug!("http client shifting to the next address after a failure");
         true
     }
@@ -1147,6 +1202,7 @@ impl Client {
                 Ordering::Relaxed,
                 Ordering::Relaxed,
             );
+            self.publish_address(false);
         }
     }
 
@@ -1400,6 +1456,9 @@ impl ApiClientCore for Client {
                         }
                     }
 
+                    if self.address_state.borrow().attempt != 0 {
+                        self.address_state.send_modify(|state| state.attempt = 0);
+                    }
                     return Ok(resp);
                 }
                 Err(err) => {
@@ -1457,6 +1516,23 @@ fn is_gateway_error(status: StatusCode) -> bool {
         status,
         StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
     )
+}
+
+/// Where the client is in its failover, without any host name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AddressState {
+    /// The next request is fronted.
+    pub fronted: bool,
+    /// Index of the base url the next request goes to.
+    pub host: usize,
+    /// Position in the pool (plain or fronted) the next request is taken from.
+    pub generation: usize,
+    /// Addresses in that pool.
+    pub pool: usize,
+    /// Moves to the next address since the last response.
+    pub attempt: usize,
+    /// Attempts that reach every address once.
+    pub total: usize,
 }
 
 /// The address a request is sent to: a base url and, when it is fronted, the front.

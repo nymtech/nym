@@ -8,7 +8,8 @@
 
 use reqwest::header::{HOST, HeaderValue};
 
-pub(crate) const MANAGED_MARKER_HEADER: &str = "NYM-INTERNAL-MANAGED-HOST";
+/// Internal header: callers that send a built request themselves must remove it first.
+pub const MANAGED_MARKER_HEADER: &str = "NYM-INTERNAL-MANAGED-HOST";
 const UNSET: &str = "unset";
 
 /// The request's effective `Host` value. `reqwest::RequestBuilder::header` appends rather than

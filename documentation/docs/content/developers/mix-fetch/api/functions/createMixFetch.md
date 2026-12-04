@@ -6,7 +6,7 @@
 
 # Function: createMixFetch()
 
-> **createMixFetch**(`opts`?): `Promise`\<(`url`, `init`?) => `Promise`\<`Response`\>\>
+> **createMixFetch**(`opts`?): `Promise`\<(`input`, `init`?) => `Promise`\<`Response`\>\>
 
 Convenience: set up the tunnel and return a fetch-bound function. Equivalent
 to `await setupMixTunnel(opts); return mixFetch;`. Safe to call multiple
@@ -18,8 +18,8 @@ times; the underlying tunnel is a singleton.
 
 ## Returns
 
-`Promise`\<(`url`, `init`?) => `Promise`\<`Response`\>\>
+`Promise`\<(`input`, `init`?) => `Promise`\<`Response`\>\>
 
 ## Source
 
-[mix-fetch/src/index.ts:62](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L62)
+[mix-fetch/src/index.ts:133](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L133)

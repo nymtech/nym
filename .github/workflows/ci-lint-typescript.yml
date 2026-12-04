@@ -53,6 +53,15 @@ jobs:
       - name: Build packages
         run: pnpm build:ci
 
+      # No network: the mix-tunnel Node build resolves and loads its wasm, and
+      # MixWebSocket parses the close info the wasm sends. Runs with plain node
+      # right after the build: `postbuild:ci` turns dev mode off, so pnpm no
+      # longer sees the mix-* packages, and the next install may prune their links.
+      - name: Node checks
+        run: |
+          node sdk/typescript/packages/mix-tunnel/scripts/node-check.mjs
+          node --test sdk/typescript/packages/mix-websocket/test/close.test.mjs
+
       - name: Install again
         run: pnpm i
 

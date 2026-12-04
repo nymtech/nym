@@ -27,7 +27,7 @@ export const getConfig = (opts = {}) => ({
     }),
     resolve({ extensions }),
     typescript({
-      exclude: ['worker/*'],
+      exclude: ['worker/*', 'src/node.ts'],
       compilerOptions: { outDir: opts.outputDir || 'dist/esm' },
     }),
   ],

@@ -21,6 +21,18 @@
   "main": "dist/esm/index.js",
   "module": "dist/esm/index.js",
   "browser": "dist/esm/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "browser": "./dist/esm/index.js",
+      "node": "./dist/node/node.js",
+      "default": "./dist/esm/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "scripts/build.sh",
     "build:worker": "rollup -c rollup-worker.config.mjs",
@@ -30,7 +42,12 @@
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
     "start": "tsc -w",
-    "tsc": "tsc --noEmit true"
+    "tsc": "tsc --noEmit true",
+    "test:node": "node scripts/node-check.mjs",
+    "test:node:smoke": "node scripts/node-smoke.mjs"
+  },
+  "dependencies": {
+    "fake-indexeddb": "^6.0.0"
   },
   "devDependencies": {
     "@nymproject/smolmix-wasm": "workspace:*",
@@ -40,6 +57,7 @@
     "@rollup/plugin-replace": "^5.0.2",
     "@rollup/plugin-typescript": "^10.0.1",
     "@rollup/plugin-wasm": "^6.1.1",
+    "@types/node": "^22.19.19",
     "@typescript-eslint/eslint-plugin": "catalog:",
     "@typescript-eslint/parser": "catalog:",
     "comlink": "^4.3.1",

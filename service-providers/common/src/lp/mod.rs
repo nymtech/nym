@@ -18,6 +18,7 @@
 //! reassembler holds *that* provider's half-finished messages, so there is nothing here that three
 //! providers could usefully share an instance of.
 
+pub mod constants;
 pub mod handler;
 
 use std::sync::Arc;

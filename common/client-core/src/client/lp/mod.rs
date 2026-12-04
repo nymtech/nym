@@ -4,5 +4,6 @@
 pub use control::error::LpControlError;
 pub use data::handler::error::LpDataHandlerError;
 
+pub mod constants;
 pub mod control;
 pub mod data;

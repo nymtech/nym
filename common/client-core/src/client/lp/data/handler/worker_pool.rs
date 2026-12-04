@@ -13,11 +13,7 @@ use crossbeam_channel::TrySendError;
 use nym_task::ShutdownTracker;
 use tracing::{error, trace, warn};
 
-use crate::client::lp::data::PACKET_BUFFER_SIZE;
-
-/// Queue depth per worker; the shared queue holds `worker_count * WORKER_QUEUE_DEPTH` jobs, which
-/// keeps memory bounded under bursty load and provides drop-based backpressure.
-const WORKER_QUEUE_DEPTH: usize = 128;
+use crate::client::lp::constants::{PACKET_BUFFER_SIZE, WORKER_QUEUE_DEPTH};
 
 /// One job's worth of work, which a [`WorkerPool`] runs on a thread of its own.
 ///

@@ -7,12 +7,13 @@
 //! Everything else is theirs: their channels, their worker pools, their buffers. Neither knows the
 //! other exists.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use nym_task::{ShutdownToken, ShutdownTracker};
 use tokio::time::{MissedTickBehavior, interval};
 use tracing::info;
 
+use crate::client::lp::constants::PIPELINE_TICKING_DURATION;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
 
@@ -23,8 +24,6 @@ pub mod outbound;
 pub mod pipeline;
 pub mod processing;
 mod worker_pool;
-
-const PIPELINE_TICKING_DURATION: Duration = Duration::from_millis(1);
 
 /// Drives the LP data plane, one millisecond at a time.
 ///

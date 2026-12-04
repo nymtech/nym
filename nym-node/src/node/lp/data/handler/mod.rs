@@ -16,8 +16,10 @@
 //!
 
 use crate::node::lp::active_sessions::LpPeer;
+use crate::node::lp::constants::{
+    INPUT_BATCH, PACKET_BUFFER_SIZE, WORKER_OUTPUT_BATCH, WORKER_QUEUE_DEPTH,
+};
 use crate::node::lp::control::egress::dialer::LpDialer;
-use crate::node::lp::data::PACKET_BUFFER_SIZE;
 use crate::node::lp::data::handler::error::LpDataHandlerError;
 use crate::node::lp::data::handler::outgoing::OutgoingFrames;
 use crate::node::lp::data::handler::pipeline::{
@@ -46,19 +48,6 @@ pub mod messages;
 mod outgoing;
 pub mod pipeline;
 mod processing;
-
-/// Per worker queue size, the total buffer before them is WORKER_COUNT * WORKER_QUEUE_DEPTH; keeps memory bounded under
-/// bursty load and provides drop-based backpressure.
-const WORKER_QUEUE_DEPTH: usize = 128;
-
-/// Most worker outputs taken in one go. Batching saves a pass through the event loop per output;
-/// the cap keeps a backlog from delaying the release of frames already due by more than one batch.
-const WORKER_OUTPUT_BATCH: usize = 32;
-
-/// Most wire packets, or provider frames, handed to the workers in one go. Same trade as
-/// [`WORKER_OUTPUT_BATCH`]: one pass through the event loop per batch rather than per packet, and
-/// frames already due wait for at most one batch of dispatches.
-const INPUT_BATCH: usize = 32;
 
 /// How often peers with frames waiting for a session are looked at again, to drop what has stalled
 /// past the timeout and to ask again for a session whose dial failed.

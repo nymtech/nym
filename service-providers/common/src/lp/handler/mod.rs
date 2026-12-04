@@ -14,6 +14,7 @@ use rand::{CryptoRng, Rng};
 use tracing::info;
 
 use crate::embedded::{ProviderInputReceiver, ProviderOutputSender};
+use crate::lp::constants::PROVIDER_CHANNEL_BUFFER;
 use crate::lp::handler::inbound::SpInbound;
 use crate::lp::handler::outbound::{ServiceProviderReply, SpOutbound};
 use crate::lp::handler::pipeline::{SpInboundPipeline, SpOutboundPipeline};
@@ -21,9 +22,6 @@ use crate::lp::handler::pipeline::{SpInboundPipeline, SpOutboundPipeline};
 pub mod inbound;
 pub mod outbound;
 pub mod pipeline;
-
-/// How many messages either direction may have outstanding towards the provider.
-const PROVIDER_CHANNEL_BUFFER: usize = 100;
 
 /// The provider's side of the link between it and its pipelines: plaintext in, replies out.
 ///

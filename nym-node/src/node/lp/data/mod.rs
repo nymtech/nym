@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::error::NymNodeError;
 use crate::node::lp::active_sessions::LpPeer;
+use crate::node::lp::constants::PACKET_BUFFER_SIZE;
 use crate::node::lp::control::egress::dialer::LpDialer;
 use crate::node::lp::data::handler::LpDataHandler;
 use crate::node::lp::data::listener::LpDataListener;
@@ -18,8 +19,6 @@ use tracing::error;
 /// Maximum UDP packet size we'll accept
 /// Sphinx packets are typically ~2KB, LP overhead is ~50 bytes, so 4KB is plenty
 const MAX_UDP_PACKET_SIZE: usize = 4096;
-
-pub(crate) const PACKET_BUFFER_SIZE: usize = 200;
 
 pub mod handler;
 mod listener;

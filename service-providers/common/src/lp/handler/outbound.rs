@@ -15,7 +15,7 @@
 //! rather than going at once.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
@@ -28,14 +28,8 @@ use rand::{CryptoRng, Rng};
 use tracing::{debug, warn};
 
 use crate::embedded::ProviderOutputSender;
+use crate::lp::constants::{PIPELINE_TICKING_DURATION, PROVIDER_CHANNEL_BUFFER};
 use crate::lp::handler::pipeline::SpOutboundPipeline;
-use crate::lp::handler::PROVIDER_CHANNEL_BUFFER;
-
-/// How often this direction is ticked.
-///
-/// The same millisecond the client's data handler uses. It bounds how late a scheduled packet can
-/// be, so it is a privacy parameter once obfuscation is real, not merely a latency one.
-pub(crate) const PIPELINE_TICKING_DURATION: Duration = Duration::from_millis(1);
 
 /// Stands in for the destination the pipeline traits insist every payload carries.
 ///

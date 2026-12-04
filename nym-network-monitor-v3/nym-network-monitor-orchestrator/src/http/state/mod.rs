@@ -147,6 +147,9 @@ impl AppState {
             latest_mixnode_stress: self
                 .get_latest_testrun_for_node(TestKind::MixnodeStress, node_id)
                 .await?,
+            latest_gateway_stress: self
+                .get_latest_testrun_for_node(TestKind::GatewayStress, node_id)
+                .await?,
         }))
     }
 

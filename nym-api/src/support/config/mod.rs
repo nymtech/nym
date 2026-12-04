@@ -608,8 +608,9 @@ pub struct ScoreProperty {
 
     /// Share of the score. The ENABLED properties' weights must sum to 1.0. A property that does
     /// not APPLY to a given node, or that is dropped at runtime by its availability threshold, is
-    /// renormalised away rather than deflating that node's score - which is how a gateway, never
-    /// stress-tested, is scored on what it does have rather than penalised for what it cannot.
+    /// renormalised away rather than deflating that node's score - which is how a gateway outside
+    /// stress testing's scope is scored on what it does have rather than penalised for what it
+    /// cannot.
     pub weight: f64,
 }
 
@@ -625,10 +626,40 @@ impl Default for ScoreProperty {
     }
 }
 
+/// The stress testing property: a [`ScoreProperty`] plus whether it applies to gateways.
+#[derive(Debug, Default, Copy, Clone, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct StressTestingScoreProperty {
+    pub enabled: bool,
+
+    /// Share of the score, as [`ScoreProperty::weight`].
+    pub weight: f64,
+
+    /// Whether gateways' stress results count towards their score, which also puts gateways in
+    /// the population the availability threshold is measured over. Mixnodes are always in scope.
+    pub include_gateways: bool,
+}
+
+impl StressTestingScoreProperty {
+    fn new(enabled: bool, weight: f64) -> Self {
+        StressTestingScoreProperty {
+            enabled,
+            weight,
+            include_gateways: false,
+        }
+    }
+
+    /// The property as the rules over every property see it.
+    fn property(&self) -> ScoreProperty {
+        ScoreProperty::new(self.enabled, self.weight)
+    }
+}
+
 /// The delivery properties, pooled so that the sum-to-one rule ranges over a named set rather than
 /// over fields scattered through the debug section.
 ///
-/// Only `enabled` and `weight` live here. The data windows and availability thresholds stay where
+/// Only `enabled` and `weight` live here, plus stress testing's `include_gateways`, which decides
+/// which nodes that property applies to. The data windows and availability thresholds stay where
 /// they are: they are per-source data-quality knobs of differing shapes, and `legacy_v1_routing`
 /// has neither today, so folding them in would give one property fields it ignores.
 #[derive(Debug, Copy, Clone, Deserialize, PartialEq, Serialize)]
@@ -639,7 +670,7 @@ pub struct PerformanceProviderScoring {
     /// liveness must be carrying the measurement in its place, which the validation enforces.
     pub legacy_v1_routing: ScoreProperty,
 
-    pub stress_testing: ScoreProperty,
+    pub stress_testing: StressTestingScoreProperty,
 
     pub liveness: ScoreProperty,
 }
@@ -651,7 +682,10 @@ impl Default for PerformanceProviderScoring {
             // NOTE: left DISABLED to preserve the shipped default, which has always been
             // `use_stress_testing_data: false`. Its weight matches what production actually runs,
             // so enabling it is one flag flip plus restating the routing share to 0.7.
-            stress_testing: ScoreProperty::new(false, DEFAULT_STRESS_TESTING_SCORE_WEIGHT),
+            stress_testing: StressTestingScoreProperty::new(
+                false,
+                DEFAULT_STRESS_TESTING_SCORE_WEIGHT,
+            ),
             liveness: ScoreProperty::new(false, DEFAULT_LIVENESS_SCORE_WEIGHT),
         }
     }
@@ -662,7 +696,7 @@ impl PerformanceProviderScoring {
     fn named(&self) -> [(&'static str, ScoreProperty); 3] {
         [
             ("legacy_v1_routing", self.legacy_v1_routing),
-            ("stress_testing", self.stress_testing),
+            ("stress_testing", self.stress_testing.property()),
             ("liveness", self.liveness),
         ]
     }
@@ -691,14 +725,16 @@ impl PerformanceProviderScoring {
             );
         }
 
-        // stress testing covers mixnodes ONLY, so it cannot be the sole property: every gateway
-        // would then have an empty applied set and no definable score. Routing covers every node
-        // and liveness covers gateways too, so requiring one of them keeps the score total.
+        // stress testing covers gateways only with `include_gateways`, so it cannot be the sole
+        // property: every gateway could then have an empty applied set and no definable score.
+        // Routing covers every node and liveness covers gateways too, so requiring one of them keeps
+        // the score total.
         if !self.legacy_v1_routing.enabled && !self.liveness.enabled {
             bail!(
                 "either [performance_provider.scoring.legacy_v1_routing] or \
                  [performance_provider.scoring.liveness] must be enabled: stress testing applies \
-                 to mixnodes alone, so on its own it leaves gateways unscoreable"
+                 to gateways only with include_gateways, so on its own it can leave gateways \
+                 unscoreable"
             );
         }
 
@@ -1311,13 +1347,13 @@ mod tests {
         assert!(PerformanceProvider::default().validate().is_ok());
     }
 
-    /// Stress alone leaves every gateway unscoreable, which is why one of the two node-wide
+    /// Stress alone can leave every gateway unscoreable, which is why one of the two node-wide
     /// properties must always be on.
     #[test]
     fn stress_testing_cannot_be_the_only_enabled_property() {
         let mut provider = PerformanceProvider::default();
         provider.scoring.legacy_v1_routing.enabled = false;
-        provider.scoring.stress_testing = ScoreProperty::new(true, 1.0);
+        provider.scoring.stress_testing = StressTestingScoreProperty::new(true, 1.0);
 
         let err = provider.validate().unwrap_err().to_string();
         assert!(err.contains("gateways unscoreable"), "got: {err}");
@@ -1326,7 +1362,7 @@ mod tests {
     #[test]
     fn enabled_weights_must_sum_to_one() {
         let mut provider = PerformanceProvider::default();
-        provider.scoring.stress_testing = ScoreProperty::new(true, 0.3);
+        provider.scoring.stress_testing = StressTestingScoreProperty::new(true, 0.3);
         // routing still at 1.0, so the enabled weights sum to 1.3
         let err = provider.validate().unwrap_err().to_string();
         assert!(err.contains("must sum to 1.0"), "got: {err}");
@@ -1352,13 +1388,13 @@ mod tests {
     #[test]
     fn the_scoring_rules_still_apply_with_the_switch_on() {
         let mut provider = contract_mode();
-        provider.scoring.stress_testing = ScoreProperty::new(true, 0.3);
+        provider.scoring.stress_testing = StressTestingScoreProperty::new(true, 0.3);
         let err = provider.validate().unwrap_err().to_string();
         assert!(err.contains("must sum to 1.0"), "got: {err}");
 
         let mut provider = contract_mode();
         provider.scoring.legacy_v1_routing.enabled = false;
-        provider.scoring.stress_testing = ScoreProperty::new(true, 1.0);
+        provider.scoring.stress_testing = StressTestingScoreProperty::new(true, 1.0);
         let err = provider.validate().unwrap_err().to_string();
         assert!(err.contains("gateways unscoreable"), "got: {err}");
     }

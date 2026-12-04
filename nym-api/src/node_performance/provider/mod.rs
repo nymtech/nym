@@ -43,21 +43,24 @@ impl NodesStressTestingScores {
         }
     }
 
-    /// Number of nodes for which the orchestrator has produced at least one reachable sample
-    /// in the configured window. Used by the refresher to gate whether stress-testing data is
-    /// applied at all: if the orchestrator is down or has not yet submitted anything, this
-    /// returns 0 and the refresher falls back to routing × config score only.
+    /// Number of the `eligible` nodes for which the orchestrator has produced at least one
+    /// reachable sample in the configured window. Used by the refresher to gate whether
+    /// stress-testing data is applied at all: if the orchestrator is down or has not yet submitted
+    /// anything, this returns 0 and the refresher falls back to routing × config score only.
+    ///
+    /// Counted over the eligible nodes only, since nym-api stores the stress results of gateways
+    /// whether or not they are in scope, and their samples must not make up for missing ones of
+    /// the nodes that are.
     ///
     /// Note: nodes that were tested but found unreachable (`was_reachable=false`) intentionally
     /// do **not** count here. Counting them would let a single recently-rebooted orchestrator
     /// pass the threshold while every node it touched still scored 0.
-    pub(crate) fn available_count(&self) -> usize {
-        self.inner
+    pub(crate) fn available_count(&self, eligible: &[NodeId]) -> usize {
+        eligible
             .iter()
-            .filter(|(_, v)| match v {
-                Ok(score) => score.was_reachable,
-                Err(_) => false,
-            })
+            .filter(
+                |node_id| matches!(self.inner.get(node_id), Some(Ok(score)) if score.was_reachable),
+            )
             .count()
     }
 }
@@ -108,5 +111,34 @@ impl NodesRoutingScores {
             }
             None => RoutingScore::zero(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reachable() -> StressTestingScore {
+        StressTestingScore {
+            score: 1.0,
+            was_reachable: true,
+        }
+    }
+
+    // nodes 2 and 3 have reachable samples but only node 1 is eligible, so they must not stand in
+    // for it
+    #[test]
+    fn stress_availability_counts_only_the_eligible_nodes() {
+        let scores = NodesStressTestingScores {
+            inner: HashMap::from([
+                (1, Ok(StressTestingScore::unreachable())),
+                (2, Ok(reachable())),
+                (3, Ok(reachable())),
+            ]),
+        };
+
+        assert_eq!(scores.available_count(&[1]), 0);
+        assert_eq!(scores.available_count(&[1, 2]), 1);
+        assert_eq!(scores.available_count(&[1, 2, 3, 4]), 2);
     }
 }

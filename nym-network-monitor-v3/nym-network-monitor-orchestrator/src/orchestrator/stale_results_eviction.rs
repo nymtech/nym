@@ -1,11 +1,11 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::orchestrator::offset_interval;
 use crate::orchestrator::prometheus::{PROMETHEUS_METRICS, PrometheusMetric};
 use crate::storage::NetworkMonitorStorage;
 use nym_task::ShutdownToken;
 use std::time::Duration;
-use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tracing::{debug, error, info};
 
 /// The value configuration the eviction task needs, grouped so construction takes one bundle
@@ -169,13 +169,6 @@ impl StaleResultsEviction {
 
         info!("stale results eviction stopped");
     }
-}
-
-/// An interval whose first tick is one whole period away rather than immediate.
-fn offset_interval(period: Duration) -> tokio::time::Interval {
-    let mut interval = interval_at(Instant::now() + period, period);
-    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    interval
 }
 
 #[cfg(test)]

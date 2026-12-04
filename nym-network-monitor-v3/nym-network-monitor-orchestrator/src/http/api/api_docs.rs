@@ -35,6 +35,12 @@ impl Modify for SecurityAddon {
                 SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
             );
 
+            // Ed25519 JWT signed by an audit key, authorising access to results and aggregates
+            components.add_security_scheme(
+                "audit_token",
+                SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+            );
+
             // token authorising monitor agents
             components.add_security_scheme(
                 "agents_token",

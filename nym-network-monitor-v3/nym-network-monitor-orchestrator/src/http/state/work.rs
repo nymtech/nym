@@ -184,6 +184,14 @@ impl FiveHopMixnetRunConfig {
     }
 }
 
+/// An assignment handed to an agent, with how long the agent holds it.
+pub(super) struct LeasedAssignment {
+    pub(super) assignment: WorkAssignment,
+
+    /// The lease budget of the kind handed out, or the run timeout of a five-hop mixnet run.
+    pub(super) lease: Duration,
+}
+
 /// Hands out work, a due five-hop mixnet run ahead of the most overdue one-hop kind, and stores its results.
 #[derive(Clone)]
 pub(crate) struct WorkManager {
@@ -196,17 +204,18 @@ pub(crate) struct WorkManager {
 }
 
 impl WorkManager {
-    /// A five-hop mixnet run when one can be handed out, else one assignment of the most overdue one-hop kind.
+    /// A five-hop mixnet run when one can be handed out, else one assignment of the most overdue
+    /// one-hop kind, recorded against the agent at `agent_address`.
     pub(super) async fn assign_work(
         &self,
         storage: &NetworkMonitorStorage,
-    ) -> Result<Option<WorkAssignment>, ApiError> {
+        agent_address: SocketAddr,
+    ) -> Result<Option<LeasedAssignment>, ApiError> {
         if let Some(run) = self.assign_five_hop_mixnet(storage).await? {
-            return Ok(Some(WorkAssignment::FiveHopMixnet(run)));
+            return Ok(Some(run));
         }
 
-        let assignment = self.assign_one_hop_mixnet(storage).await?;
-        Ok(assignment.map(WorkAssignment::OneHopMixnet))
+        self.assign_one_hop_mixnet(storage, agent_address).await
     }
 
     /// A due five-hop mixnet run through freshly drawn gateways. `None` when five-hop liveness is
@@ -214,7 +223,7 @@ impl WorkManager {
     async fn assign_five_hop_mixnet(
         &self,
         storage: &NetworkMonitorStorage,
-    ) -> Result<Option<FiveHopMixnetAssignment>, ApiError> {
+    ) -> Result<Option<LeasedAssignment>, ApiError> {
         let Some(config) = &self.five_hop_mixnet else {
             return Ok(None);
         };
@@ -257,9 +266,12 @@ impl WorkManager {
         };
 
         info!("handing out five-hop mixnet run {run_id} through gateways {node_ids:?}");
-        Ok(Some(FiveHopMixnetAssignment {
-            id: run_id,
-            gateways,
+        Ok(Some(LeasedAssignment {
+            assignment: WorkAssignment::FiveHopMixnet(FiveHopMixnetAssignment {
+                id: run_id,
+                gateways,
+            }),
+            lease: config.run_timeout,
         }))
     }
 
@@ -276,7 +288,8 @@ impl WorkManager {
     async fn assign_one_hop_mixnet(
         &self,
         storage: &NetworkMonitorStorage,
-    ) -> Result<Option<OneHopMixnetAssignment>, ApiError> {
+        agent_address: SocketAddr,
+    ) -> Result<Option<LeasedAssignment>, ApiError> {
         let mut due = Vec::with_capacity(self.one_hop_mixnet_schedules.len());
         for schedule in &self.one_hop_mixnet_schedules {
             let head = storage
@@ -292,22 +305,30 @@ impl WorkManager {
         due.sort_by_key(|(head, _)| *head);
 
         for (_, schedule) in due {
-            if let Some(assignment) = self.assign_one_hop_mixnet_kind(storage, schedule).await? {
-                return Ok(Some(assignment));
+            if let Some(assignment) = self
+                .assign_one_hop_mixnet_kind(storage, schedule, agent_address)
+                .await?
+            {
+                return Ok(Some(LeasedAssignment {
+                    assignment: WorkAssignment::OneHopMixnet(assignment),
+                    lease: schedule.lease_budget,
+                }));
             }
         }
 
         Ok(None)
     }
 
-    /// Dispatches the most overdue nodes of `schedule.kind`, or `None` if it has no work.
+    /// Dispatches the most overdue nodes of `schedule.kind` to the agent at `agent_address`, or
+    /// `None` if it has no work.
     async fn assign_one_hop_mixnet_kind(
         &self,
         storage: &NetworkMonitorStorage,
         schedule: &KindSchedule,
+        agent_address: SocketAddr,
     ) -> Result<Option<OneHopMixnetAssignment>, ApiError> {
         let targets = storage
-            .assign_next_testruns(schedule)
+            .assign_next_testruns(schedule, agent_address)
             .await
             .map_err(|err| storage_failure("testrun assignment", err))?;
 
@@ -461,9 +482,9 @@ mod assignment_tests {
     use super::*;
     use crate::orchestrator::config::{Config, test_config};
     use crate::storage::models::{
-        FIXTURE_EPOCH, FIXTURE_SEEN_AT, NymNode, aggregate, five_hop_mixnet_batch, gateway,
-        gateway_liveness_measurements, gateway_stress_measurements, minimal_measurements,
-        minimal_test_run, mixnode,
+        FIXTURE_AGENT_ADDRESS, FIXTURE_EPOCH, FIXTURE_SEEN_AT, NymNode, aggregate,
+        five_hop_mixnet_batch, gateway, gateway_liveness_measurements, gateway_stress_measurements,
+        minimal_measurements, minimal_test_run, mixnode,
     };
     use nym_validator_client::nyxd::nym_mixnet_contract_common::EpochId;
     use std::collections::HashMap;
@@ -508,7 +529,7 @@ mod assignment_tests {
         };
         storage
             .storage_manager
-            .insert_test_run(&run, &minimal_measurements(kind))
+            .insert_test_run(&run, None, &minimal_measurements(kind))
             .await
             .unwrap();
     }
@@ -517,7 +538,14 @@ mod assignment_tests {
         manager: &WorkManager,
         storage: &NetworkMonitorStorage,
     ) -> Option<OneHopMixnetAssignment> {
-        manager.assign_one_hop_mixnet(storage).await.unwrap()
+        let leased = manager
+            .assign_one_hop_mixnet(storage, FIXTURE_AGENT_ADDRESS)
+            .await
+            .unwrap()?;
+        let WorkAssignment::OneHopMixnet(assignment) = leased.assignment else {
+            panic!("a one-hop hand-out carried a five-hop mixnet run");
+        };
+        Some(assignment)
     }
 
     fn minutes(minutes: u64) -> Duration {
@@ -552,7 +580,7 @@ mod assignment_tests {
         ] {
             storage
                 .storage_manager
-                .insert_test_run(&run, &measurements)
+                .insert_test_run(&run, None, &measurements)
                 .await
                 .unwrap();
         }
@@ -562,7 +590,11 @@ mod assignment_tests {
         manager: &WorkManager,
         storage: &NetworkMonitorStorage,
     ) -> Option<WorkAssignment> {
-        manager.assign_work(storage).await.unwrap()
+        manager
+            .assign_work(storage, FIXTURE_AGENT_ADDRESS)
+            .await
+            .unwrap()
+            .map(|leased| leased.assignment)
     }
 
     /// An entry for a session through `gateway_node_id` that failed.
@@ -1071,6 +1103,7 @@ mod five_hop_mixnet_draw {
         let run = |measurements: RunMeasurements| CompletedTestRun {
             id: node_id,
             run: minimal_test_run(node_id),
+            agent_address: None,
             measurements,
         };
         FiveHopMixnetGatewayCandidate {

@@ -42,7 +42,6 @@ pub(crate) async fn execute(args: Args, kind: TestKind) -> anyhow::Result<()> {
     .run(|report| async move {
         // nothing to submit to from here, so both phases are simply logged
         info!("{:#?}", report.result);
-        Ok(())
     })
     .await
 }

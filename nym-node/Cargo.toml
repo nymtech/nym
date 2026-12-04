@@ -147,6 +147,8 @@ harness = false
 [dev-dependencies]
 nym-lp = { workspace = true, default-features = true, features = ["mock"] }
 criterion = { workspace = true, features = ["async_tokio"] }
+# for building network monitors contract entries as the start-up query returns them
+cosmwasm-std = { workspace = true }
 nym-test-utils = { workspace = true }
 # for standing up an in-memory gateway storage in final-hop tests, and registering a client in it
 nym-gateway-requests = { workspace = true }

@@ -31,6 +31,12 @@ tracing.workspace = true
 utoipa = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
+nym-crypto = { workspace = true, optional = true, features = ["asymmetric"] }
+nym-jwt = { workspace = true, optional = true }
+
+[dev-dependencies]
+nym-test-utils = { workspace = true, features = ["crypto-helpers"] }
+
 [features]
 default = []
 output = [
@@ -51,6 +57,8 @@ middleware = [
     "tower",
     "zeroize"
 ]
+
+jwt = ["middleware", "dep:nym-crypto", "dep:nym-jwt"]
 
 utoipa = ["dep:utoipa"]
 

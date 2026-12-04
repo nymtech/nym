@@ -18,5 +18,4 @@ COPY --from=builder /usr/src/nym/target/release/nym-network-monitor-agent ./
 COPY --from=builder /usr/src/nym/nym-network-monitor-v3/nym-network-monitor-agent/entrypoint.sh ./
 RUN chmod +x /nym/entrypoint.sh
 
-ENV SLEEP_TIME=5
 ENTRYPOINT [ "/nym/entrypoint.sh" ]

@@ -362,7 +362,7 @@ pub enum PrometheusMetric {
     ExcludedNodes,
 
     #[strum(props(
-        help = "The agents that have requested work within the configured liveness window. A drop against its own recent baseline is partial fleet loss, which no throughput signal reveals, because work is pulled and the survivors simply take more of it"
+        help = "The agents alive: within 30 seconds of their last request for work or of the end of their lease. A drop against its own recent baseline is partial fleet loss, which no throughput signal reveals, because work is pulled and the survivors simply take more of it"
     ))]
     AgentsSeenRecently,
 
@@ -370,6 +370,11 @@ pub enum PrometheusMetric {
         help = "The completed scheduling-telemetry ticks. Should this stop advancing, every gauge above goes stale while reporting a perfectly idle fleet, so alert on it"
     ))]
     MetricsTaskTicksTotal,
+
+    #[strum(props(
+        help = "1 while the latest verdict says the monitor is running behind, 0 otherwise, set on every scheduling-telemetry tick. The same answer the public health route gives; the summary route says which check failed"
+    ))]
+    RunningBehind,
 
     // Performance contract submission. Alert when the last complete epoch stops advancing.
     #[strum(props(
@@ -381,6 +386,11 @@ pub enum PrometheusMetric {
         help = "1 when the coverage guard omitted a kind from the last submitted epoch, as too few eligible nodes had a reachable aggregate. A gateway-only node whose kind is omitted submits nothing"
     ))]
     PerformanceSubmissionKindOmitted,
+
+    #[strum(props(
+        help = "The orchestrator's own balance, in unym, which pays its transaction fees. Read on the balance check interval; a failed read leaves the last value"
+    ))]
+    OrchestratorBalanceUnym,
 }
 
 impl PrometheusMetric {
@@ -500,9 +510,11 @@ impl PrometheusMetric {
             | PrometheusMetric::TestablePopulation
             | PrometheusMetric::ExcludedNodes
             | PrometheusMetric::AgentsSeenRecently
+            | PrometheusMetric::RunningBehind
             | PrometheusMetric::FiveHopLivenessFitGateways
             | PrometheusMetric::FiveHopLivenessKeptSessions
-            | PrometheusMetric::FiveHopLivenessDiscardedSessions => int_gauge(&name, help, labels),
+            | PrometheusMetric::FiveHopLivenessDiscardedSessions
+            | PrometheusMetric::OrchestratorBalanceUnym => int_gauge(&name, help, labels),
             // a required rate is a small fraction of an assignment per second, so an integer gauge
             // would read zero for every realistic population
             PrometheusMetric::RequiredAssignmentRate => float_gauge(&name, help, labels),
@@ -727,7 +739,7 @@ mod tests {
         // a sanity check for anyone adding new metrics. if this test fails,
         // make sure any methods on `PrometheusMetric` enum don't need updating
         // or require custom Display impl
-        assert_eq!(37, PrometheusMetric::COUNT)
+        assert_eq!(39, PrometheusMetric::COUNT)
     }
 
     #[test]

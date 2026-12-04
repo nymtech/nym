@@ -68,6 +68,7 @@ members = [
     "common/http-api-common",
     "common/inclusion-probability",
     "common/ip-packet-requests",
+    "common/jwt",
     "common/ledger",
     "common/lthash",
     "common/mixnode-common",
@@ -508,7 +509,8 @@ nym-http-api-common = { version = "3.0.1", path = "common/http-api-common", defa
 nym-id = { version = "3.0.1", path = "common/nym-id" }
 nym-ip-packet-client = { version = "3.0.1", path = "nym-ip-packet-client" }
 nym-ip-packet-requests = { version = "3.0.1", path = "common/ip-packet-requests" }
-nym-lp = { version = "3.0.1", path = "common/nym-lp" }
+nym-jwt = { version = "3.0.1", path = "common/jwt" }
+nym-lp ={ version = "3.0.1", path = "common/nym-lp" }
 nym-lp-gateway-client = { version = "3.0.1", path = "common/client-libs/nym-lp-gateway-client" }
 nym-lp-data = { version = "3.0.1", path = "common/nym-lp-data" }
 nym-lthash = { version = "3.0.1", path = "common/lthash" }

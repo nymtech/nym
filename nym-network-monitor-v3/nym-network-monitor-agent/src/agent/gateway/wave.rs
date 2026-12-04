@@ -119,7 +119,7 @@ impl GatewayWave {
     pub(crate) async fn run<F, Fut>(self, report: F) -> anyhow::Result<()>
     where
         F: Fn(ProbeReport) -> Fut,
-        Fut: Future<Output = anyhow::Result<()>>,
+        Fut: Future<Output = ()>,
     {
         let GatewayWave {
             config,

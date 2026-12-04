@@ -1,6 +1,7 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::orchestrator::offset_interval;
 use crate::orchestrator::prometheus::{PROMETHEUS_METRICS, PrometheusMetric, SubmissionOutcome};
 use crate::storage::NetworkMonitorStorage;
 use crate::storage::models::{CompletedTestRun, TestKind};
@@ -21,7 +22,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use strum::IntoEnumIterator;
 use time::OffsetDateTime;
-use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tracing::{error, info, warn};
 
 /// The nym-api calls a submission sweep makes, one per stream.
@@ -327,11 +327,7 @@ impl<C: BatchSubmission> ResultSubmitter<C> {
     /// submission is attempted. `MissedTickBehavior::Delay` avoids burst catch-up ticks if a
     /// sweep runs long under DB or network pressure.
     pub(crate) async fn run(&self) {
-        let mut interval = interval_at(
-            Instant::now() + self.submission_interval,
-            self.submission_interval,
-        );
-        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut interval = offset_interval(self.submission_interval);
 
         loop {
             tokio::select! {
@@ -549,7 +545,11 @@ mod tests {
                 .unwrap();
             storage
                 .storage_manager
-                .insert_test_run(&minimal_test_run(node_id), &minimal_measurements(*kind))
+                .insert_test_run(
+                    &minimal_test_run(node_id),
+                    None,
+                    &minimal_measurements(*kind),
+                )
                 .await
                 .unwrap();
         }
@@ -799,7 +799,7 @@ mod tests {
         ] {
             storage
                 .storage_manager
-                .insert_test_run(&minimal_test_run(1), &measurements)
+                .insert_test_run(&minimal_test_run(1), None, &measurements)
                 .await
                 .unwrap();
         }

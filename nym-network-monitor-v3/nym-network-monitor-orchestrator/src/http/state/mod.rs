@@ -23,9 +23,11 @@ use tracing::error;
 
 pub(crate) mod agents;
 mod five_hop_mixnet_session_export;
+pub(crate) mod summary;
 pub(crate) mod work;
 
 use agents::KnownAgents;
+use summary::SummaryState;
 use work::{WorkManager, storage_failure};
 
 /// Lifts a stored run into its public shape. A value that will not decode is corruption, for the
@@ -47,6 +49,8 @@ pub(crate) struct AppState {
     pub(crate) storage: NetworkMonitorStorage,
 
     pub(crate) validator_client: SigningClient,
+
+    pub(crate) summary: SummaryState,
 }
 
 impl AppState {
@@ -55,6 +59,7 @@ impl AppState {
         agents: KnownAgents,
         storage: NetworkMonitorStorage,
         validator_client: SigningClient,
+        summary: SummaryState,
     ) -> Self {
         AppState {
             agents,
@@ -64,13 +69,27 @@ impl AppState {
                 five_hop_mixnet: config.five_hop_mixnet_run_config(),
             },
             validator_client,
+            summary,
         }
     }
 
-    /// Hands the requesting agent a due five-hop mixnet run, else one assignment of whichever
-    /// enabled one-hop kind is most overdue. `None` when nothing is due.
-    pub(crate) async fn assign_work(&self) -> Result<Option<WorkAssignment>, ApiError> {
-        self.work_manager.assign_work(&self.storage).await
+    /// Hands the agent at `agent_address` a due five-hop mixnet run, else one assignment of
+    /// whichever enabled one-hop kind is most overdue, and records when its lease ends. `None` when
+    /// nothing is due.
+    pub(crate) async fn assign_work(
+        &self,
+        agent_address: SocketAddr,
+    ) -> Result<Option<WorkAssignment>, ApiError> {
+        let Some(leased) = self
+            .work_manager
+            .assign_work(&self.storage, agent_address)
+            .await?
+        else {
+            return Ok(None);
+        };
+
+        self.agents.record_lease(agent_address, leased.lease).await;
+        Ok(Some(leased.assignment))
     }
 
     /// Persists a completed test run result with its measurements, under the kind the orchestrator
@@ -181,11 +200,20 @@ impl AppState {
             .await
             .map_err(|err| storage_failure("get_testruns_in_progress_paginated", err))?;
 
+        let items = in_progress
+            .into_iter()
+            .map(TestRunInProgressData::try_from)
+            .collect::<anyhow::Result<Vec<_>>>()
+            .map_err(|err| {
+                error!("could not build an in-progress testrun out of a stored row: {err}");
+                ApiError::MalformedStoredData
+            })?;
+
         Ok(PagedResult {
             page: pagination.page(),
-            per_page: in_progress.len(),
+            per_page: items.len(),
             total,
-            items: in_progress.into_iter().map(Into::into).collect(),
+            items,
         })
     }
 

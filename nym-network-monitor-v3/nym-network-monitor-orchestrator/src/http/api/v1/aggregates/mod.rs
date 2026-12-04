@@ -28,7 +28,7 @@ use nym_validator_client::client::NodeId;
     params(("mixnet_epoch" = u32, Path, description = "Absolute mixnet epoch id")),
     path = "/epoch/{mixnet_epoch}",
     context_path = "/v1/aggregates",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (Vec<NodeEpochAggregates> = "application/json"),
@@ -60,7 +60,7 @@ async fn get_epoch_aggregates(
     ),
     path = "/nym-node/{node_id}/epoch/{mixnet_epoch}",
     context_path = "/v1/aggregates",
-    security(("metrics_and_results_token" = [])),
+    security(("metrics_and_results_token" = []), ("audit_token" = [])),
     responses(
         (status = 200, content(
             (NodeEpochAggregates = "application/json"),

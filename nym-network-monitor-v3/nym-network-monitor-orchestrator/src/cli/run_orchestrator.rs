@@ -124,9 +124,21 @@ pub(crate) struct Args {
     #[clap(long, env = NYM_NETWORK_MONITOR_HTTP_SERVER_BIND_ADDRESS_ARG, default_value = "0.0.0.0:8080")]
     http_server_bind_address: SocketAddr,
 
+    /// Public URL of this orchestrator's HTTP API, announced on chain (e.g.
+    /// `https://monitor.example.com`). What the outside reaches, not the bind address.
+    #[clap(long, env = NYM_NETWORK_MONITOR_PUBLIC_API_URL_ARG)]
+    public_api_url: Url,
+
     /// HTTP endpoint of the nym-api to which test results are submitted.
+    /// If not provided, the network's default is used.
     #[clap(long, env = NYM_NETWORK_MONITOR_NYM_API_ENDPOINT_ARG)]
-    nym_api_endpoint: Url,
+    nym_api_endpoint: Option<Url>,
+
+    /// Whether test results are posted to the nym-api, which then has to recognise this
+    /// orchestrator at start-up (e.g. `--nym-api-submission-enabled true`). Takes an explicit
+    /// value, like `--performance-submission-enabled`.
+    #[clap(long, env = NYM_NETWORK_MONITOR_NYM_API_SUBMISSION_ENABLED_ARG, action = clap::ArgAction::Set, default_value_t = false)]
+    nym_api_submission_enabled: bool,
 
     /// Mnemonic of the account used to authorise network monitor agents in the
     /// network monitors contract.
@@ -206,12 +218,6 @@ pub(crate) struct Args {
     #[clap(long, env = NYM_NETWORK_MONITOR_METRICS_REFRESH_INTERVAL_ARG, value_parser = humantime::parse_duration, default_value = "15s")]
     metrics_refresh_interval: Duration,
 
-    /// How recently an agent must have requested work to be counted as part of the working fleet
-    /// (e.g. `15m`). Should be a few multiples of however often this deployment invokes its agents,
-    /// so that a healthy agent is never missed between two of its own invocations.
-    #[clap(long, env = NYM_NETWORK_MONITOR_AGENT_LIVENESS_WINDOW_ARG, value_parser = humantime::parse_duration, default_value = "15m")]
-    agent_liveness_window: Duration,
-
     /// How often in-flight leases past their deadline are released, freeing their nodes for
     /// reassignment (e.g. `30s`). Must not exceed the shortest configured lease budget, since a
     /// lease still held past its deadline keeps its node out of every assignment.
@@ -282,6 +288,22 @@ pub(crate) struct Args {
     /// omitted for every node, so a measuring fault reads as missing data rather than as zeros.
     #[clap(long, env = NYM_NETWORK_MONITOR_PERFORMANCE_SUBMISSION_COVERAGE_THRESHOLD_ARG, default_value_t = 0.5)]
     performance_submission_coverage_threshold: f64,
+
+    /// How often the audit keys are read again from the network monitors contract (e.g. `10m`).
+    #[clap(long, env = NYM_NETWORK_MONITOR_AUDIT_KEY_REFRESH_INTERVAL_ARG, value_parser = humantime::parse_duration, default_value = "10m")]
+    audit_key_refresh_interval: Duration,
+
+    /// How often this orchestrator's agents that have gone are revoked on chain (e.g. `24h`).
+    #[clap(long, env = NYM_NETWORK_MONITOR_STALE_AGENT_SWEEP_INTERVAL_ARG, value_parser = humantime::parse_duration, default_value = "24h")]
+    stale_agent_sweep_interval: Duration,
+
+    /// How long an agent may go without being alive before the sweep revokes it (e.g. `24h`).
+    #[clap(long, env = NYM_NETWORK_MONITOR_STALE_AGENT_AGE_ARG, value_parser = humantime::parse_duration, default_value = "24h")]
+    stale_agent_age: Duration,
+
+    /// How often the balance of the orchestrator's own account is read (e.g. `10m`).
+    #[clap(long, env = NYM_NETWORK_MONITOR_BALANCE_CHECK_INTERVAL_ARG, value_parser = humantime::parse_duration, default_value = "10m")]
+    balance_check_interval: Duration,
 }
 
 impl Args {
@@ -295,7 +317,9 @@ impl Args {
         let config = Config {
             nyxd_rpc_endpoint: self.rpc_url.clone(),
             nym_api_endpoint: self.nym_api_endpoint.clone(),
+            nym_api_submission_enabled: self.nym_api_submission_enabled,
             http_server_bind_address: self.http_server_bind_address,
+            public_api_url: self.public_api_url.clone(),
             test_interval: self.test_interval,
             test_timeout: self.test_timeout,
             mixnode_stress_enabled: self.mixnode_stress_enabled,
@@ -339,7 +363,6 @@ impl Args {
             chain_authorisation_check_retry_delay: self.chain_authorisation_check_retry_delay,
             result_submission_interval: self.result_submission_interval,
             metrics_refresh_interval: self.metrics_refresh_interval,
-            agent_liveness_window: self.agent_liveness_window,
             lease_release_interval: self.lease_release_interval,
             retention_sweep_interval: self.retention_sweep_interval,
             result_submission_batch_size: self.result_submission_batch_size.get(),
@@ -357,6 +380,10 @@ impl Args {
             performance_submission_batch_size: self.performance_submission_batch_size,
             performance_submission_coverage_threshold: self
                 .performance_submission_coverage_threshold,
+            audit_key_refresh_interval: self.audit_key_refresh_interval,
+            stale_agent_sweep_interval: self.stale_agent_sweep_interval,
+            stale_agent_age: self.stale_agent_age,
+            balance_check_interval: self.balance_check_interval,
         };
 
         // built, then checked: a config that cannot produce sound aggregates is rejected here rather
@@ -450,8 +477,8 @@ mod tests {
         "agents-token",
         "--metrics-and-results-token",
         "metrics-token",
-        "--nym-api-endpoint",
-        "https://nym-api.example.com/api",
+        "--public-api-url",
+        "https://monitor.example.com",
         "--mnemonic",
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "--database-path",

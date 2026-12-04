@@ -70,6 +70,25 @@ pub trait NetworkMonitorsSigningClient {
         .await
     }
 
+    /// Announce (or change) the public URL of the calling orchestrator's HTTP API.
+    ///
+    /// The caller must already be an authorised orchestrator; the contract checks only that `url`
+    /// is non-empty and within its length limit.
+    async fn update_orchestrator_api_url(
+        &self,
+        url: String,
+        fee: Option<Fee>,
+    ) -> Result<ExecuteResult, NyxdError> {
+        let msg = NetworkMonitorsExecuteMsg::UpdateOrchestratorApiUrl { url };
+        self.execute_network_monitors_contract(
+            fee,
+            msg,
+            "NetworkMonitorsExecuteMsg::UpdateOrchestratorApiUrl".into(),
+            vec![],
+        )
+        .await
+    }
+
     async fn revoke_network_monitor_orchestrator(
         &self,
         address: String,
@@ -136,6 +155,38 @@ pub trait NetworkMonitorsSigningClient {
         )
         .await
     }
+
+    /// Add a base-58 encoded ed25519 public key to the audit keys. Admin only.
+    async fn add_audit_key(
+        &self,
+        key: String,
+        fee: Option<Fee>,
+    ) -> Result<ExecuteResult, NyxdError> {
+        let msg = NetworkMonitorsExecuteMsg::AddAuditKey { key };
+        self.execute_network_monitors_contract(
+            fee,
+            msg,
+            "NetworkMonitorsExecuteMsg::AddAuditKey".into(),
+            vec![],
+        )
+        .await
+    }
+
+    /// Remove a key from the audit keys. Admin only.
+    async fn remove_audit_key(
+        &self,
+        key: String,
+        fee: Option<Fee>,
+    ) -> Result<ExecuteResult, NyxdError> {
+        let msg = NetworkMonitorsExecuteMsg::RemoveAuditKey { key };
+        self.execute_network_monitors_contract(
+            fee,
+            msg,
+            "NetworkMonitorsExecuteMsg::RemoveAuditKey".into(),
+            vec![],
+        )
+        .await
+    }
 }
 
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
@@ -186,6 +237,9 @@ mod tests {
             ExecuteMsg::UpdateOrchestratorIdentityKey { key } => {
                 client.update_orchestrator_identity_key(key, None).ignore()
             }
+            ExecuteMsg::UpdateOrchestratorApiUrl { url } => {
+                client.update_orchestrator_api_url(url, None).ignore()
+            }
             ExecuteMsg::RevokeNetworkMonitorOrchestrator { address } => client
                 .revoke_network_monitor_orchestrator(address, None)
                 .ignore(),
@@ -209,6 +263,8 @@ mod tests {
             ExecuteMsg::RevokeAllNetworkMonitors => {
                 client.revoke_all_network_monitors(None).ignore()
             }
+            ExecuteMsg::AddAuditKey { key } => client.add_audit_key(key, None).ignore(),
+            ExecuteMsg::RemoveAuditKey { key } => client.remove_audit_key(key, None).ignore(),
         };
     }
 }

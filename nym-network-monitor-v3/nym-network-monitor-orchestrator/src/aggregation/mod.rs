@@ -199,6 +199,7 @@ mod tests {
         CompletedTestRun {
             id: 0,
             run: minimal_test_run(node_id),
+            agent_address: None,
             measurements: RunMeasurements::MixnodeStress {
                 mix_forwarding: InterfaceMeasurement {
                     packets_sent: sent,

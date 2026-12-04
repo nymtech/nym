@@ -120,6 +120,7 @@ pub(crate) struct MixnodeTestRunRow {
     pub(crate) test_timestamp: OffsetDateTime,
     pub(crate) time_taken_us: i64,
     pub(crate) error: Option<String>,
+    pub(crate) agent_address: Option<String>,
 
     pub(crate) mix_forwarding_ingress_noise_handshake_us: Option<i64>,
     pub(crate) mix_forwarding_egress_noise_handshake_us: Option<i64>,
@@ -183,6 +184,7 @@ impl MixnodeTestRunRow {
                 time_taken_us: self.time_taken_us,
                 error: self.error,
             },
+            agent_address: self.agent_address,
             measurements,
         }
     }
@@ -199,6 +201,7 @@ pub(crate) struct GatewayTestRunRow {
     pub(crate) test_timestamp: OffsetDateTime,
     pub(crate) time_taken_us: i64,
     pub(crate) error: Option<String>,
+    pub(crate) agent_address: Option<String>,
 
     pub(crate) client_ingest_ingress_noise_handshake_us: Option<i64>,
     pub(crate) client_ingest_egress_noise_handshake_us: Option<i64>,
@@ -308,6 +311,7 @@ impl GatewayTestRunRow {
                 time_taken_us: self.time_taken_us,
                 error: self.error,
             },
+            agent_address: self.agent_address,
             measurements,
         }
     }
@@ -345,6 +349,10 @@ pub(crate) struct CompletedTestRun {
     /// The id the run is stored under, unique only within its kind.
     pub(crate) id: i64,
     pub(crate) run: NewTestRun,
+
+    /// The ipv4 mixnet address announced by the agent the run was handed to; `None` for a run
+    /// stored before that was recorded.
+    pub(crate) agent_address: Option<String>,
     pub(crate) measurements: RunMeasurements,
 }
 
@@ -381,8 +389,8 @@ fn delivery_score(measurement: &InterfaceMeasurement) -> f64 {
 }
 
 /// Lifts a completed run into the public [`TestRunData`] shape: narrows `node_id` to the API's
-/// `u32`, decodes the tested address and converts the run's microsecond duration back into a
-/// `std::time::Duration`. The orchestrator writes the address itself, so a failure means
+/// `u32`, decodes the tested and agent addresses and converts the run's microsecond duration back
+/// into a `std::time::Duration`. The orchestrator writes both addresses itself, so a failure means
 /// corruption.
 impl TryFrom<CompletedTestRun> for TestRunData {
     type Error = anyhow::Error;
@@ -397,6 +405,11 @@ impl TryFrom<CompletedTestRun> for TestRunData {
                 .tested_address
                 .parse()
                 .context("invalid tested_address")?,
+            agent: completed
+                .agent_address
+                .map(|address| address.parse())
+                .transpose()
+                .context("invalid agent_address")?,
             test_timestamp: run.test_timestamp,
             result: TestRunResult {
                 time_taken: us_to_duration(run.time_taken_us),
@@ -632,21 +645,47 @@ pub(crate) struct TestRunInProgress {
     /// from here is what keeps the orchestrator from trusting an agent's echo of a value the
     /// orchestrator itself chose.
     pub(crate) test_kind: TestKind,
+
+    /// The ipv4 mixnet address announced by the agent the run was handed to; `None` for a run
+    /// handed out before that was recorded.
+    pub(crate) agent_address: Option<String>,
 }
 
 /// Lifts a `testrun_in_progress` row into the public shape, narrowing `node_id` from the
-/// sqlx-native `i64` to the API's `u32`. The lease and kind come across as stored: they are what
-/// the orchestrator chose at dispatch, so the read surface shows what an agent was actually asked
-/// for rather than what it later claims to have run.
-impl From<TestRunInProgress> for TestRunInProgressData {
-    fn from(row: TestRunInProgress) -> Self {
-        TestRunInProgressData {
+/// sqlx-native `i64` to the API's `u32` and decoding the agent address. The lease, kind and agent
+/// come across as stored: they are what the orchestrator chose at dispatch, so the read surface
+/// shows what an agent was actually asked for rather than what it later claims to have run. The
+/// orchestrator writes the address itself, so a failure means corruption.
+impl TryFrom<TestRunInProgress> for TestRunInProgressData {
+    type Error = anyhow::Error;
+
+    fn try_from(row: TestRunInProgress) -> Result<Self, Self::Error> {
+        Ok(TestRunInProgressData {
             node_id: row.node_id as u32,
             test_kind: row.test_kind.into(),
+            agent: row
+                .agent_address
+                .map(|address| address.parse())
+                .transpose()
+                .context("invalid agent_address")?,
             started_at: row.started_at,
             expires_at: row.expires_at,
-        }
+        })
     }
+}
+
+/// One agent's one-hop results since a cutoff, summed across the four result tables, for the
+/// summary's per-agent figures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentRecentResults {
+    /// The ipv4 mixnet address the agent announced.
+    pub(crate) agent_address: String,
+
+    /// How many results the agent returned.
+    pub(crate) results: i64,
+
+    /// How many of them got no packet back on any interface their kind measures.
+    pub(crate) received_nothing: i64,
 }
 
 /// A node one kind could assign right now: what its probe target is built from, joined onto that
@@ -736,6 +775,10 @@ pub(crate) struct AssignmentRequest {
 
     /// Maximum number of targets to select and lock.
     pub(crate) wave_size: usize,
+
+    /// The ipv4 mixnet address announced by the agent the assignment is handed to, recorded on
+    /// every in-progress row.
+    pub(crate) agent_address: SocketAddr,
 }
 
 /// A node selected for a test run, along with the address that this particular run should target.
@@ -1147,6 +1190,11 @@ impl MixnetEpochFiveHopLiveness {
 #[cfg(test)]
 pub(crate) const FIXTURE_SEEN_AT: OffsetDateTime = time::macros::datetime!(2025-01-01 00:00:00 UTC);
 
+/// The agent every fixture assignment is handed to.
+#[cfg(test)]
+pub(crate) const FIXTURE_AGENT_ADDRESS: SocketAddr =
+    SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1)), 1789);
+
 /// A run against `node_id`, i.e. the baseline a test overrides only the fields it is actually
 /// asserting on.
 #[cfg(test)]
@@ -1491,9 +1539,10 @@ mod tests {
             started_at: datetime!(2026-08-01 00:00:00 UTC),
             expires_at: datetime!(2026-08-01 00:01:00 UTC),
             test_kind: TestKind::GatewayLiveness,
+            agent_address: None,
         };
 
-        let data = TestRunInProgressData::from(row);
+        let data = TestRunInProgressData::try_from(row).unwrap();
 
         assert_eq!(data.node_id, 42);
         assert_eq!(data.test_kind, api::TestKind::GatewayLiveness);
@@ -1524,6 +1573,7 @@ mod tests {
                     time_taken_us: 0,
                     error: None,
                 },
+                agent_address: None,
                 measurements,
             }
         }

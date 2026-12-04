@@ -69,6 +69,28 @@
       "additionalProperties": false
     },
     {
+      "description": "Attempt to update the announced public URL of this orchestrator's HTTP API",
+      "type": "object",
+      "required": [
+        "update_orchestrator_api_url"
+      ],
+      "properties": {
+        "update_orchestrator_api_url": {
+          "type": "object",
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
       "description": "Revoke network monitor orchestrator authorisation.",
       "type": "object",
       "required": [
@@ -160,6 +182,50 @@
       "enum": [
         "revoke_all_network_monitors"
       ]
+    },
+    {
+      "description": "Add a base-58 encoded ed25519 public key to the set of audit keys.",
+      "type": "object",
+      "required": [
+        "add_audit_key"
+      ],
+      "properties": {
+        "add_audit_key": {
+          "type": "object",
+          "required": [
+            "key"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "description": "Remove a key from the set of audit keys.",
+      "type": "object",
+      "required": [
+        "remove_audit_key"
+      ],
+      "properties": {
+        "remove_audit_key": {
+          "type": "object",
+          "required": [
+            "key"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   ]
 }

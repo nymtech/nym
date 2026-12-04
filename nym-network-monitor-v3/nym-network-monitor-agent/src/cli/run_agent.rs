@@ -51,13 +51,15 @@ pub(crate) async fn execute(args: Args) -> anyhow::Result<()> {
 
     tokio::select! {
         // a signal arrived first: `run_until_shutdown` has already cancelled the root token, which is
-        // what stops the wave's listener and every session it holds open. NOT a failure of the run
+        // what stops the wave's listener and every session it holds open. a requested stop is a
+        // normal end, so the process exits zero
         _ = shutdown_manager.run_until_shutdown() => {
-            info!("shut down before the assignment finished");
+            info!("shut down on a stop signal");
             Ok(())
         }
-        // the assignment finished on its own, and its outcome is the PROCESS's outcome: this is a
-        // one-shot job, so a swallowed error here would exit zero on a run that never tested anything
+        // the loop ended on its own, and its outcome is the PROCESS's outcome: `Ok` after the stop
+        // signal, an error on a misconfiguration or a failed assignment, which exits non-zero so the
+        // supervisor shows it
         result = agent_future => result,
     }
 }
@@ -83,16 +85,6 @@ async fn build_and_run_agent(args: Args, shutdown: ShutdownToken) -> anyhow::Res
         shutdown,
     )?;
 
-    // 2. announce the agent to the orchestrator
-    // so that it would be registered in the smart contract
-    // (if it hasn't been announced before)
-    info!("announcing agent information to the orchestrator");
-    agent.announce_agent().await?;
-
-    // 3. query the orchestrator for work assignment and attempt to perform the stress test
-    // of the target node
-    info!("attempting to request a work assignment");
-    agent.perform_work_assignment().await?;
-
-    Ok(())
+    // 2. announce once, then request and execute assignments until the stop signal
+    agent.run().await
 }

@@ -7,6 +7,11 @@ pub mod models;
 #[cfg(feature = "client")]
 pub mod client;
 
+/// The version of the requests, assignments and results the agent and the orchestrator exchange,
+/// which must be equal on both sides. Raise it whenever one of them changes in a way a build of the
+/// other side from before the change cannot read.
+pub const PROTOCOL_VERSION: u32 = 1;
+
 /// Generates a function that returns the full absolute path for a route
 /// by concatenating a parent prefix with a suffix.
 macro_rules! absolute_route {
@@ -26,11 +31,17 @@ pub mod routes {
     pub const SWAGGER: &str = "/swagger";
 
     pub mod v1 {
+        pub const BUILD_INFORMATION: &str = "/build-information";
+        pub const HEALTH: &str = "/health";
+        pub const SUMMARY: &str = "/summary";
         pub const AGENT: &str = "/agent";
         pub const METRICS: &str = "/metrics";
         pub const RESULTS: &str = "/results";
         pub const AGGREGATES: &str = "/aggregates";
 
+        absolute_route!(build_information_absolute, super::V1, BUILD_INFORMATION);
+        absolute_route!(health_absolute, super::V1, HEALTH);
+        absolute_route!(summary_absolute, super::V1, SUMMARY);
         absolute_route!(agent_absolute, super::V1, AGENT);
         absolute_route!(metrics_absolute, super::V1, METRICS);
         absolute_route!(results_absolute, super::V1, RESULTS);

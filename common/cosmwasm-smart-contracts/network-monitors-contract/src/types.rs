@@ -7,6 +7,9 @@ use std::net::SocketAddr;
 
 pub type OrchestratorAddress = Addr;
 
+/// Base-58 encoded ed25519 public key of an audit key holder.
+pub type Bs58AuditKey = str;
+
 #[cw_serde]
 pub struct AuthorisedNetworkMonitorOrchestrator {
     /// The address associated with the network monitor orchestrator.
@@ -18,6 +21,9 @@ pub struct AuthorisedNetworkMonitorOrchestrator {
 
     /// Timestamp of when the network monitor was authorised.
     pub authorised_at: Timestamp,
+
+    /// Public URL of the orchestrator's HTTP API, announced by the orchestrator itself on startup.
+    pub api_url: Option<String>,
 }
 
 #[cw_serde]
@@ -56,6 +62,31 @@ pub struct AuthorisedNetworkMonitorsPagedResponse {
     pub start_next_after: Option<SocketAddr>,
 }
 
+#[cw_serde]
+pub struct AuditKeyMetadata {
+    /// Timestamp of when the admin added the key.
+    pub added_at: Timestamp,
+}
+
+impl AuditKeyMetadata {
+    pub fn new(added_at: Timestamp) -> Self {
+        AuditKeyMetadata { added_at }
+    }
+}
+
+#[cw_serde]
+pub struct AuditKey {
+    /// Base-58 encoded ed25519 public key whose holder may issue audit tokens.
+    pub key: String,
+
+    pub metadata: AuditKeyMetadata,
+}
+
+#[cw_serde]
+pub struct AuditKeysResponse {
+    pub keys: Vec<AuditKey>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +107,28 @@ mod tests {
         let recovered: AuthorisedNetworkMonitor = from_json(stored).unwrap();
         assert!(recovered.bs58_ed25519_identity.is_none());
         assert_eq!(recovered.noise_version, 1);
+    }
+
+    #[test]
+    fn orchestrator_entry_saved_before_the_api_url_field_loads_with_none() {
+        // exactly what the contract wrote before `api_url` existed, which is why the migration
+        // needs no backfill
+        let stored = r#"{
+            "address": "n1foomp",
+            "identity_key": "22222222222222222222222222222222",
+            "authorised_at": "1700000000000000000"
+        }"#;
+
+        let recovered: AuthorisedNetworkMonitorOrchestrator = from_json(stored).unwrap();
+        assert!(recovered.api_url.is_none());
+        assert_eq!(recovered.address, Addr::unchecked("n1foomp"));
+        assert_eq!(
+            recovered.identity_key.as_deref(),
+            Some("22222222222222222222222222222222")
+        );
+        assert_eq!(
+            recovered.authorised_at,
+            Timestamp::from_nanos(1_700_000_000_000_000_000)
+        );
     }
 }

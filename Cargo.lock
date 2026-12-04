@@ -6745,6 +6745,7 @@ dependencies = [
  "cw-utils",
  "futures",
  "handlebars",
+ "humantime",
  "humantime-serde",
  "inquire",
  "k256",
@@ -6765,6 +6766,7 @@ dependencies = [
  "nym-ecash-time",
  "nym-http-api-client",
  "nym-id",
+ "nym-jwt",
  "nym-mixnet-contract-common",
  "nym-multisig-contract-common",
  "nym-network-defaults",
@@ -8008,6 +8010,9 @@ dependencies = [
  "colored",
  "futures",
  "mime",
+ "nym-crypto",
+ "nym-jwt",
+ "nym-test-utils",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -8133,6 +8138,16 @@ dependencies = [
  "tokio-tun",
  "tokio-util",
  "url",
+]
+
+[[package]]
+name = "nym-jwt"
+version = "3.0.1"
+dependencies = [
+ "anyhow",
+ "jwt-simple",
+ "nym-crypto",
+ "nym-test-utils",
 ]
 
 [[package]]
@@ -8473,6 +8488,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "axum-test",
  "clap",
  "cosmwasm-std",
  "futures",
@@ -8483,6 +8499,7 @@ dependencies = [
  "nym-contracts-common",
  "nym-crypto",
  "nym-http-api-common",
+ "nym-jwt",
  "nym-metrics",
  "nym-network-defaults",
  "nym-network-monitor-orchestrator-requests",
@@ -8641,6 +8658,7 @@ dependencies = [
  "clap",
  "colored",
  "console-subscriber",
+ "cosmwasm-std",
  "criterion",
  "crossbeam-channel",
  "csv",

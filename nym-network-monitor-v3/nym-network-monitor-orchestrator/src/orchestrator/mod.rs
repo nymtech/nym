@@ -5,17 +5,22 @@ use crate::aggregation::materialiser::{Materialiser, MaterialiserConfig};
 use crate::http::api::{build_router, run_http_server};
 use crate::http::state::AppState;
 use crate::http::state::agents::KnownAgents;
+use crate::http::state::summary::SummaryState;
+use crate::orchestrator::audit_key_refresher::{AuditKeyRefresher, read_audit_keys};
+use crate::orchestrator::balance_monitor::BalanceMonitor;
 use crate::orchestrator::chain_capability_refresher::ChainCapabilityRefresher;
 use crate::orchestrator::config::Config;
 use crate::orchestrator::node_refresher::NodeRefresher;
 use crate::orchestrator::result_submitter::ResultSubmitter;
 use crate::orchestrator::scheduling_telemetry::SchedulingTelemetry;
+use crate::orchestrator::stale_agent_sweep::StaleAgentSweep;
 use crate::orchestrator::stale_results_eviction::StaleResultsEviction;
 use crate::signing_client::SigningClient;
 use crate::storage::NetworkMonitorStorage;
 use crate::submission::PerformanceSubmitter;
 use anyhow::{Context, bail};
 use nym_crypto::asymmetric::ed25519;
+use nym_http_api_common::middleware::bearer_auth::VerificationKeys;
 use nym_task::ShutdownManager;
 use nym_validator_client::client::NymApiClientExt;
 use nym_validator_client::nyxd::contract_traits::{
@@ -23,21 +28,42 @@ use nym_validator_client::nyxd::contract_traits::{
     PerformanceQueryClient,
 };
 use nym_validator_client::nyxd::error::NyxdError;
+use nym_validator_client::nyxd::nym_network_monitors_contract_common::AuthorisedNetworkMonitorOrchestrator;
 use nym_validator_client::nyxd::{AccountId, bip39};
 use nym_validator_client::rpc::TendermintRpcClientExt;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::sleep;
+use time::OffsetDateTime;
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep};
 use tracing::{info, warn};
 use zeroize::Zeroizing;
 
+mod audit_key_refresher;
+mod balance_monitor;
 mod chain_capability_refresher;
 pub(crate) mod config;
 mod node_refresher;
 pub(crate) mod prometheus;
 mod result_submitter;
 mod scheduling_telemetry;
+mod stale_agent_sweep;
 mod stale_results_eviction;
+
+/// Balance, in unym, below which the orchestrator warns and refuses to start: about a week of
+/// submission fees (100 NYM).
+const BALANCE_WARNING_LEVEL: u128 = 100_000_000;
+
+/// Balance, in unym, below which the orchestrator logs an error and keeps running: a day or two of
+/// submission fees (20 NYM).
+const BALANCE_ERROR_LEVEL: u128 = 20_000_000;
+
+/// An interval whose first tick is one whole period away rather than immediate, and which delays
+/// rather than bursts after a tick that ran long.
+fn offset_interval(period: Duration) -> Interval {
+    let mut interval = interval_at(Instant::now() + period, period);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    interval
+}
 
 pub(crate) struct NetworkMonitorOrchestrator {
     /// Runtime configuration for the orchestrator.
@@ -59,17 +85,23 @@ pub(crate) struct NetworkMonitorOrchestrator {
     /// Bearer token required when attempting to access the metrics or results endpoints.
     pub(crate) metrics_and_results_http_auth_token: Arc<Zeroizing<String>>,
 
+    /// Audit keys read from the network monitors contract, which audit tokens are verified against.
+    pub(crate) audit_keys: VerificationKeys,
+
     /// Handle to the local SQLite database used to track nodes and test runs.
     pub(crate) storage: NetworkMonitorStorage,
+
+    /// When the orchestrator started.
+    pub(crate) started_at: OffsetDateTime,
 
     /// Manages graceful shutdown signalling across all orchestrator tasks.
     pub(crate) shutdown_manager: ShutdownManager,
 }
 
 impl NetworkMonitorOrchestrator {
-    /// Initialises the orchestrator: connects to the database, builds the validator client,
-    /// and verifies that the orchestrator is authorised on both the chain and the nym-api, and in
-    /// the performance contract when submission is enabled.
+    /// Initialises the orchestrator: connects to the database, builds the validator client and runs
+    /// the start-up gates in order: the balance, the authorisations, the announced identity key and
+    /// API URL, the audit keys, and nym-api's recognition while nym-api submission is enabled.
     pub(crate) async fn new(
         config: Config,
         identity_keys: Arc<ed25519::KeyPair>,
@@ -88,20 +120,29 @@ impl NetworkMonitorOrchestrator {
             identity_keys,
             agents_http_auth_token: Arc::new(agents_http_auth_token),
             metrics_and_results_http_auth_token: Arc::new(metrics_and_results_http_auth_token),
+            // filled by the start-up read below, before anything serves
+            audit_keys: VerificationKeys::new(Vec::new()),
             storage,
+            started_at: OffsetDateTime::now_utc(),
             shutdown_manager: ShutdownManager::build_new_default()?,
         };
         this.verify_on_chain_balance().await?;
 
-        let announced_identity_key = this.verify_orchestrator_chain_authorisation().await?;
+        let announced = this.verify_orchestrator_chain_authorisation().await?;
         if this.config.performance_submission_enabled {
             this.verify_orchestrator_performance_authorisation().await?;
         } else {
             info!("submission to the performance contract is disabled");
         }
-        this.reconcile_announced_identity_key(announced_identity_key)
+        this.reconcile_announced_identity_key(announced.identity_key)
             .await?;
-        this.verify_orchestrator_nym_api_authorisation().await?;
+        this.reconcile_announced_api_url(announced.api_url).await?;
+
+        let query_client = this.client.read().await.nyxd.clone_query_client();
+        this.audit_keys.store(read_audit_keys(&query_client).await?);
+
+        this.maybe_verify_orchestrator_nym_api_authorisation()
+            .await?;
 
         Ok(this)
     }
@@ -111,7 +152,8 @@ impl NetworkMonitorOrchestrator {
         self.client.read().await.nyxd.address()
     }
 
-    /// Ensure the orchestrator has sufficient balance for transaction fees
+    /// Ensures the orchestrator holds at least the balance warning level, so it never starts in a
+    /// state it would warn about.
     async fn verify_on_chain_balance(&self) -> anyhow::Result<()> {
         let address = self.address().await;
         let Some(balance) = self
@@ -124,9 +166,9 @@ impl NetworkMonitorOrchestrator {
         else {
             bail!("the orchestrator does not hold any unym balance");
         };
-        if balance.amount < 1_000_000 {
+        if balance.amount < BALANCE_WARNING_LEVEL {
             bail!(
-                "the orchestrator does not hold sufficient amount of tokens. its current balance is {balance}"
+                "the orchestrator holds {balance}, less than the {BALANCE_WARNING_LEVEL}unym it needs to start"
             )
         }
         Ok(())
@@ -191,17 +233,18 @@ impl NetworkMonitorOrchestrator {
     }
 
     /// Verifies that the orchestrator's account is authorised to send transactions to the network
-    /// monitors contract (i.e. to authorise agents on-chain) and returns the identity key it has
-    /// previously announced on-chain, if any.
-    async fn verify_orchestrator_chain_authorisation(&self) -> anyhow::Result<Option<String>> {
+    /// monitors contract (i.e. to authorise agents on-chain) and returns its entry there, with the
+    /// identity key and API URL it has previously announced.
+    async fn verify_orchestrator_chain_authorisation(
+        &self,
+    ) -> anyhow::Result<AuthorisedNetworkMonitorOrchestrator> {
         let query_client = self.client.read().await.nyxd.clone_query_client();
         self.await_chain_authorisation("network monitors contract", async |address| {
             let orchestrators = query_client.get_network_monitor_orchestrators().await?;
             Ok(orchestrators
                 .authorised
                 .into_iter()
-                .find(|o| o.address.as_str() == address.as_ref())
-                .map(|entry| entry.identity_key))
+                .find(|o| o.address.as_str() == address.as_ref()))
         })
         .await
     }
@@ -255,9 +298,46 @@ impl NetworkMonitorOrchestrator {
         Ok(())
     }
 
-    /// Verifies that the orchestrator's identity key is authorised to submit
-    /// test results to the nym-api.
-    async fn verify_orchestrator_nym_api_authorisation(&self) -> anyhow::Result<()> {
+    /// Ensures the API URL announced on-chain is the configured public URL, announcing it when the
+    /// on-chain one is missing or differs.
+    async fn reconcile_announced_api_url(&self, announced: Option<String>) -> anyhow::Result<()> {
+        let configured = self.config.public_api_url.as_str();
+
+        if announced.as_deref() == Some(configured) {
+            info!("on-chain announced API URL matches the configured public URL");
+            return Ok(());
+        }
+
+        match &announced {
+            Some(stale) => info!(
+                "on-chain announced API URL ({stale}) does not match the configured public URL ({configured}); submitting an update"
+            ),
+            None => info!(
+                "no API URL currently announced on-chain for this orchestrator; submitting the configured one ({configured})"
+            ),
+        }
+
+        self.client
+            .write()
+            .await
+            .nyxd
+            .update_orchestrator_api_url(configured.to_string(), None)
+            .await
+            .context(
+                "failed to announce the orchestrator API URL to the network monitors contract",
+            )?;
+
+        Ok(())
+    }
+
+    /// Verifies that the orchestrator's identity key is authorised to submit test results to the
+    /// nym-api, while nym-api submission is enabled.
+    async fn maybe_verify_orchestrator_nym_api_authorisation(&self) -> anyhow::Result<()> {
+        if !self.config.nym_api_submission_enabled {
+            info!("posting results to the nym-api is disabled");
+            return Ok(());
+        }
+
         // ensure our key is authorised to submit test results to the nym-api
         let auth_result = self
             .client
@@ -301,11 +381,13 @@ impl NetworkMonitorOrchestrator {
             .filter(|a| a.authorised_by.as_str() == address.as_ref())
             .collect::<Vec<_>>();
         let agents_state = KnownAgents::try_from(agents)?;
+        let summary_state = SummaryState::new(self.started_at);
         let app_state = AppState::new(
             &self.config,
             agents_state.clone(),
             self.storage.clone(),
             self.client.clone(),
+            summary_state.clone(),
         );
 
         // 2. build node information refresher
@@ -321,6 +403,8 @@ impl NetworkMonitorOrchestrator {
             app_state,
             self.agents_http_auth_token.clone(),
             self.metrics_and_results_http_auth_token.clone(),
+            self.audit_keys.clone(),
+            *self.identity_keys.public_key(),
         );
 
         // 4. build task for evicting stale test run results
@@ -357,47 +441,81 @@ impl NetworkMonitorOrchestrator {
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 5b. build the chain-capability refresher: keeps each node's on-chain standing (balance +
-        //     feegrant) warm in its own cache so config-score materialisation only ever reads it. Its
-        //     balances are queried in the denom of the minimum-balance config.
+        // 6. build the chain-capability refresher: keeps each node's on-chain standing (balance +
+        //    feegrant) warm in its own cache so config-score materialisation only ever reads it.
+        //    Its balances are queried in the denom of the minimum-balance config.
         let chain_capability_refresher = ChainCapabilityRefresher::new(
             self.config.chain_capability_config(),
-            query_client,
+            query_client.clone_query_client(),
             self.storage.clone(),
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 6. build task for submitting accumulated results to the nym-api
-        let result_submitter = ResultSubmitter::new(
-            self.client.read().await.nym_api.clone(),
-            self.storage.clone(),
-            self.identity_keys.clone(),
-            self.config.result_submission_interval,
-            self.config.result_submission_batch_size,
+        // 7. build task for submitting accumulated results to the nym-api, while that is enabled
+        let result_submitter = if self.config.nym_api_submission_enabled {
+            Some(ResultSubmitter::new(
+                self.client.read().await.nym_api.clone(),
+                self.storage.clone(),
+                self.identity_keys.clone(),
+                self.config.result_submission_interval,
+                self.config.result_submission_batch_size,
+                self.shutdown_manager.clone_shutdown_token(),
+            ))
+        } else {
+            None
+        };
+
+        // 8. build the stale-agent sweep, which revokes this orchestrator's agents that have gone
+        let stale_agent_sweep = StaleAgentSweep::new(
+            self.config.stale_agent_sweep_config(),
+            self.client.clone(),
+            agents_state.clone(),
+            address.clone(),
+            self.started_at,
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 6b. build the scheduling-telemetry task: publishes the per-kind capacity picture on its
-        //     own tick, which is short enough to resolve a liveness lease. It owns the in-flight
-        //     gauges too, which the eviction sweep used to publish at its own much coarser cadence.
+        // 9. build the scheduling-telemetry task: publishes the per-kind capacity picture on its
+        //    own tick, which is short enough to resolve a liveness lease, and stores the summary
+        //    the public routes serve. It owns the in-flight gauges too, which the eviction sweep
+        //    used to publish at its own much coarser cadence.
         let scheduling_telemetry = SchedulingTelemetry::new(
             self.config.telemetry_config(),
             self.storage.clone(),
             agents_state,
+            materialiser.status(),
+            summary_state,
             self.shutdown_manager.clone_shutdown_token(),
         );
 
-        // 7. release any leases left behind by a prior crashed/restarted orchestrator before
-        //    starting anything else, so those nodes are assignable before agents start polling for
-        //    work. Retention pruning is not part of this: nothing is waiting on it, and it is the
-        //    expensive half. Note: this is a blocking call — a hung DB at start-up will prevent the
-        //    orchestrator from serving, which is the desired fail-fast here.
+        // 10. build the audit-key refresher, the one writer of the keys audit tokens are verified
+        //     against
+        let audit_key_refresher = AuditKeyRefresher::new(
+            self.config.audit_key_refresh_interval,
+            query_client.clone_query_client(),
+            self.audit_keys.clone(),
+            self.shutdown_manager.clone_shutdown_token(),
+        );
+
+        // 11. build the balance monitor, which watches the account paying the transaction fees
+        let balance_monitor = BalanceMonitor::new(
+            self.config.balance_check_interval,
+            query_client,
+            address,
+            self.shutdown_manager.clone_shutdown_token(),
+        );
+
+        // 12. release any leases left behind by a prior crashed/restarted orchestrator before
+        //     starting anything else, so those nodes are assignable before agents start polling for
+        //     work. Retention pruning is not part of this: nothing is waiting on it, and it is the
+        //     expensive half. This is a blocking call: a hung DB at start-up will prevent the
+        //     orchestrator from serving, which is the desired fail-fast here.
         stale_results_eviction
             .release_expired_leases()
             .await
             .context("failed to release expired testrun leases")?;
 
-        // 8. start all the tasks
+        // 13. start all the tasks
         // http server
         let http_server_fut = run_http_server(
             http_router,
@@ -418,11 +536,13 @@ impl NetworkMonitorOrchestrator {
             async move { stale_results_eviction.run().await },
             "stale-data-eviction",
         );
-        // nym-api result submitter
-        self.shutdown_manager.try_spawn_named(
-            async move { result_submitter.run().await },
-            "result-submitter",
-        );
+        // nym-api result submitter, while posting to the nym-api is enabled
+        if let Some(result_submitter) = result_submitter {
+            self.shutdown_manager.try_spawn_named(
+                async move { result_submitter.run().await },
+                "result-submitter",
+            );
+        }
         // chain-capability cache refresher
         self.shutdown_manager.try_spawn_named(
             async move { chain_capability_refresher.run().await },
@@ -435,6 +555,21 @@ impl NetworkMonitorOrchestrator {
         self.shutdown_manager.try_spawn_named(
             async move { scheduling_telemetry.run().await },
             "scheduling-telemetry",
+        );
+        // revocation of this orchestrator's agents that have gone
+        self.shutdown_manager.try_spawn_named(
+            async move { stale_agent_sweep.run().await },
+            "stale-agent-sweep",
+        );
+        // audit keys, read again from the contract
+        self.shutdown_manager.try_spawn_named(
+            async move { audit_key_refresher.run().await },
+            "audit-key-refresher",
+        );
+        // the orchestrator's own balance
+        self.shutdown_manager.try_spawn_named(
+            async move { balance_monitor.run().await },
+            "balance-monitor",
         );
 
         self.shutdown_manager.run_until_shutdown().await;

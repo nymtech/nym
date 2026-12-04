@@ -67,6 +67,9 @@ pub struct AgentAnnounceRequest {
     #[serde(with = "bs58_ed25519_pubkey")]
     #[cfg_attr(feature = "openapi", schema(value_type = String))]
     pub ed25519_identity: ed25519::PublicKey,
+
+    /// The [`crate::PROTOCOL_VERSION`] the agent was built with.
+    pub protocol_version: u32,
 }
 
 /// Confirmation returned to an agent after a successful announcement.
@@ -88,6 +91,9 @@ pub struct WorkAssignmentRequest {
     #[serde(with = "bs58_x25519_pubkey")]
     #[cfg_attr(feature = "openapi", schema(value_type = String))]
     pub x25519_noise_key: x25519::PublicKey,
+
+    /// The [`crate::PROTOCOL_VERSION`] the agent was built with.
+    pub protocol_version: u32,
 }
 
 /// What a test run measures: one probe against one role of a node, so a dual-role node is due
@@ -571,6 +577,11 @@ pub struct TestRunData {
     #[cfg_attr(feature = "openapi", schema(value_type = String))]
     pub tested_address: SocketAddr,
 
+    /// The agent the run was handed to, by the ipv4 mixnet address it announced. `None` for a run
+    /// stored before agents were recorded.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub agent: Option<SocketAddr>,
+
     /// When the test run completed and was recorded.
     /// Serialised as an RFC 3339 timestamp string.
     #[serde(with = "time::serde::rfc3339")]
@@ -661,6 +672,11 @@ pub struct TestRunInProgressData {
     /// What this run was dispatched to measure, which for a dual-role node
     /// also says which of its roles.
     pub test_kind: TestKind,
+
+    /// The agent the run was handed to, by the ipv4 mixnet address it announced. `None` for a run
+    /// handed out before agents were recorded.
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub agent: Option<SocketAddr>,
 
     /// When the test run was handed out to an agent. Serialised as an
     /// RFC 3339 timestamp string.
@@ -801,6 +817,288 @@ pub struct TestMessageData {
     pub path: [u32; 3],
 
     pub came_back: bool,
+}
+
+// ------------------------------------------------------------------------
+// Response shapes of the public routes, served without a token from memory. The build information
+// route returns the existing `BinaryBuildInformationOwned`.
+// ------------------------------------------------------------------------
+
+/// Answer of the health route, given with status 200 whenever the orchestrator serves.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct HealthResponse {
+    pub status: HealthStatus,
+
+    /// Seconds since the process started.
+    pub uptime: u64,
+
+    /// Whether the latest status in the summary says the monitor is running behind, true until the
+    /// first telemetry pass completes.
+    pub running_behind: bool,
+}
+
+/// Whether the orchestrator is up; it does not answer otherwise.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HealthStatus {
+    Up,
+}
+
+/// The answer of `GET /v1/summary`.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SummaryResponse {
+    /// Absent until the first telemetry pass completes.
+    pub summary: Option<Summary>,
+}
+
+/// The summary the scheduling-telemetry pass rebuilds, each setting beside what it governs.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Summary {
+    /// When the telemetry pass built this snapshot.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub snapshot_at: OffsetDateTime,
+
+    /// When the process started.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub started_at: OffsetDateTime,
+
+    pub status: MonitorStatus,
+
+    pub tests: TestsSummary,
+
+    pub agents: AgentsSummary,
+
+    /// The newest epoch with materialised aggregates, absent until a materialisation pass completes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_materialised_epoch: Option<u32>,
+
+    pub performance_submission: PerformanceSubmissionSummary,
+
+    pub config_score: ConfigScoreSettings,
+}
+
+/// Whether the monitor is running behind, with the result of every check that applies.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct MonitorStatus {
+    /// True when any check that applies failed.
+    pub running_behind: bool,
+
+    pub checks_passed: ChecksPassed,
+}
+
+impl MonitorStatus {
+    /// The status over `checks_passed`: running behind when any check that applies failed.
+    pub fn new(checks_passed: ChecksPassed) -> Self {
+        let ChecksPassed {
+            agents,
+            cadence,
+            materialisation,
+            submission,
+            five_hop_sessions,
+        } = checks_passed;
+        let all_passed = agents
+            && cadence
+            && materialisation
+            && submission.unwrap_or(true)
+            && five_hop_sessions.unwrap_or(true);
+
+        MonitorStatus {
+            running_behind: !all_passed,
+            checks_passed,
+        }
+    }
+}
+
+/// The checks behind the status, each true when it passed and absent when it does not apply.
+///
+/// What a reader has to know beside each check: `cadence` looks only at nodes tested at least once,
+/// and the never-tested ones are a count of their own; `five_hop_sessions` passes after a restart
+/// until the next epoch is scored; `materialisation` and `submission` lag by up to an epoch; no check
+/// looks at an individual agent or at the balance.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChecksPassed {
+    /// Passes when at least one agent is alive: within 30 seconds of its last request for work or
+    /// of the end of its lease. A failure means the fleet is gone, so nothing is being tested.
+    /// Always present.
+    pub agents: bool,
+
+    /// Passes when, for every switched-on test kind, the most overdue node is no more than one test
+    /// interval late. A failure means tests are not keeping pace with the population, usually too
+    /// few or too slow agents. Always present.
+    pub cadence: bool,
+
+    /// Passes when the materialiser completed a pass, filing the epoch's aggregates and config
+    /// scores, within the last two epoch lengths. A failure means per-epoch figures have stopped
+    /// being produced: passes failing, or the chain unreadable. Always present.
+    pub materialisation: bool,
+
+    /// Passes when the newest epoch fully sent to the performance contract is the last materialised
+    /// one or the one before. A failure means two epochs in a row went unsent: out of funds,
+    /// authorisation revoked, or transactions failing. Absent while submission to the performance
+    /// contract is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submission: Option<bool>,
+
+    /// Passes when the epoch scored last kept at least one five-hop session. A failure means
+    /// five-hop runs are not happening or are all discarded, for instance no gateway reaches the
+    /// bar. Absent while five-hop liveness is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub five_hop_sessions: Option<bool>,
+}
+
+/// Every test the monitor runs, with its settings and figures.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct TestsSummary {
+    pub mixnode_liveness: TestKindSummary,
+    pub gateway_liveness: TestKindSummary,
+    pub mixnode_stress: TestKindSummary,
+    pub gateway_stress: TestKindSummary,
+    pub five_hop_liveness: FiveHopLivenessSummary,
+}
+
+/// One one-hop test kind: its settings, its scheduling figures and its last submission.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct TestKindSummary {
+    pub enabled: bool,
+
+    /// How often each node is due for this kind.
+    #[serde(with = "humantime_serde")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub test_interval: Duration,
+
+    /// How far back this kind's aggregate reaches, shared by the two kinds of its probe family.
+    #[serde(with = "humantime_serde")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub aggregation_window: Duration,
+
+    /// The nodes this kind can test.
+    pub population: u32,
+
+    /// The testable nodes this kind holds no result for.
+    pub never_tested: u32,
+
+    /// The nodes due for a test and not in flight, absent while the kind is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<u32>,
+
+    /// The test runs handed out and not yet submitted, absent while the kind is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_flight: Option<u32>,
+
+    /// How overdue the most overdue node tested at least once is, absent while the kind is off.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "humantime_serde"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub head_lateness: Option<Duration>,
+
+    /// Whether the coverage guard omitted this kind from `performance_submission.last_complete_epoch`,
+    /// absent while that is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_from_submission: Option<bool>,
+}
+
+/// Five-hop liveness: its settings and the sessions of the epoch scored last.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct FiveHopLivenessSummary {
+    pub enabled: bool,
+
+    /// Minimum time between the starts of two submitted five-hop mixnet runs.
+    #[serde(with = "humantime_serde")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub run_interval: Duration,
+
+    /// Maximum number of gateways a five-hop mixnet run carries.
+    pub gateways_per_run: u32,
+
+    /// Bar for a gateway's latest gateway liveness and gateway stress scores.
+    pub min_gateway_score: f64,
+
+    /// Share of candidate gateways, in `[0, 1]`, that must reach the minimum for it to be the bar.
+    pub min_gateway_share: f64,
+
+    /// The bar when too few candidates reach the minimum.
+    pub fallback_min_gateway_score: f64,
+
+    /// Margin, in `[0, 1]`, by which a session's loss rate may exceed its run's other session's.
+    pub session_loss_margin: f64,
+
+    /// Rate per epoch at which a carried five-hop liveness fades towards full liveness.
+    pub decay_per_epoch: f64,
+
+    /// Sessions kept for scoring in the epoch scored last, absent while five-hop liveness is off or
+    /// until an epoch is scored since the process started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_sessions: Option<u32>,
+
+    /// Sessions discarded in the epoch scored last, absent when `kept_sessions` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded_sessions: Option<u32>,
+}
+
+/// The agents alive and what each returned recently.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentsSummary {
+    /// The agents within 30 seconds of their last request for work or of the end of their lease.
+    pub alive: u32,
+
+    /// One entry per agent that returned a one-hop result in the last hour.
+    pub recent_results: Vec<AgentRecentResultsData>,
+}
+
+/// The one-hop results one agent returned in the last hour.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct AgentRecentResultsData {
+    /// The agent, by the ipv4 mixnet address it announced.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub agent: SocketAddr,
+
+    pub results: u32,
+
+    /// The results with no packet back on any interface their kind measures.
+    pub received_nothing: u32,
+}
+
+/// Submission to the performance contract: its settings and the newest epoch fully sent.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct PerformanceSubmissionSummary {
+    pub enabled: bool,
+
+    /// Share of a kind's eligible nodes, in `[0, 1]`, that must have an aggregate above zero for
+    /// the kind to be submitted.
+    pub coverage_threshold: f64,
+
+    /// The newest epoch with nothing left to send, absent while submission is off or until an
+    /// epoch is fully sent since the process started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_complete_epoch: Option<u32>,
+}
+
+/// The config score's chain standing settings.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigScoreSettings {
+    /// Balance a node must hold to count as able to transact, such as `1000000unym`.
+    pub minimum_node_balance: String,
+
+    /// Penalty, in `[0, 1]`, for a node that can neither transact nor use a fee grant.
+    pub chain_interactions_penalty: f64,
 }
 
 #[cfg(test)]

@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::queries::{
-    query_admin, query_network_monitor_agents, query_network_monitor_orchestrators,
+    query_admin, query_audit_keys, query_network_monitor_agents,
+    query_network_monitor_orchestrators,
 };
 use crate::storage::NETWORK_MONITORS_CONTRACT_STORAGE;
 use crate::transactions::{
-    try_authorise_network_monitor, try_authorise_network_monitor_orchestrator,
-    try_revoke_all_network_monitors, try_revoke_network_monitor,
+    try_add_audit_key, try_authorise_network_monitor, try_authorise_network_monitor_orchestrator,
+    try_remove_audit_key, try_revoke_all_network_monitors, try_revoke_network_monitor,
     try_revoke_network_monitor_orchestrator, try_update_contract_admin,
-    try_update_orchestrator_identity_key,
+    try_update_orchestrator_api_url, try_update_orchestrator_identity_key,
 };
 use cosmwasm_std::{
     entry_point, to_json_binary, Binary, Deps, DepsMut, Env, MessageInfo, Response,
@@ -53,6 +54,9 @@ pub fn execute(
         ExecuteMsg::UpdateOrchestratorIdentityKey { key } => {
             try_update_orchestrator_identity_key(deps, info, key)
         }
+        ExecuteMsg::UpdateOrchestratorApiUrl { url } => {
+            try_update_orchestrator_api_url(deps, info, url)
+        }
         ExecuteMsg::RevokeNetworkMonitorOrchestrator { address } => {
             try_revoke_network_monitor_orchestrator(deps, info, address)
         }
@@ -74,6 +78,8 @@ pub fn execute(
             try_revoke_network_monitor(deps, info, address)
         }
         ExecuteMsg::RevokeAllNetworkMonitors => try_revoke_all_network_monitors(deps, info),
+        ExecuteMsg::AddAuditKey { key } => try_add_audit_key(deps, env, info, key),
+        ExecuteMsg::RemoveAuditKey { key } => try_remove_audit_key(deps, info, key),
     }
 }
 
@@ -92,6 +98,7 @@ pub fn query(deps: Deps, _: Env, msg: QueryMsg) -> Result<Binary, NetworkMonitor
             start_next_after,
             limit,
         )?)?),
+        QueryMsg::AuditKeys {} => Ok(to_json_binary(&query_audit_keys(deps)?)?),
     }
 }
 

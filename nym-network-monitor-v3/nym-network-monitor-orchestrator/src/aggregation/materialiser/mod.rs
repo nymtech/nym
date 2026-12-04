@@ -20,10 +20,12 @@ use tracing::{error, info, warn};
 mod aggregate;
 mod config_score;
 pub(crate) mod five_hop_liveness;
+pub(crate) mod status;
 
 use aggregate::AggregateMaterialiser;
 use config_score::ConfigScoreMaterialiser;
 use five_hop_liveness::{FiveHopLivenessMaterialiser, FiveHopLivenessMaterialiserConfig};
+use status::MaterialiserStatusState;
 
 /// Shortest wait between two looks at the chain, and the wait before retrying a failed pass.
 ///
@@ -84,6 +86,9 @@ pub(crate) struct Materialiser<C, S> {
     /// `None` while submission is off.
     submitter: Option<PerformanceSubmitter<S>>,
 
+    /// What the passes did, for the telemetry pass. This is its only writer.
+    status: MaterialiserStatusState,
+
     shutdown_token: ShutdownToken,
 }
 
@@ -129,8 +134,14 @@ where
             aggregates,
             config_scores,
             submitter,
+            status: MaterialiserStatusState::default(),
             shutdown_token,
         }
+    }
+
+    /// A handle on what the passes did, for the telemetry pass to read.
+    pub(crate) fn status(&self) -> MaterialiserStatusState {
+        self.status.clone()
     }
 
     /// Runs until the shutdown token is cancelled, materialising each epoch as it begins.
@@ -168,19 +179,31 @@ where
         info!("materialisation stopped");
     }
 
-    /// Runs every step against one interval reading, stopping at the first that fails.
-    ///
-    /// The submission runs only while the epoch is in progress: an epoch in transition is skipped
-    /// without failing, since the contract would reject it anyway.
+    /// Runs every step against one interval reading, stopping at the first that fails, and records
+    /// a pass that materialised once its submission was attempted, whatever the result.
     async fn materialise_and_submit(&self, interval: &Interval) -> anyhow::Result<()> {
+        self.materialise(interval).await?;
+        let submitted = self.maybe_submit(interval).await;
+
+        // after the attempt, or the submission check flickers at the start of every epoch that
+        // follows a lost one
+        self.status.record_pass(interval).await;
+        submitted
+    }
+
+    /// Materialises every pending epoch, then the config scores of the epoch in progress.
+    async fn materialise(&self, interval: &Interval) -> anyhow::Result<()> {
         for mixnet_epoch in self.aggregates.pending_epochs(interval).await? {
             // the epoch has begun, so its start follows from the reading and cannot move
             let epoch_start = interval.epoch_start(mixnet_epoch);
             if let Some(five_hop_liveness) = &self.five_hop_liveness {
-                five_hop_liveness
+                let sessions = five_hop_liveness
                     .materialise(mixnet_epoch, epoch_start)
                     .await
                     .context("failed to materialise five-hop liveness")?;
+                if let Some(sessions) = sessions {
+                    self.status.record_five_hop_sessions(sessions).await;
+                }
             }
 
             // last: its insert is what marks the epoch materialised
@@ -194,19 +217,24 @@ where
         self.config_scores
             .materialise(interval)
             .await
-            .context("failed to materialise config scores")?;
+            .context("failed to materialise config scores")
+    }
 
+    /// Submits the epoch in progress while submission is on, and records it once fully sent.
+    ///
+    /// An epoch in transition is skipped without failing, since the contract would reject it anyway.
+    async fn maybe_submit(&self, interval: &Interval) -> anyhow::Result<()> {
         let Some(submitter) = &self.submitter else {
             return Ok(());
         };
 
         let mixnet_epoch = interval.current_epoch_absolute_id();
-        let status = self
+        let epoch_status = self
             .client
             .get_current_epoch_status()
             .await
             .context("failed to read the mixnet epoch status")?;
-        if !status.is_in_progress() {
+        if !epoch_status.is_in_progress() {
             info!(
                 mixnet_epoch,
                 "the epoch's transition has begun, skipping its submission"
@@ -214,9 +242,13 @@ where
             return Ok(());
         }
 
-        submitter.submit(mixnet_epoch).await.with_context(|| {
+        let coverage = submitter.submit(mixnet_epoch).await.with_context(|| {
             format!("failed to submit epoch {mixnet_epoch} to the performance contract")
-        })
+        })?;
+        self.status
+            .record_complete_submission(mixnet_epoch, coverage)
+            .await;
+        Ok(())
     }
 }
 
@@ -283,6 +315,7 @@ mod tests {
     fn config_failing_materialiser(
         storage: NetworkMonitorStorage,
         contract: &FakeContract,
+        five_hop_liveness: Option<FiveHopLivenessMaterialiserConfig>,
     ) -> Materialiser<ConfigUnreadableMixnet, FakeContract> {
         let submitter = submitter_over(contract, storage.clone());
 
@@ -295,7 +328,7 @@ mod tests {
                 testrun_retention: RETENTION,
                 minimum_balance: Coin::new(1_000_000u128, "unym"),
                 chain_interactions_penalty: 0.2,
-                five_hop_liveness: None,
+                five_hop_liveness,
             },
             storage,
             ConfigUnreadableMixnet,
@@ -336,7 +369,8 @@ mod tests {
      {
         let storage = storage_with_node().await;
         let now = now();
-        let materialiser = config_failing_materialiser(storage.clone(), &FakeContract::default());
+        let materialiser =
+            config_failing_materialiser(storage.clone(), &FakeContract::default(), None);
 
         // epoch 1 began an hour ago, so its window [now - 3h, now - 1h) holds a run 90 minutes back
         let tested_at = now - EPOCH_LENGTH - EPOCH_LENGTH / 2;
@@ -370,13 +404,14 @@ mod tests {
 
     // a submission built from part of an epoch's figures would be filed as the whole of it. the
     // epoch is in progress, a config score is stored and the cursor would take a batch, so only the
-    // failed step stands between the pass and a submission
+    // failed step stands between the pass and a submission. nor is the pass recorded, or the
+    // materialisation check would pass while every pass fails
     #[tokio::test]
-    async fn a_pass_whose_config_step_fails_submits_nothing() {
+    async fn a_pass_whose_config_step_fails_submits_and_records_nothing() {
         let storage = storage_with_node().await;
         let now = now();
         let contract = FakeContract::with_cursor(FIXTURE_EPOCH - 1, 0);
-        let materialiser = config_failing_materialiser(storage.clone(), &contract);
+        let materialiser = config_failing_materialiser(storage.clone(), &contract, None);
 
         // the epoch began an hour ago, its window holds a run, and an earlier pass in it had already
         // scored the node's config
@@ -396,6 +431,79 @@ mod tests {
         assert!(
             contract.batches().is_empty(),
             "a pass whose config step failed still submitted"
+        );
+        assert!(
+            materialiser.status().latest().await.last_pass.is_none(),
+            "a pass whose config step failed was recorded as completed"
+        );
+    }
+
+    // the counts live in memory, so a restart inside an epoch already materialised has none to show
+    // until the next epoch is scored. the config step failing afterwards does not matter, since the
+    // counts are recorded as the five-hop step returns them
+    #[tokio::test]
+    async fn five_hop_sessions_are_recorded_only_as_an_epoch_is_scored() {
+        let storage = storage_with_node().await;
+        let now = now();
+        let contract = FakeContract::default();
+        let five_hop_liveness = Some(FiveHopLivenessMaterialiserConfig {
+            decay_per_epoch: 0.1,
+        });
+
+        // epoch 1 began an hour ago and its window holds a run, so its pass files its aggregates
+        let first_epoch_start = now - EPOCH_LENGTH * 2;
+        let interval = chain_at(first_epoch_start, 1);
+        store_run(&storage, now - EPOCH_LENGTH - EPOCH_LENGTH / 2, 10).await;
+
+        let before_restart =
+            config_failing_materialiser(storage.clone(), &contract, five_hop_liveness);
+        assert!(
+            before_restart
+                .materialise_and_submit(&interval)
+                .await
+                .is_err()
+        );
+        assert!(
+            before_restart
+                .status()
+                .latest()
+                .await
+                .five_hop_sessions
+                .is_some()
+        );
+
+        let after_restart =
+            config_failing_materialiser(storage.clone(), &contract, five_hop_liveness);
+        assert!(
+            after_restart
+                .materialise_and_submit(&interval)
+                .await
+                .is_err()
+        );
+        assert!(
+            after_restart
+                .status()
+                .latest()
+                .await
+                .five_hop_sessions
+                .is_none(),
+            "a restart inside a materialised epoch showed five-hop counts"
+        );
+
+        assert!(
+            after_restart
+                .materialise_and_submit(&chain_at(first_epoch_start, 2))
+                .await
+                .is_err()
+        );
+        assert!(
+            after_restart
+                .status()
+                .latest()
+                .await
+                .five_hop_sessions
+                .is_some(),
+            "the next epoch's scoring recorded no counts"
         );
     }
 }

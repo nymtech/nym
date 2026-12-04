@@ -7,8 +7,10 @@ use crate::agent::gateway::wave::GatewayWave;
 use crate::agent::helpers::derive_client_identity;
 use crate::agent::tested_node::{TestedGatewayDetails, TestedNodeDetails};
 use crate::agent::wave::{MixnetWave, ProbeReport};
-use anyhow::{Context, bail};
+use anyhow::Context;
 use nym_crypto::asymmetric::{ed25519, x25519};
+use nym_http_api_client::HttpClientError;
+use nym_network_monitor_orchestrator_requests::PROTOCOL_VERSION;
 use nym_network_monitor_orchestrator_requests::client::OrchestratorClient;
 use nym_network_monitor_orchestrator_requests::models::{
     AgentAnnounceRequest, AgentMixAddresses, FiveHopMixnetAssignment, GatewayProbeTarget,
@@ -20,7 +22,9 @@ use nym_noise::LATEST_NOISE_VERSION;
 use nym_sphinx_types::DestinationAddressBytes;
 use nym_task::ShutdownToken;
 use std::sync::Arc;
-use tracing::info;
+use std::time::Duration;
+use tokio::time::sleep;
+use tracing::{debug, error, info, warn};
 
 pub(crate) mod config;
 pub(crate) mod five_hop_mixnet;
@@ -30,6 +34,15 @@ pub(crate) mod result;
 pub(crate) mod tested_node;
 pub(crate) mod tester;
 pub(crate) mod wave;
+
+/// How long an idle agent waits before asking for work again.
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How long the agent waits before repeating a call the orchestrator was away for.
+const RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// How many times a submission is repeated while the orchestrator is away before the result is dropped.
+const SUBMISSION_RETRIES: usize = 3;
 
 /// A network monitor agent that receives test assignments from the orchestrator,
 /// stress-tests individual nym-nodes, and reports results back.
@@ -105,18 +118,40 @@ impl NetworkMonitorAgent {
         }
     }
 
+    /// Waits for `duration`, ending early on the stop signal.
+    async fn wait_unless_stopped(&self, duration: Duration) {
+        tokio::select! {
+            _ = self.shutdown.cancelled() => {}
+            _ = sleep(duration) => {}
+        }
+    }
+
     /// Announces this agent's details (mixnet address, noise key, protocol version, client identity)
-    /// to the orchestrator so they can be registered in the smart contract.
-    pub(crate) async fn announce_agent(&self) -> anyhow::Result<()> {
-        self.orchestrator_client
-            .announce_agent(&AgentAnnounceRequest {
-                mix_addresses: self.mix_addresses(),
-                x25519_noise_key: *self.noise_key.public_key(),
-                // we're always using the latest noise version available
-                noise_version: LATEST_NOISE_VERSION.into(),
-                ed25519_identity: *self.client_identity.public_key(),
-            })
-            .await?;
+    /// to the orchestrator so they can be registered in the smart contract, repeating the
+    /// announcement while the orchestrator is away.
+    async fn announce_agent(&self) -> anyhow::Result<()> {
+        let request = AgentAnnounceRequest {
+            mix_addresses: self.mix_addresses(),
+            x25519_noise_key: *self.noise_key.public_key(),
+            // we're always using the latest noise version available
+            noise_version: LATEST_NOISE_VERSION.into(),
+            ed25519_identity: *self.client_identity.public_key(),
+            protocol_version: PROTOCOL_VERSION,
+        };
+
+        while !self.shutdown.is_cancelled() {
+            match self.orchestrator_client.announce_agent(&request).await {
+                Ok(_) => return Ok(()),
+                Err(err) if is_client_error(&err) => {
+                    return Err(err).context("the orchestrator refused the announcement");
+                }
+                Err(err) => {
+                    warn!("the orchestrator is away, announcing again in {RETRY_DELAY:?}: {err}");
+                    self.wait_unless_stopped(RETRY_DELAY).await;
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -179,7 +214,7 @@ impl NetworkMonitorAgent {
     }
 
     /// Runs one session through each gateway of a five-hop mixnet run and submits them together once the run ends.
-    async fn run_five_hop_mixnet(&self, assignment: FiveHopMixnetAssignment) -> anyhow::Result<()> {
+    async fn run_five_hop_mixnet(&self, assignment: FiveHopMixnetAssignment) {
         let gateways = assignment
             .gateways
             .iter()
@@ -198,13 +233,10 @@ impl NetworkMonitorAgent {
         )
         .await;
 
-        self.orchestrator_client
-            .submit_work_result(&WorkResultSubmissionRequest::FiveHopMixnet(
-                five_hop_mixnet_result(&assignment, outcomes),
-            ))
-            .await
-            .context("failed to submit the five-hop mixnet run")?;
-        Ok(())
+        self.submit_result(WorkResultSubmissionRequest::FiveHopMixnet(
+            five_hop_mixnet_result(&assignment, outcomes),
+        ))
+        .await;
     }
 
     /// Submits one target's result.
@@ -212,7 +244,7 @@ impl NetworkMonitorAgent {
     /// A node-level failure is submitted even when zeroed: submission is what advances that pairing's
     /// staleness, so withholding it would leave the node maximally overdue and reassigned the moment
     /// its lease expired.
-    async fn submit(&self, report: ProbeReport) -> anyhow::Result<()> {
+    async fn submit(&self, report: ProbeReport) {
         let ProbeReport {
             node_id,
             tested_address,
@@ -222,47 +254,67 @@ impl NetworkMonitorAgent {
         // every target of an assignment carries one; only the manual `test-node` command probes a
         // node it has no id for, and that path never reaches here
         let Some(node_id) = node_id else {
-            bail!("cannot submit a result for {tested_address}: the target carries no node id")
+            error!("cannot submit a result for {tested_address}: the target carries no node id");
+            return;
         };
 
-        self.orchestrator_client
-            .submit_work_result(&WorkResultSubmissionRequest::OneHopMixnet(Box::new(
-                OneHopMixnetResult {
-                    node_id,
-                    tested_address,
-                    result: result.into(),
-                },
-            )))
-            .await
-            .context("failed to submit test run result")?;
-        Ok(())
+        self.submit_result(WorkResultSubmissionRequest::OneHopMixnet(Box::new(
+            OneHopMixnetResult {
+                node_id,
+                tested_address,
+                result: result.into(),
+            },
+        )))
+        .await;
     }
 
-    /// Requests a work assignment from the orchestrator and, if one is available,
-    /// performs appropriate test against the assigned node and submits the results.
-    pub(crate) async fn perform_work_assignment(&self) -> anyhow::Result<()> {
+    /// Submits one result, repeating it a few times while the orchestrator is away; a refused result
+    /// is dropped.
+    async fn submit_result(&self, request: WorkResultSubmissionRequest) {
+        for attempt in 0..=SUBMISSION_RETRIES {
+            let Err(err) = self.orchestrator_client.submit_work_result(&request).await else {
+                return;
+            };
+
+            if is_client_error(&err) {
+                warn!("the orchestrator refused the result, dropping it: {err}");
+                return;
+            }
+
+            if attempt == SUBMISSION_RETRIES {
+                warn!("the orchestrator is still away, dropping the result: {err}");
+                return;
+            }
+
+            warn!(
+                "the orchestrator is away, submitting the result again in {RETRY_DELAY:?}: {err}"
+            );
+            self.wait_unless_stopped(RETRY_DELAY).await;
+        }
+    }
+
+    /// Asks the orchestrator for work, `None` when it has none.
+    async fn request_work_assignment(&self) -> Result<Option<WorkAssignment>, HttpClientError> {
         let request = WorkAssignmentRequest {
             mix_addresses: self.mix_addresses(),
             x25519_noise_key: *self.noise_key.public_key(),
+            protocol_version: PROTOCOL_VERSION,
         };
 
-        // 1. query the orchestrator for a work assignment
-        let Some(work_assignment) = self
+        Ok(self
             .orchestrator_client
             .request_work_assignment(&request)
             .await?
-            .assignment
-        else {
-            // 2. if no work is available - exit immediately
-            info!("no work available, exiting...");
-            return Ok(());
-        };
+            .assignment)
+    }
 
+    /// Executes one assignment, submitting its results as its targets finish.
+    async fn perform_work_assignment(&self, work_assignment: WorkAssignment) -> anyhow::Result<()> {
         info!("retrieved the following work assignment: {work_assignment:?}");
 
-        // 3. run the assignment. each kind submits its own results as its targets finish, rather than
-        // the results being collected and submitted here: a wave's targets have to release their
-        // in-flight locks independently of one another. a five-hop mixnet run submits once, when it ends
+        // each kind submits its own results as its targets finish, rather than the results being
+        // collected and submitted here: a wave's targets have to release their in-flight locks
+        // independently of one another. a five-hop mixnet run submits once, when it ends
         match work_assignment {
             WorkAssignment::OneHopMixnet(OneHopMixnetAssignment::MixnodeStress(target)) => {
                 self.run_mixnet_wave(TestKind::MixnodeStress, vec![*target])
@@ -280,7 +332,52 @@ impl NetworkMonitorAgent {
                 self.run_gateway_wave(TestKind::GatewayStress, vec![*target])
                     .await
             }
-            WorkAssignment::FiveHopMixnet(assignment) => self.run_five_hop_mixnet(assignment).await,
+            WorkAssignment::FiveHopMixnet(assignment) => {
+                self.run_five_hop_mixnet(assignment).await;
+                Ok(())
+            }
         }
     }
+
+    /// Announces once, then requests and executes assignments until the stop signal.
+    pub(crate) async fn run(&self) -> anyhow::Result<()> {
+        // 1. announce the agent to the orchestrator, so that it would be registered in the smart
+        // contract (if it hasn't been announced before)
+        info!("announcing agent information to the orchestrator");
+        self.announce_agent().await?;
+
+        // 2. request and execute assignments until the stop signal. checked before every request,
+        // since work requested after it would lease targets nobody tests
+        while !self.shutdown.is_cancelled() {
+            match self.request_work_assignment().await {
+                Ok(Some(work_assignment)) => self.perform_work_assignment(work_assignment).await?,
+                Ok(None) => {
+                    debug!("no work available, asking again in {IDLE_POLL_INTERVAL:?}");
+                    self.wait_unless_stopped(IDLE_POLL_INTERVAL).await;
+                }
+                // a 400 included: an agent the orchestrator no longer knows exits, and the restart's
+                // announcement registers it again
+                Err(err) if is_client_error(&err) => {
+                    return Err(err).context("the orchestrator refused the request for work");
+                }
+                Err(err) => {
+                    warn!(
+                        "the orchestrator is away, asking for work again in {RETRY_DELAY:?}: {err}"
+                    );
+                    self.wait_unless_stopped(RETRY_DELAY).await;
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// Whether the orchestrator refused a call as the agent's fault (a 4xx) rather than being away.
+fn is_client_error(err: &HttpClientError) -> bool {
+    // the client reports a 404 without its status
+    matches!(err, HttpClientError::NotFound { .. })
+        || err
+            .status_code()
+            .is_some_and(|status| status.is_client_error())
 }

@@ -112,6 +112,20 @@ pub trait NetworkMonitorsContractTesterExt:
         .unwrap();
     }
 
+    /// Authorises `agent` as `orchestrator`, with the dummy noise key and no identity.
+    fn add_dummy_agent_authorised_by(&mut self, orchestrator: Addr, agent: SocketAddr) {
+        self.execute_raw(
+            orchestrator,
+            ExecuteMsg::AuthoriseNetworkMonitor {
+                mixnet_address: agent,
+                bs58_x25519_noise: "11111111111111111111111111111111".to_string(),
+                noise_version: 1,
+                bs58_ed25519_identity: None,
+            },
+        )
+        .unwrap();
+    }
+
     fn random_ipv4(&mut self) -> IpAddr {
         let rng = self.raw_rng();
         IpAddr::V4(Ipv4Addr::new(

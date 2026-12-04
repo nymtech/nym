@@ -1,6 +1,14 @@
 ## Request shape [#request-shape]
 
-The `init` argument is the standard [`RequestInit`](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit). Headers, method, body, and `redirect` all work: `follow` (the default) follows up to `maxRedirects` hops, `error` rejects at the first redirect, and `manual` returns the 3xx response itself. `AbortController` (`signal`) is not supported: an in-flight request cannot be cancelled.
+`mixFetch` takes the same arguments as `fetch()`: a URL string, a `URL` object or a `Request`, then an optional [`RequestInit`](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit). Values in `init` override the same values in a `Request`.
+
+Only `method`, `headers`, `body` and `redirect` reach the network. `mixFetch` discards the other `RequestInit` fields, such as `credentials`, `cache` and `mode`. `signal` is handled in JavaScript: see [Timeouts and cancellation](#timeouts-and-cancellation).
+
+| Field | Accepted values |
+|---|---|
+| `headers` | A plain object, a `Headers` instance or an array of `[name, value]` pairs |
+| `body` | A string, `ArrayBuffer`, typed array, `DataView`, `URLSearchParams`, `Blob` or `FormData`. For a string, `URLSearchParams`, `Blob` or `FormData`, `mixFetch` sets the same `Content-Type` that `fetch()` would, unless you set one. As with `fetch()`, a `GET` or `HEAD` request with a body is rejected with a `TypeError`. |
+| `redirect` | `follow` (the default) follows up to `maxRedirects` hops, `error` rejects at the first redirect, and `manual` returns the 3xx response itself |
 
 ```ts
 const res = await mixFetch('https://httpbin.org/post', {
@@ -18,4 +26,4 @@ const res = await mixFetch('https://example.com/image.png');
 const blob = await res.blob();
 ```
 
-Repeated headers (`Set-Cookie`, `Vary`, `Link`, `WWW-Authenticate`) are preserved. The wasm side returns headers as a `[name, value]` pair sequence, which `Headers` reconstructs verbatim.
+Repeated response headers (`Set-Cookie`, `Vary`, `Link`, `WWW-Authenticate`) are preserved. Request headers are sent with lower-case names, and repeated request headers are joined with `, `, as `Headers` does.

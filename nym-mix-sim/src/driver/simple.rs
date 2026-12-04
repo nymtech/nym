@@ -3,7 +3,7 @@
 
 //! [`SimpleMixDriver`] — concrete driver using the simple (non-Sphinx) packet pipeline.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use crate::{
     client::{MixSimClient, simple::SimpleClient},
@@ -55,10 +55,8 @@ impl SimpleMixDriver {
         self,
         manual_mode: bool,
         display_state: bool,
-        tick_duration_ms: u64,
+        tick_duration: Duration,
     ) -> anyhow::Result<()> {
-        self.0
-            .run(manual_mode, display_state, tick_duration_ms)
-            .await
+        self.0.run(manual_mode, display_state, tick_duration).await
     }
 }

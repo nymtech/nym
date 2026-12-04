@@ -19,6 +19,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap = { workspace = true, features = ["derive"] }
+hex.workspace = true
+humantime.workspace = true
 tokio = { workspace = true, features = [
     "rt-multi-thread",
     "macros",
@@ -31,10 +33,6 @@ serde_json.workspace = true
 tracing.workspace = true
 strum = { workspace = true, features = ["derive"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
-
-# 0.8 for the sphinx, crypto and pipeline APIs; 0.10 for LP key generation, seeded from the OS via
-# `getrandom04`. `nym-node` carries the same pair for the same reason.
-getrandom.workspace = true
 rand.workspace = true
 rand_distr.workspace = true
 

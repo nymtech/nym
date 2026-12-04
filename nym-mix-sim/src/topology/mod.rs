@@ -12,7 +12,6 @@ use std::net::SocketAddr;
 
 use anyhow::{Context, bail};
 use nym_crypto::asymmetric::x25519;
-use nym_crypto::asymmetric::x25519::serde_helpers::bs58_x25519_private_key;
 use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Serialize};
 use strum::{EnumCount, EnumIter, IntoEnumIterator};
@@ -20,6 +19,17 @@ use strum::{EnumCount, EnumIter, IntoEnumIterator};
 use crate::{client::ClientId, node::NodeId};
 
 pub mod directory;
+mod hex_private_key;
+
+/// The one sphinx key rotation the whole run lives in: every node holds its key under it and every
+/// client builds packets for it.
+///
+/// Rotation is frozen rather than absent. Neither `0` nor `u32::MAX` would do, since both read as
+/// an unknown rotation, which the LP path drops.
+pub const SPHINX_KEY_ROTATION_ID: u32 = 1;
+
+/// The epoch the run's rewarded set belongs to, frozen for the same reason.
+pub const EPOCH_ID: u32 = 1;
 
 /// What a node does for the length of the run, as an epoch's rewarded set would say.
 ///
@@ -49,7 +59,7 @@ pub struct TopologyNode {
     /// Notional reliability percentage (0–100); reserved for future use.
     pub reliability: u8,
     /// Sphinx (X25519) private key used by this node to unwrap packets.
-    #[serde(with = "bs58_x25519_private_key")]
+    #[serde(with = "hex_private_key")]
     pub sphinx_private_key: x25519::PrivateKey,
 }
 
@@ -99,7 +109,7 @@ pub struct TopologyClient {
     /// [`Directory`](directory::Directory).
     pub app_address: SocketAddr,
     /// Sphinx (X25519) private key used by this client to unwrap packets.
-    #[serde(with = "bs58_x25519_private_key")]
+    #[serde(with = "hex_private_key")]
     pub sphinx_private_key: x25519::PrivateKey,
 }
 

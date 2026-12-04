@@ -9,7 +9,7 @@
 //!
 //! [`NymNodeDataPipeline`]: nym_node::node::lp::data::handler::pipeline::NymNodeDataPipeline
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context;
 use nym_client_core::client::lp::data::shared::LpGatewaySession;
@@ -67,10 +67,10 @@ async fn establish_sessions(identities: &[SimNymNodeLpIdentity]) -> anyhow::Resu
                     .await
                 },
                 async {
-                    LpTransportSession::psq_handshake_responder_mutual(
+                    LpTransportSession::psq_handshake_responder(
                         &mut responder_stream,
                         responder_keys,
-                        initiator_digests,
+                        Some(initiator_digests),
                     )
                     .complete_handshake()
                     .await
@@ -137,7 +137,7 @@ async fn establish_client_sessions(
                     .await
                 },
                 async {
-                    LpTransportSession::psq_handshake_responder(&mut node_stream, node_keys)
+                    LpTransportSession::psq_handshake_responder(&mut node_stream, node_keys, None)
                         .complete_handshake()
                         .await
                 },
@@ -216,10 +216,8 @@ impl NymNodeMixDriver {
         self,
         manual_mode: bool,
         display_state: bool,
-        tick_duration_ms: u64,
+        tick_duration: Duration,
     ) -> anyhow::Result<()> {
-        self.0
-            .run(manual_mode, display_state, tick_duration_ms)
-            .await
+        self.0.run(manual_mode, display_state, tick_duration).await
     }
 }

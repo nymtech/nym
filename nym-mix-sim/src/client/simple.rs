@@ -71,7 +71,7 @@ impl SimpleClient {
             wrapper: SimpleClientWrappingPipeline::default(),
             unwrapper: SimpleClientUnwrapping::default(),
         };
-        BaseClient::with_pipeline(&topology_client, processing_client, env)
+        BaseClient::new_base(&topology_client, processing_client, env)
     }
 }
 
@@ -85,16 +85,11 @@ pub struct SimpleProcessingClient {
 impl ProcessingClient<SimplePacket> for SimpleProcessingClient {
     fn process(
         &mut self,
-        input: Vec<u8>,
-        _: ClientId,
+        input: Option<(Vec<u8>, ClientId)>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<SimplePacket>> {
-        self.wrapper
-            .process(
-                Some(PipelineInput::new(input, (), self.first_hop)),
-                timestamp,
-            )
-            .unwrap()
+        let input = input.map(|(payload, _)| PipelineInput::new(payload, (), self.first_hop));
+        self.wrapper.process(input, timestamp).unwrap()
     }
 
     fn unwrap(
@@ -131,19 +126,12 @@ impl Chunking<()> for SimpleClientWrappingPipeline {
     ///
     /// A `0x01` marker byte is appended before padding so the unwrapper can
     /// strip trailing zeros.
-    ///
-    /// An empty input yields no chunks: it is the idle tick's placeholder,
-    /// and this client has no cover traffic to send in its place.
     fn chunked(
         &mut self,
         input: AddressedTimedPayload,
         chunk_size: usize,
         timestamp: Instant,
     ) -> Vec<AddressedTimedPayload> {
-        if input.data.data.is_empty() {
-            return Vec::new();
-        }
-
         let mut input_data = input.data.data;
         input_data.push(1);
         if !input_data.len().is_multiple_of(chunk_size) {

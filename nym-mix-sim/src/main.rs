@@ -9,11 +9,11 @@
 //!   localhost mix nodes and C clients, each on its own loopback address.
 //! * **`run`** — load a topology, spin up the chosen [`SimDriver`], and drive
 //!   the simulation until Ctrl-C.  Supports automatic tick mode (configurable
-//!   interval via `--tick-duration-ms`) or manual RETURN-driven stepping
+//!   interval via `--tick-duration`) or manual RETURN-driven stepping
 //!   (`--manual`).  Use the standalone `mix-client` binary to inject packets
 //!   while the simulation is running.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Duration};
 
 use clap::{Parser, Subcommand};
 use strum::{EnumCount, IntoEnumIterator};
@@ -68,9 +68,9 @@ enum Commands {
         #[arg(long)]
         no_display_state: bool,
 
-        /// Tick duration in milliseconds.
-        #[arg(short = 'd', long, default_value = "10")]
-        tick_duration_ms: u64,
+        /// Tick duration, with a unit: `10ms`, `500us`, `1s`, ...
+        #[arg(short = 'd', long, default_value = "10ms", value_parser = humantime::parse_duration)]
+        tick_duration: Duration,
 
         /// Simulation driver to use: simple | sphinx | nym-node (default).
         #[arg(long, default_value_t = SimDriver::NymNode)]
@@ -133,12 +133,12 @@ async fn main() -> anyhow::Result<()> {
             topology,
             manual,
             no_display_state,
-            tick_duration_ms,
+            tick_duration,
             driver,
         } => {
             info!("Loading topology from {topology} with driver={driver}");
             driver
-                .run(topology, manual, !no_display_state, tick_duration_ms)
+                .run(topology, manual, !no_display_state, tick_duration)
                 .await?;
         }
     }

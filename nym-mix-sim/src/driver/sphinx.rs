@@ -4,7 +4,10 @@
 //! Sphinx-based driver.
 //!
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use crate::{
     client::{MixSimClient, sphinx::SphinxClient},
@@ -46,10 +49,8 @@ impl SphinxMixDriver {
         self,
         manual_mode: bool,
         display_state: bool,
-        tick_duration_ms: u64,
+        tick_duration: Duration,
     ) -> anyhow::Result<()> {
-        self.0
-            .run(manual_mode, display_state, tick_duration_ms)
-            .await
+        self.0.run(manual_mode, display_state, tick_duration).await
     }
 }

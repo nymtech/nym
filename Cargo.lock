@@ -8251,7 +8251,8 @@ version = "3.0.0"
 dependencies = [
  "anyhow",
  "clap",
- "getrandom 0.4.2",
+ "hex",
+ "humantime",
  "libcrux-psq",
  "nym-bin-common",
  "nym-client-core",

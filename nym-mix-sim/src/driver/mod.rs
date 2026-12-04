@@ -205,20 +205,19 @@ impl MixSimDriver {
         self,
         manual_mode: bool,
         display_state: bool,
-        tick_duration_ms: u64,
+        tick_duration: Duration,
     ) -> anyhow::Result<()> {
         if manual_mode {
-            self.run_manual(tick_duration_ms, display_state)
+            self.run_manual(tick_duration, display_state)
         } else {
-            self.run_automatic(tick_duration_ms).await
+            self.run_automatic(tick_duration).await
         }
     }
 
     /// Run the simulation automatically, advancing one tick every
-    /// `tick_duration_ms` milliseconds until Ctrl-C is received.
-    pub async fn run_automatic(mut self, tick_duration_ms: u64) -> anyhow::Result<()> {
-        info!("Automatic mode: tick duration : {tick_duration_ms} ms");
-        let tick_duration = Duration::from_millis(tick_duration_ms);
+    /// `tick_duration` until Ctrl-C is received.
+    pub async fn run_automatic(mut self, tick_duration: Duration) -> anyhow::Result<()> {
+        info!("Automatic mode: tick duration : {tick_duration:?}");
         let handle = tokio::spawn(async move {
             loop {
                 let current_tick = Instant::now();
@@ -232,10 +231,13 @@ impl MixSimDriver {
     }
 
     /// Run the simulation interactively: one tick per ENTER key press.
-    pub fn run_manual(mut self, tick_duration_ms: u64, display_state: bool) -> anyhow::Result<()> {
+    pub fn run_manual(
+        mut self,
+        tick_duration: Duration,
+        display_state: bool,
+    ) -> anyhow::Result<()> {
         info!("Manual mode: press ENTER to advance a tick, Ctrl-C to quit");
-        info!("One tick represent {tick_duration_ms}ms");
-        let tick_duration = Duration::from_millis(tick_duration_ms);
+        info!("One tick represent {tick_duration:?}");
         let mut current_tick = self.clock_base;
         let mut line = String::new();
         loop {
@@ -273,24 +275,24 @@ impl SimDriver {
         topology: String,
         manual: bool,
         display_state: bool,
-        tick_duration_ms: u64,
+        tick_duration: Duration,
     ) -> anyhow::Result<()> {
         let topology = Topology::load(&topology)?;
         match self {
             SimDriver::Simple => {
                 SimpleMixDriver::new(topology, &mut LiveEnv)?
-                    .run(manual, display_state, tick_duration_ms)
+                    .run(manual, display_state, tick_duration)
                     .await
             }
             SimDriver::Sphinx => {
                 SphinxMixDriver::new(topology, &mut LiveEnv)?
-                    .run(manual, display_state, tick_duration_ms)
+                    .run(manual, display_state, tick_duration)
                     .await
             }
             SimDriver::NymNode => {
                 NymNodeMixDriver::new(topology, &mut LiveEnv)
                     .await?
-                    .run(manual, display_state, tick_duration_ms)
+                    .run(manual, display_state, tick_duration)
                     .await
             }
         }

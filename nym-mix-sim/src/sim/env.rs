@@ -62,8 +62,8 @@ impl SimEnv for LiveEnv {
 
 /// One in-process network and one seed, from which the whole run follows.
 ///
-/// Reproducible in route, order and delivery. Not in bytes: LP keys, handshakes and sphinx headers
-/// still draw from the OS, which none of those three depend on.
+/// Reproducible in route, order and delivery. Not in bytes: handshakes and sphinx headers still
+/// draw from the OS, which none of those three depend on.
 pub struct SeededEnv {
     network: MemoryNetwork,
     rng: StdRng,

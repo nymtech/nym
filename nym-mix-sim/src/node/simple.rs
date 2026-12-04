@@ -43,7 +43,7 @@ impl SimpleNode {
         env: &mut dyn SimEnv,
     ) -> anyhow::Result<Self> {
         let pipeline = SimpleProcessingNode::new(topology_node.node_id, directory);
-        BaseNode::with_pipeline(
+        BaseNode::new_base(
             topology_node.node_id,
             topology_node.reliability,
             topology_node.socket_address,

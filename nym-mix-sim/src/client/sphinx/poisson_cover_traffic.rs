@@ -112,7 +112,7 @@ where
                 cover_options.first_hop.addr,
             ));
             self.secondary_loop_next_timestamp +=
-                helpers::generate_cover_traffic_delay(&mut self.rng);
+                helpers::exponential_delay(&mut self.rng, helpers::COVER_TRAFFIC_DELAY_MEAN);
         }
 
         // Main cover traffic loop
@@ -121,7 +121,8 @@ where
             // If we have a message, schedule it for the next timestamp, prepare the following one
             Some(real_message) => {
                 output.push(real_message.with_timestamp(self.main_loop_next_timestamp));
-                self.main_loop_next_timestamp += helpers::generate_sending_delay(&mut self.rng);
+                self.main_loop_next_timestamp +=
+                    helpers::exponential_delay(&mut self.rng, helpers::SENDING_DELAY_MEAN);
             }
             // No message, but we need to send something => Send cover traffic right away, prepare next timestamp
             None if timestamp >= self.main_loop_next_timestamp => {
@@ -132,7 +133,8 @@ where
                     cover_options,
                     cover_options.first_hop.addr,
                 ));
-                self.main_loop_next_timestamp += helpers::generate_sending_delay(&mut self.rng);
+                self.main_loop_next_timestamp +=
+                    helpers::exponential_delay(&mut self.rng, helpers::SENDING_DELAY_MEAN);
             }
             // No message, not the time to send anything, nothing to do
             None => {}

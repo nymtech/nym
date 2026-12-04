@@ -68,7 +68,7 @@ cargo run --bin nym-mix-sim -- run [OPTIONS]
 |--------|---------|-------------|
 | `-t, --topology <PATH>` | `topology.json` | Topology file to load |
 | `--driver <DRIVER>` | `nym-node` | Simulation driver: `simple`, `sphinx` or `nym-node` (see below) |
-| `-d, --tick-duration-ms <MS>` | `10` | Milliseconds per tick |
+| `-d, --tick-duration <DURATION>` | `10ms` | Time per tick, with a unit (`500us`, `10ms`, `1s`, ...) |
 | `-m, --manual` | off | Enable manual stepping mode (ENTER per tick) |
 | `--no-display-state` | off | Suppress the per-phase network display in manual mode |
 
@@ -113,7 +113,7 @@ In manual mode, the network state is drawn after phase 2 and again after phase 3
 
 ## Speed Controls
 
-**Tick duration** (`--tick-duration-ms`) controls how fast the simulation runs:
+**Tick duration** (`--tick-duration`) controls how fast the simulation runs:
 
 - In automatic mode, the simulation sleeps this long between ticks and each tick is stamped with the current wall-clock time. `0` runs ticks back to back.
 - In manual mode, each ENTER advances the simulated clock by exactly this much, whatever time has really passed.
@@ -132,7 +132,7 @@ In manual mode, the network state is drawn after phase 2 and again after phase 3
       "socket_address": "127.0.0.1:51264",
       "role": "layer1",
       "reliability": 100,
-      "sphinx_private_key": "<bs58-encoded X25519 key>"
+      "sphinx_private_key": "<hex-encoded X25519 key>"
     }
   ],
   "clients": [
@@ -140,7 +140,7 @@ In manual mode, the network state is drawn after phase 2 and again after phase 3
       "client_id": 5,
       "mixnet_address": "127.0.0.5:9000",
       "app_address": "127.0.0.5:9001",
-      "sphinx_private_key": "<bs58-encoded X25519 key>"
+      "sphinx_private_key": "<hex-encoded X25519 key>"
     }
   ]
 }

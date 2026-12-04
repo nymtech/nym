@@ -3,7 +3,7 @@
 
 use std::{fmt::Debug, net::SocketAddr, time::Instant};
 
-use nym_lp_data::AddressedTimedData;
+use nym_lp_data::{AddressedTimedData, packet::PathMtu};
 
 use crate::{
     logging::SimLogging,
@@ -58,11 +58,13 @@ pub struct ClientSnapshot {
 /// [`SimplePacket`]: crate::packet::simple::SimplePacket
 /// [`SimMixPacket`]: crate::packet::sphinx::SimMixPacket
 pub trait ProcessingClient<SndPkt, RcvPkt = SndPkt>: Send {
-    /// Wrap `input` into one or more outbound packets addressed toward `dst`.
+    /// Wrap a payload into the outbound packets that carry it to the client it is addressed to.
+    ///
+    /// `None` ticks the pipeline without input, which still yields whatever cover traffic and
+    /// retransmissions are due.
     fn process(
         &mut self,
-        input: Vec<u8>,
-        dst: ClientId,
+        input: Option<(Vec<u8>, ClientId)>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<SndPkt>>;
 
@@ -110,7 +112,7 @@ impl<Pc, SndPkt, RcvPkt> BaseClient<Pc, SndPkt, RcvPkt> {
     /// # Errors
     ///
     /// Returns an error if either endpoint cannot be opened.
-    pub(crate) fn with_pipeline(
+    pub(crate) fn new_base(
         topology_client: &TopologyClient,
         processing_client: Pc,
         env: &dyn SimEnv,
@@ -151,7 +153,7 @@ where
     ///
     /// Returns `None` when nothing is waiting.
     pub fn recv_from_mix(&self) -> Option<anyhow::Result<RcvPkt>> {
-        let mut buf = [0u8; 1500];
+        let mut buf = [0u8; PathMtu::Standard.mtu()];
         let (nb, src) = match self.mix_socket.try_recv_from(&mut buf) {
             Ok(r) => r?,
             Err(e) => {
@@ -251,14 +253,16 @@ where
             inputs.push((dst, payload));
         }
 
-        // Always call process at least once; use an empty payload to self when idle.
-        // We need to tick cover traffic
+        // nothing to send: still tick, for cover traffic and retransmissions
         if inputs.is_empty() {
-            inputs.push((self.id, vec![]));
+            let packets = self.processing_client.process(None, timestamp);
+            self.outgoing_queue.extend(packets);
         }
 
         for (dst, payload) in inputs {
-            let packets = self.processing_client.process(payload, dst, timestamp);
+            let packets = self
+                .processing_client
+                .process(Some((payload, dst)), timestamp);
             self.outgoing_queue.extend(packets);
         }
     }

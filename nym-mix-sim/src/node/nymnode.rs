@@ -6,7 +6,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use getrandom::SysRng;
 use nym_lp::peer::LpLocalPeer;
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame};
 use nym_node::node::lp::data::{
@@ -14,14 +13,13 @@ use nym_node::node::lp::data::{
     shared::{SharedGatewayLpDataState, SharedLpDataState},
 };
 use nym_sphinx_addressing::nodes::{NodeIdentity, NymNodeRoutingAddress};
-use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::{
     node::BaseNode,
     peers::random_peer_mlkem_only,
     sim::env::SimEnv,
-    topology::{TopologyNode, directory::Directory},
+    topology::{SPHINX_KEY_ROTATION_ID, TopologyNode, directory::Directory},
 };
 
 /// A simulated mix node driven by the real [`NymNodeDataPipeline`].
@@ -32,8 +30,8 @@ use crate::{
 /// which the transport wrap resolves to socket addresses.
 ///
 /// [`MixSimNode`]: crate::node::MixSimNode
-pub type SimNymNode<R> =
-    BaseNode<EncryptedLpPacket, LpFrame, NymNodeDataPipeline<R>, NymNodeRoutingAddress>;
+pub type SimNymNode =
+    BaseNode<EncryptedLpPacket, LpFrame, NymNodeDataPipeline<StdRng>, NymNodeRoutingAddress>;
 
 /// What a node has to expose for the driver to pair it with its peers.
 ///
@@ -49,7 +47,7 @@ pub struct SimNymNodeLpIdentity {
     pub identity: NodeIdentity,
 }
 
-impl SimNymNode<StdRng> {
+impl SimNymNode {
     /// Create a [`SimNymNode`] from a [`TopologyNode`] description, on the endpoint `env` opens for
     /// `node.socket_address`, with a simulation-ready [`NymNodeDataPipeline`] holding the node's
     /// sphinx key.
@@ -66,6 +64,7 @@ impl SimNymNode<StdRng> {
     ) -> anyhow::Result<(Self, SimNymNodeLpIdentity)> {
         let shared = Arc::new(SharedLpDataState::new_for_simulation(
             topology_node.sphinx_private_key,
+            SPHINX_KEY_ROTATION_ID,
             directory.as_client_map(),
         ));
         let gateway = Arc::new(SharedGatewayLpDataState::new_for_simulation(
@@ -75,10 +74,9 @@ impl SimNymNode<StdRng> {
         // LP keys are generated per run rather than carried in the topology file: the simulation
         // needs no identity across runs, and an ML-KEM768 keypair would be several kilobytes of
         // JSON per node.
-        let mut key_rng = rand::rngs::StdRng::try_from_rng(&mut SysRng)?;
         // no McEliece: every handshake here speaks the default ML-KEM ciphersuite, and generating
         // the keys it would not use costs seconds per node
-        let local_peer = random_peer_mlkem_only(&mut key_rng);
+        let local_peer = random_peer_mlkem_only(&mut env.rng());
 
         let Some(directory_node) = directory.node(topology_node.node_id) else {
             anyhow::bail!(
@@ -95,7 +93,7 @@ impl SimNymNode<StdRng> {
         };
 
         let pipeline = NymNodeDataPipeline::new(shared, gateway, env.rng());
-        let node = BaseNode::with_pipeline(
+        let node = BaseNode::new_base(
             topology_node.node_id,
             topology_node.reliability,
             topology_node.socket_address,

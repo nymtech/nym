@@ -26,15 +26,11 @@ impl Debug for SimMixPacket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "SimMixPacket {{")?;
         writeln!(f, "    data start:")?;
-        if self.0.len() > 32 {
-            for line in format_debug_bytes(&self.0.to_bytes()[..32])?.lines() {
-                writeln!(f, "        {line}")?;
-            }
-        } else {
-            for line in format_debug_bytes(&self.0.to_bytes())?.lines() {
-                writeln!(f, "        {line}")?;
-            }
+
+        for line in format_debug_bytes(&self.0[..self.0.len().min(32)])?.lines() {
+            writeln!(f, "        {line}")?;
         }
+
         write!(f, "}}")
     }
 }
@@ -89,8 +85,8 @@ impl SurbAck {
     /// Build a fresh SURB ACK addressed to `recipient` with unique `packet_id`.
     ///
     /// Samples a 3-hop route from `directory`, draws per-hop Sphinx delays using
-    /// [`helpers::generate_mix_delay`], and constructs a Sphinx packet whose payload is
-    /// `MARKER || packet_id.to_le_bytes()`.
+    /// [`helpers::exponential_delay`] around [`helpers::MIX_DELAY_MEAN`], and constructs a Sphinx
+    /// packet whose payload is `MARKER || packet_id.to_le_bytes()`.
     pub fn construct<R>(
         rng: &mut R,
         recipient: DirectoryClient,
@@ -115,7 +111,10 @@ impl SurbAck {
         let destination = recipient.as_sphinx_destination();
 
         let delays = (0..sphinx_route.len())
-            .map(|_| Delay::new_from_millis(helpers::generate_mix_delay(rng)))
+            .map(|_| {
+                let delay = helpers::exponential_delay(rng, helpers::MIX_DELAY_MEAN);
+                Delay::new_from_nanos(delay.as_nanos() as u64)
+            })
             .collect::<Vec<_>>();
 
         let ack_payload = Self::MARKER

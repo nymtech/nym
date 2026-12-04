@@ -83,7 +83,7 @@ impl SphinxClient<StdRng> {
             },
             unwrapper: SphinxClientUnwrapping::default(),
         };
-        BaseClient::with_pipeline(&topology_client, processing_client, env)
+        BaseClient::new_base(&topology_client, processing_client, env)
     }
 }
 
@@ -103,31 +103,32 @@ pub struct SphinxProcessingClient<R: Rng> {
 impl<R: Rng + Send> ProcessingClient<SimMixPacket, Vec<u8>> for SphinxProcessingClient<R> {
     fn process(
         &mut self,
-        input: Vec<u8>,
-        dst: ClientId,
+        input: Option<(Vec<u8>, ClientId)>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<SimMixPacket>> {
-        let first_hop = self
-            .wrapper
-            .directory
-            .random_next_hop(&mut self.wrapper.rng);
+        let input = match input {
+            None => None,
+            Some((payload, dst)) => {
+                let first_hop = self
+                    .wrapper
+                    .directory
+                    .random_next_hop(&mut self.wrapper.rng);
 
-        let Some(&destination_client) = self.wrapper.directory.client(dst) else {
-            tracing::error!("Destination {dst} does not exist in the topology");
-            return Vec::new();
+                let Some(&destination_client) = self.wrapper.directory.client(dst) else {
+                    tracing::error!("Destination {dst} does not exist in the topology");
+                    return Vec::new();
+                };
+
+                let input_options = SphinxInputOptions {
+                    dst: destination_client,
+                    first_hop,
+                };
+                Some(PipelineInput::new(payload, input_options, first_hop.addr))
+            }
         };
 
-        let input_options = SphinxInputOptions {
-            dst: destination_client,
-            first_hop,
-        };
         // SAFETY: this pipeline's transport is `Infallible`
-        self.wrapper
-            .process(
-                Some(PipelineInput::new(input, input_options, first_hop.addr)),
-                timestamp,
-            )
-            .unwrap()
+        self.wrapper.process(input, timestamp).unwrap()
     }
 
     fn unwrap(&mut self, input: Vec<u8>, timestamp: Instant) -> anyhow::Result<Option<Vec<u8>>> {
@@ -163,9 +164,6 @@ impl<R: Rng> Chunking<SphinxInputOptions> for SphinxClientWrappingPipeline<R> {
         timestamp: Instant,
     ) -> Vec<PipelinePayload<SphinxInputOptions>> {
         let input_data = input.data.data;
-        if input_data.is_empty() {
-            return Vec::new();
-        }
 
         // This is using standard sphinx chunking. Proper LP should use a different one
         let fragments = NymMessage::new_plain(input_data)
@@ -214,7 +212,7 @@ impl<R: Rng> RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipelin
     /// and choosing two additional hops at random from the directory (repeats are
     /// allowed).  The final destination is the client identified by
     /// `input_options.dst`.  Per-hop delays are drawn from
-    /// [`crate::helpers::generate_mix_delay`].
+    /// [`crate::helpers::exponential_delay`] around [`crate::helpers::MIX_DELAY_MEAN`].
     fn encrypt(
         &mut self,
         input: PipelinePayload<SphinxInputOptions>,
@@ -233,7 +231,10 @@ impl<R: Rng> RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipelin
         let destination = input.options.dst.as_sphinx_destination();
 
         let delays = (0..route.len())
-            .map(|_| Delay::new_from_millis(helpers::generate_mix_delay(&mut self.rng)))
+            .map(|_| {
+                let delay = helpers::exponential_delay(&mut self.rng, helpers::MIX_DELAY_MEAN);
+                Delay::new_from_nanos(delay.as_nanos() as u64)
+            })
             .collect::<Vec<_>>();
 
         // Useful payload size is packet size - transport overhead - framing overhead - routing overhead

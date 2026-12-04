@@ -11,7 +11,6 @@
 
 use std::{sync::Arc, time::Instant};
 
-use getrandom::SysRng;
 use nym_client_core::client::lp::data::handler::pipeline::inbound::LpInboundPipeline;
 use nym_client_core::client::lp::data::handler::pipeline::outbound::{
     LpOutboundOptions, LpOutboundPipeline,
@@ -26,8 +25,7 @@ use nym_lp_data::{
     packet::EncryptedLpPacket,
 };
 use nym_sphinx_addressing::ClientAddress;
-use rand::SeedableRng;
-use rand::{Rng, rngs::StdRng};
+use rand::rngs::StdRng;
 
 use crate::{
     client::{BaseClient, ClientId, ProcessingClient},
@@ -42,9 +40,9 @@ use crate::{
 ///
 /// Transport and routing are handled by the embedded [`BaseClient`]; this
 /// struct adds the wrapping/unwrapping pipelines.
-pub type SimNymClient<R> = BaseClient<SimNymProcesssingClient<R>, EncryptedLpPacket>;
+pub type SimNymClient = BaseClient<SimNymProcessingClient, EncryptedLpPacket>;
 
-impl SimNymClient<StdRng> {
+impl SimNymClient {
     /// Open both endpoints through `env` and return a new client.
     ///
     /// # Errors
@@ -57,13 +55,12 @@ impl SimNymClient<StdRng> {
     ) -> anyhow::Result<(Self, SimNymClientLpIdentity)> {
         // LP keys are generated per run, as they are for nodes: the simulation carries no identity
         // across runs and an ML-KEM768 keypair would be kilobytes of JSON per client.
-        let mut key_rng = rand::rngs::StdRng::try_from_rng(&mut SysRng)?;
-        let local_peer = random_peer_mlkem_only(&mut key_rng);
+        let local_peer = random_peer_mlkem_only(&mut env.rng());
 
         // the driver fills this in, one session per node - which is what a real client would have
         // got from registering, except that it registers with every node here
         let sessions = LpGatewaySessions::default();
-        let shared_state = Arc::new(SharedLpDataState::new(sessions.clone()));
+        let shared_state = SharedLpDataState::new(sessions.clone());
 
         let identity = SimNymClientLpIdentity {
             local_peer,
@@ -90,7 +87,7 @@ impl SimNymClient<StdRng> {
             &sphinx_public.to_bytes(),
         )?;
 
-        let processing_client = SimNymProcesssingClient {
+        let processing_client = SimNymProcessingClient {
             directory: directory.clone(),
             rng: env.rng(),
             wrapper: LpOutboundPipeline::new(
@@ -102,7 +99,7 @@ impl SimNymClient<StdRng> {
             unwrapper: LpInboundPipeline::new(shared_state, Arc::new(sphinx_keys)),
         };
 
-        let client = BaseClient::with_pipeline(&topology_client, processing_client, env)?;
+        let client = BaseClient::new_base(&topology_client, processing_client, env)?;
 
         Ok((client, identity))
     }
@@ -120,50 +117,49 @@ pub struct SimNymClientLpIdentity {
 }
 
 /// Drives the real client pipelines from the simulation's own clock and directory.
-pub struct SimNymProcesssingClient<R: Rng> {
+pub struct SimNymProcessingClient {
     /// Where the entry node for each packet is drawn from, and who its recipients are.
     directory: Arc<Directory>,
 
     /// Draws that entry node. The pipelines carry their own randomness.
-    rng: R,
+    rng: StdRng,
 
     wrapper: LpOutboundPipeline<StdRng>,
     unwrapper: LpInboundPipeline,
 }
 
-impl<R: Rng + Send> ProcessingClient<EncryptedLpPacket> for SimNymProcesssingClient<R> {
+impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
     fn process(
         &mut self,
-        input: Vec<u8>,
-        dst: ClientId,
+        input: Option<(Vec<u8>, ClientId)>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<EncryptedLpPacket>> {
-        if input.is_empty() {
-            return Vec::new();
-        }
+        let input = match input {
+            None => None,
+            Some((payload, dst)) => {
+                let Some(recipient) = self.directory.recipient_of(dst) else {
+                    tracing::error!("Destination {dst} does not exist in the topology");
+                    return Vec::new();
+                };
 
-        let Some(recipient) = self.directory.recipient_of(dst) else {
-            tracing::error!("Destination {dst} does not exist in the topology");
-            return Vec::new();
-        };
+                // any gateway will do, and a gateway is never a mix layer, so whichever is drawn is
+                // never the first hop the pipeline then asks it to forward to
+                let Some(entry) = self.directory.random_gateway(&mut self.rng) else {
+                    tracing::error!("the topology has no gateway to send through");
+                    return Vec::new();
+                };
 
-        // any gateway will do, and a gateway is never a mix layer, so whichever is drawn is never
-        // the first hop the pipeline then asks it to forward to
-        let Some(entry) = self.directory.random_gateway(&mut self.rng) else {
-            tracing::error!("the topology has no gateway to send through");
-            return Vec::new();
+                Some(PipelineInput::new(
+                    payload,
+                    LpOutboundOptions { recipient },
+                    entry.addr,
+                ))
+            }
         };
 
         self.wrapper
-            .process(
-                Some(PipelineInput::new(
-                    input,
-                    LpOutboundOptions { recipient },
-                    entry.addr,
-                )),
-                timestamp,
-            )
-            .inspect_err(|e| tracing::error!("Failed to wrap a packet for {}: {e}", entry.addr))
+            .process(input, timestamp)
+            .inspect_err(|e| tracing::error!("Failed to wrap a packet: {e}"))
             .unwrap_or_default()
     }
 

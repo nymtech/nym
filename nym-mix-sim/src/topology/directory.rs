@@ -12,6 +12,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
+    time::SystemTime,
 };
 
 use nym_crypto::asymmetric::{ed25519, x25519};
@@ -25,7 +26,9 @@ use rand::{SeedableRng, rngs::StdRng, seq::IteratorRandom};
 use crate::{
     client::ClientId,
     node::NodeId,
-    topology::{NodeRole, Topology, TopologyClient, TopologyNode},
+    topology::{
+        EPOCH_ID, NodeRole, SPHINX_KEY_ROTATION_ID, Topology, TopologyClient, TopologyNode,
+    },
 };
 
 /// Shared, immutable routing table for the simulation.
@@ -121,7 +124,10 @@ impl Directory {
             };
         }
 
-        LpTopology::new(NymTopologyMetadata::default(), rewarded_set, nodes)
+        let metadata =
+            NymTopologyMetadata::new(SPHINX_KEY_ROTATION_ID, EPOCH_ID, SystemTime::now());
+
+        LpTopology::new(metadata, rewarded_set, nodes)
     }
 
     /// The gateways: what a client sends through, and what others reach it through.

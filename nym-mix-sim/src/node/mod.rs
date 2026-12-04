@@ -7,6 +7,7 @@ use nym_lp_data::{
     AddressedTimedData,
     common::traits::{Transport, TransportUnwrap},
     nymnodes::traits::NymNodeProcessingPipeline,
+    packet::PathMtu,
 };
 
 use crate::{
@@ -128,7 +129,7 @@ impl<Pkt, Frame, Pn, NdId> BaseNode<Pkt, Frame, Pn, NdId> {
     /// # Errors
     ///
     /// Returns an error if the endpoint cannot be opened.
-    pub(crate) fn with_pipeline(
+    pub(crate) fn new_base(
         id: NodeId,
         reliability: u8,
         socket_address: SocketAddr,
@@ -169,7 +170,7 @@ impl<Pkt, Frame, Pn, NdId> BaseNode<Pkt, Frame, Pn, NdId> {
     where
         Pkt: WirePacketFormat,
     {
-        let mut buf = [0; 1500];
+        let mut buf = [0; PathMtu::Standard.mtu()];
         let (nb_bytes, src_address) = match self.socket.try_recv_from(&mut buf) {
             Ok(result) => result?,
             Err(e) => {

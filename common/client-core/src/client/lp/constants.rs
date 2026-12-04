@@ -1,0 +1,25 @@
+// Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
+// SPDX-License-Identifier: Apache-2.0
+
+//! The tuning knobs of the client's LP path, in one place.
+//!
+//! Wire sizes and protocol versions are not here: they are part of the format and live with the
+//! types in `nym-lp` and `nym-lp-data`.
+
+use std::time::Duration;
+
+/// The largest message the LP path takes in one piece, in bytes.
+///
+/// LP neither acknowledges nor retransmits, so a message arrives only if every one of its packets
+/// does, and the odds of that fall with every packet it takes. Bigger data belongs on a stream.
+pub const MAX_LP_MESSAGE_SIZE: usize = 64 * 1024;
+
+/// How often the data plane ticks its pipelines.
+pub(crate) const PIPELINE_TICKING_DURATION: Duration = Duration::from_millis(1);
+
+/// Capacity of the channels between the data plane's stages.
+pub(crate) const PACKET_BUFFER_SIZE: usize = 100;
+
+/// Queue depth per worker; the shared queue holds `worker_count * WORKER_QUEUE_DEPTH` jobs, which
+/// keeps memory bounded under bursty load and provides drop-based backpressure.
+pub(crate) const WORKER_QUEUE_DEPTH: usize = 128;

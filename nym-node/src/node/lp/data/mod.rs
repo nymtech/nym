@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use crate::error::NymNodeError;
 use crate::node::lp::active_sessions::LpPeer;
+use crate::node::lp::constants::PACKET_BUFFER_SIZE;
 use crate::node::lp::control::egress::dialer::LpDialer;
 use crate::node::lp::data::handler::LpDataHandler;
 use crate::node::lp::data::listener::LpDataListener;
 use crate::node::lp::data::shared::{SharedGatewayLpDataState, SharedLpDataState};
 
+use nym_service_providers_common::embedded::ProviderOutputReceiver;
 use nym_task::ShutdownTracker;
 use tokio::sync::mpsc;
 use tracing::error;
@@ -17,8 +19,6 @@ use tracing::error;
 /// Maximum UDP packet size we'll accept
 /// Sphinx packets are typically ~2KB, LP overhead is ~50 bytes, so 4KB is plenty
 const MAX_UDP_PACKET_SIZE: usize = 4096;
-
-pub(crate) const PACKET_BUFFER_SIZE: usize = 200;
 
 pub mod handler;
 mod listener;
@@ -38,6 +38,7 @@ impl LpDataSetup {
         shared_state: SharedLpDataState,
         gateway_state: Option<SharedGatewayLpDataState>,
         sessions_established_rx: mpsc::Receiver<LpPeer>,
+        from_providers: ProviderOutputReceiver,
         dialer: LpDialer,
         shutdown: ShutdownTracker,
     ) -> Result<Self, NymNodeError> {
@@ -60,6 +61,7 @@ impl LpDataSetup {
             input_rx,
             output_tx,
             sessions_established_rx,
+            from_providers,
             dialer,
             &shutdown,
         )?;

@@ -36,6 +36,17 @@ impl AuthLayer {
     }
 }
 
+impl<S> Layer<S> for AuthLayer {
+    type Service = RequireAuth<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        RequireAuth {
+            inner,
+            accepted: self.accepted.clone(),
+        }
+    }
+}
+
 /// Collects the tokens an [`AuthLayer`] accepts, checked in the order added.
 #[derive(Debug)]
 pub struct AuthLayerBuilder {
@@ -55,14 +66,6 @@ impl AuthLayerBuilder {
         AuthLayer {
             accepted: self.accepted.into(),
         }
-    }
-}
-
-impl<S> Layer<S> for AuthLayer {
-    type Service = RequireAuth<S>;
-
-    fn layer(&self, inner: S) -> Self::Service {
-        RequireAuth::new(inner, self.accepted.clone())
     }
 }
 
@@ -138,10 +141,6 @@ pub struct RequireAuth<S> {
 }
 
 impl<S> RequireAuth<S> {
-    pub fn new(inner: S, accepted: Arc<[AcceptedToken]>) -> Self {
-        RequireAuth { inner, accepted }
-    }
-
     fn check_auth_header(&self, header: Option<&HeaderValue>) -> Result<(), &'static str> {
         let Some(token) = header else {
             return Err("`Authorization` header is missing");

@@ -7,7 +7,7 @@ use crate::agent::gateway::wave::GatewayWave;
 use crate::agent::helpers::derive_client_identity;
 use crate::agent::tested_node::{TestedGatewayDetails, TestedNodeDetails};
 use crate::agent::wave::{MixnetWave, ProbeReport};
-use anyhow::{Context, bail};
+use anyhow::Context;
 use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_http_api_client::HttpClientError;
 use nym_network_monitor_orchestrator_requests::PROTOCOL_VERSION;
@@ -24,7 +24,7 @@ use nym_task::ShutdownToken;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 pub(crate) mod config;
 pub(crate) mod five_hop_mixnet;
@@ -244,7 +244,7 @@ impl NetworkMonitorAgent {
     /// A node-level failure is submitted even when zeroed: submission is what advances that pairing's
     /// staleness, so withholding it would leave the node maximally overdue and reassigned the moment
     /// its lease expired.
-    async fn submit(&self, report: ProbeReport) -> anyhow::Result<()> {
+    async fn submit(&self, report: ProbeReport) {
         let ProbeReport {
             node_id,
             tested_address,
@@ -254,7 +254,8 @@ impl NetworkMonitorAgent {
         // every target of an assignment carries one; only the manual `test-node` command probes a
         // node it has no id for, and that path never reaches here
         let Some(node_id) = node_id else {
-            bail!("cannot submit a result for {tested_address}: the target carries no node id")
+            error!("cannot submit a result for {tested_address}: the target carries no node id");
+            return;
         };
 
         self.submit_result(WorkResultSubmissionRequest::OneHopMixnet(Box::new(
@@ -265,7 +266,6 @@ impl NetworkMonitorAgent {
             },
         )))
         .await;
-        Ok(())
     }
 
     /// Submits one result, repeating it a few times while the orchestrator is away; a refused result

@@ -114,7 +114,7 @@ struct AgentsByOrchestrator {
 
 impl AgentsByOrchestrator {
     async fn record(&self, orchestrator: AccountId, agent: SocketAddr) {
-        let agent = canonical(agent);
+        let agent = SocketAddr::new(agent.ip().to_canonical(), agent.port());
         let mut inner = self.inner.lock().await;
         let agents = inner.entry(orchestrator).or_default();
 
@@ -125,7 +125,7 @@ impl AgentsByOrchestrator {
     }
 
     async fn forget(&self, agent: SocketAddr) {
-        let agent = canonical(agent);
+        let agent = SocketAddr::new(agent.ip().to_canonical(), agent.port());
         self.inner.lock().await.retain(|_, agents| {
             agents.retain(|held| *held != agent);
             !agents.is_empty()
@@ -309,12 +309,6 @@ impl AuthorisedAgentsView {
             self.remove_agent(agent).await;
         }
     }
-}
-
-/// Agent entries are recorded in canonical form so that an entry announced in one address form is
-/// still found when it is revoked in the other.
-fn canonical(address: SocketAddr) -> SocketAddr {
-    SocketAddr::new(address.ip().to_canonical(), address.port())
 }
 
 #[cfg(test)]

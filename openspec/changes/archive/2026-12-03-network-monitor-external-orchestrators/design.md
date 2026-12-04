@@ -36,7 +36,7 @@ The user's framing for the access rules, which decided most of them: the tokens 
 - Coordination between orchestrators. Each schedules on its own, and overlapping stress runs on a node are accepted as rare samples under a median.
 - A verdict check on individual agents, a split of per-agent figures by IP version, and agents reporting their test profile to the orchestrator.
 - Rate limiting in the orchestrator. Flooding of the cheap public routes is left to the operator's proxy.
-- A command for minting audit tokens.
+- Generating an audit key pair, and commands that add or remove an audit key on chain.
 
 ## Decisions
 
@@ -46,9 +46,11 @@ The user's framing for the access rules, which decided most of them: the tokens 
 
 The shape follows from how nodes consume the contract. A refused message is a failed transaction, which nodes skip, so narrowing who may send a message keeps every node in step. Changing what a successful message means does not: nodes already running execute `remove_all()` on a successful `RevokeAllNetworkMonitors`, so one that removed only the sender's agents would wipe every node's set anyway.
 
-Costs: moving an agent between orchestrators, or reusing an address another orchestrator holds, needs that orchestrator or the admin to revoke first. An orchestrator dropping its fleet sends one revoke per address, in one transaction.
+`AuthoriseNetworkMonitor` is also refused, with `AgentAddressNotCanonical`, when the address is not in canonical form, that is an ipv4 address written in its ipv4-mapped ipv6 form. The contract keys an entry by the address as sent and a node keys the agents it mirrors by canonical address, so the mapped form of an address another orchestrator holds would be a separate entry to the contract and the same agent to every node: a way around the first rule, found in review. Revocation takes an address in any form.
 
-Alternatives considered: a `RevokeAllNetworkMonitors` scoped to the sender (diverges running nodes, above); a fixed or admin-set cap on agents per orchestrator (one privileged address is already enough for a replay flood, so a cap limits little and costs contract surface).
+Costs: moving an agent between orchestrators, or reusing an address another orchestrator holds, needs that orchestrator or the admin to revoke first. An orchestrator dropping its fleet sends one revoke per address, in one transaction. The canonical-form check reports the address's shape before it looks at the sender, like the key shape checks beside it.
+
+Alternatives considered: a `RevokeAllNetworkMonitors` scoped to the sender (diverges running nodes, above); a fixed or admin-set cap on agents per orchestrator (one privileged address is already enough for a replay flood, so a cap limits little and costs contract surface); canonicalising the contract's storage key in place of refusing the mapped form (an entry already stored in that form becomes unreachable by address); defending against the mapped form on the node alone (nodes then disagree with what the contract accepted, and only upgraded nodes are protected).
 
 ### 2. nym-nodes mirror the revocation of an orchestrator
 
@@ -86,17 +88,21 @@ Alternatives considered: a launch argument defaulting to Nym's key (every rotati
 
 Verification uses only the keys read from the contract. The existing in-repository use of Ed25519 JWTs (`common/upgrade-mode-check`) verifies against the key embedded in the token, which is right for its purpose and must not be copied here.
 
-Cost: a token captured in transit is replayable at the orchestrator it names until it expires. Lifetimes are the issuer's to keep short.
+Expiry is checked with no tolerance and is the only time bound. A token's issue time and not-before time are not checked: a holder and an orchestrator do not share a clock, and a holder whose clock ran ahead was otherwise refused until the orchestrator's caught up, found in review.
 
-Alternatives considered: signing every request (a replay window of seconds, but standard clients cannot produce it); handing the operator token to Nym (a shared secret per operator, exchanged out of band, that cannot be rotated from one place).
+Costs: a token captured in transit is replayable at the orchestrator it names until it expires. Lifetimes are the issuer's to keep short. A token dated to start later is accepted early.
+
+Alternatives considered: signing every request (a replay window of seconds, but standard clients cannot produce it); handing the operator token to Nym (a shared secret per operator, exchanged out of band, that cannot be rotated from one place); a small tolerance on every time check in place of dropping the issue-time one (it lets an expired token through for as long).
 
 ### 6. A new `nym-jwt` crate issues and verifies the token
 
-`common/jwt`, two functions over `nym_crypto` keys and `jwt-simple`: issue a token for an audience and a lifetime, and verify one against a key and an expected audience. It owns the rules: EdDSA only, audience required, never a key from the token. The bearer layer calls verify; Nym's collector, outside this change, calls issue without depending on an HTTP crate. There is no minting command: operators never hold an audit key, and a holder uses the function, as Nym's collector does, or any EdDSA JWT library.
+`common/jwt`, two functions over `nym_crypto` keys and `jwt-simple`: issue a token for an audience and a lifetime, and verify one against a key and an expected audience. It owns the rules: EdDSA only, audience required, never a key from the token. The bearer layer calls verify; Nym's collector, outside this change, calls issue without depending on an HTTP crate.
 
-Costs: a published workspace crate for very little code, and two JWT code paths until `nym-upgrade-mode-check` moves onto it, which this change does not do.
+A holder who wants to query a monitor by hand issues a token with `nym-cli network-monitors issue-audit-token`, which prints the token alone. It takes the audit key's private key from exactly one of a PEM file (`--private-key-file`), a base58 value (`--private-key`) or the `NYM_AUDIT_PRIVATE_KEY` environment variable, where a flag wins over the variable, together with the orchestrator's identity key and a lifetime that defaults to 10 minutes. The command lives in `nym-cli` and not in the orchestrator, because operators never hold an audit key. It touches no chain: the caller reads the orchestrator's identity key from the contract themselves.
 
-Alternatives considered: the functions in `nym-http-api-common` (issuing tokens from an HTTP middleware crate); in `nym-crypto` (audience and expiry rules in the low-level crate); moving upgrade-mode onto the new crate now (needs a generic API and touches the credential path).
+Costs: a published workspace crate for very little code, and two JWT code paths until `nym-upgrade-mode-check` moves onto it, which this change does not do; `nym-cli` depends on `nym-jwt`; the command still resolves `nym-cli`'s network details before it runs, like every `nym-cli` command, although it needs none.
+
+Alternatives considered: the functions in `nym-http-api-common` (issuing tokens from an HTTP middleware crate); in `nym-crypto` (audience and expiry rules in the low-level crate); moving upgrade-mode onto the new crate now (needs a generic API and touches the credential path); no command for issuing a token, leaving a holder to the function or to any EdDSA JWT library (the first decision, which left nobody able to query a monitor with `curl`); the command in the orchestrator binary (it sits with operators, who hold no audit key); the environment variable through clap's `env` (clap counts a value from the environment as given, so an exported variable together with `--private-key-file` was refused as a conflict).
 
 ### 7. The shared bearer layer gains an optional JWT mode
 
@@ -383,6 +389,7 @@ Every setting sits beside what it governs: a test's switch, interval and aggrega
 | Version check | field `protocol_version`, refusal `426 Upgrade Required` |
 | Contract | `UpdateOrchestratorApiUrl { url }`, `AddAuditKey { key }`, `RemoveAuditKey { key }`, `AuditKeys {}`, storage key `audit-keys` |
 | Crate | `common/jwt`, package `nym-jwt` |
+| `nym-cli` | `network-monitors issue-audit-token` with `--private-key-file`, `--private-key`, `--orchestrator-identity-key`, `--lifetime`; environment variable `NYM_AUDIT_PRIVATE_KEY` |
 
 ## Risks / Trade-offs
 

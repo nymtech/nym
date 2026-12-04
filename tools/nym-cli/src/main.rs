@@ -75,6 +75,8 @@ pub(crate) enum Commands {
     VestingSchedule(nym_cli_commands::validator::vesting::VestingSchedule),
     /// Manage your mixnet infrastructure, delegate stake or query the directory
     Mixnet(nym_cli_commands::validator::mixnet::Mixnet),
+    /// Issue audit tokens for network monitor orchestrators
+    NetworkMonitors(nym_cli_commands::validator::network_monitors::NetworkMonitors),
 
     #[clap(hide = true)]
     /// Internal commands used for testing and debugging
@@ -123,6 +125,9 @@ async fn execute(cli: Cli) -> anyhow::Result<()> {
         }
         Commands::Mixnet(mixnet) => {
             validator::mixnet::execute(args, mixnet, &network_details).await?
+        }
+        Commands::NetworkMonitors(network_monitors) => {
+            validator::network_monitors::execute(network_monitors)?
         }
         Commands::Internal(internal_commands) => {
             internal::execute(args, internal_commands, &network_details).await?

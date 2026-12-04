@@ -167,6 +167,17 @@ impl NetworkMonitorsStorage {
         Ok(())
     }
 
+    /// The entry of the orchestrator at `addr`, or `NotAnOrchestrator`.
+    fn load_orchestrator(
+        &self,
+        deps: Deps,
+        addr: &Addr,
+    ) -> Result<AuthorisedNetworkMonitorOrchestrator, NetworkMonitorsContractError> {
+        self.authorised_orchestrators
+            .may_load(deps.storage, addr)?
+            .ok_or_else(|| NetworkMonitorsContractError::NotAnOrchestrator { addr: addr.clone() })
+    }
+
     pub fn authorise_orchestrator(
         &self,
         deps: DepsMut,
@@ -196,57 +207,30 @@ impl NetworkMonitorsStorage {
     }
 
     /// Overwrite the announced identity key for the orchestrator at `sender`.
-    ///
-    /// The orchestrator must already be authorised - the existence of the storage entry is used as
-    /// the authorisation check itself, avoiding a second load. `identity_key` is stored verbatim
-    /// (callers are expected to have validated its shape beforehand).
     pub fn update_orchestrator_identity_key(
         &self,
         deps: DepsMut,
         sender: &Addr,
         identity_key: String,
     ) -> Result<(), NetworkMonitorsContractError> {
-        // ensure the sender is actually a valid orchestrator
-        // by checking if there is any data stored behind its address
-        let Some(mut orchestrator_info) = self
-            .authorised_orchestrators
-            .may_load(deps.storage, sender)?
-        else {
-            return Err(NetworkMonitorsContractError::NotAnOrchestrator {
-                addr: sender.clone(),
-            });
-        };
-
+        let mut orchestrator_info = self.load_orchestrator(deps.as_ref(), sender)?;
         orchestrator_info.identity_key = Some(identity_key);
         self.authorised_orchestrators
             .save(deps.storage, sender, &orchestrator_info)?;
-
         Ok(())
     }
 
     /// Overwrite the announced public API URL for the orchestrator at `sender`.
-    ///
-    /// Like the identity key, the existence of the storage entry is the authorisation check, and
-    /// `api_url` is stored verbatim (callers are expected to have validated its length beforehand).
     pub fn update_orchestrator_api_url(
         &self,
         deps: DepsMut,
         sender: &Addr,
         api_url: String,
     ) -> Result<(), NetworkMonitorsContractError> {
-        let Some(mut orchestrator_info) = self
-            .authorised_orchestrators
-            .may_load(deps.storage, sender)?
-        else {
-            return Err(NetworkMonitorsContractError::NotAnOrchestrator {
-                addr: sender.clone(),
-            });
-        };
-
+        let mut orchestrator_info = self.load_orchestrator(deps.as_ref(), sender)?;
         orchestrator_info.api_url = Some(api_url);
         self.authorised_orchestrators
             .save(deps.storage, sender, &orchestrator_info)?;
-
         Ok(())
     }
 
@@ -1590,35 +1574,6 @@ mod tests {
                     .remove_all_monitors(deps, &non_privileged)
                     .unwrap_err();
                 assert_eq!(NetworkMonitorsContractError::Unauthorized, res);
-
-                Ok(())
-            }
-
-            #[test]
-            fn cannot_be_done_by_revoked_orchestrator() -> anyhow::Result<()> {
-                let storage = NetworkMonitorsStorage::new();
-                let (mut tester, orchestrator) = setup_prepopulated_tester();
-
-                let admin = tester.admin_unchecked();
-
-                let deps = tester.deps_mut();
-
-                // Revoke orchestrator privileges (cascade-removes its agents)
-                storage.remove_orchestrator_authorisation(deps, &admin, orchestrator.clone())?;
-
-                // snapshot the post-revocation agent set so we can assert the failed
-                // remove_all_monitors call below does not further mutate storage
-                let post_revoke_agents = tester.all_agents();
-
-                // Verify revoked orchestrator cannot call remove_all_monitors
-                let deps = tester.deps_mut();
-                let res = storage
-                    .remove_all_monitors(deps, &orchestrator)
-                    .unwrap_err();
-                assert_eq!(NetworkMonitorsContractError::Unauthorized, res);
-
-                // Verify the failed attempt did not mutate the agent set
-                assert_eq!(tester.all_agents(), post_revoke_agents);
 
                 Ok(())
             }

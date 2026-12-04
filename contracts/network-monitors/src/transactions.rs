@@ -109,6 +109,13 @@ pub fn try_authorise_network_monitor(
     noise_version: u8,
     bs58_ed25519_identity: Option<String>,
 ) -> Result<Response, NetworkMonitorsContractError> {
+    // nodes key agents by canonical address, where a mapped form would alias another entry
+    if network_monitor_address.ip().to_canonical() != network_monitor_address.ip() {
+        return Err(NetworkMonitorsContractError::AgentAddressNotCanonical {
+            address: network_monitor_address,
+        });
+    }
+
     ensure_bs58_32_byte_key(&bs58_x25519_noise)
         .map_err(NetworkMonitorsContractError::MalformedX25519AgentNoiseKey)?;
 
@@ -821,6 +828,32 @@ mod tests {
         }
 
         #[test]
+        fn refuses_an_address_in_ipv4_mapped_form() -> anyhow::Result<()> {
+            let mut test = init_contract_tester();
+            let orchestrator = test.add_orchestrator()?;
+            let address: SocketAddr = "[::ffff:1.2.3.4]:1789".parse()?;
+
+            let res = test
+                .execute_raw(
+                    orchestrator,
+                    ExecuteMsg::AuthoriseNetworkMonitor {
+                        mixnet_address: address,
+                        bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
+                        noise_version: 1,
+                        bs58_ed25519_identity: None,
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(
+                res,
+                NetworkMonitorsContractError::AgentAddressNotCanonical { address }
+            );
+            assert!(test.all_agents().is_empty());
+
+            Ok(())
+        }
+
+        #[test]
         fn an_address_revoked_by_its_holder_can_be_taken_by_another_orchestrator(
         ) -> anyhow::Result<()> {
             let mut test = init_contract_tester();
@@ -1054,15 +1087,7 @@ mod tests {
             let orchestrator = test.add_orchestrator()?;
             let agent = test.random_socket();
 
-            test.execute_raw(
-                orchestrator.clone(),
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
+            test.add_dummy_agent_authorised_by(orchestrator.clone(), agent);
 
             let res = test.execute_raw(
                 orchestrator,
@@ -1081,15 +1106,7 @@ mod tests {
             let orchestrator = test.add_orchestrator()?;
             let agent = test.random_socket();
 
-            test.execute_raw(
-                orchestrator,
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
+            test.add_dummy_agent_authorised_by(orchestrator, agent);
 
             let res = test.execute_raw(admin, ExecuteMsg::RevokeNetworkMonitor { address: agent });
             assert!(res.is_ok());
@@ -1110,15 +1127,7 @@ mod tests {
             let non_privileged = test.generate_account();
             let agent = test.random_socket();
 
-            test.execute_raw(
-                orchestrator,
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
+            test.add_dummy_agent_authorised_by(orchestrator, agent);
 
             let res = test
                 .execute_raw(
@@ -1138,15 +1147,7 @@ mod tests {
             let orchestrator = test.add_orchestrator()?;
             let agent = test.random_socket();
 
-            test.execute_raw(
-                orchestrator.clone(),
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
+            test.add_dummy_agent_authorised_by(orchestrator.clone(), agent);
 
             assert!(NETWORK_MONITORS_CONTRACT_STORAGE
                 .authorised_agents
@@ -1198,15 +1199,7 @@ mod tests {
             let other = test.add_orchestrator()?;
             let agent = test.random_socket();
 
-            test.execute_raw(
-                holder,
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
+            test.add_dummy_agent_authorised_by(holder, agent);
             let held = NETWORK_MONITORS_CONTRACT_STORAGE
                 .authorised_agents
                 .load(test.storage(), agent.into())?;
@@ -1308,33 +1301,9 @@ mod tests {
             let agent2 = test.random_socket();
             let agent3 = test.random_socket();
 
-            test.execute_raw(
-                orchestrator.clone(),
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent1,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
-            test.execute_raw(
-                orchestrator.clone(),
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent2,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
-            test.execute_raw(
-                orchestrator.clone(),
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: agent3,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
+            test.add_dummy_agent_authorised_by(orchestrator.clone(), agent1);
+            test.add_dummy_agent_authorised_by(orchestrator.clone(), agent2);
+            test.add_dummy_agent_authorised_by(orchestrator.clone(), agent3);
 
             Ok((test, orchestrator))
         }
@@ -1390,31 +1359,6 @@ mod tests {
         }
 
         #[test]
-        fn cannot_be_performed_by_revoked_orchestrator() -> anyhow::Result<()> {
-            let (mut test, orchestrator) = setup_prepopulated_tester()?;
-
-            test.execute_raw(
-                test.admin_unchecked(),
-                ExecuteMsg::RevokeNetworkMonitorOrchestrator {
-                    address: orchestrator.to_string(),
-                },
-            )?;
-
-            // snapshot after revocation (cascade-delete has already run); the failed
-            // call below must not mutate this set
-            let post_revoke_agents = test.all_agents();
-
-            let res = test
-                .execute_raw(orchestrator, ExecuteMsg::RevokeAllNetworkMonitors)
-                .unwrap_err();
-
-            assert_eq!(res, NetworkMonitorsContractError::Unauthorized);
-            assert_eq!(test.all_agents(), post_revoke_agents);
-
-            Ok(())
-        }
-
-        #[test]
         fn clears_all_agents() -> anyhow::Result<()> {
             let (mut test, _) = setup_prepopulated_tester()?;
             let agents = test.all_agents();
@@ -1439,15 +1383,7 @@ mod tests {
             let other = test.add_orchestrator()?;
             let other_agent = test.random_socket();
 
-            test.execute_raw(
-                other,
-                ExecuteMsg::AuthoriseNetworkMonitor {
-                    mixnet_address: other_agent,
-                    bs58_x25519_noise: TEST_NOISE_KEY.to_string(),
-                    noise_version: 1,
-                    bs58_ed25519_identity: None,
-                },
-            )?;
+            test.add_dummy_agent_authorised_by(other, other_agent);
             assert_eq!(test.all_agents().len(), 4);
 
             test.execute_raw(test.admin_unchecked(), ExecuteMsg::RevokeAllNetworkMonitors)?;

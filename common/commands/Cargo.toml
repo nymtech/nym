@@ -24,6 +24,7 @@ csv = { workspace = true }
 cw-utils = { workspace = true }
 futures = { workspace = true }
 handlebars = { workspace = true }
+humantime = { workspace = true }
 humantime-serde = { workspace = true }
 inquire = { workspace = true }
 k256 = { workspace = true, features = ["ecdsa", "sha256"] }
@@ -68,6 +69,7 @@ nym-sqlcipher = { workspace = true }
 nym-id = { workspace = true }
 nym-credential-proxy-requests = { workspace = true }
 
+nym-jwt = { workspace = true }
 nym-pemstore = { workspace = true }
 nym-types = { workspace = true }
 

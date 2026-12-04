@@ -22,19 +22,20 @@ pub fn issue_token(
     signing_key.to_jwt_compatible_keys().sign(claims).unwrap()
 }
 
-/// Verify a token against `key` alone, never a key carried in the token.
+/// Verify a token against `verification_key` alone, never a key carried in the token.
 pub fn verify_token(
     token: &str,
-    key: &ed25519::PublicKey,
+    verification_key: &ed25519::PublicKey,
     expected_audience: &ed25519::PublicKey,
 ) -> anyhow::Result<()> {
     let options = VerificationOptions {
         allowed_audiences: Some(HashSet::from([expected_audience.to_base58_string()])),
         time_tolerance: Some(Duration::ZERO.into()),
+        accept_future: true,
         ..Default::default()
     };
 
-    let claims = key
+    let claims = verification_key
         .to_jwt_compatible_key()
         .verify_token::<NoCustomClaims>(token, Some(options))?;
     if claims.expires_at.is_none() {
@@ -97,6 +98,21 @@ mod tests {
         let token = sign(audit_key.private_key(), claims);
 
         assert!(verify_token(&token, audit_key.public_key(), orchestrator.public_key()).is_err());
+    }
+
+    #[test]
+    fn token_issued_by_a_clock_ahead_is_accepted() {
+        let audit_key = dummy_ed25519_keypair(1);
+        let orchestrator = dummy_ed25519_keypair(2);
+
+        let mut claims = Claims::create(LIFETIME.into())
+            .with_audience(orchestrator.public_key().to_base58_string());
+        claims.issued_at = Some(Clock::now_since_epoch() + LIFETIME.into());
+        claims.invalid_before = Some(Clock::now_since_epoch() + LIFETIME.into());
+        claims.expires_at = Some(Clock::now_since_epoch() + LIFETIME.into() + LIFETIME.into());
+        let token = sign(audit_key.private_key(), claims);
+
+        assert!(verify_token(&token, audit_key.public_key(), orchestrator.public_key()).is_ok());
     }
 
     #[test]

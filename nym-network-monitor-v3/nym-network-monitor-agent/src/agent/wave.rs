@@ -95,9 +95,7 @@ impl WaveListener {
 ///
 /// Shared by both waves because the SEMANTICS are subtle in the same way for each: a probe that
 /// failed critically is left unreported rather than submitted as a zero, so the orchestrator's lease
-/// expires and the node keeps its turn instead of being scored down for our own fault. A failure to
-/// report is likewise logged rather than propagated, since the wave's other targets are unaffected by
-/// it.
+/// expires and the node keeps its turn instead of being scored down for our own fault.
 pub(crate) async fn report_outcome<F, Fut>(
     node_id: Option<u32>,
     tested_address: SocketAddr,
@@ -105,7 +103,7 @@ pub(crate) async fn report_outcome<F, Fut>(
     report: &F,
 ) where
     F: Fn(ProbeReport) -> Fut,
-    Fut: Future<Output = anyhow::Result<()>>,
+    Fut: Future<Output = ()>,
 {
     let result = match outcome {
         Ok(result) => result,
@@ -117,15 +115,12 @@ pub(crate) async fn report_outcome<F, Fut>(
         }
     };
 
-    if let Err(err) = report(ProbeReport {
+    report(ProbeReport {
         node_id,
         tested_address,
         result,
     })
-    .await
-    {
-        error!("failed to report the result for {tested_address}: {err:#}");
-    }
+    .await;
 }
 
 /// One assignment's targets, probed CONCURRENTLY against a single shared ingress.
@@ -201,7 +196,7 @@ impl MixnetWave {
     pub(crate) async fn run<F, Fut>(self, report: F) -> anyhow::Result<()>
     where
         F: Fn(ProbeReport) -> Fut,
-        Fut: Future<Output = anyhow::Result<()>>,
+        Fut: Future<Output = ()>,
     {
         let MixnetWave {
             config,

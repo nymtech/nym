@@ -508,8 +508,8 @@ impl NetworkMonitorOrchestrator {
         // 12. release any leases left behind by a prior crashed/restarted orchestrator before
         //     starting anything else, so those nodes are assignable before agents start polling for
         //     work. Retention pruning is not part of this: nothing is waiting on it, and it is the
-        //     expensive half. Note: this is a blocking call — a hung DB at start-up will prevent
-        //     the orchestrator from serving, which is the desired fail-fast here.
+        //     expensive half. This is a blocking call: a hung DB at start-up will prevent the
+        //     orchestrator from serving, which is the desired fail-fast here.
         stale_results_eviction
             .release_expired_leases()
             .await

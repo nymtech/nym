@@ -30,12 +30,16 @@ The keys are never a launch argument or a file. Taking them from the contract me
 
 An audit token SHALL be a compact JWT signed with EdDSA over Ed25519 by an audit key, carrying an `aud` claim equal to the base58 ed25519 identity key the target orchestrator announces on chain, and an `exp` claim. It SHALL be presented as `Authorization: Bearer <token>`. The `nym-jwt` crate SHALL provide exactly the two operations on such a token: issuing one from a signing key, an audience and a lifetime, and verifying one against a verification key and an expected audience.
 
-Verification MUST check the signature against the key its caller supplies and MUST NOT use a key carried in the token, whatever the token's header or claims say. It MUST accept EdDSA only, MUST refuse a token whose audience is absent or differs from the expected one, and MUST refuse a token past its expiry. The orchestrator MUST NOT bound how far ahead an expiry lies: each audit key's holder decides the lifetime of the tokens it issues.
+Verification MUST check the signature against the key its caller supplies and MUST NOT use a key carried in the token, whatever the token's header or claims say. It MUST accept EdDSA only, MUST refuse a token whose audience is absent or differs from the expected one, and MUST refuse a token past its expiry. It MUST NOT refuse a token because its issue time or its not-before time lies ahead of the verifier's clock: a holder and an orchestrator do not share a clock, and expiry is the only time bound an audit token has. A token dated to start later is therefore accepted early. The orchestrator MUST NOT bound how far ahead an expiry lies: each audit key's holder decides the lifetime of the tokens it issues.
 
 The audience ties a token to one orchestrator, so a token captured at one operator's proxy opens nothing at another's. A captured token can still be replayed at the orchestrator it names until it expires, which is why lifetimes are expected to be short and why an audit key can be removed. A key carried in the token is never trusted because a verifier that did so would accept a token signed by anyone.
 
 #### Scenario: A token issued for an orchestrator verifies there
 - **WHEN** a token is issued with an audit key for an orchestrator's identity key and presented to that orchestrator before its expiry
+- **THEN** verification succeeds
+
+#### Scenario: A token issued by a clock ahead of the orchestrator's verifies
+- **WHEN** a token whose issue time and not-before time lie ahead of the orchestrator's clock is presented to it before its expiry
 - **THEN** verification succeeds
 
 #### Scenario: A token for another orchestrator is refused

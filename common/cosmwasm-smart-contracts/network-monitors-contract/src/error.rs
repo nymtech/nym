@@ -36,6 +36,9 @@ pub enum NetworkMonitorsContractError {
     #[error("agent address {address} is held by another orchestrator ({holder})")]
     AgentAddressHeldByAnotherOrchestrator { address: SocketAddr, holder: Addr },
 
+    #[error("agent address {address} is not in canonical form")]
+    AgentAddressNotCanonical { address: SocketAddr },
+
     #[error(
         "the orchestrator API URL must be between 1 and {max} bytes long, got {length}",
         max = MAX_ORCHESTRATOR_API_URL_LENGTH

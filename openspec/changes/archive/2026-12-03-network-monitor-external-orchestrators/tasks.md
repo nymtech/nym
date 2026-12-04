@@ -76,3 +76,12 @@
 - [x] 10.4 Dropped from the change: the migrated contract exists only in QA, so the manual run moves to a QA checklist in the pull request description (10.5)
 - [x] 10.5 Pull request description: every route added or whose access changes; the three contract rules that narrow; the launch arguments added and removed as a table; the warning that Nym's orchestrator must set `--nym-api-submission-enabled true`; the 100 NYM start-up minimum; the agent's new process model and what a deployment changes for it; the deployment order; the fee estimate with the note that it is not measured; a QA checklist against the migrated contract: an orchestrator and one agent, the three public routes without a token, results with the operator token and with a token issued by `nym-jwt`, a stop signal sent to the agent mid-wave, after which the agent exits zero and its nodes are tested again once their leases end, and the revocation of a test orchestrator, after which a running node drops its agents
 - [x] 10.6 Sync the main specs by hand (the delta removes and renames requirements), edit the `## Purpose` text of `nym-network-monitor`, which still says agents are one-shot, check `git diff openspec/specs` line by line, and archive the change in the pull request with `--skip-specs`
+
+## 11. Review follow-ups
+
+- [x] 11.1 Contract: refuse an `AuthoriseNetworkMonitor` whose address is not in canonical form (`AgentAddressNotCanonical`), with its test; one loader shared by the two orchestrator update methods; drop the two revoke-all tests the admin-only rule made redundant; a harness method that authorises an agent as a given orchestrator; rebuild and validate the optimised wasm
+- [x] 11.2 `nym-jwt` and the bearer layer: `verify_token` accepts a token whose issue time lies ahead of the verifier's clock, with its test, and names its key parameter `verification_key`; `RequireAuth::new` removed; `AuthLayerBuilder` placed after the `Layer` impl
+- [x] 11.3 nym-node: the one-line `canonical()` helper inlined
+- [x] 11.4 Agent and orchestrator: the waves' `report` closure returns nothing, now that a submission's failures are handled where it is sent; the router-builds test removed, covered by the router tests
+- [x] 11.5 `nym-cli network-monitors issue-audit-token`, taking the audit key from a PEM file, a flag or `NYM_AUDIT_PRIVATE_KEY`
+- [x] 11.6 Sync the contract and audit-access specs (main and archived), the design, the proposal and the pull request description

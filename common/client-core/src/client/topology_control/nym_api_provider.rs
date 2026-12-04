@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use async_trait::async_trait;
+use nym_http_api_client::RetryStrategy;
 use nym_mixnet_contract_common::EpochRewardedSet;
 use nym_topology::NymTopology;
 use nym_topology::provider_trait::{ToTopologyMetadata, TopologyProvider};
@@ -74,9 +75,17 @@ impl NymApiTopologyProvider {
         warn!("Disabling bincode on existing client is not currently supported");
     }
 
+    /// These calls only read, so a failed one may be tried on every address of the client.
+    fn retrying_client(&self) -> nym_http_api_client::Client {
+        self.validator_client
+            .clone()
+            .with_retry_strategy(RetryStrategy::AllEndpoints)
+    }
+
     async fn try_get_extended_topology(&mut self) -> Result<NymTopology, NymAPIError> {
-        let rewarded_set_fut = self.validator_client.get_current_rewarded_set();
-        let all_nodes_fut = self.validator_client.get_all_basic_nodes_with_metadata();
+        let client = self.retrying_client();
+        let rewarded_set_fut = client.get_current_rewarded_set();
+        let all_nodes_fut = client.get_all_basic_nodes_with_metadata();
 
         // Join rewarded_set_fut and all_nodes_fut concurrently
         let (rewarded_set, all_nodes_res) = futures::try_join!(rewarded_set_fut, all_nodes_fut)
@@ -118,16 +127,13 @@ impl NymApiTopologyProvider {
     }
 
     async fn try_get_active_topology(&mut self) -> Result<NymTopology, NymAPIError> {
-        let rewarded_set_fut = self.validator_client.get_current_rewarded_set();
+        let client = self.retrying_client();
+        let rewarded_set_fut = client.get_current_rewarded_set();
 
-        let mixnodes_fut = self
-            .validator_client
-            .get_all_basic_active_mixing_assigned_nodes_with_metadata();
+        let mixnodes_fut = client.get_all_basic_active_mixing_assigned_nodes_with_metadata();
 
         // TODO: we really should be getting ACTIVE gateways only
-        let gateways_fut = self
-            .validator_client
-            .get_all_basic_entry_assigned_nodes_with_metadata();
+        let gateways_fut = client.get_all_basic_entry_assigned_nodes_with_metadata();
 
         let (rewarded_set, mixnodes_res, gateways_res) =
             futures::try_join!(rewarded_set_fut, mixnodes_fut, gateways_fut).inspect_err(
@@ -216,6 +222,10 @@ impl NymApiTopologyProvider {
                     self.get_current_compatible_topology_inner()
                         .await
                         .inspect_err(|err| {
+                            // the same mismatch twice in a row points at an address with stale caches
+                            if err.is_data_inconsistency() {
+                                self.validator_client.shift_address();
+                            }
                             error!("failed to retrieve network topology after retry: {err}")
                         })
                         .ok()?

@@ -173,6 +173,7 @@ use std::{
     time::Duration,
 };
 use thiserror::Error;
+use tokio::sync::watch;
 use tracing::{debug, instrument, warn};
 
 use std::sync::{Arc, LazyLock};
@@ -182,6 +183,7 @@ mod fronted;
 #[cfg(feature = "tunneling")]
 pub use fronted::FrontPolicy;
 mod host_header;
+pub use host_header::MANAGED_MARKER_HEADER;
 mod url;
 pub use url::{IntoUrl, Url};
 mod user_agent;
@@ -256,6 +258,19 @@ pub type Params<'a, K, V> = &'a [(K, V)];
 
 /// Empty collection of HTTP Request Parameters.
 pub const NO_PARAMS: Params<'_, &'_ str, &'_ str> = &[];
+
+/// Which addresses a request may be tried on before giving up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RetryStrategy {
+    /// Only the client's own retry limit applies, which is none unless it was set with `with_retries`.
+    #[default]
+    ClientLimit,
+    /// Allow enough retries to reach every address of the client, plain and fronted, when the
+    /// failures are ones that switch pools, such as a timeout or a failed connection. A plain server
+    /// error moves to the next address of its own pool and keeps the call there, so it can end the
+    /// call before the fronted pool is tried. An answer that does not decode is not resent either.
+    AllEndpoints,
+}
 
 /// Serialization format for API requests and responses
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -784,7 +799,8 @@ impl ClientBuilder {
     /// request in the case that all are unsuccessful.
     ///
     /// If multiple urls (or fronting configurations if enabled) are available, a retry after a
-    /// failure is sent to the next address. A plain 500 answer is retried on the same address.
+    /// failure is sent to the next address. A plain 500 answer is retried on the same address,
+    /// unless the client uses [`RetryStrategy::AllEndpoints`], which moves on before the resend.
     #[must_use]
     pub fn with_retries(mut self, retry_limit: usize) -> Self {
         self.retry_limit = retry_limit;
@@ -857,6 +873,7 @@ impl ClientBuilder {
             base_urls: self.urls,
             plain_generation: Arc::new(AtomicUsize::new(0)),
             fronted_generation: Arc::new(AtomicUsize::new(0)),
+            address_state: Arc::new(watch::Sender::new(AddressState::default())),
             reqwest_client,
             custom_user_agent: self.custom_user_agent,
 
@@ -866,6 +883,7 @@ impl ClientBuilder {
             #[cfg(target_arch = "wasm32")]
             request_timeout: self.timeout.unwrap_or(DEFAULT_TIMEOUT),
             retry_limit: self.retry_limit,
+            retry_strategy: RetryStrategy::ClientLimit,
             serialization: self.serialization,
         };
 
@@ -881,6 +899,7 @@ pub struct Client {
     plain_generation: Arc<AtomicUsize>,
     /// Shifts of the fronted pool (every front of every base url).
     fronted_generation: Arc<AtomicUsize>,
+    address_state: Arc<watch::Sender<AddressState>>,
     reqwest_client: Option<reqwest::Client>,
     custom_user_agent: Option<HeaderValue>,
 
@@ -891,6 +910,9 @@ pub struct Client {
     request_timeout: Duration,
 
     retry_limit: usize,
+    /// Set by [`Client::with_retry_strategy`], so the budget follows the fronting policy in effect when a
+    /// request is sent.
+    retry_strategy: RetryStrategy,
     serialization: SerializationFormat,
 }
 
@@ -918,6 +940,45 @@ impl Client {
         }
     }
 
+    /// Retry as `strategy` says on top of the client's own retry limit. To apply it to one call,
+    /// clone the client first, the clone shares the rotation state. The budget is enough attempts
+    /// to reach every address when no other request moves the pools meanwhile, not an exact
+    /// private sequence for the call.
+    #[must_use]
+    pub fn with_retry_strategy(mut self, strategy: RetryStrategy) -> Self {
+        self.retry_strategy = strategy;
+        self
+    }
+
+    /// The retries for a request sent now, a strategy follows the fronting policy in effect.
+    fn retry_limit_now(&self) -> usize {
+        match self.retry_strategy {
+            RetryStrategy::AllEndpoints => self
+                .retry_limit
+                .max(self.attempts_to_visit_every_address().saturating_sub(1)),
+            RetryStrategy::ClientLimit => self.retry_limit,
+        }
+    }
+
+    /// The attempts that reach every address once, given how the front policy picks the pool.
+    fn attempts_to_visit_every_address(&self) -> usize {
+        let plain = self.base_urls.len();
+        #[cfg(feature = "tunneling")]
+        {
+            let fronted = self.fronted_len();
+            if fronted > 0 {
+                let policy = self.front.policy.read();
+                match *policy.unwrap_or_else(std::sync::PoisonError::into_inner) {
+                    FrontPolicy::Off => {}
+                    FrontPolicy::Always => return fronted,
+                    // the pools alternate, starting in either
+                    FrontPolicy::OnRetry => return 2 * plain.max(fronted),
+                }
+            }
+        }
+        plain
+    }
+
     /// Creates a [`ClientBuilder`] to configure a [`Client`].
     ///
     /// This is the same as [`ClientBuilder::new()`].
@@ -932,6 +993,7 @@ impl Client {
     pub fn change_base_urls(&mut self, new_urls: Vec<Url>) {
         self.plain_generation.store(0, Ordering::Relaxed);
         self.fronted_generation.store(0, Ordering::Relaxed);
+        self.address_state.send_replace(AddressState::default());
         self.base_urls = new_urls
     }
 
@@ -941,17 +1003,70 @@ impl Client {
             base_urls: vec![new_url],
             plain_generation: Arc::new(Default::default()),
             fronted_generation: Arc::new(Default::default()),
+            address_state: Arc::new(watch::Sender::new(AddressState::default())),
             reqwest_client: None,
             custom_user_agent: None,
 
             #[cfg(feature = "tunneling")]
-            front: self.front.clone(),
+            front: self.front.fresh(),
             retry_limit: self.retry_limit,
+            retry_strategy: self.retry_strategy,
 
             #[cfg(target_arch = "wasm32")]
             request_timeout: self.request_timeout,
             serialization: self.serialization,
         }
+    }
+
+    /// Follows the address the client moves to after a failure. `attempt` is back to 0 once a
+    /// response is returned. Clones share it.
+    pub fn address_state(&self) -> watch::Receiver<AddressState> {
+        self.address_state.subscribe()
+    }
+
+    /// Starts the next request at a position read from `address_state()` of an earlier client.
+    /// Ignored, returning false, when the address list is not the one the position came from.
+    pub fn start_at(&self, position: AddressState) -> bool {
+        if position.pool != self.pool_len(position.fronted) {
+            return false;
+        }
+        if position.fronted {
+            self.fronted_generation
+                .store(position.generation, Ordering::Relaxed);
+            #[cfg(feature = "tunneling")]
+            self.front.retry_enable();
+        } else {
+            self.plain_generation
+                .store(position.generation, Ordering::Relaxed);
+            #[cfg(feature = "tunneling")]
+            self.front.retry_disable();
+        }
+        self.publish_address(false);
+        true
+    }
+
+    fn pool_len(&self, fronted: bool) -> usize {
+        if !fronted {
+            return self.base_urls.len();
+        }
+        #[cfg(feature = "tunneling")]
+        return self.fronted_len();
+        #[cfg(not(feature = "tunneling"))]
+        0
+    }
+
+    /// Records where the next request goes; `shifted` counts a move to the next address.
+    fn publish_address(&self, shifted: bool) {
+        // read under the watch lock, so a slower publisher cannot overwrite a newer position
+        self.address_state.send_modify(|state| {
+            let target = self.target();
+            state.fronted = target.front.is_some();
+            state.host = target.host;
+            state.generation = target.generation;
+            state.pool = self.pool_len(state.fronted);
+            state.attempt += usize::from(shifted);
+            state.total = self.attempts_to_visit_every_address();
+        });
     }
 
     /// Get the host the next request goes to.
@@ -1045,7 +1160,7 @@ impl Client {
     /// moved since the request was sent. `switch_pool` also hands the next request to the other
     /// pool, which is for failures that look like interference, not for server errors.
     #[cfg_attr(not(feature = "tunneling"), allow(unused_variables))]
-    fn shift(&self, target: &Target<'_>, switch_pool: bool) {
+    fn shift(&self, target: &Target<'_>, switch_pool: bool) -> bool {
         let pool = match target.front {
             Some(_) => &self.fronted_generation,
             None => &self.plain_generation,
@@ -1059,7 +1174,7 @@ impl Client {
             )
             .is_err()
         {
-            return;
+            return false;
         }
         #[cfg(feature = "tunneling")]
         if switch_pool {
@@ -1069,7 +1184,29 @@ impl Client {
                 self.front.retry_enable();
             }
         }
+        self.publish_address(true);
         debug!("http client shifting to the next address after a failure");
+        true
+    }
+
+    /// Use when an answer was received but cannot be used: the next request goes to the next different url.
+    /// Under `FrontPolicy::Always` the next front can belong to the same backend, later retries reach the others.
+    pub fn shift_address(&self) {
+        let target = self.target();
+        let fronted = target.front.is_some();
+        if self.shift(&target, fronted) && fronted {
+            let len = self.base_urls.len();
+            let generation = self.plain_generation.load(Ordering::Relaxed);
+            let ahead = (target.host + 1 + len - generation % len) % len;
+            // a plain pool that moved since the read was shifted by someone else already
+            let _ = self.plain_generation.compare_exchange(
+                generation,
+                generation + ahead,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+            self.publish_address(false);
+        }
     }
 
     /// If multiple base urls are available rotate to next (e.g. when the current one resulted in an error)
@@ -1247,6 +1384,7 @@ impl ApiClientCore for Client {
 
     async fn send(&self, request: RequestBuilder) -> Result<Response, HttpClientError> {
         let mut attempts = 0;
+        let retry_limit = self.retry_limit_now();
         loop {
             // try_clone may fail if the body is a stream in which case using retries is not advised.
             let r = request
@@ -1298,23 +1436,32 @@ impl ApiClientCore for Client {
                         if self.has_other_address(&target) {
                             self.shift(&target, false);
                             // only requests that are safe to send twice are resent
-                            if idempotent && attempts < self.retry_limit {
+                            if idempotent && attempts < retry_limit {
                                 attempts += 1;
                                 continue;
                             }
                         }
                     } else if status == StatusCode::INTERNAL_SERVER_ERROR {
-                        // a plain 500 gets the retries on this address first, then the next call
-                        // uses the next one
-                        if idempotent && attempts < self.retry_limit {
+                        // the retries stay on this address first, only a strategy that walks every
+                        // address moves on before the resend
+                        let walks_every_address =
+                            self.retry_strategy == RetryStrategy::AllEndpoints;
+                        if !walks_every_address && idempotent && attempts < retry_limit {
                             attempts += 1;
                             continue;
                         }
                         if self.has_other_address(&target) {
                             self.shift(&target, false);
                         }
+                        if walks_every_address && idempotent && attempts < retry_limit {
+                            attempts += 1;
+                            continue;
+                        }
                     }
 
+                    if self.address_state.borrow().attempt != 0 {
+                        self.address_state.send_modify(|state| state.attempt = 0);
+                    }
                     return Ok(resp);
                 }
                 Err(err) => {
@@ -1340,11 +1487,11 @@ impl ApiClientCore for Client {
                     #[cfg(target_arch = "wasm32")]
                     let resend_is_safe = idempotent;
 
-                    if resend_is_safe && attempts < self.retry_limit {
+                    if resend_is_safe && attempts < retry_limit {
                         attempts += 1;
                         warn!(
                             "Retrying request due to http error on attempt ({attempts}/{}): {err}",
-                            self.retry_limit
+                            retry_limit
                         );
                         continue;
                     }
@@ -1372,6 +1519,23 @@ fn is_gateway_error(status: StatusCode) -> bool {
         status,
         StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
     )
+}
+
+/// Where the client is in its failover, without any host name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AddressState {
+    /// The next request is fronted.
+    pub fronted: bool,
+    /// Index of the base url the next request goes to.
+    pub host: usize,
+    /// Position in the pool (plain or fronted) the next request is taken from.
+    pub generation: usize,
+    /// Addresses in that pool.
+    pub pool: usize,
+    /// Moves to the next address since the last response.
+    pub attempt: usize,
+    /// Attempts that reach every address once.
+    pub total: usize,
 }
 
 /// The address a request is sent to: a base url and, when it is fronted, the front.

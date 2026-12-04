@@ -1,14 +1,13 @@
 ## Timeouts and cancellation [#timeouts-and-cancellation]
 
-There is no per-request timeout, and `AbortController` / `signal` is ignored: an in-flight `mixFetch` cannot be cancelled. To bound how long you wait, race it against a timer. This stops you waiting but does not cancel the underlying request:
+`mixFetch` accepts an `AbortSignal` in `init.signal`, or from a `Request`. When the signal aborts, the promise rejects with the signal's reason. The request inside the tunnel is not cancelled: it runs to completion and `mixFetch` discards the result.
+
+To set a timeout, pass `AbortSignal.timeout()`:
 
 ```ts
-const res = await Promise.race([
-  mixFetch(url),
-  new Promise<Response>((_, reject) =>
-    setTimeout(() => reject(new Error('mixFetch timeout')), 30_000),
-  ),
-]);
+const res = await mixFetch(url, { signal: AbortSignal.timeout(30_000) });
 ```
+
+The first request after tunnel setup can take several seconds. Set timeouts with this in mind, and do not reuse timeouts tuned for direct connections.
 
 Connection and DNS timeouts at the tunnel level are set once via `connectTimeoutMs` and `dnsTimeoutMs` in [`SetupMixTunnelOpts`](/developers/mix-tunnel/api/interfaces/SetupMixTunnelOpts).

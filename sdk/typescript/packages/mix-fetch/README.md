@@ -18,6 +18,37 @@ The `setupMixTunnel` call accepts the full `SetupMixTunnelOpts` surface: IPR
 pinning, cover-traffic toggles, SURB budgets, DNS overrides, TCP/connect
 timeouts, etc. See `@nymproject/mix-tunnel`'s typings for the complete list.
 
+`mixFetch` takes the same arguments as `fetch()`: a URL string, `URL` or `Request`, then an optional `RequestInit`. Only `method`, `headers`, `body` and `redirect` reach the network. An abort `signal` rejects the promise, but the request inside the tunnel runs to completion:
+
+```ts
+const res = await mixFetch(url, { signal: AbortSignal.timeout(30_000) });
+```
+
+### viem and ethers
+
+viem: pass `mixFetch` as the `fetchFn` of the `http` transport. Set `timeout` above viem's 10 s default, because the first request after tunnel setup can take longer.
+
+```ts
+import { createPublicClient, http } from 'viem';
+import { bsc } from 'viem/chains';
+
+const client = createPublicClient({
+  chain: bsc,
+  transport: http('https://bsc-dataseed.bnbchain.org', { fetchFn: mixFetch, timeout: 60_000 }),
+});
+```
+
+ethers v6: set `mixGetUrl` as the `getUrlFunc` of a `FetchRequest`, or call `FetchRequest.registerGetUrl(mixGetUrl)` to route every ethers request in the process. This package does not depend on ethers.
+
+```ts
+import { FetchRequest, JsonRpcProvider } from 'ethers';
+import { mixGetUrl } from '@nymproject/mix-fetch';
+
+const request = new FetchRequest('https://bsc-dataseed.bnbchain.org');
+request.getUrlFunc = mixGetUrl;
+const provider = new JsonRpcProvider(request, 56, { staticNetwork: true });
+```
+
 ### Convenience: setup + fetch in one call
 
 ```ts

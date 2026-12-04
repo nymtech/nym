@@ -1,0 +1,18 @@
+## Use mix-fetch with ethers v6 [#ethers]
+
+Set `mixGetUrl` as the `getUrlFunc` of a [`FetchRequest`](https://docs.ethers.org/v6/api/utils/fetching/):
+
+```ts
+import { FetchRequest, JsonRpcProvider } from 'ethers';
+import { setupMixTunnel, mixGetUrl } from '@nymproject/mix-fetch';
+
+await setupMixTunnel();
+const request = new FetchRequest('https://bsc-dataseed.bnbchain.org');
+request.getUrlFunc = mixGetUrl;
+const provider = new JsonRpcProvider(request, 56, { staticNetwork: true });
+console.log(await provider.getBlockNumber());
+```
+
+`staticNetwork` skips the `eth_chainId` request at start-up. To route every ethers request in the process, including those from libraries that make their own providers, call `FetchRequest.registerGetUrl(mixGetUrl)` instead. A `FetchRequest` with its own `getUrlFunc` overrides it.
+
+`mixGetUrl` applies the request's `timeout` and ethers' cancel signal. ethers handles redirects, retries and throttling itself. `@nymproject/mix-fetch` does not depend on ethers.

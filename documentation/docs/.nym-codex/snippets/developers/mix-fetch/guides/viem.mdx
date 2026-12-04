@@ -1,0 +1,18 @@
+## Use mix-fetch with viem [#viem]
+
+viem's [`http` transport](https://viem.sh/docs/clients/transports/http) takes a `fetchFn` option. Pass `mixFetch`:
+
+```ts
+import { createPublicClient, http } from 'viem';
+import { bsc } from 'viem/chains';
+import { setupMixTunnel, mixFetch } from '@nymproject/mix-fetch';
+
+await setupMixTunnel();
+const client = createPublicClient({
+  chain: bsc,
+  transport: http('https://bsc-dataseed.bnbchain.org', { fetchFn: mixFetch, timeout: 60_000 }),
+});
+console.log(await client.getBlockNumber());
+```
+
+Set `timeout` above viem's default of 10 s: the first request after tunnel setup can take longer. Batching, retries and the other `http` options work as usual.

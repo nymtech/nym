@@ -8986,6 +8986,7 @@ dependencies = [
  "nym-credential-storage",
  "nym-credentials-interface",
  "nym-crypto",
+ "nym-http-api-client",
  "nym-ip-packet-client",
  "nym-kkt",
  "nym-lp",

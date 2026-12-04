@@ -7,7 +7,8 @@ export function closeInit(data: unknown): CloseEventInit {
   return { code, reason: match[2], wasClean: code !== 1006 };
 }
 
-// Node 22 has no global CloseEvent, so fall back to a plain Event with the same fields.
+// Node 22 has no global CloseEvent. mix-tunnel's Node entry adds one, so this fallback
+// to a plain Event with the same fields is only a safeguard.
 export function closeEvent(data: unknown): Event {
   const init = closeInit(data);
   if (typeof CloseEvent === 'function') return new CloseEvent('close', init);

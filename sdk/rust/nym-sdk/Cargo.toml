@@ -162,8 +162,8 @@ tracing.workspace = true
 # Feature: stream
 nym-lp-data = { workspace = true, optional = true }
 
-# Feature: socks5 and ipr (nym-http-api-client is shared by both discovery paths)
-nym-http-api-client = { workspace = true, optional = true, features = [
+# Shared nym-api client (also used by the socks5 and ipr discovery paths)
+nym-http-api-client = { workspace = true, features = [
     "network-defaults",
 ] }
 
@@ -274,7 +274,6 @@ socks5 = [
     "dep:nym-socks5-client-core",
     "dep:nym-socks5-requests",
     "dep:celes",
-    "dep:nym-http-api-client",
     "dep:nym-bin-common",
 ]
 
@@ -285,7 +284,6 @@ ipr = [
     "stream",
     "dep:nym-ip-packet-requests",
     "dep:semver",
-    "dep:nym-http-api-client",
     "dep:nym-bin-common",
     "dep:bincode",
 ]

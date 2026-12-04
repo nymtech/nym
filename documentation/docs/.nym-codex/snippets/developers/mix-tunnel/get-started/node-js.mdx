@@ -21,4 +21,4 @@ The Node build differs from the browser build in three ways:
 | Client storage | IndexedDB, kept between page loads | In memory. Each process starts with a new client identity and registers with a gateway again, so start-up is slower than in a browser that has stored keys. |
 | After `disconnectMixTunnel()` | The page keeps running | Timers stay pending for up to about 3 hours, so the process does not exit by itself. Call `process.exit()` when your script is done. A long-running service does not need to. |
 
-Node.js 22 has every host API the WASM uses (`WebSocket`, `fetch`, Web Crypto, timers) except IndexedDB, which the package supplies with [`fake-indexeddb`](https://www.npmjs.com/package/fake-indexeddb).
+Node.js 22 has every host API the WASM uses (`WebSocket`, `fetch`, Web Crypto, timers) except IndexedDB and `CloseEvent`. The package supplies IndexedDB with [`fake-indexeddb`](https://www.npmjs.com/package/fake-indexeddb), and adds a global `CloseEvent` class if Node.js does not have one.

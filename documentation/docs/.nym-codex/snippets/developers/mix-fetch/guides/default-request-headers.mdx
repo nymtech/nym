@@ -21,6 +21,8 @@ const res = await mixFetch('https://example.com', {
 });
 ```
 
+For a JSON API, set `Accept: application/json`. With the default `Accept`, some servers return an HTML page instead of JSON, which is a larger transfer over the mixnet.
+
 <Callout type="info">
 The shim does not attempt full browser impersonation. TLS fingerprint (JA3), HTTP/2, and header ordering are still distinguishable from a real Chrome request. If you need stronger blend-in, you'll need to handle that at the application or destination layer.
 </Callout>

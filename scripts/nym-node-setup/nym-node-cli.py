@@ -1119,8 +1119,16 @@ class NodeSetupCLI:
             return
         if rc != 0:
             url = self._return_script_url("setup-nginx-proxy-wss.sh")
+            # a certbot error or a certificate without a P-384 key leaves an existing
+            # certificate, and with it HTTPS and WSS, in place
+            hostname = os.environ.get("HOSTNAME", "")
+            cert = Path("/etc/letsencrypt/live") / hostname / "fullchain.pem"
+            if hostname and cert.is_file():
+                outcome = "the node keeps its current certificate, HTTPS and WSS. The script output above names the error"
+            else:
+                outcome = "the node continues without WSS"
             print(
-                f"\n[WARN] nginx/WSS setup failed (exit code {rc}); the node continues without WSS.\n"
+                f"\n[WARN] nginx/WSS setup failed (exit code {rc}); {outcome}.\n"
                 "Check that your DNS A/AAAA records point to this server and port 80 is reachable, then rerun:\n"
                 f"  curl -fsSL {url} -o setup-nginx-proxy-wss.sh\n"
                 "  set -a && source env.sh && set +a && bash setup-nginx-proxy-wss.sh"

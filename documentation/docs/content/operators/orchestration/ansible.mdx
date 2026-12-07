@@ -105,7 +105,7 @@ After [getting the ansible Nym node playbook](#ansible-installation) to your loc
 > Mind that *idempotency* is an essential character when dealing with orchestration. A playbook, even when run many times should ensure that state of your targeted system will not change from what you intended. Therefore, it is important to make sure that all tasks in your playbook do not change the system in any way if the change you required has already been applied.
 
 <Callout type="warning" emoji="⚠️">
-Before starting Ansible, ensure that your `A` and `AAAA` records are pointed to your server IPs and propagated. Good test is to be able to ping them or use them for ssh into the server.
+If your nodes have a hostname, ensure before starting Ansible that your `A` and `AAAA` records are pointed to your server IPs and propagated. Good test is to be able to ping them or use them for ssh into the server.
 </ Callout>
 
 **Open your local copy of the playbook in your favourite text editor and begin with these steps:**
@@ -141,6 +141,16 @@ node1 ansible_host=<PUBLIC_IP> ansible_user=<USER> hostname=<HOSTNAME> location=
     - `mode`
     - `wireguard_enabled`
     - `accept_operator_terms` - **Make sure to read [Nym Operators Terms & Conditions](/operators/nodes/nym-node/setup#terms--conditions) first!**
+- Optional values for the certificates, per node or in `group_vars/all.yml`:
+    - `public_ipv6`: the node's public IPv6 address. The node announces it, and the IP address certificate covers it. Set it only when `tcp/80` is reachable on that address.
+    - `announce_wss`: default `false`. Set it to `true` only when you run your own WSS proxy in place of the `nginx` role. The `nym` role then passes `--announce-wss-port` when it initialises the node, whatever certificate the node has. With the default, only the `nginx` role announces the WSS port, after the coverage check.
+    - `lego_version`, `lego_sha256`: the pinned `lego` release and the SHA-256 of its `amd64` and `arm64` tarballs, in `roles/nginx/defaults/main.yml`. See [Move the lego pin](#move-the-lego-pin).
+- Every node that runs the `nginx` role gets an IP address certificate. A node with a `hostname` also gets a hostname certificate. Open `tcp/80` at your provider for every address of the node. Background: [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates).
+
+| Gateway OS | ML-KEM key exchange | P-384 certificate | IP certificate | Without a hostname, clients use |
+|---|---|---|---|---|
+| Ubuntu 22.04, 24.04, 25.04, Debian 11, 12 | No | Yes | Yes (pinned lego binary) | `wss://<PUBLIC_IP>`. The ML-KEM penalty applies until the OS is upgraded |
+| Ubuntu 26.04, Debian 13 | Yes | Yes | Yes (pinned lego binary) | `wss://<PUBLIC_IP>` |
 
 ### Test your setup [#test-your-setup]
 Run this command to check if everything is configured correctly in your inventory:
@@ -212,16 +222,21 @@ ansible-playbook deploy.yml
 
 You can re-run the playbook to change node parameters or host settings without deleting essential node configuration files or keys. A re-run can update the node configuration without restarting `nym-node`. If you change a setting such as `http_bind_address`, restart `nym-node` to apply it. Re-running with a different `mode` does not remove components installed for the previous mode, such as the bridge (QUIC) and Network Tunnel Manager (NTM) configuration and their firewall rules. Check and remove them manually before switching a gateway to `mixnode`.
 
-On a gateway with a `hostname`, the `nginx` role sets up nginx and the TLS certificate:
+On every gateway, the `nginx` role sets up nginx and the TLS certificates:
 
 - The role reads the OpenSSL version that nginx runs with. On OpenSSL 3.5 or later (Ubuntu 26.04, Debian 13), it adds `ssl_ecdh_curve` with the ML-KEM groups to `/etc/nginx/snippets/nym-ssl-options.conf`, so nginx prefers post-quantum key exchange. On an older version, it leaves the line out and prints this message for the host:
 ```text
 This host has no post-quantum key exchange. nginx runs with OpenSSL 3.0.13, and ML-KEM in TLS needs OpenSSL 3.5 or later. Upgrade the host to Ubuntu 26.04 or Debian 13.
 ```
 - Background: [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls).
-- certbot requests a certificate with an ECDSA P-384 key. The role re-issues an existing certificate with an RSA or P-256 key once. Later runs and renewals keep the P-384 key.
-- After a re-issue, the role checks that the key is P-384. If certbot kept the old key, the play fails for that host with a message that names the key type, and the host keeps serving the old certificate. The file `/var/lib/nym-node/p384-reissue-<HOSTNAME>` records the re-issue: while it exists, the role does not force another renewal, so it does not use up the Let's Encrypt rate limit. Fix certbot, then delete the file on the host and run the playbook again.
+- On a node with a `hostname`, certbot requests a hostname certificate with an ECDSA P-384 key. The role re-issues an existing certificate with an RSA or P-256 key once. Later runs and renewals keep the P-384 key.
+- After a re-issue, the role checks that the key is P-384. If certbot kept the old key, the play fails for that host with a message that names the key type, and the host keeps serving the old certificate. The file `/var/lib/nym-node/p384-reissue-<HOSTNAME>` records the re-issue: while it exists, the role does not force another renewal, so it does not use up the Let's Encrypt rate limit. Fix certbot, then delete the file on the host and run the playbook again. The IP address certificate from `lego` has a P-384 key from the start, so this check and the file apply to the hostname certificate only.
 - When certbot fails, the role keeps the current certificate and vhosts, and the other roles still run. The play then fails for that host with `certbot failed on <INVENTORY_HOST>: ` followed by certbot's error. Fix the cause (DNS record, port `80`, rate limit) and run the playbook again.
+- The role installs the pinned `lego` release into `/usr/local/bin` after a SHA-256 check, and requests a certificate for `public_ip` and `public_ipv6` (if set). If that request fails, it requests a certificate for the IPv4 address only. `lego-renew.timer` renews the certificate. The IP vhosts are the default servers on port `80`, the HTTPS port and `9001`.
+- When `lego` fails, the play fails for that host with `lego failed on <INVENTORY_HOST>: ` followed by the error. A checksum mismatch fails the task that downloads `lego`, and nothing is installed. Fix the cause (port `80`, rate limit) and run the playbook again.
+- When the IP certificate does not cover every announced address, for example after an IPv4-only certificate, the role does not announce the WSS port. The other roles still run, and the play then fails for that host with `The IP address certificate does not cover` followed by the address. Open `tcp/80` on that address and run the playbook again, or stop announcing it.
+- Once the IP certificate exists and covers every announced address, the role announces `--announce-wss-port` to `nym-node`, and restarts it when its configuration changes.
+- The custom templates in `playbooks/templates/` apply to the hostname vhosts only. The IP vhosts use the role's own templates.
 - Custom templates in `playbooks/templates/` must not set `ssl_ecdh_curve`. The role's snippet already sets it on OpenSSL 3.5 or later, so `nginx -t` reports `"ssl_ecdh_curve" directive is duplicate` and the role stops before nginx restarts.
 
 This sheet explains how ansible roles manages the server routing configuration in relation to the chosen `--mode` of your `nym-node`.
@@ -412,6 +427,40 @@ This playbook runs **one node at a time** (`serial: 1`) so the fleet is never re
 cd playbooks
 ansible-playbook upgrade.yml
 ```
+
+#### Move the lego pin [#move-the-lego-pin]
+
+The `nginx` role and `scripts/nym-node-setup/setup-nginx-proxy-wss.sh` install one pinned [lego](https://github.com/go-acme/lego/releases) release for the IP address certificate. They install it only when the SHA-256 of the downloaded tarball equals the pinned value. To move the pin to another release:
+
+1. Choose the release `<VERSION>` (without the `v`) on https://github.com/go-acme/lego/releases. The role uses the lego 5 command line, so the release must be 5.9.0 or later.
+
+2. Get the published checksums of the two Linux tarballs:
+
+```sh
+curl -fsSL https://github.com/go-acme/lego/releases/download/v<VERSION>/lego_<VERSION>_checksums.txt \
+  | grep -E 'lego_v<VERSION>_linux_(amd64|arm64)\.tar\.gz$'
+```
+
+3. Copy the version and the two SHA-256 values into `lego_version` and `lego_sha256` in `roles/nginx/defaults/main.yml`, and into `LEGO_VERSION`, `LEGO_SHA256_AMD64` and `LEGO_SHA256_ARM64` in `scripts/nym-node-setup/setup-nginx-proxy-wss.sh`. Take the values from the checksums file, not from a hash of a file you downloaded.
+
+4. Check the pin, from `ansible/nym-node`:
+
+```sh
+cd playbooks
+ansible-playbook ../tests/lego_pin.yml
+../tests/lego_pin_matches.sh
+```
+
+5. Deploy to one node and check it:
+
+```sh
+ansible-playbook deploy.yml --tags nginx --limit <NODE>
+ssh <NODE> '/usr/local/bin/lego --version; systemctl list-timers lego-renew.timer; systemctl start lego-renew.service; journalctl -u lego-renew -n 5 --no-pager'
+```
+
+The output shows `lego version <VERSION>`, the renewal timer, and a renewal run that ends with `Skip renewal` while the certificate is not yet due.
+
+A node installs the new release on its next `deploy.yml` run or script run. The renewal timer uses the binary that is installed.
 
 #### System Maintenance [#system-maintenance]
 

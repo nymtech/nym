@@ -25,6 +25,9 @@ import BridgeUpgradeAnsible from 'components/operators/snippets/bridge-upgrade-a
 import PqTlsChangelog from 'components/operators/snippets/pq-tls-changelog.mdx';
 import PqTlsUpgradeManual from 'components/operators/snippets/pq-tls-upgrade-manual.mdx';
 import PqTlsUpgradeAnsible from 'components/operators/snippets/pq-tls-upgrade-ansible.mdx';
+import IpCertificateChangelog from 'components/operators/snippets/ip-certificate-changelog.mdx';
+import IpCertificateUpgradeManual from 'components/operators/snippets/ip-certificate-upgrade-manual.mdx';
+import IpCertificateUpgradeAnsible from 'components/operators/snippets/ip-certificate-upgrade-ansible.mdx';
 
 
 
@@ -37,6 +40,23 @@ This page displays a full list of all the changes during our release cycle from 
 **Note:** Any information published on this page was up to date at the time of writing. We do *not* maintain changelog retrospectively.
 
 <VarInfo />
+
+## IP Address Certificates: WSS Without a Domain Name [#ip-address-certificates]
+
+<IpCertificateChangelog />
+
+### Steps to Get an IP Certificate [#steps-to-get-an-ip-certificate]
+
+<div>
+  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+    <MyTab>
+<IpCertificateUpgradeManual />
+    </MyTab>
+    <MyTab>
+<IpCertificateUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
 
 ## Post-Quantum TLS Upgrade Guide [#post-quantum-tls-upgrade-guide]
 

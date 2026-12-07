@@ -17,7 +17,7 @@ are followed inside the tunnel: ethers makes a new request for a redirect, and t
 request does not keep a `getUrlFunc` set on the first one. ethers itself handles retries and throttling.
 The types are structural, so this package does not depend on ethers.
 
-Requires the tunnel to be up: call [`setupMixTunnel`](setupMixTunnel.md) first.
+Requires the tunnel to be up: call [setupMixTunnel](setupMixTunnel.md) first.
 
 ```ts
 await setupMixTunnel();
@@ -40,4 +40,4 @@ Or, for every ethers request in the process: `FetchRequest.registerGetUrl(mixGet
 
 ## Source
 
-[mix-fetch/src/index.ts:108](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L108)
+[mix-fetch/src/index.ts:107](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L107)

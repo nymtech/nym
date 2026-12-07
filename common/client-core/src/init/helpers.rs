@@ -73,10 +73,8 @@ impl ConnectableGateway for RoutingNode {
     }
 
     fn is_wss(&self) -> bool {
-        self.entry
-            .as_ref()
-            .map(|e| e.clients_wss_port.is_some())
-            .unwrap_or_default()
+        // A WSS port alone is not enough; the TLS address also needs a hostname.
+        self.ws_entry_address_tls().is_some()
     }
 }
 
@@ -424,7 +422,54 @@ pub(super) async fn register_with_gateway(
 
 #[cfg(test)]
 mod tests {
+    use super::{ConnectableGateway, filter_by_tls};
+    use nym_topology::node::{EntryDetails, RoutingNode, SupportedRoles};
     use url::Url;
+
+    fn gateway(hostname: Option<&str>, clients_wss_port: Option<u16>) -> RoutingNode {
+        RoutingNode {
+            node_id: 1,
+            mix_host: "1.2.3.4:1789".parse().unwrap(),
+            entry: Some(EntryDetails {
+                ip_addresses: vec!["1.2.3.4".parse().unwrap()],
+                clients_ws_port: 9000,
+                hostname: hostname.map(str::to_string),
+                clients_wss_port,
+            }),
+            identity_key: "GLdR2NRVZBiCoCbv4fNqt9wUJZAnNjGXHkx3TjVAUzrK"
+                .parse()
+                .unwrap(),
+            sphinx_key: "CBmYewWf43iarBq349KhbfYMc9ys2ebXWd4Vp4CLQ5Rq"
+                .parse()
+                .unwrap(),
+            supported_roles: SupportedRoles {
+                mixnode: false,
+                mixnet_entry: true,
+                mixnet_exit: false,
+            },
+        }
+    }
+
+    #[test]
+    fn is_wss_needs_a_port_and_a_hostname() {
+        assert!(gateway(Some("gw.example.com"), Some(9001)).is_wss());
+        assert!(!gateway(None, Some(9001)).is_wss());
+        assert!(!gateway(Some("gw.example.com"), None).is_wss());
+    }
+
+    #[test]
+    fn tls_filter_drops_a_gateway_without_a_hostname() {
+        let gateways = [
+            gateway(None, Some(9001)),
+            gateway(Some("gw.example.com"), Some(9001)),
+        ];
+        let filtered = filter_by_tls(&gateways, true).unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(
+            filtered[0].entry.as_ref().unwrap().hostname.as_deref(),
+            Some("gw.example.com")
+        );
+    }
 
     #[test]
     fn test_single_url_builds_without_retries() {

@@ -1,0 +1,103 @@
+---
+title: "Post-Quantum TLS on Nym Gateways"
+sidebarTitle: "Post-Quantum TLS"
+description: "What changes on a Nym gateway with ML-KEM key exchange and P-384 certificates, why Nym makes the change, what each Linux distribution gets, and what comes next."
+schemaType: "TechArticle"
+section: "Operators"
+lastUpdated: "SUPPLIED DURING BUILDING: the date you write the page, as YYYY-MM-DD"
+diataxis: explanation
+---
+
+import { Callout } from 'nextra/components';
+
+# Post-quantum TLS on gateways
+
+nginx on your gateway now prefers ML-KEM key exchange where the server's OpenSSL supports it. It also serves an ECDSA P-384 certificate on every gateway with a hostname. The upgrade steps are in the [changelog](/operators/changelog#steps-to-upgrade-gateway-tls).
+
+## What changes on your gateway [#what-changes]
+
+On OpenSSL 3.5 or later, the Nym SSL snippet (`/etc/nginx/snippets/nym-ssl-options.conf`) sets the key-exchange groups:
+
+```nginx
+ssl_ecdh_curve "?*X25519MLKEM768:?SecP384r1MLKEM1024:?MLKEM1024 / ?*X25519:?secp256r1 / ?X448:?secp384r1:?secp521r1 / ?ffdhe2048:?ffdhe3072";
+```
+
+The first group of names holds the ML-KEM groups `X25519MLKEM768`, `SecP384r1MLKEM1024` and `MLKEM1024`. The rest is the OpenSSL 3.5 default list, unchanged.
+
+A client that supports one of the ML-KEM groups gets it. A client that does not negotiates what it negotiates today. TLS 1.2 stays enabled. ML-KEM applies to TLS 1.3 only.
+
+certbot requests an ECDSA P-384 key. A certificate with an RSA key (certbot 1.21 on Ubuntu 22.04) or a P-256 key (certbot 2.0 and later) is re-issued once. Renewals keep the P-384 key. Each gateway re-issues once, under its own ACME account.
+
+On OpenSSL below 3.5, the key exchange does not change, and the tooling prints this message:
+
+```text
+This host has no post-quantum key exchange. nginx runs with OpenSSL 3.0.13, and ML-KEM in TLS needs OpenSSL 3.5 or later. Upgrade the host to Ubuntu 26.04 or Debian 13.
+```
+
+The message shows the OpenSSL version of your host. These stay the same: the ports (`80`, `443` or `8443`, `9001`), the hostname, the renewal schedule, the bridge, QUIC and WireGuard.
+
+## Why [#why]
+
+Someone who records the TLS traffic between clients and your gateway today could decrypt it later, once the key exchange can be broken. This is called harvest-now-decrypt-later. ML-KEM key exchange protects recorded traffic against it.
+
+The change covers one hop: the TLS connection between a client and nginx on your gateway. That is WSS on `9001`, and the REST API and landing page on `443` or `8443`. nginx proxies to nym-node on localhost.
+
+The P-384 certificate moves the gateway away from 256-bit elliptic curves and RSA. Recent statements put classical 256-bit curves in doubt, among them an NSA advisory that tells organisations to inventory elliptic curves other than P-384 and P-521.
+
+<Callout title="Out of scope">
+- ed25519 node and client identity keys
+- x25519 in Sphinx packet headers and in the client-gateway shared-key handshake
+- secp256k1 signatures on the Nyx blockchain
+- the nym-bridge TLS listener and the QUIC transport
+- post-quantum signatures and certificates (ML-DSA)
+
+These stay as they are, and this change does not make them post-quantum.
+</Callout>
+
+Nym ships no nginx or OpenSSL build of its own. Both come from your distribution, so ML-KEM arrives with the OS upgrade. That upgrade also covers everything else on the server that uses TLS.
+
+## What your distribution gets [#distributions]
+
+| OS | OpenSSL | ML-KEM key exchange | P-384 certificate | Nodes that report this OS |
+|---|---|---|---|---|
+| Ubuntu 26.04 | 3.5.5 | Yes | Yes | 90 (12.3%) |
+| Debian 13 | 3.5.10 | Yes | Yes | 37 (5.0%) |
+| Ubuntu 24.04 | 3.0.13 | No | Yes | 460 (62.8%) |
+| Ubuntu 22.04 | 3.0.2 | No | Yes | 106 (14.5%) |
+| Debian 12 | 3.0.22 | No, and no backport | Yes | 32 (4.4%) |
+| Ubuntu 25.04 | 3.4 | No | Expected, not tested | 5 (0.7%) |
+| Debian 11 | 1.1.1 | No | Expected, not tested | 2 (0.3%) |
+
+The node counts are self-reported by 733 nodes in December 2026.
+
+127 nodes (17.3%) get ML-KEM with this change. 605 nodes (82.5%) get it after an OS upgrade to Ubuntu 26.04 or Debian 13.
+
+Nym tested the nginx and OpenSSL packages of Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13.
+
+## What you see during the upgrade [#what-you-see]
+
+With Ansible, the run prints the message above for each host below OpenSSL 3.5. For a re-issue, the task "Re-issue the certificate once with a P-384 key" reports `changed` once. On a second run that task is skipped, and certbot prints `Certificate not yet due for renewal` (visible with `-v`). A certbot failure does not stop the other roles. The play ends with `failed=1` for that host and `certbot failed on` followed by the host and certbot's error.
+
+With the script, you see the same upgrade message. When certbot fails, the script prints `certbot failed (exit code N); continuing with the certificate that exists, if any` and ends with a non-zero exit code.
+
+After a re-issue, the role and the script check that the key is P-384. If certbot kept the old key, they report the key type they found, and the gateway keeps serving the old certificate. The file `/var/lib/nym-node/p384-reissue-<HOSTNAME>` records the re-issue. While it exists, neither tool forces another renewal, because each forced renewal counts against the Let's Encrypt rate limit. Fix certbot, then delete the file and run the tool again.
+
+A failed re-issue leaves the current certificate and both TLS vhosts in place. A gateway with no certificate yet keeps its HTTP vhost only, as before.
+
+Released Nym clients built with the default `tls-ring` feature connect as before and negotiate X25519. Current Chrome and Firefox negotiate `X25519MLKEM768` with a gateway on OpenSSL 3.5 or later.
+
+To check your gateway, follow the [Validate step](/operators/changelog#pq-tls-upgrade-manual-validate).
+
+## What comes next [#what-comes-next]
+
+Gateways without a hostname get IP address certificates, so that they can serve `wss://`.
+
+Nym clients will negotiate `X25519MLKEM768` first and P-384 second. Until that client release, native Nym clients built with the default `tls-ring` feature negotiate X25519 with every gateway.
+
+Nym plans two config score penalties for gateways. One is for a gateway that still accepts plain `ws://` from the public internet. The other is for a gateway that does not negotiate ML-KEM. Both start at zero, so the network monitor reports the checks before they cost you anything. A gateway on Ubuntu 22.04, 24.04 or Debian 12 gets the ML-KEM penalty until its OS is upgraded.
+
+Penalty values and dates: **SUPPLIED DURING BUILDING: the two penalty values and the date of each increase.** Nym announces each increase in the [changelog](/operators/changelog) before it applies.
+
+Plain `ws://` is deprecated and later removed. Dates: **SUPPLIED DURING BUILDING: the dates of the ws:// deprecation steps.**
+
+To get ML-KEM before the penalties rise, plan the OS upgrade to Ubuntu 26.04 or Debian 13.

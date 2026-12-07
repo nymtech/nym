@@ -351,7 +351,8 @@ class NodeSetupCLI:
         #   needs_quic       -> WireGuard gateways run the bridge (it forwards into
         #                       the node's WireGuard; useless without it)
         #   needs_nginx      -> any gateway (entry or exit): landing page,
-        #                       reverse proxy and WSS; runs only with a hostname
+        #                       reverse proxy and WSS, with an IP address certificate
+        #                       and, with a hostname, a hostname certificate
         #   needs_exit_setup -> exit-gateway OR any WireGuard node
         #                       (NTM routing + firewall, exit-policy iptables)
         #   needs_ufw        -> only where NTM does NOT manage the firewall:
@@ -1111,41 +1112,42 @@ class NodeSetupCLI:
         return result
 
     def run_nginx_setup(self):
-        """Run the nginx/WSS setup script, skip cleanly without hostname/email, report failures"""
-        if not os.environ.get("HOSTNAME"):
-            print("\n[INFO] No hostname set - skipping nginx reverse proxy and WSS setup.")
-            return
+        """Run the nginx/WSS setup script, skip cleanly without email, report failures"""
         if not os.environ.get("EMAIL"):
-            print("\n[WARN] No email set - skipping nginx reverse proxy and WSS setup (needed for the certificate).")
+            print("\n[WARN] No email set - skipping nginx reverse proxy and WSS setup (needed for the certificates).")
             return
         rc = self.run_script(self.nginx_proxy_wss_sh)
         if rc != 0:
             url = self._return_script_url("setup-nginx-proxy-wss.sh")
-            # a failed run can leave nginx active with an old config (HTTP only, or HTTPS on 443),
-            # so test the ports; ss shows a listener, not which process or certificate serves it
+            # a certbot, lego, key or coverage error leaves an existing certificate in place; a failed
+            # run can leave nginx active with an old config (HTTP only, or HTTPS on 443), so test the
+            # ports; ss shows a listener, not which process or certificate serves it
             hostname = os.environ.get("HOSTNAME", "")
-            cert = Path("/etc/letsencrypt/live") / hostname / "fullchain.pem"
-            if hostname and cert.is_file():
+            hostname_cert = Path("/etc/letsencrypt/live") / hostname / "fullchain.pem"
+            ip_cert = Path("/var/lib/lego/certificates/nym-ip.crt")
+            has_cert = bool(hostname and hostname_cert.is_file()) or ip_cert.is_file()
+            if has_cert:
                 listeners = self._tcp_listeners([8443, 9001, 443])
                 if listeners is None:
                     nginx_active = subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0
                     state = "active" if nginx_active else "not active"
-                    outcome = (f"the certificate is on disk and nginx is {state}; the listeners were not checked "
+                    outcome = (f"a certificate is on disk and nginx is {state}; the listeners were not checked "
                                "because ss is missing or failed. Check with: nginx -t && ss -ltn")
                 elif listeners[8443] and listeners[9001]:
-                    outcome = ("the certificate is on disk and ports 8443 (HTTPS) and 9001 (WSS) have a listener. "
+                    outcome = ("a certificate is on disk and ports 8443 (HTTPS) and 9001 (WSS) have a listener. "
                                "The script output above names the error")
                 else:
                     def state(port):
                         return "has a listener" if listeners[port] else "has no listener"
-                    outcome = (f"the certificate is on disk; port 8443 (HTTPS) {state(8443)}, "
+                    outcome = (f"a certificate is on disk; port 8443 (HTTPS) {state(8443)}, "
                                f"port 9001 (WSS) {state(9001)}, port 443 (HTTPS before this version, or nym-bridge) "
                                f"{state(443)}. Check with: nginx -t && ss -ltn")
             else:
                 outcome = "the node continues without WSS"
             print(
                 f"\n[WARN] nginx/WSS setup failed (exit code {rc}); {outcome}.\n"
-                "Check that your DNS A/AAAA records point to this server and port 80 is reachable, then rerun:\n"
+                "Check that port 80 is reachable on every public address of this server and, with a hostname,\n"
+                "that your DNS A/AAAA records point to it, then rerun:\n"
                 f"  curl -fsSL {url} -o setup-nginx-proxy-wss.sh\n"
                 "  set -a && source env.sh && set +a && bash setup-nginx-proxy-wss.sh"
             )
@@ -1156,6 +1158,11 @@ class NodeSetupCLI:
         if getattr(args, "https_port", None) is not None:
             print(f"\n[WARN] --https-port {args.https_port} is ignored: HTTPS is on port 8443 on every node. "
                   "Remove the option from your install command; a later release removes it.")
+        # public IPv6 address: announced by nym-node-install.sh and covered by the IP address
+        # certificate of setup-nginx-proxy-wss.sh. Saved to env.sh for later reruns.
+        if getattr(args, "public_ipv6", None):
+            os.environ["PUBLIC_IPV6"] = args.public_ipv6
+            self._upsert_env_vars({"PUBLIC_IPV6": args.public_ipv6})
         # Pass uplink override to all helper scripts if provided
         # NETWORK_DEVICE remains the backward-compatible override for both families
         uplink_updates = {}
@@ -1181,8 +1188,9 @@ class NodeSetupCLI:
             self.setup_ufw()
 
         # nginx reverse proxy + WSS: every gateway (entry or exit) serves the
-        # landing page and WSS endpoint. The certificate needs a DNS hostname
-        # and an email, so this is skipped when either is missing.
+        # landing page and WSS endpoint with an IP address certificate, and with a
+        # hostname certificate when it has a hostname. The certificates need an email,
+        # so this is skipped without one.
         if self.needs_nginx:
             self.run_nginx_setup()
 
@@ -1256,6 +1264,11 @@ class ArgParser:
         install_parser.add_argument("--moniker", help="Public moniker displayed in explorer & NymVPN app")
         install_parser.add_argument("--description", help="Short public description of the node")
         install_parser.add_argument("--public-ip", help="External IPv4 address (autodetected if omitted)")
+        install_parser.add_argument(
+            "--public-ipv6",
+            help="Public IPv6 address to announce and to put in the IP address certificate "
+                 "(set it only when port 80 is reachable on it)",
+        )
 
         install_parser.add_argument(
             "--host-ssh-port",

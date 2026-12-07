@@ -4,7 +4,7 @@
 
 ### Requirement: Default exposure of the plain ws listener
 
-The plain client WebSocket listener SHALL be bound to localhost by default on a gateway that serves a valid WSS certificate: `ws_localhost_only` defaults to `true`, `WS_LOCALHOST_ONLY` defaults to `true` in `nym-node-install.sh`, and `nym-node-cli.py` binds to localhost unless the operator passes `--public-ws`. A gateway without a hostname that announces an address outside `wss_covered_ips` MUST be refused under the same default, with a failed run and the message that names the address, as the requirement "Every announced address is reachable over a transport the gateway announces" states. A gateway that does not serve a valid WSS certificate MUST keep its public listener under the same default, as the requirement "The listener stays public until a valid WSS certificate is served" states. An operator MAY keep the listener public by setting `ws_localhost_only: false`, `WS_LOCALHOST_ONLY=false` or `--public-ws`.
+The plain client WebSocket listener SHALL be bound to localhost by default on a gateway that serves a valid WSS certificate: `ws_localhost_only` defaults to `true`, `WS_LOCALHOST_ONLY` defaults to `true` in `nym-node-install.sh`, and `nym-node-cli.py` binds to localhost unless the operator passes `--public-ws`. A gateway that announces an address its certificate does not cover MUST be refused under the same default, because every announced address must be covered by the certificate, with a failed run and the message that names the address, as the requirement "Every announced address is reachable over a transport the gateway announces" states. A gateway that does not serve a valid WSS certificate MUST keep its public listener under the same default, as the requirement "The listener stays public until a valid WSS certificate is served" states. An operator MAY keep the listener public by setting `ws_localhost_only: false`, `WS_LOCALHOST_ONLY=false` or `--public-ws`.
 
 When the listener is bound to localhost, the tooling SHALL stop opening `tcp/9000`: the ansible role removes its UFW rule for port 9000, `nym-node-cli.py` leaves `9000/tcp` out of its UFW list, and the Network Tunnel Manager leaves 9000 out of the TCP ports it opens and removes an existing accept rule for it.
 
@@ -19,7 +19,7 @@ This default MUST NOT be released before the network monitor agent establishes i
 - **THEN** the listener stays public and the role prints the message that says why
 
 #### Scenario: An uncovered announced address fails the run under the default
-- **WHEN** the role runs with no `ws_localhost_only` in the inventory on a hostless gateway that announces `1.2.3.4` and `2001:db8::1` and whose certificate covers only `1.2.3.4`
+- **WHEN** the role runs with no `ws_localhost_only` in the inventory on a gateway that announces `1.2.3.4` and `2001:db8::1` and whose certificate covers only `1.2.3.4`
 - **THEN** the play fails for that host, the message names `2001:db8::1`, and the client listener is still public
 
 #### Scenario: An operator keeps ws public on purpose

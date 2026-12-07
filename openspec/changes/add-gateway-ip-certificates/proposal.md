@@ -6,13 +6,13 @@ A gateway without a hostname has no certificate today, so clients reach it over 
 
 ## What Changes
 
-- The ansible nginx role and `setup-nginx-proxy-wss.sh` run on a gateway without a hostname. They add a port 80 vhost for the node's IP addresses with its own web root.
+- The ansible nginx role and `setup-nginx-proxy-wss.sh` give every node an IP certificate, with or without a hostname. A hostname certificate is an optional extra. They add a default port 80 vhost for the node's IP addresses with its own web root. nginx serves the IP certificate from the `default_server` blocks and the hostname certificate from a `server_name <hostname>` block.
 - They request a Let's Encrypt `shortlived` certificate (160 hours, P-384 key, http-01) for the node's public IP addresses, on every supported distro. The ACME client is a pinned lego release binary from the official GitHub releases (https://github.com/go-acme/lego/releases). The tooling checks its SHA-256 against the pinned value from the release's published checksums file and installs it into `/usr/local/bin`. The version and the checksums are variables. Hostname certificates stay on the distro certbot.
 - The request covers IPv4 and IPv6 first, and falls back to IPv4 only.
 - Renewal runs without operator action and stays inside the Let's Encrypt rate limits.
-- nym-node announces two new self-described fields in `mixnet_websockets`: `wss_covered_ips` and `https_port`, set with `--announce-wss-covered-ips` and `--announce-https-port`.
-- nym-api serves the new fields on new routes, `/v4/unstable/nym-nodes/skimmed` and `/v4/unstable/nym-nodes/skimmed/entry-gateways`, with a new model `SkimmedNodeV3`. The existing skimmed models and routes do not change.
-- Clients build `wss://` candidates in this order: one covered IP address, then the hostname. IPv6 addresses get brackets. `GatewayListeners` gains a `tls_fallback` slot.
+- Once the certificate covers every announced address, the tooling announces the WSS port with `--announce-wss-port`. nym-node gains no new self-described field, and nym-api gains no new route or model (changed on 2026-12-08, see below).
+- A node announces its IP addresses and has no certificate, or has a certificate for all of them. When the certificate covers only some of them, the ansible play and `setup-nginx-proxy-wss.sh` do not announce the WSS port and fail with an error that names the uncovered addresses.
+- Clients build `wss://<announced ip>` as the primary listener, in `RoutingNode::ws_entry_address_with_fallback` and, for `must_use_tls`, `RoutingNode::wss_entry_address_with_fallback`. The IP is the first IPv6 address when the client prefers IPv6 and the gateway announces one, otherwise the first announced address. IPv6 addresses get brackets. `GatewayListeners` keeps its two slots. Behind `wss://<announced ip>`, the fallback is `wss://<hostname>` for a gateway with a hostname and `ws://<ip>` for a gateway without one.
 - nym-node-status-api tries `https://<ip>:8443` after `https://<ip>` and brackets IPv6 hosts.
 - The operator docs gain an upgrade guide with "Manual steps" and "Ansible" tabs.
 
@@ -29,14 +29,17 @@ A gateway without a hostname has no certificate today, so clients reach it over 
 
 ## Decision on the ACME source
 
-An earlier version of the design allowed only distro-packaged ACME clients, which limited this change to Debian 13 with backports (at most 37 of 733 self-reported nodes). The owner resolved this on 2026-12-07: the ACME client may come from official upstream sources. Only specially linked nginx or OpenSSL packages stay ruled out. The pinned lego binary is the builder's call under that decision. Every gateway without a hostname can now get an IP certificate, and there is no detection of a distro ACME client and no skip path.
+An earlier version of the design allowed only distro-packaged ACME clients, which limited this change to Debian 13 with backports (at most 37 of 733 self-reported nodes). The owner resolved this on 2026-12-07: the ACME client may come from official upstream sources. Only specially linked nginx or OpenSSL packages stay ruled out. The pinned lego binary is the builder's call under that decision. Every gateway can now get an IP certificate, and there is no detection of a distro ACME client and no skip path.
+
+## Decision on the announced fields
+
+The first version of this change made nym-node announce two new fields, `wss_covered_ips` and `https_port`, and made nym-api serve them on new `/v4` skimmed routes. Changed on 2026-12-08: the owner removed both fields, the `/v4` routes and their models. Clients already have each gateway's announced IP addresses and WSS port. The operator rule makes the covered list redundant: a node with a certificate must have it for every announced address, the tooling fails when it does not, and the network monitor penalises a gateway whose announced address fails a validated `wss://` handshake. Monitors find the HTTPS port by trying 443, then 8443. A gateway with a hostname that has no IP certificate yet costs a new client one failed TLS handshake before the hostname fallback; this is accepted for the transition.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `gateway-ip-certificates`: how the ansible roles and the manual setup script obtain, serve and renew an IP address certificate on a gateway without a hostname.
-- `gateway-tls-announcement`: the self-described fields that tell clients and monitors which addresses the WSS certificate covers and which port serves HTTPS, and how nym-api carries them.
+- `gateway-ip-certificates`: how the ansible roles and the manual setup script obtain, serve and renew an IP address certificate on every gateway, next to an optional hostname certificate, and the rule that the certificate covers every announced address of a node that announces WSS.
 - `client-gateway-transport`: how a client builds and orders the listener addresses of a gateway.
 
 ### Modified Capabilities
@@ -46,8 +49,7 @@ An earlier version of the design allowed only distro-packaged ACME clients, whic
 
 ## Impact
 
-- Code: `ansible/nym-node/roles/nginx`, `ansible/nym-node/roles/nym`, `scripts/nym-node-setup` (`setup-nginx-proxy-wss.sh`, `nym-node-install.sh`, `nym-node-cli.py`), `nym-node` and `nym-node-requests`, `nym-api` and `nym-api-requests`, `nym-validator-client`, `common/topology`, `common/client-libs/gateway-client`, `common/client-core` (with a gateways-storage migration), `nym-node-status-api`.
-- APIs: two new optional fields in the nym-node `mixnet_websockets` response; two new nym-api routes under `/v4`; a new nullable column in the client's gateway store. Old nodes, old nym-api instances and old clients keep working.
-- Scope beyond the design: the design's phase 2 scope does not list nym-api. Clients fetch skimmed nodes with bincode, which is positional, so the existing models cannot gain fields (`nym-api/nym-api-requests/src/models/described/type_translation.rs:139-142`). The new model and routes are required.
+- Code: `ansible/nym-node/playbooks/deploy.yml`, `ansible/nym-node/roles/nginx`, `ansible/nym-node/roles/nym`, `scripts/nym-node-setup` (`setup-nginx-proxy-wss.sh`, `nym-node-install.sh`, `nym-node-cli.py`), `common/topology`, `common/client-libs/gateway-client`, `nym-node-status-api`.
+- APIs: no new nym-node field, no new nym-api route or model, and no change to the client's gateway store. Old nodes, old nym-api instances and old clients keep working.
 - Operators: port 80 must be reachable on every address in the certificate, and the host must reach github.com over HTTPS for the lego download. A new binary appears in `/usr/local/bin`, outside the package manager; the pinned version moves with the role and the script.
 - Plan: [phase-2-ip-certificates.md](../../../docs/design/web-pki-mlkem/plans/phase-2-ip-certificates.md). Shared names: [plans/README.md](../../../docs/design/web-pki-mlkem/plans/README.md).

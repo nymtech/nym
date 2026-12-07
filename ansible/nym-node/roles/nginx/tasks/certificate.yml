@@ -1,0 +1,138 @@
+---
+# Certificate for the hostname: request an ECDSA P-384 key, and re-issue an existing
+# certificate with another key type (RSA from certbot 1.21, P-256 from certbot 2.x) once.
+# certbot errors do not stop the role: the vhosts below use the certificate that exists,
+# if any, and the post_tasks of deploy.yml fail the host at the end of the play.
+# A successful forced re-issue writes nginx_cert_reissue_marker. While the marker exists
+# and the key is still not P-384, the role forces no new renewal, because each one counts
+# against the Let's Encrypt rate limit; it fails the host instead. The marker goes away
+# once the key is P-384. setup-nginx-proxy-wss.sh uses the same marker.
+
+- name: Read the key type of the existing certificate
+  command: openssl x509 -in /etc/letsencrypt/live/{{ hostname }}/cert.pem -noout -text
+  register: le_cert_text
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: le_cert.stat.exists
+
+- name: Check whether the existing certificate has a P-384 key
+  set_fact:
+    le_cert_is_p384: "{{ le_cert.stat.exists and 'NIST CURVE: P-384' in (le_cert_text.stdout | default('')) }}"
+
+- name: Check whether a forced re-issue was already done
+  stat:
+    path: "{{ nginx_cert_reissue_marker }}"
+  register: le_reissue_marker
+
+- name: Obtain or keep the certificate
+  command:
+    cmd: >-
+      certbot certonly --nginx
+      --non-interactive --agree-tos --keep-until-expiring
+      --key-type {{ nginx_cert_key_type }} --elliptic-curve {{ nginx_cert_curve }}
+      -m {{ email }} -d {{ hostname }}
+  register: certbot_request
+  failed_when: false
+  changed_when: certbot_request.rc == 0 and 'not yet due for renewal' not in certbot_request.stdout
+  when: not le_cert.stat.exists or le_cert_is_p384 | bool
+  # a new certificate: load it, also when no vhost changed
+  notify: Reload nginx
+
+- name: Keep the certbot result (request)
+  set_fact:
+    certbot_result: "{{ certbot_request }}"
+  when: certbot_request is not skipped
+
+- name: Re-issue the certificate once with a P-384 key
+  command:
+    cmd: >-
+      certbot certonly --nginx
+      --non-interactive --agree-tos
+      --cert-name {{ hostname }}
+      --key-type {{ nginx_cert_key_type }} --elliptic-curve {{ nginx_cert_curve }}
+      --force-renewal
+      -m {{ email }} -d {{ hostname }}
+  register: certbot_reissue
+  failed_when: false
+  changed_when: certbot_reissue.rc == 0
+  when:
+    - le_cert.stat.exists
+    - not le_cert_is_p384 | bool
+    - not le_reissue_marker.stat.exists
+  # a new certificate: load it, also when no vhost changed
+  notify: Reload nginx
+
+- name: Keep the certbot result (re-issue)
+  set_fact:
+    certbot_result: "{{ certbot_reissue }}"
+  when: certbot_reissue is not skipped
+
+- name: Create the directory for the re-issue marker
+  file:
+    path: "{{ nginx_cert_reissue_marker | dirname }}"
+    state: directory
+    mode: "0755"
+  when: certbot_reissue is not skipped and certbot_reissue.rc == 0
+
+- name: Record the forced re-issue
+  copy:
+    dest: "{{ nginx_cert_reissue_marker }}"
+    content: "certbot re-issued the certificate for {{ hostname }} with --force-renewal --key-type {{ nginx_cert_key_type }} --elliptic-curve {{ nginx_cert_curve }}\n"
+    mode: "0644"
+  when: certbot_reissue is not skipped and certbot_reissue.rc == 0
+
+- name: Report a certbot failure
+  debug:
+    msg: "certbot failed; the role continues with the certificate that exists, if any: {{ certbot_result.stderr }}"
+  when:
+    - certbot_result is defined
+    - certbot_result.rc | default(0) != 0
+
+# re-check cert after certbot attempt
+- name: Re-check whether certificate exists after certbot
+  stat:
+    path: "/etc/letsencrypt/live/{{ hostname }}/fullchain.pem"
+  register: le_cert_after
+
+- name: Read the key type of the certificate after certbot
+  command: openssl x509 -in /etc/letsencrypt/live/{{ hostname }}/cert.pem -noout -text
+  register: le_cert_after_text
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: le_cert_after.stat.exists
+
+# RSA, or the curve name, such as prime256v1 or secp384r1
+- name: Keep the key type of the certificate
+  set_fact:
+    le_cert_key_type: >-
+      {{ 'RSA' if 'rsaEncryption' in le_cert_after_text.stdout
+      else ((le_cert_after_text.stdout | regex_search('ASN1 OID: [a-z0-9]+') or 'unknown')
+      | replace('ASN1 OID: ', '')) }}
+  when: le_cert_after.stat.exists
+
+- name: Remove the re-issue marker once the key is P-384
+  file:
+    path: "{{ nginx_cert_reissue_marker }}"
+    state: absent
+  when: le_cert_after.stat.exists and le_cert_key_type == 'secp384r1'
+
+# a forced re-issue ran now or on an earlier run, and certbot kept the old key
+- name: Report a certificate that kept its old key
+  set_fact:
+    nginx_cert_key_problem: >-
+      The certificate for {{ hostname }} still has a key of type {{ le_cert_key_type }} after a forced
+      re-issue with --key-type {{ nginx_cert_key_type }} --elliptic-curve {{ nginx_cert_curve }}:
+      certbot kept the old key. Check the certbot version and /etc/letsencrypt/renewal/{{ hostname }}.conf.
+      The node keeps serving the old certificate. No further forced renewal runs while
+      {{ nginx_cert_reissue_marker }} exists. Fix certbot, delete that file, and run again.
+  when:
+    - le_cert_after.stat.exists
+    - le_cert_key_type != 'secp384r1'
+    - le_reissue_marker.stat.exists or (certbot_reissue is not skipped and certbot_reissue.rc == 0)
+
+- name: Print the key problem
+  debug:
+    msg: "{{ nginx_cert_key_problem }}"
+  when: nginx_cert_key_problem is defined

@@ -33,3 +33,20 @@ nginx_cert_curve: secp384r1
 # Written after a successful forced re-issue. While it exists and the key is still not
 # P-384, no further forced renewal runs. setup-nginx-proxy-wss.sh uses the same path.
 nginx_cert_reissue_marker: "/var/lib/nym-node/p384-reissue-{{ hostname }}"
+
+# lego release for the IP address certificate, from https://github.com/go-acme/lego/releases.
+# The role uses the lego 5 command line. Each SHA-256 comes from the release's published
+# checksums file (lego_<version>_checksums.txt), not from a download alone. To move the pin,
+# change all three values here and in scripts/nym-node-setup/setup-nginx-proxy-wss.sh, then
+# run tests/lego_pin.yml and tests/lego_pin_matches.sh.
+lego_version: "SUPPLIED DURING BUILDING"
+lego_sha256:
+  amd64: "SUPPLIED DURING BUILDING"
+  arm64: "SUPPLIED DURING BUILDING"
+lego_bin: /usr/local/bin/lego
+lego_arch_expr: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, '') }}"
+lego_url_expr: "https://github.com/go-acme/lego/releases/download/v{{ lego_version }}/lego_v{{ lego_version }}_linux_{{ lego_arch }}.tar.gz"
+
+# ACME directory for the IP certificate, and where lego keeps its account and certificates
+lego_server: https://acme-v02.api.letsencrypt.org/directory
+lego_path: /var/lib/lego

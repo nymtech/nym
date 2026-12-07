@@ -1,0 +1,49 @@
+---
+# Checks the lego pin and the expressions that pick the release tarball.
+# Run from ansible/nym-node: ansible-playbook tests/lego_pin.yml
+- name: Check the lego pin
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../roles/nginx/defaults/main.yml
+
+  tasks:
+    - name: Map x86_64 to amd64
+      vars:
+        ansible_architecture: x86_64
+      assert:
+        that:
+          - lego_arch_expr == 'amd64'
+
+    - name: Map aarch64 to arm64
+      vars:
+        ansible_architecture: aarch64
+      assert:
+        that:
+          - lego_arch_expr == 'arm64'
+
+    - name: No release for armv7l
+      vars:
+        ansible_architecture: armv7l
+      assert:
+        that:
+          - lego_arch_expr == ''
+
+    - name: Tarball URL for amd64
+      vars:
+        lego_arch: amd64
+      assert:
+        that:
+          - lego_url_expr == 'https://github.com/go-acme/lego/releases/download/v' ~ lego_version ~ '/lego_v' ~ lego_version ~ '_linux_amd64.tar.gz'
+
+    # The role uses the lego 5 command line, checked with 5.9.0
+    - name: Version is 5.9.0 or later
+      assert:
+        that:
+          - lego_version is version('5.9.0', '>=')
+
+    - name: Both checksums are SHA-256 values
+      assert:
+        that:
+          - lego_sha256.amd64 is match('^[0-9a-f]{64}$')
+          - lego_sha256.arm64 is match('^[0-9a-f]{64}$')

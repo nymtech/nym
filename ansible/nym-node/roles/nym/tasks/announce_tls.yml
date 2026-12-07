@@ -1,0 +1,31 @@
+---
+# Announces WSS. The nginx role includes this file once the IP address certificate
+# exists and covers every address the node announces.
+# nym-node is restarted only when its config file changes.
+
+- name: Read the nym-node config before the announcement
+  stat:
+    path: "{{ nym_node_config_file }}"
+    checksum_algorithm: sha256
+  register: nym_config_before
+
+- name: Announce WSS
+  command:
+    cmd: >-
+      {{ nym_install_dir }}/nym-node run
+      --mode {{ mode }}
+      -w --init-only
+      --announce-wss-port {{ wss_port }}
+  changed_when: false
+
+- name: Read the nym-node config after the announcement
+  stat:
+    path: "{{ nym_node_config_file }}"
+    checksum_algorithm: sha256
+  register: nym_config_after
+
+- name: Restart nym-node to publish the announcement
+  systemd:
+    name: nym-node
+    state: restarted
+  when: nym_config_before.stat.checksum | default('') != nym_config_after.stat.checksum | default('')

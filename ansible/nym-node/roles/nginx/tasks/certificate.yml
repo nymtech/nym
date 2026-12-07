@@ -8,6 +8,11 @@
 # against the Let's Encrypt rate limit; it fails the host instead. The marker goes away
 # once the key is P-384. setup-nginx-proxy-wss.sh uses the same marker.
 
+- name: Check whether certificate exists
+  stat:
+    path: "/etc/letsencrypt/live/{{ hostname }}/fullchain.pem"
+  register: le_cert
+
 - name: Read the key type of the existing certificate
   command: openssl x509 -in /etc/letsencrypt/live/{{ hostname }}/cert.pem -noout -text
   register: le_cert_text
@@ -89,7 +94,7 @@
     - certbot_result is defined
     - certbot_result.rc | default(0) != 0
 
-# re-check cert after certbot attempt
+# the certificate after the certbot attempt, for the key check below
 - name: Re-check whether certificate exists after certbot
   stat:
     path: "/etc/letsencrypt/live/{{ hostname }}/fullchain.pem"

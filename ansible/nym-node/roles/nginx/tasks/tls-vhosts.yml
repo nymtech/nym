@@ -1,46 +1,58 @@
 ---
-# HTTPS and WSS vhosts. main.yml imports this file only when a certificate exists:
-# before certbot for an existing certificate, and after certbot again.
+# HTTPS and WSS vhosts for each site in nginx_tls_sites (set by tls-state.yml).
 
-- name: Deploy HTTPS vhost for {{ hostname }}
+- name: Deploy HTTPS vhost
   template:
-    src: "{{ nginx_site_ssl_template }}"
-    dest: "/etc/nginx/sites-available/{{ hostname }}-ssl"
+    src: "{{ nginx_site.ssl_template }}"
+    dest: "/etc/nginx/sites-available/{{ nginx_site.ssl_name }}"
     mode: "0644"
+  loop: "{{ nginx_tls_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.ssl_name }}"
   notify: Restart nginx
 
 - name: Enable HTTPS vhost (force correct symlink)
   file:
-    src: "/etc/nginx/sites-available/{{ hostname }}-ssl"
-    dest: "/etc/nginx/sites-enabled/{{ hostname }}-ssl"
+    src: "/etc/nginx/sites-available/{{ nginx_site.ssl_name }}"
+    dest: "/etc/nginx/sites-enabled/{{ nginx_site.ssl_name }}"
     state: link
     force: true
+  loop: "{{ nginx_tls_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.ssl_name }}"
   notify: Restart nginx
 
-# older docs/script setups named the WSS vhost wss-config-nym; next to
-# nym-wss-config it is a second 9001 server for the same name. Removed only
-# when the cert exists, i.e. when nym-wss-config is deployed below, so a node
-# never ends up without WSS.
+# next to nym-wss-config a legacy vhost is a second 9001 server for the same name. It is
+# removed only when the site has a certificate, i.e. when its WSS vhost is deployed below,
+# so a node never ends up without WSS.
 - name: Remove legacy WSS vhost from older docs/script setups
   file:
-    path: "{{ item }}"
+    path: "/etc/nginx/{{ item.1 }}/{{ item.0 }}"
     state: absent
-  loop:
-    - /etc/nginx/sites-enabled/wss-config-nym
-    - /etc/nginx/sites-available/wss-config-nym
+  loop: "{{ nginx_tls_sites | map(attribute='legacy_wss_names') | flatten | product(['sites-enabled', 'sites-available']) | list }}"
   notify: Restart nginx
 
 - name: Deploy WSS vhost
   template:
-    src: "{{ nginx_wss_template }}"
-    dest: "/etc/nginx/sites-available/nym-wss-config"
+    src: "{{ nginx_site.wss_template }}"
+    dest: "/etc/nginx/sites-available/{{ nginx_site.wss_name }}"
     mode: "0644"
+  loop: "{{ nginx_tls_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.wss_name }}"
   notify: Restart nginx
 
 - name: Enable WSS vhost (force correct symlink)
   file:
-    src: "/etc/nginx/sites-available/nym-wss-config"
-    dest: "/etc/nginx/sites-enabled/nym-wss-config"
+    src: "/etc/nginx/sites-available/{{ nginx_site.wss_name }}"
+    dest: "/etc/nginx/sites-enabled/{{ nginx_site.wss_name }}"
     state: link
     force: true
+  loop: "{{ nginx_tls_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.wss_name }}"
   notify: Restart nginx

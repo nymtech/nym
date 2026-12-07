@@ -14,6 +14,7 @@ accept_operator_terms: false             # override in group_vars or inventory
 nym_write_flag: true                     # controls -w
 nym_init_only_flag: true                 # controls --init-only
 wss_port: 9001                           # controlls --announce-wss-port
+nym_node_config_file: /root/.nym/nym-nodes/default-nym-node/config/config.toml
 
 # Optional: extra flags if you want to append more later
 nym_extra_flags: ""

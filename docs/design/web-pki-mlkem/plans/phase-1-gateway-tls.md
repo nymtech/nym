@@ -42,6 +42,10 @@
 - Create `tests/acceptance/phase1.sh`: the `openssl s_client` acceptance checks, run from a machine with OpenSSL 3.5.
 - Modify `scripts/nym-node-setup/setup-nginx-proxy-wss.sh`: the same snippet logic and certbot flags.
 - Modify `documentation/docs/content/operators/nodes/nym-node/configuration/proxy-configuration.mdx` and `documentation/docs/content/operators/orchestration/ansible.mdx`.
+- Create `documentation/docs/components/operators/snippets/pq-tls-changelog.mdx`, `pq-tls-upgrade-manual.mdx` and `pq-tls-upgrade-ansible.mdx`: the changelog entry and the two upgrade tabs.
+- Modify `documentation/docs/content/operators/changelog.mdx`: three imports and the "Post-Quantum TLS Upgrade Guide" section, above the bridges guide.
+- Create `documentation/docs/content/operators/nodes/nym-node/configuration/post-quantum-tls.mdx`: the explanation page for operators.
+- Modify `documentation/docs/content/operators/nodes/nym-node/configuration/_meta.js`: the sidebar entry for that page.
 
 No molecule or other ansible test harness exists in the repository. The tests are `ansible-playbook --syntax-check`, the localhost assert playbook, and the acceptance script against real hosts.
 
@@ -250,45 +254,294 @@ git add scripts/nym-node-setup/setup-nginx-proxy-wss.sh documentation/docs
 git commit -m "Node setup script and operator docs: ML-KEM groups and P-384 certificates"
 ```
 
-### Task 5: Operator upgrade guide
+### Task 5: Operator upgrade guide and changelog entry
 
 **Files:**
-- Modify: `documentation/docs/content/operators/changelog.mdx` (new section at `:38`, two imports after `:24`)
-- Create: `documentation/docs/components/operators/snippets/pq-tls-upgrade-manual.mdx`, `pq-tls-upgrade-ansible.mdx`
+- Create: `documentation/docs/components/operators/snippets/pq-tls-changelog.mdx`
+- Create: `documentation/docs/components/operators/snippets/pq-tls-upgrade-manual.mdx`
+- Create: `documentation/docs/components/operators/snippets/pq-tls-upgrade-ansible.mdx`
+- Modify: `documentation/docs/content/operators/changelog.mdx` (three imports after `:24`, a new section above `:38`, `lastUpdated` at `:6`)
 
 **Interfaces:**
-- Consumes: Tasks 1 to 4. Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`): a `##` section with a `Callout`, a **Changes** list that links each changed script and doc, `### Steps to ...` with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible") that render the two snippets, each snippet a `<Steps>` list with `###### Title [#anchor]` headings and a last step "Validate". Import the two snippets after `changelog.mdx:24`. The newest guide goes first, above the bridges section.
+- Consumes: Tasks 1 to 4, and the verified `ssl_ecdh_curve` form from Task 2, step 1. The page path `/operators/nodes/nym-node/configuration/post-quantum-tls` from Task 6. The link to it resolves once Task 6 is done, and Task 7 checks it.
+- Produces: the anchors `/operators/changelog#post-quantum-tls-upgrade-guide` and `/operators/changelog#steps-to-upgrade-gateway-tls`, which Task 6 links to.
+- Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`). A `##` section with a `Callout` and a **Changes** list that links each changed script and doc, then `### Steps to ...` with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible"). Each tab renders one snippet. Each snippet is a `<Steps>` list with `#### Title [#anchor]` headings and a last step "Validate".
 
 Manual operators run `setup-nginx-proxy-wss.sh` directly or through `nym-node-cli.py`, which downloads it (`scripts/nym-node-setup/nym-node-cli.py:674`). `nym-node-cli.py`, `quic_bridge_deployment.sh` and `network-tunnel-manager.sh` need no change in this phase: no port and no flag changes. Confirm that `quic_bridge_deployment.sh` still detects the nginx port after the snippet change: on a WireGuard gateway run `HTTPS_PORT=443 ./quic_bridge_deployment.sh` after Task 4. Expected: it hands 443 back to nginx as before (`nginx_wants_443`, `quic_bridge_deployment.sh:402`).
 
-- [ ] **Step 1: Write the changelog section** "Post-Quantum TLS Upgrade Guide". Callout: gateways now prefer ML-KEM key exchange on HTTPS (`443` or `8443`) and WSS (`9001`), and serve an ECDSA P-384 certificate. ML-KEM needs OpenSSL 3.5 or later, which means Ubuntu 26.04 or Debian 13; on older releases the node keeps today's key exchange and gets the P-384 certificate only. Changes list: `setup-nginx-proxy-wss.sh` (adds `ssl_ecdh_curve` on OpenSSL 3.5, requests P-384, re-issues an RSA or P-256 certificate once, reports certbot errors), Ansible (`nginx` role: the same, plus a failed play on a certbot error), the proxy configuration page. State that no port changes.
+Rules for the three snippets and the section. Use only the placeholders `<HOSTNAME>`, `<EMAIL>` and `<PORT>`, which `documentation/docs/lib/archetypes/placeholders.json` already knows. Write every other angle bracket inside backticks or a code fence, because MDX reads a bare `<WORD>` as a component. Copy command output from the Task 2 and Task 3 test hosts. Do not write expected output from memory. One paragraph per line.
 
-- [ ] **Step 2: Write `pq-tls-upgrade-manual.mdx`.** Steps:
+- [ ] **Step 1: Write `pq-tls-changelog.mdx`.** This is the short changelog entry. Pinned copy:
 
-1. "Check your OpenSSL": `nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'`. `3.5` or later gives ML-KEM. Lower: upgrade the OS first, or continue for the P-384 certificate only.
-2. "Rerun the nginx script": the `curl` download line of the bridges guide, then `HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh`. `HTTPS_PORT` follows the saved value in `env.sh`; WireGuard gateways use `8443` unless `HTTPS_PORT=443` was chosen.
-3. "Set up nginx by hand?": add the `ssl_ecdh_curve` line (the verified form from Task 2) to the `ssl` settings on OpenSSL 3.5 or later only, run `certbot certonly --nginx --cert-name <HOSTNAME> --key-type ecdsa --elliptic-curve secp384r1 --force-renewal -d <HOSTNAME>`, then `nginx -t && systemctl reload nginx`.
-4. "Validate", from a machine with OpenSSL 3.5 or later:
+````mdx
+import { Callout } from 'nextra/components';
 
+<Callout>
+**Gateways now prefer post-quantum key exchange and serve an ECDSA P-384 certificate.** On HTTPS (`443` or `8443`) and WSS (`9001`), nginx prefers ML-KEM key exchange when it runs with OpenSSL 3.5 or later. Ubuntu 26.04 and Debian 13 have it. On older releases your gateway keeps the key exchange it has today and gets the P-384 certificate only. No port changes.
+
+**Read [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls), then follow the [steps below](#steps-to-upgrade-gateway-tls).**
+</Callout>
+
+**Changes**
+
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): sets `ssl_ecdh_curve` with the ML-KEM groups on OpenSSL 3.5 or later, requests a P-384 certificate, re-issues an RSA or P-256 certificate once, and exits with certbot's exit code when certbot fails
+- [Ansible](/operators/orchestration/ansible): the `nginx` role does the same, prints a message for each host without ML-KEM, and fails the play for a host where certbot failed
+- [WSS & Reverse Proxy](/operators/nodes/nym-node/configuration/proxy-configuration): the manual nginx and certbot steps with the new settings
+- [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls): what changes on your server, what each distro gets, and what comes next
+- `nym-node-cli.py`, `quic_bridge_deployment.sh` and Network Tunnel Manager: no change
+````
+
+- [ ] **Step 2: Write `pq-tls-upgrade-manual.mdx`.** First line after the `Steps` import: `For gateways that run nginx with a hostname. Mixnodes need no change. Run everything as root.` (with `root` in backticks). Steps, with anchors prefixed `pq-tls-upgrade-manual-`:
+
+1. "Check your OpenSSL" `[#pq-tls-upgrade-manual-check-your-openssl]`: `nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'`. `OpenSSL 3.5` or later: the gateway gets ML-KEM and the P-384 certificate. Lower: it gets the P-384 certificate only; upgrade the server to Ubuntu 26.04 or Debian 13 for ML-KEM, then run these steps again. Two lines of output mean nginx was built with one version and runs with another: the second line counts.
+2. "Rerun the nginx script" `[#pq-tls-upgrade-manual-rerun-the-nginx-script]`: the `curl` download line of the bridges guide, then `HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh`. Bullets:
+   - The script keeps your HTTPS port. It reads `HTTPS_PORT` from `env.sh`. Without a saved value it uses `8443` on WireGuard gateways and `443` on other nodes. Put `HTTPS_PORT=443` or `HTTPS_PORT=8443` in front of `bash` to set it yourself.
+   - On OpenSSL below 3.5 the script prints the upgrade message of Task 2, step 6. Quote the message in a code fence.
+   - A certificate with an RSA or P-256 key is re-issued once with a P-384 key. Later runs and renewals keep P-384.
+   - When certbot fails, the script prints `certbot failed (exit code N); continuing with the certificate that exists, if any`, keeps the current certificate and vhosts, and exits with that code. Fix the cause (DNS record, port `80`, rate limit) and run the script again.
+3. "Set up nginx by hand?" `[#pq-tls-upgrade-manual-set-up-nginx-by-hand]`: on OpenSSL 3.5 or later only, add the `ssl_ecdh_curve` line (the verified form from Task 2) to the `ssl` settings; on older versions `nginx -t` fails with it. Run `certbot certonly --nginx --cert-name <HOSTNAME> --key-type ecdsa --elliptic-curve secp384r1 --force-renewal -d <HOSTNAME>` once, then `nginx -t && systemctl reload nginx`. Link to the proxy configuration page for the full manual setup.
+4. "Validate" `[#pq-tls-upgrade-manual-validate]`. Pinned copy:
+
+````mdx
+#### Validate [#pq-tls-upgrade-manual-validate]
+- Find your HTTPS port. The ports are the same as before the upgrade:
 ```sh
-openssl s_client -connect <HOSTNAME>:8443 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep -E 'Negotiated TLS1.3 group|Server Temp Key|Peer signature type'
-openssl s_client -connect <HOSTNAME>:9001 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
-openssl s_client -connect <HOSTNAME>:8443 </dev/null 2>/dev/null | openssl x509 -noout -text | grep 'NIST CURVE'
+ss -lntp | grep nginx
+```
+- Expect `nginx` on `tcp/80`, `9001` and your HTTPS port: `8443` on WireGuard gateways, `443` on other nodes or with `HTTPS_PORT=443`. Use that port as `<PORT>` below
+- Run the checks from a machine with OpenSSL 3.5 or later (`openssl version`). A gateway on Ubuntu 26.04 or Debian 13 can check itself:
+```sh
+openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect <HOSTNAME>:9001 -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> </dev/null 2>/dev/null | openssl x509 -noout -text | grep 'NIST CURVE'
+```
+- On a gateway with OpenSSL 3.5 or later, expect:
+```
+Negotiated TLS1.3 group: X25519MLKEM768
+Negotiated TLS1.3 group: X25519MLKEM768
+                NIST CURVE: P-384
+```
+- On a gateway with OpenSSL below 3.5, the first two commands print nothing, because the gateway has no ML-KEM group. The third still prints `NIST CURVE: P-384`
+- `certbot certificates` shows `Key Type: ECDSA` for your hostname
+````
+
+Before you commit, run the three commands against a PQ test host and a classical test host on both `443` and `8443`, and replace the two expected-output blocks with the real output if it differs in spacing.
+
+- [ ] **Step 3: Write `pq-tls-upgrade-ansible.mdx`.** First line: `For gateways with a hostname. Other nodes keep their setup.` Steps, with anchors prefixed `pq-tls-upgrade-ansible-`:
+
+1. "Update the playbooks" `[#pq-tls-upgrade-ansible-update-the-playbooks]`: `git pull` in the clone, same wording as the bridges guide.
+2. "Run the nginx role" `[#pq-tls-upgrade-ansible-run-the-nginx-role]`: from `ansible/nym-node/playbooks`, `ansible-playbook deploy.yml -t nginx`; `-l` limits the run. Bullets for what the run prints:
+   - For each host below OpenSSL 3.5, the upgrade message of Task 2, step 6, in a code fence, copied from a real run.
+   - For a host whose certificate had an RSA or P-256 key, the certbot task reports `changed` once. A second run reports `Certificate not yet due for renewal`.
+   - For a host where certbot failed, the other roles still run, and the play ends with `failed=1` for that host and the line `certbot failed on <INVENTORY_HOST>: ` followed by certbot's error. The host keeps its current certificate and vhosts.
+   - Custom templates in `playbooks/templates/` must not set `ssl_ecdh_curve`: `nginx -t` then reports a duplicate directive and the role stops before the restart.
+3. "Ports" `[#pq-tls-upgrade-ansible-ports]`: no new port. `nginx_https_port` still decides the HTTPS port: `8443` on WireGuard gateways by default, `443` on other nodes or with `nginx_https_port: 443`.
+4. "Validate" `[#pq-tls-upgrade-ansible-validate]`. Pinned copy:
+
+````mdx
+#### Validate [#pq-tls-upgrade-ansible-validate]
+```sh
+ansible all -m shell -a "nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'; ss -lntp | grep nginx"
+```
+- Expect `OpenSSL 3.5` or later on the hosts that get ML-KEM, and `nginx` on `tcp/80`, `9001` and the HTTPS port: `8443`, or `443` with `nginx_https_port: 443` and on nodes without WireGuard. Use that port as `<PORT>` below
+- From your own machine, with OpenSSL 3.5 or later (`openssl version`), for each gateway:
+```sh
+openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect <HOSTNAME>:9001 -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> </dev/null 2>/dev/null | openssl x509 -noout -text | grep 'NIST CURVE'
+```
+- On a gateway with OpenSSL 3.5 or later, expect:
+```
+Negotiated TLS1.3 group: X25519MLKEM768
+Negotiated TLS1.3 group: X25519MLKEM768
+                NIST CURVE: P-384
+```
+- On a gateway with OpenSSL below 3.5, the first two commands print nothing and the third prints `NIST CURVE: P-384`
+````
+
+- [ ] **Step 4: Change `changelog.mdx`.** Add these three lines after the `BridgeUpgradeAnsible` import at `:24`:
+
+```mdx
+import PqTlsChangelog from 'components/operators/snippets/pq-tls-changelog.mdx';
+import PqTlsUpgradeManual from 'components/operators/snippets/pq-tls-upgrade-manual.mdx';
+import PqTlsUpgradeAnsible from 'components/operators/snippets/pq-tls-upgrade-ansible.mdx';
 ```
 
-Expect `Negotiated TLS1.3 group: X25519MLKEM768` on both ports and `NIST CURVE: P-384`. Landing page on `443` (`HTTPS_PORT=443`, or not a WireGuard gateway)? Use `<HOSTNAME>:443`. On OpenSSL below 3.5 the first two commands fail with a handshake error, which is expected, and the third still prints `NIST CURVE: P-384`. `ss -lntup | grep nginx` shows the same ports as before: `tcp/80`, `8443` or `443`, `9001`.
+The page lists the newest entry first. Insert this section after `<VarInfo />` and above `## Nym Bridges Upgrade & Implementation Guide` (`:38` before the imports are added):
 
-- [ ] **Step 3: Write `pq-tls-upgrade-ansible.mdx`.** Steps: "Update the playbooks" (`git pull`); "Run the nginx role" (`ansible-playbook deploy.yml -t nginx` from `ansible/nym-node/playbooks`, `-l` to limit; the run prints which hosts have no ML-KEM and fails for a host where certbot failed, with the certbot error); "Ports" (no new port; `nginx_https_port` still decides `443` or `8443`); "Validate" (`ansible all -m shell -a "nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'"`, then the three `openssl s_client` commands of the manual tab from your own machine, with the same expected output and the same `443` versus `8443` note).
+```mdx
+## Post-Quantum TLS Upgrade Guide [#post-quantum-tls-upgrade-guide]
 
-- [ ] **Step 4: Build and commit**
+<PqTlsChangelog />
 
-Run: `cd documentation/docs && pnpm build`
-Expected: no MDX error; the section renders with two tabs.
+### Steps to Upgrade Gateway TLS [#steps-to-upgrade-gateway-tls]
+
+<div>
+  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+    <MyTab>
+<PqTlsUpgradeManual />
+    </MyTab>
+    <MyTab>
+<PqTlsUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
+```
+
+Set `lastUpdated` in the frontmatter to the date of the edit. Leave `diataxis: reference` as it is.
+
+- [ ] **Step 5: Link the guide from the release section.** The release that ships this change gets its own `## v...` section from the release process. Its version is SUPPLIED DURING BUILDING: do not invent it and do not add a release section yourself. When that section exists, add one bullet under "Operator & Developer Updates": `[Post-Quantum TLS Upgrade Guide](/operators/changelog#post-quantum-tls-upgrade-guide): gateways prefer ML-KEM key exchange on OpenSSL 3.5 or later and serve a P-384 certificate`. If the section does not exist when this task runs, write the bullet text into the pull request description for the person who writes the release section.
+
+- [ ] **Step 6: Build and commit**
+
+Run: `cd documentation/docs && pnpm run build`
+Expected: exit code 0, no MDX error. `pnpm dev`, then `http://localhost:3000/docs/operators/changelog` (use the path the dev server prints) shows the new section first, with two tabs.
+
+```bash
+git add documentation/docs/components/operators/snippets/pq-tls-changelog.mdx documentation/docs/components/operators/snippets/pq-tls-upgrade-manual.mdx documentation/docs/components/operators/snippets/pq-tls-upgrade-ansible.mdx documentation/docs/content/operators/changelog.mdx
+git commit -m "Operator docs: post-quantum TLS upgrade guide and changelog entry"
+```
+
+### Task 6: Explanation page for operators
+
+**Files:**
+- Create: `documentation/docs/content/operators/nodes/nym-node/configuration/post-quantum-tls.mdx`
+- Modify: `documentation/docs/content/operators/nodes/nym-node/configuration/_meta.js`
+- Modify: `documentation/docs/content/operators/nodes/nym-node/configuration/proxy-configuration.mdx` and `documentation/docs/content/operators/orchestration/ansible.mdx` (one link each)
+
+**Interfaces:**
+- Consumes: the messages and behaviour of Tasks 2 to 4, the changelog anchors of Task 5, and the design sections "Intent", "Non-goals", "Constraints", "Upgrade paths" and "Phase 4".
+- Produces: the page at `/operators/nodes/nym-node/configuration/post-quantum-tls`, in the sidebar under Nodes & Validators Guides, Nym Node, Configuration, after "WSS & Reverse Proxy". Phases 2, 4 and 5 add to this page; they do not create a second one.
+
+This page is Diataxis "explanation". It holds no procedure: every step lives in the upgrade guide of Task 5 and the how-to page of Task 4, and this page links to them. Address the operator as "you". State facts from the design only. The page is a plain content page, like its sibling `proxy-configuration.mdx`, so it has no `asIndexPage` field.
+
+- [ ] **Step 1: Add the page to the navigation.** `configuration/_meta.js` becomes:
+
+```js
+export default {
+  "proxy-configuration": "WSS & Reverse Proxy",
+  "post-quantum-tls": "Post-Quantum TLS"
+}
+```
+
+- [ ] **Step 2: Create `post-quantum-tls.mdx` with this frontmatter** and the imports `Callout` from `nextra/components` and `VarInfo` only if the page uses them:
+
+```mdx
+---
+title: "Post-Quantum TLS on Nym Gateways"
+sidebarTitle: "Post-Quantum TLS"
+description: "What changes on a Nym gateway with ML-KEM key exchange and P-384 certificates, why Nym makes the change, what each Linux distribution gets, and what comes next."
+schemaType: "TechArticle"
+section: "Operators"
+lastUpdated: "SUPPLIED DURING BUILDING: the date you write the page, as YYYY-MM-DD"
+diataxis: explanation
+---
+```
+
+- [ ] **Step 3: Write the page body** with these sections, in this order. The headings are fixed. The bullets are the facts each section must state.
+
+`# Post-quantum TLS on gateways`. Two sentences: nginx on your gateway now prefers ML-KEM key exchange where the server's OpenSSL supports it, and serves an ECDSA P-384 certificate on every gateway with a hostname. A link to the upgrade steps: `/operators/changelog#steps-to-upgrade-gateway-tls`.
+
+`## What changes on your gateway [#what-changes]`
+- Key exchange: on OpenSSL 3.5 or later, the Nym SSL snippet (`/etc/nginx/snippets/nym-ssl-options.conf`) sets `ssl_ecdh_curve`. Show the line in a code fence, in the form verified in Task 2, step 1. The first group of names holds the ML-KEM groups `X25519MLKEM768`, `SecP384r1MLKEM1024` and `MLKEM1024`. The rest is the OpenSSL 3.5 default list, unchanged.
+- A client that supports one of the ML-KEM groups gets it. A client that does not negotiates what it negotiates today. TLS 1.2 stays enabled; ML-KEM applies to TLS 1.3 only.
+- Certificate: certbot requests an ECDSA P-384 key. A certificate with an RSA key (certbot 1.21 on Ubuntu 22.04) or a P-256 key (certbot 2.0 and later) is re-issued once. Renewals keep P-384. Each gateway re-issues once under its own ACME account.
+- On OpenSSL below 3.5 nothing changes in the key exchange, and the tooling prints the upgrade message. Quote the message of Task 2, step 6 in a code fence.
+- What stays the same: the ports (`80`, `443` or `8443`, `9001`), the hostname, the renewal schedule, the bridge, QUIC and WireGuard.
+
+`## Why [#why]`
+- Harvest-now-decrypt-later: someone who records the TLS traffic between clients and your gateway today could decrypt it later, once the key exchange can be broken. ML-KEM key exchange protects recorded traffic against that.
+- The scope is one hop: the TLS connection between a client and nginx on your gateway, for WSS on `9001` and the REST API and landing page on `443` or `8443`. nginx proxies to nym-node on localhost.
+- The P-384 certificate moves the gateway away from 256-bit curves and RSA. State this as the design does, without the claims the design marks as unverified.
+- A `Callout` titled "Out of scope" with this list, taken from the design's non-goals: ed25519 node and client identity keys; x25519 in Sphinx packet headers and in the client-gateway shared-key handshake; secp256k1 signatures on the Nyx blockchain; the nym-bridge TLS listener and the QUIC transport; post-quantum signatures and certificates (ML-DSA). One sentence after the list: these stay as they are, and this change does not make them post-quantum.
+- Nym ships no nginx or OpenSSL build of its own. Both come from your distribution, so ML-KEM arrives with the OS upgrade, and that upgrade covers everything else on the server that uses TLS.
+
+`## What your distribution gets [#distributions]`. This table, then the three sentences under it:
+
+| OS | OpenSSL | ML-KEM key exchange | P-384 certificate | Nodes that report this OS |
+|---|---|---|---|---|
+| Ubuntu 26.04 | 3.5.5 | Yes | Yes | 90 (12.3%) |
+| Debian 13 | 3.5.10 | Yes | Yes | 37 (5.0%) |
+| Ubuntu 24.04 | 3.0.13 | No | Yes | 460 (62.8%) |
+| Ubuntu 22.04 | 3.0.2 | No | Yes | 106 (14.5%) |
+| Debian 12 | 3.0.22 | No, and no backport | Yes | 32 (4.4%) |
+| Ubuntu 25.04 | 3.4 | No | Expected, not tested | 5 (0.7%) |
+| Debian 11 | 1.1.1 | No | Expected, not tested | 2 (0.3%) |
+
+  - "The node counts are self-reported by 733 nodes in December 2026." Take the OpenSSL versions and counts from the design's "Constraints" section and do not refresh them from memory.
+  - "127 nodes (17.3%) get ML-KEM with this change. 605 nodes (82.5%) get it after an OS upgrade to Ubuntu 26.04 or Debian 13."
+  - "Nym tested Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13." Change the two "Expected, not tested" cells only if someone ran Task 3 on those releases.
+
+`## What you see during the upgrade [#what-you-see]`
+- Ansible: the message for each host below OpenSSL 3.5; the certbot task reports `changed` once for a re-issue; a second run prints `Certificate not yet due for renewal`; a certbot failure does not stop the other roles, and the play ends with `failed=1` for that host and `certbot failed on` followed by the host and certbot's error. Copy each line from the runs of Task 2, step 7 and Task 3, steps 5 to 8.
+- Script: the same upgrade message, and `certbot failed (exit code N); continuing with the certificate that exists, if any` with a non-zero exit code at the end.
+- A failed re-issue leaves the current certificate and both TLS vhosts in place. A gateway with no certificate yet keeps its HTTP vhost only, as today.
+- Clients: released Nym clients connect as before and negotiate X25519. Current Chrome and Firefox negotiate `X25519MLKEM768` with a gateway on OpenSSL 3.5 or later.
+- One sentence with a link to the Validate steps: `/operators/changelog#pq-tls-upgrade-manual-validate`.
+
+`## What comes next [#what-comes-next]`. No dates and no values other than the marked placeholders:
+- IP address certificates for gateways without a hostname, so that they can serve `wss://`.
+- Nym clients that negotiate `X25519MLKEM768` first and P-384 second. Until that client release, native Nym clients negotiate X25519 with every gateway.
+- Config score: Nym plans two penalties for gateways, one for a gateway that still accepts plain `ws://` from the public internet and one for a gateway that does not negotiate ML-KEM. Both start at zero, so the network monitor reports the checks before they cost you anything. A gateway on Ubuntu 22.04, 24.04 or Debian 12 gets the ML-KEM penalty until its OS is upgraded.
+- This exact paragraph: `Penalty values and dates: **SUPPLIED DURING BUILDING: the two penalty values and the date of each increase.** Nym announces each increase in the [changelog](/operators/changelog) before it applies.`
+- Plain `ws://` is deprecated and later removed. This exact sentence: `Dates: **SUPPLIED DURING BUILDING: the dates of the ws:// deprecation steps.**`
+- Closing sentence: to get ML-KEM before the penalties rise, plan the OS upgrade to Ubuntu 26.04 or Debian 13.
+
+- [ ] **Step 4: Resolve the placeholders that have a value now.** Set `lastUpdated`. For the penalty and `ws://` placeholders, ask the owner. If the owner gives values, write them. If the values are not decided when this phase ships, replace each bold placeholder with the sentence `Nym has not set these yet.` and keep the sentence about the changelog announcement. Do not write a date, a value or a release version that the owner did not give.
+
+- [ ] **Step 5: Link the page from the two how-to pages.** In `proxy-configuration.mdx`, next to the `ssl_ecdh_curve` statement that Task 4 added, and in `ansible.mdx`, next to the description of the upgrade message, add: `Background: [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls).`
+
+- [ ] **Step 6: Build and commit**
+
+Run: `cd documentation/docs && pnpm run build`
+Expected: exit code 0, no MDX error. In `pnpm dev`, the sidebar shows "Post-Quantum TLS" under Configuration, after "WSS & Reverse Proxy", and the page renders the table and the Callout.
+
+```bash
+git add documentation/docs/content/operators/nodes/nym-node/configuration documentation/docs/content/operators/orchestration/ansible.mdx
+git commit -m "Operator docs: explanation page for post-quantum TLS on gateways"
+```
+
+### Task 7: Check the operator docs
+
+**Files:**
+- No new file. Fixes go into the files of Tasks 4, 5 and 6.
+
+**Interfaces:**
+- Consumes: every docs file of Tasks 4 to 6. The commands are the ones CI runs: `.github/workflows/ci-docs-test.yml` (runbook lint), `.github/workflows/ci-docs.yml` (build) and `.github/workflows/ci-docs-linkcheck.yml` (lychee).
+
+- [ ] **Step 1: Runbook lint**
+
+Run: `cd documentation/docs && pnpm i && pnpm lint:runbooks`
+Expected: exit code 0. The lint checks `how-to` pages with the snippets they import, so it covers the Task 4 edits to `proxy-configuration.mdx` and `ansible.mdx`. Compare its per-rule counts with a run on `develop`: no new fault in a file this plan touched. The explanation page and the changelog have no archetype; the lint reads their `diataxis` field only.
+
+- [ ] **Step 2: Build**
+
+Run: `pnpm run build`
+Expected: exit code 0, `next build` compiles with no MDX error, and pagefind and next-sitemap finish.
+
+- [ ] **Step 3: Link check**, from the repository root, with lychee installed:
+
+Run: `lychee documentation/docs/ --config lychee.toml --root-dir "$PWD/documentation/docs/content/"`
+Expected: `0 Errors`. `lychee.toml` excludes `components/`, so it does not check links inside the three snippets. Check those by hand: in `pnpm dev`, open the changelog section and click each link in the Callout and the Changes list. Each one opens the right page or anchor, including `#steps-to-upgrade-gateway-tls` and `/operators/nodes/nym-node/configuration/post-quantum-tls`.
+
+- [ ] **Step 4: Placeholders and style**
+
+Run: `grep -rn "SUPPLIED DURING BUILDING" documentation/docs/content/operators documentation/docs/components/operators/snippets`
+Expected: no output. A hit means Task 6, step 4 is not finished.
+
+Run: `grep -nE "—| -- " documentation/docs/components/operators/snippets/pq-tls-*.mdx documentation/docs/content/operators/nodes/nym-node/configuration/post-quantum-tls.mdx`
+Expected: no output.
+
+Read the three snippets and the page once more against the rules: British English, short active sentences, no marketing wording, no emojis, one paragraph per line, no person names.
+
+- [ ] **Step 5: Commit any fix**
 
 ```bash
 git add documentation/docs
-git commit -m "Operator docs: post-quantum TLS upgrade guide"
+git commit -m "Operator docs: fixes from the lint, build and link checks"
 ```
+
+Skip the commit when the checks needed no fix.
 
 ## Acceptance map
 
@@ -300,3 +553,15 @@ git commit -m "Operator docs: post-quantum TLS upgrade guide"
 | Unmodified `ring` client connects on old and new distros | Task 2, step 8, and the `X25519:secp256r1:secp384r1` row |
 | Older distros pass `nginx -t` and report PQ unavailable | Task 2, step 7 |
 | Leaf certificate is P-384, from RSA or P-256 | Task 3, step 5 |
+
+## Operator documentation map
+
+| Operator question | Answered in | Written by |
+|---|---|---|
+| What changes on my gateway, and why | `post-quantum-tls.mdx`, sections "What changes on your gateway" and "Why" | Task 6 |
+| What does my distro get | `post-quantum-tls.mdx`, section "What your distribution gets" | Task 6 |
+| What do I see during the upgrade | `post-quantum-tls.mdx`, section "What you see during the upgrade" | Task 6 |
+| What comes next, and when do penalties start | `post-quantum-tls.mdx`, section "What comes next" | Task 6 |
+| What changed in this release | `pq-tls-changelog.mdx`, rendered in `changelog.mdx` | Task 5 |
+| How do I upgrade and check the result | `pq-tls-upgrade-manual.mdx`, `pq-tls-upgrade-ansible.mdx` | Task 5 |
+| How do I set up nginx and certbot by hand | `proxy-configuration.mdx`, `ansible.mdx` | Task 4 |

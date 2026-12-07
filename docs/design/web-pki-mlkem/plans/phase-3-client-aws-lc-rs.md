@@ -35,6 +35,9 @@
 - `common/http-api-client/Cargo.toml` and every manifest that names `tls-ring` (table in Task 4).
 - `smoldvpn/src/bridge.rs:138,213`, `smoldvpn/examples/common/mod.rs:42`, `smoldvpn/examples/quic-probe.rs:101`, `nym-gateway-probe/src/common/bridge.rs:344`, `smolmix/core/examples/{tcp,tcp_download,websocket}.rs`: the `ring` installers.
 - `.github/workflows/ci-nym-sdk-features.yml:61`, `:107-118`.
+- `documentation/docs/content/operators/nodes/nym-node/configuration/client-tls-key-exchange.mdx` (new) and `_meta.js` beside it: the operator explanation page (Task 7).
+- `documentation/docs/components/operators/snippets/client-tls-changes.mdx` (new) and `documentation/docs/content/operators/changelog.mdx`: the operator changelog entry (Task 8).
+- `documentation/docs/.nym-codex/snippets/developers/rust/importing/tls-provider.mdx` (new) and `documentation/docs/content/developers/rust/importing.mdx`: the Rust SDK note (Task 9).
 
 ---
 
@@ -318,6 +321,235 @@ git add .github/workflows/ci-nym-sdk-features.yml
 git commit -m "CI: check nym-sdk on Android, iOS and Windows with aws-lc-rs"
 ```
 
+### Task 7: Operator explanation page for client TLS key exchange
+
+**Files:**
+- Create: `documentation/docs/content/operators/nodes/nym-node/configuration/client-tls-key-exchange.mdx`
+- Modify: `documentation/docs/content/operators/nodes/nym-node/configuration/_meta.js` (one entry)
+
+**Interfaces:**
+- Consumes: the observed results of Task 5 (groups in each ClientHello and ServerHello, the HelloRetryRequest on OpenSSL 3.0, the old client result) and the host check of Task 3. Write only what those tasks showed. If a Task 5 result differs from the design table ("Client and gateway negotiation"), stop and report the difference. Do not publish the design's value.
+- Produces: the route `/operators/nodes/nym-node/configuration/client-tls-key-exchange` with the anchors `#what-changes`, `#negotiation`, `#nym-node-and-nym-api`, `#why-upgrade-the-os`, `#scope`. Tasks 8 and 9 link to them.
+
+The page is Diataxis "explanation": it has no steps, no `<Steps>` element and no commands the operator must run. Operators take no action in this phase. The frontmatter follows `documentation/docs/content/operators/nodes/nym-node/configuration/index.mdx:1-10`.
+
+- [ ] **Step 1: Create the page with this frontmatter and title**
+
+```mdx
+---
+title: "Client TLS Key Exchange on Gateways"
+description: "Which TLS key exchange Nym clients negotiate with a gateway, by client version and by the gateway's OpenSSL version, and what changes in nym-node and nym-api."
+schemaType: "TechArticle"
+section: "Operators"
+lastUpdated: "<SUPPLIED DURING BUILDING: date the page is written, YYYY-MM-DD>"
+diataxis: explanation
+---
+
+import { Callout } from 'nextra/components';
+
+# Client TLS Key Exchange on Gateways
+```
+
+- [ ] **Step 2: Write the lead paragraph and the Callout.** Lead: from release `<SUPPLIED DURING BUILDING: release name that ships phase 3, for example the form v2026.23-jakarta>`, Nym clients, `nym-node` and `nym-api` use aws-lc-rs as their TLS library in place of `ring`, and clients offer two key-exchange groups to gateways: `X25519MLKEM768`, then `secp384r1`. Callout (default type): operators do not need to change anything for this release. No port, nginx setting, certificate or script changes.
+
+- [ ] **Step 3: Write `## What changes [#what-changes]`.** State these facts, one short sentence each:
+
+- Updated clients offer exactly `X25519MLKEM768` and `secp384r1` on gateway WSS (`9001`) and on HTTPS calls to the gateway API (`443` or `8443`). They no longer offer `X25519`.
+- `X25519MLKEM768` is a hybrid group: X25519 together with ML-KEM-768. It protects recorded traffic against a later attacker with a quantum computer.
+- nginx terminates TLS on the gateway and proxies to `nym-node` over localhost, so the gateway's OpenSSL version decides which group is negotiated. `nym-node` takes no part in that handshake.
+- Clients released before this change keep working with no change on the gateway.
+
+- [ ] **Step 4: Write `## What each client negotiates [#negotiation]`.** A table with the Task 5 results:
+
+| Client | Gateway on OpenSSL below 3.5 (Ubuntu 22.04, 24.04, Debian 12) | Gateway on OpenSSL 3.5 or later (Ubuntu 26.04, Debian 13) |
+|---|---|---|
+| Released before this change | `X25519`, as before | `X25519`, as before |
+| Updated client | `secp384r1`, after one HelloRetryRequest | `X25519MLKEM768` |
+
+Below the table, explain the HelloRetryRequest in three sentences: the updated client sends an `X25519MLKEM768` key share first; a gateway on older OpenSSL does not support that group, asks the client to retry with `secp384r1`, and the client sends a second ClientHello; this adds one round trip to each new TLS connection, so the first connection to such a gateway is slightly slower, and traffic after the handshake is not affected. The OpenSSL 3.5 column applies to a gateway that has the phase 1 nginx settings. If the phase 1 guide ("Post-Quantum TLS Upgrade Guide") is already in `changelog.mdx`, link to its section and copy the anchor from the built page; if it is not there yet, name the requirement (OpenSSL 3.5 or later and the `ssl_ecdh_curve` setting from `setup-nginx-proxy-wss.sh` or the Ansible `nginx` role) without a link.
+
+How an operator can see the negotiated group: describe only a method that Task 5 verified. The verified method is a packet capture read with `tshark` (Task 5, step 1); give that command as an optional check, in a `sh` code block. Do not document an nginx log variable such as `$ssl_curve` unless the builder first confirms on both Task 5 gateways what it prints for each group.
+
+- [ ] **Step 5: Write `## nym-node and nym-api [#nym-node-and-nym-api]`.** Facts:
+
+- `nym-node` and `nym-api` no longer build with `ring` for TLS. Their outgoing HTTPS calls through `nym-http-api-client` use aws-lc-rs and offer `X25519MLKEM768`, then `secp384r1`.
+- Operators get this through the normal binary upgrade. There is no new flag and no config field.
+- One case can break: a server whose outgoing HTTPS passes through a TLS-inspecting proxy that supports neither group. On such a server `nym-node` can no longer reach `nym-api`. Put this in a `<Callout type="warning">`.
+- The validator RPC client (`tendermint-rpc`) is unchanged and still uses `ring`.
+
+- [ ] **Step 6: Write `## Why upgrade the gateway OS [#why-upgrade-the-os]`.** Facts: ML-KEM on the gateway needs OpenSSL 3.5 or later, which the distro packages provide on Ubuntu 26.04 and Debian 13; Nym ships no custom nginx or OpenSSL. Before this release an OS upgrade gave ML-KEM only to browsers, because Nym clients could not negotiate it. From this release every updated Nym client that connects to an upgraded gateway negotiates `X25519MLKEM768` in the first round trip, with no HelloRetryRequest. On an older OS the same clients fall back to `secp384r1`, which gives no protection against recorded traffic being decrypted later. If `documentation/docs/content/operators/tokenomics/mixnet-rewards.mdx` already describes the phase 4 ML-KEM config score factor, link to it. If it does not, do not mention a penalty.
+
+- [ ] **Step 7: Write `## Scope [#scope]`.** State: this change covers transport encryption only, which is the TLS connection between a client and the gateway's nginx, and outgoing HTTPS from `nym-node` and `nym-api`. Elliptic-curve cryptography elsewhere in Nym is out of scope and unchanged: ed25519 identity keys, x25519 in Sphinx packet headers and in the client and gateway shared-key handshake, and secp256k1 signatures on the Nyx chain. The gateway certificate is still an ECDSA certificate; there is no post-quantum signature.
+
+- [ ] **Step 8: Add the navigation link.** `documentation/docs/content/operators/nodes/nym-node/configuration/_meta.js` becomes:
+
+```js
+export default {
+  "proxy-configuration": "WSS & Reverse Proxy",
+  "client-tls-key-exchange": "Client TLS Key Exchange"
+}
+```
+
+If phase 1 or phase 2 added entries to this file, keep them and add the new entry last.
+
+- [ ] **Step 9: Check the page form and commit**
+
+Run: `cd documentation/docs && pnpm lint:runbooks`
+Expected: exit code 0. The lint checks how-to and tutorial pages; an explanation page with no `<Steps>` adds no fault.
+
+Run: `git grep -n "SUPPLIED DURING BUILDING" -- documentation/docs`
+Expected: no output. Every placeholder of steps 1 and 2 has a real value.
+
+```bash
+git add documentation/docs/content/operators/nodes/nym-node/configuration
+git commit -m "Operator docs: explain client TLS key exchange on gateways"
+```
+
+### Task 8: Operator changelog entry
+
+**Files:**
+- Create: `documentation/docs/components/operators/snippets/client-tls-changes.mdx`
+- Modify: `documentation/docs/content/operators/changelog.mdx` (one import after the last snippet import, `BridgeUpgradeAnsible` at `:24` today; one new section above the first `##` section, which is "Nym Bridges Upgrade & Implementation Guide" at `:38` today)
+
+**Interfaces:**
+- Consumes: the route and anchors of Task 7. The outcome of Task 3, step 3 and of Task 5.
+- Produces: the changelog section `## Client TLS: aws-lc-rs and ML-KEM Key Exchange`. Format: the top of the bridges guide (`changelog.mdx:38-53`), a `Callout` and a **Changes** list. This entry has no "Steps to" block and no tabs, because operators take no action.
+
+Decision rule for upgrade steps: operators must act only if Task 3 or Task 5 found a case where a correctly installed node stops working after the upgrade without a change on the server. If there is such a case, stop and report it first, because the plan section "Operator upgrade guide" says there is none. With approval, add `client-tls-upgrade-manual.mdx` and `client-tls-upgrade-ansible.mdx` in the same directory, in the format of `bridge-upgrade-manual.mdx` and `bridge-upgrade-ansible.mdx` (a `<Steps>` list, `###### Title [#anchor]` headings, last step "Validate" with exact commands and expected output), and render them in a `Tabs` block as `changelog.mdx:55-65` does. If there is no such case, create neither file.
+
+- [ ] **Step 1: Write `client-tls-changes.mdx`**
+
+```mdx
+import { Callout } from 'nextra/components';
+
+<Callout>
+**Nym clients, `nym-node` and `nym-api` now use aws-lc-rs for TLS.** Updated clients negotiate `X25519MLKEM768` with gateways on OpenSSL 3.5 or later, and `secp384r1` with gateways on older OpenSSL. Clients released before this change keep working.
+
+**Operators do not need to change anything.** Ports, nginx settings, certificates and scripts stay as they are.
+</Callout>
+
+**Changes**
+
+- Nym clients: offer the key-exchange groups `X25519MLKEM768`, then `secp384r1`, on gateway WSS (`9001`) and HTTPS (`443` or `8443`). See [what each client negotiates](/operators/nodes/nym-node/configuration/client-tls-key-exchange#negotiation)
+- Gateways on Ubuntu 26.04 or Debian 13 (OpenSSL 3.5 or later): updated clients negotiate `X25519MLKEM768`
+- Gateways on Ubuntu 22.04, 24.04 or Debian 12: updated clients negotiate `secp384r1` after one extra round trip, so the first connection is slightly slower. [Why upgrade the gateway OS](/operators/nodes/nym-node/configuration/client-tls-key-exchange#why-upgrade-the-os)
+- `nym-node` and `nym-api`: built on aws-lc-rs, the `ring` TLS provider is removed. Outgoing HTTPS offers the same two groups. A server behind a TLS-inspecting proxy that supports neither group can no longer reach `nym-api`. [Details](/operators/nodes/nym-node/configuration/client-tls-key-exchange#nym-node-and-nym-api)
+- Scope: transport encryption only. Identity keys, Sphinx headers and Nyx signatures do not change. [Scope](/operators/nodes/nym-node/configuration/client-tls-key-exchange#scope)
+- Rust SDK: the `tls-ring` feature is removed and the build needs extra tools on some targets. See [TLS provider and build requirements](/developers/rust/importing#tls-provider)
+```
+
+Compare the file with `bridge-port-443.mdx` in the same directory, which imports `Callout` in the same way. If Task 5 measured a different group or a different number of round trips, correct the two gateway lines to the measured result and report the difference.
+
+- [ ] **Step 2: Add the import to `changelog.mdx`**, on the line after the last `components/operators/snippets/` import:
+
+```mdx
+import ClientTlsChanges from 'components/operators/snippets/client-tls-changes.mdx';
+```
+
+- [ ] **Step 3: Add the section to `changelog.mdx`.** The changelog is sorted newest first. Put the section below `<VarInfo />` (`:36`) and above the first `##` heading of the page. If the phase 1 or phase 2 guide was added after this plan was written and is newer than this entry, the newest entry still goes first.
+
+```mdx
+## Client TLS: aws-lc-rs and ML-KEM Key Exchange
+
+<ClientTlsChanges />
+```
+
+- [ ] **Step 4: Link the entry from the release section.** When the release section for `<SUPPLIED DURING BUILDING: release name that ships phase 3>` exists in `changelog.mdx`, add one line to its "Operator & Developer Updates" list: `- [Client TLS: aws-lc-rs and ML-KEM key exchange](/operators/changelog#client-tls-aws-lc-rs-and-ml-kem-key-exchange): what changes for gateways, no operator action needed`. Copy the anchor from the built page (Task 10), not from this line. If the release section does not exist yet, record this step as open in the pull request description and do not write a release section by hand. Do not edit the root `CHANGELOG.md`; the release process writes it.
+
+- [ ] **Step 5: Check and commit**
+
+Run: `cd documentation/docs && pnpm lint:runbooks`
+Expected: exit code 0. The lint also reads the partials in `components/operators/snippets/`; this one has no steps.
+
+```bash
+git add documentation/docs/components/operators/snippets/client-tls-changes.mdx documentation/docs/content/operators/changelog.mdx
+git commit -m "Operator changelog: client TLS on aws-lc-rs with ML-KEM key exchange"
+```
+
+### Task 9: Rust SDK note on the TLS provider and build requirements
+
+**Files:**
+- Create: `documentation/docs/.nym-codex/snippets/developers/rust/importing/tls-provider.mdx`
+- Modify: `documentation/docs/content/developers/rust/importing.mdx` (one import after `:10`, one element after `<FeatureFlags />` at `:16`)
+
+**Interfaces:**
+- Consumes: Task 4 (the `tls-ring` feature is gone, `tls-aws-lc-rs` stays as a feature with no effect) and the recorded results of Task 6 (which targets need cmake, bindgen, `AWS_LC_SYS_EXTERNAL_BINDGEN=1` or NASM).
+- Produces: the anchor `/developers/rust/importing#tls-provider`, which the Task 8 snippet links to.
+
+The Rust SDK has no changelog page of its own. SDK changes are recorded in the operator changelog (`documentation/docs/content/operators/changelog.mdx`, see its `description` at `:3`), which Task 8 covers, and the lasting reference is the installation page. The snippet rules are in `documentation/docs/.nym-codex/README.md`: a snippet imports nothing, starts with its heading and an explicit anchor, and must read on its own. `Callout` is available to snippets without an import.
+
+- [ ] **Step 1: Get the real cargo error for a manifest that still names `tls-ring`.** In a scratch crate outside the repository, add `nym-sdk = { path = "<repository>/sdk/rust/nym-sdk", features = ["tls-ring"] }` and run `cargo check`.
+Expected: cargo stops before it compiles and prints an error that names `nym-sdk` and the feature `tls-ring`. Copy the error line for step 2. Delete the scratch crate.
+
+- [ ] **Step 2: Write `tls-provider.mdx`.** Heading: `## TLS provider and build requirements [#tls-provider]`. Content, in this order:
+
+1. From `nym-sdk` version `<SUPPLIED DURING BUILDING: first nym-sdk version without tls-ring>`, the SDK uses aws-lc-rs as the rustls crypto provider for every TLS connection it makes to gateways and Nym APIs. The `tls-ring` feature is removed.
+2. What to change: remove `"tls-ring"` from the `features` list of `nym-sdk` and of any Nym crate you depend on directly. A manifest that still names it fails with the error from step 1, shown in a `text` code block. `tls-aws-lc-rs` still resolves and has no effect, so you can leave it or remove it.
+3. What the client offers: the key-exchange groups `X25519MLKEM768`, then `secp384r1`, and no other group. A host that supports neither group fails the TLS handshake. This applies to connections made through the SDK's HTTP client and gateway client, not to other rustls users in your process.
+4. An application that installs its own process-wide rustls provider: Nym connections still use the Nym provider with the two groups. The SDK installs the aws-lc-rs default provider only if no provider is installed.
+5. Build requirements, as a table with the columns "Target" and "Needs". Fill each row from the Task 6 record only: a C compiler and cmake where Task 6 needed them; bindgen (`bindgen-cli`) on targets where aws-lc-sys has no pregenerated bindings, with `AWS_LC_SYS_EXTERNAL_BINDGEN=1` if Task 6, step 1 needed it; NASM on `PATH` for Windows (`x86_64-pc-windows-msvc`). A row that Task 6 did not test is left out, not guessed.
+6. wasm: browser builds use the browser's TLS and are not affected.
+7. `ring` can still appear in `Cargo.lock`. It comes from the validator RPC client (`tendermint-rpc`) and from the WireGuard implementation, not from gateway or API connections.
+
+- [ ] **Step 3: Import the snippet in `importing.mdx`.** After line 10:
+
+```mdx
+import TlsProvider from '@snippets/nym/developers/rust/importing/tls-provider.mdx'
+```
+
+After `<FeatureFlags />`:
+
+```mdx
+<TlsProvider />
+```
+
+- [ ] **Step 4: Run the snippet checks**
+
+Run: `cd documentation/docs && node lib/snippets/records.mts && node lib/snippets/compile.mts`
+Expected: both exit with code 0 and report no fault for `nym/developers/rust/importing/tls-provider`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add documentation/docs/.nym-codex/snippets/developers/rust/importing/tls-provider.mdx documentation/docs/content/developers/rust/importing.mdx
+git commit -m "Rust SDK docs: TLS provider change and build requirements"
+```
+
+### Task 10: Build and check the docs site
+
+**Files:**
+- None, unless a check fails. A fix goes in the file that Task 7, 8 or 9 created or changed.
+
+**Interfaces:**
+- Consumes: Tasks 7, 8 and 9. The commands are the ones CI runs: `pnpm run build` in `.github/workflows/ci-docs.yml:73`, `pnpm lint:runbooks` in `ci-docs-test.yml:41`, the two `node lib/snippets/` commands in `ci-codex-snippets.yml:53-55`.
+
+- [ ] **Step 1: Check that no placeholder is left**
+
+Run: `git grep -n "SUPPLIED DURING BUILDING" -- documentation/docs`
+Expected: no output. If a value is still unknown (for example the release name), do not invent it: leave the docs tasks unmerged and report which value is missing.
+
+- [ ] **Step 2: Build the site**
+
+Run: `cd documentation/docs && pnpm install && pnpm build`
+Expected: exit code 0, with no MDX compile error and no "module not found" error for `client-tls-changes.mdx` or `tls-provider.mdx`. The build also fails when a link names a section that no page shows, so it checks the anchors that Task 8 links to.
+
+- [ ] **Step 3: Run the form and snippet checks**
+
+Run: `cd documentation/docs && pnpm lint:runbooks && node lib/snippets/records.mts && node lib/snippets/compile.mts`
+Expected: exit code 0.
+
+- [ ] **Step 4: Read the built pages.** Run `cd documentation/docs && pnpm start` and open `/operators/nodes/nym-node/configuration/client-tls-key-exchange`, `/operators/changelog` and `/developers/rust/importing`.
+Expected: "Client TLS Key Exchange" shows in the sidebar under "Configuration"; the changelog entry is the first section of the page and each of its links opens the right section; the installation page shows "TLS provider and build requirements" after "Feature flags". Copy the changelog section's real anchor into the line of Task 8, step 4 if that line exists.
+
+- [ ] **Step 5: Commit fixes, if any**
+
+```bash
+git add documentation/docs
+git commit -m "Docs: fix build and link faults in the client TLS pages"
+```
+
+Skip the commit when steps 2 to 4 needed no change.
+
 ## Other repositories
 
 nym-vpn-client and nym-bridges are separate repositories. This plan does not task them in detail. Each needs the following, after a `nym-sdk` and `nym-http-api-client` release that contains Tasks 1 to 4.
@@ -338,7 +570,20 @@ nym-bridges (crates.io `nym-bridges = "0.4.0"`, `Cargo.toml:436`; it is moving i
 
 ## Operator upgrade guide
 
-Not needed for this phase. Operators take the new `nym-node` and `nym-api` binaries through the normal release upgrade, with no change to ports, nginx, certificates or scripts. The release notes state one fact for operators: a node on a host whose outgoing HTTPS goes through a TLS-inspecting proxy that supports neither `X25519MLKEM768` nor `secp384r1` can no longer reach nym-api.
+Not needed for this phase. Operators take the new `nym-node` and `nym-api` binaries through the normal release upgrade, with no change to ports, nginx, certificates or scripts. There are no manual or Ansible upgrade snippets, unless the decision rule in Task 8 finds a case where operators must act.
+
+Operators still need to know what changes and what they will observe. Tasks 7 to 10 produce that:
+
+| Output | Task | File |
+|---|---|---|
+| Explanation page for operators (Diataxis "explanation") | 7 | `documentation/docs/content/operators/nodes/nym-node/configuration/client-tls-key-exchange.mdx` |
+| Changelog entry | 8 | `documentation/docs/components/operators/snippets/client-tls-changes.mdx`, imported in `changelog.mdx` |
+| Rust SDK note (`tls-ring` removed, build requirements) | 9 | `documentation/docs/.nym-codex/snippets/developers/rust/importing/tls-provider.mdx` |
+| Docs build and checks | 10 | none |
+
+The changelog entry states one fact that can affect an operator: a node on a host whose outgoing HTTPS goes through a TLS-inspecting proxy that supports neither `X25519MLKEM768` nor `secp384r1` can no longer reach nym-api.
+
+Values supplied during building: the release name that ships phase 3, the first `nym-sdk` version without `tls-ring`, and the `lastUpdated` date of the new page. Each place is marked "SUPPLIED DURING BUILDING". Task 10, step 1 fails while one is left.
 
 ## Acceptance map
 

@@ -6,7 +6,7 @@
 
 **Architecture:** `nym-config-score` gains two optional inputs and two penalty factors that multiply the score the way `chain_interactions_penalty` does. The monitor orchestrator probes each gateway, stores the result in a new capability table next to `node_chain_capability`, and the config-score materialiser reads it from there. The penalties are configuration values with a default of `0.0`. The ansible nym role gets `ws_localhost_only`, which binds the nym-node WebSocket listener to `127.0.0.1:9000` once nginx serves a valid WSS certificate.
 
-**Tech Stack:** Rust (rustls 0.23 on aws-lc-rs, tokio-rustls, tokio-tungstenite, sqlx/SQLite, clap), Ansible.
+**Tech Stack:** Rust (rustls 0.23 on aws-lc-rs, tokio-rustls, tokio-tungstenite, sqlx/SQLite, clap), Ansible, MDX on the Nextra docs site (`documentation/docs`, pnpm).
 
 **Spec:** `docs/design/web-pki-mlkem/2026-12-07-gateway-pq-tls-design.md`, section "Phase 4". Shared names: `docs/design/web-pki-mlkem/plans/README.md`.
 
@@ -19,6 +19,7 @@
 - The calculator never contacts a node. Probe results reach it through the capability cache.
 - `ws_localhost_only` defaults to `false` in this phase. It binds `ws_bind_address` to `127.0.0.1:9000`, and the nginx WSS proxy points at `127.0.0.1:9000`. It does not depend on the firewall.
 - SUPPLIED DURING BUILDING, not in this plan: the penalty values, the dates they rise, which monitor component runs the probes, how often, and from how many vantage points. Do not invent them.
+- Operator docs (Tasks 7, 8, 11, 12 and 13) state no penalty value, no date and no version that this plan does not hold. Each such place carries the marker `SUPPLIED DURING BUILDING` in this plan, and Task 13 checks that the marker does not reach a published file.
 - Every Rust task ends with `cargo fmt`, `cargo clippy --all-targets` on the touched crates, the tests, then a commit. Plain commit messages, no trailers, never push.
 
 ## Resolved: how the network monitor measures a gateway without public `ws://`
@@ -51,7 +52,10 @@ What the decision changes:
 - `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:682-703` (`ConfigScore`).
 - `nym-api/nym-api-requests/src/models/node_status.rs:660-715` (`ConfigScoreV2`), `nym-api/src/node_status_api/cache/config_score.rs`, `nym-api/src/node_status_api/cache/refresher.rs:70,100,440-449`, `nym-api/src/support/config/mod.rs:773,795-800,814`.
 - `ansible/nym-node/roles/nym/defaults/main.yml`, `roles/nym/tasks/config.yml`, `roles/nginx/tasks/templates/wss-config.conf.j2:31`.
-- `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:240`, operator docs.
+- `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:240`.
+- Operator docs, explanation (Task 11): `documentation/docs/.nym-codex/snippets/operators/shared/node-perf-mixnet/gateway-tls-penalties.mdx` (new), `config-score-calculation.mdx` in the same directory, and the two pages that import them, `documentation/docs/content/operators/tokenomics/mixnet-rewards.mdx` and `documentation/docs/content/operators/performance-and-testing/index.mdx`.
+- Operator docs, changelog (Tasks 8 and 12): `documentation/docs/content/operators/changelog.mdx` and four new files in `documentation/docs/components/operators/snippets/`: `wss-only-changelog-entry.mdx`, `wss-only-upgrade-manual.mdx`, `wss-only-upgrade-ansible.mdx`, `wss-only-penalty-announcement.mdx`.
+- Operator docs, how-to (Task 7): `documentation/docs/.nym-codex/snippets/operators/nodes/nym-node/configuration/proxy-configuration/`, `documentation/docs/content/operators/orchestration/ansible.mdx`.
 - `gateway/src/node/client_handling/websocket/listener.rs`, `gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:124,165-180`, `connection_handler/mod.rs:105` (Task 9).
 - `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:226-236`, `nym-network-monitor-v3/nym-network-monitor-orchestrator/src/storage/models.rs:765`, `nym-network-monitor-v3/nym-network-monitor-agent/src/agent/tested_node.rs:85-108`, `nym-network-monitor-v3/nym-network-monitor-agent/src/mixnet/client_session/mod.rs:46-135` (Task 10).
 
@@ -370,11 +374,14 @@ git commit -m "ansible: opt-in setting that binds the ws listener to localhost"
 
 **Files:**
 - Modify: `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:240`, `scripts/nym-node-setup/nym-node-install.sh:265-310`
-- Modify: `documentation/docs/content/operators/tokenomics/mixnet-rewards.mdx`, `documentation/docs/content/operators/nodes/nym-node/configuration/proxy-configuration.mdx`, `documentation/docs/content/operators/orchestration/ansible.mdx`
+- Modify: `documentation/docs/.nym-codex/snippets/operators/nodes/nym-node/configuration/proxy-configuration/create-the-nginx-wss-configuration-file.mdx:49` and `nym-node-configuration.mdx` in the same directory (the text of `proxy-configuration.mdx` is in these snippets; `documentation/docs/.nym-codex/README.md` says to edit the snippet, not the page)
+- Modify: `documentation/docs/content/operators/orchestration/ansible.mdx`
+
+The explanation of the two penalties is Task 11, not this task.
 
 - [ ] **Step 1: Scripts.** `proxy_pass http://127.0.0.1:9000;` in the WSS vhost. `nym-node-install.sh` reads `WS_LOCALHOST_ONLY` from the environment (default `false`) and passes `--entry-bind-address 127.0.0.1:9000` when it is `true`. `setup-nginx-proxy-wss.sh` makes the check of Task 6 for manual setups: with `WS_LOCALHOST_ONLY=true` and no `HOSTNAME`, it reads the IP SANs of the certificate it serves, compares them with the announced addresses (the public IPv4 address, and `PUBLIC_IPV6` when set), and when one is missing it prints the Task 6 message with that address, writes `WS_LOCALHOST_ONLY=false` to `env.sh` and exits non-zero. `nym-node-install.sh` reads the value from `env.sh`. Check with `bash -n` and `shellcheck`, then on the phase 2 fallback host: `WS_LOCALHOST_ONLY=true EMAIL=<email> PUBLIC_IPV6=<ipv6> bash setup-nginx-proxy-wss.sh`. Expected: a non-zero exit, the message with the IPv6 address, and a public listener after `nym-node-install.sh`.
 
-- [ ] **Step 2: Docs.** `mixnet-rewards.mdx` (explanation): the two new config score factors, that both penalties are zero until Nym announces otherwise, who gets which (copy the design's phase 4 item 7: Ubuntu 22.04, 24.04 and Debian 12 get the ML-KEM penalty until they upgrade; a hostless gateway on any distro avoids the `ws://` penalty with an IP certificate, and gets the ML-KEM penalty only while it runs a distro below OpenSSL 3.5), and where an operator sees the factors (the node annotation in nym-api and the monitor's stored breakdown). `proxy-configuration.mdx` (how-to): the manual change, `ws_bind_address = '127.0.0.1:9000'` in `config.toml` under `[gateway_tasks]` and `proxy_pass http://127.0.0.1:9000;`, with the warning that old clients that use `ws://` lose this gateway. `ansible.mdx`: `ws_localhost_only`. Do not state penalty values or dates. Build with `cd documentation/docs && pnpm build`.
+- [ ] **Step 2: Docs (how-to pages).** In the snippet `create-the-nginx-wss-configuration-file.mdx`, `proxy_pass http://localhost:9000;` becomes `proxy_pass http://127.0.0.1:9000;`. In `nym-node-configuration.mdx`, add the manual change: `ws_bind_address = '127.0.0.1:9000'` in `config.toml` under `[gateway_tasks]`, then `systemctl restart nym-node`. Add a `Callout` of type `warning` with this text: `Old clients that reach this gateway over ws:// lose it. Check that WSS works before you make this change.` Add one sentence with the rule of Task 6: every announced address must be covered by the WSS certificate, and `setup-nginx-proxy-wss.sh` and `nym-node-cli.py` refuse the change and name the address that is not. Link the reason as `[Gateway TLS penalties](snippet:nym/operators/shared/node-perf-mixnet/gateway-tls-penalties)` (Task 11). In `ansible.mdx`, under "Configure the global variables" (`:114`), document `ws_localhost_only` (default `false`), the two messages of Task 6 (no valid certificate yet; an uncovered address), and link `/operators/tokenomics/mixnet-rewards#gateway-tls-penalties`. Both pages are `diataxis: how-to`, so `pnpm lint:runbooks` checks them: code blocks need a language from `documentation/docs/lib/archetypes/runbook.json` (`sh`, `toml`, `nginx`, `text`), and placeholders need a name from `documentation/docs/lib/archetypes/placeholders.json` (`<HOSTNAME>`, `<PUBLIC_IP>`, `<PUBLIC_IPV6>`). Do not state penalty values or dates. Check with Task 13.
 
 - [ ] **Step 3: Commit**
 
@@ -385,44 +392,183 @@ git commit -m "Docs and setup scripts: config score TLS factors and the localhos
 
 ### Task 8: `nym-node-cli.py` flag and the operator upgrade guide
 
+Do Task 11 first: this task links to its anchor. Task 12 adds the schedule subsection to the changelog section that this task writes.
+
 **Files:**
 - Modify: `scripts/nym-node-setup/nym-node-cli.py:1234-1290` (arguments), and where it exports `HTTPS_PORT` (`:1134-1141`)
-- Modify: `documentation/docs/content/operators/changelog.mdx`
-- Create: `documentation/docs/components/operators/snippets/wss-only-upgrade-manual.mdx`, `wss-only-upgrade-ansible.mdx`
+- Modify: `documentation/docs/content/operators/changelog.mdx:24` (imports), `:36-38` (new section above the bridges section)
+- Create: `documentation/docs/components/operators/snippets/wss-only-changelog-entry.mdx`, `wss-only-upgrade-manual.mdx`, `wss-only-upgrade-ansible.mdx`
 
 **Interfaces:**
-- Consumes: Tasks 6 and 7 (`ws_localhost_only`, `WS_LOCALHOST_ONLY`). Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`): a `##` section with a `Callout`, a **Changes** list that links each changed script and doc, `### Steps to ...` with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible") that render the two snippets, each snippet a `<Steps>` list with `###### Title [#anchor]` headings and a last step "Validate". Import the two snippets after `changelog.mdx:24`. The newest guide goes first, above the bridges section.
-- Produces: `nym-node-cli.py install --ws-localhost-only`, exported as `WS_LOCALHOST_ONLY=true` and saved to `env.sh`, the way `--https-port` is.
+- Consumes: Tasks 6 and 7 (`ws_localhost_only`, `WS_LOCALHOST_ONLY`), Task 5 (`offers_plain_ws` and `negotiates_mlkem` in `ConfigScoreV2`), Task 11 (anchor `/operators/tokenomics/mixnet-rewards#gateway-tls-penalties`). Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`): a `##` section with a `Callout`, a **Changes** list that links each changed script and doc, a `###` steps heading with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible") that render the two snippets, each snippet a `<Steps>` list whose last step is "Validate".
+- Produces: `nym-node-cli.py install --ws-localhost-only`, exported as `WS_LOCALHOST_ONLY=true` and saved to `env.sh`, the way `--https-port` is. The changelog section `## WSS-Only Gateways and the Config Score` with the anchors `#wss-only-gateways-and-the-config-score` and `#steps-to-bind-ws-to-localhost`.
+
+Two differences from the bridges snippets:
+
+- Step headings are `#### Title [#anchor]`, not `###### Title [#anchor]`. The steps sit under a `###` heading, and `documentation/README.md` ("Runbook form") puts a step one level below its section. `pnpm lint:runbooks` does not check `changelog.mdx` (it is `diataxis: reference`), so nothing fails on the old form, but new partials use the current one.
+- Code blocks that show output use the language `text`, and placeholders use the names in `documentation/docs/lib/archetypes/placeholders.json`: `<HOSTNAME>`, `<PUBLIC_IP>`, `<PUBLIC_IPV6>`, `<NODE_ID>`, `<EMAIL>`, `<MODE>`, `<INVENTORY_HOST>`.
 
 `network-tunnel-manager.sh` keeps `9000` in `NETWORK_FIREWALL_TCP_PORTS` (`:564`) in this phase: the setting works through the bind address, and phase 5 removes the port. `quic_bridge_deployment.sh` needs no change.
 
 - [ ] **Step 1: Add the flag.** Before it exports `WS_LOCALHOST_ONLY=true`, the tool makes the check of Task 6: without `--hostname`, every address of `--public-ip` and `--public-ipv6` must be an IP SAN of the served WSS certificate (`openssl x509 -noout -ext subjectAltName` on the file `setup-nginx-proxy-wss.sh` installed). If one is not, it prints the Task 6 message with that address and exits non-zero before it changes the node. Put the comparison in a function `uncovered_addresses(announced, sans) -> list` and test it with `python3 -m unittest` in `scripts/nym-node-setup/tests/test_ws_localhost_only.py`: IPv4-only SANs with an announced IPv6 address give that address; equal sets give an empty list; a hostname setup gives an empty list. Check with `python3 -m py_compile scripts/nym-node-setup/nym-node-cli.py`, then `nym-node-cli.py install --ws-localhost-only` on a gateway that has a certificate, then `ss -ltnH 'sport = :9000'`.
 Expected: `127.0.0.1:9000`.
 
-- [ ] **Step 2: Write the changelog section** "WSS-Only Gateways and the Config Score". Callout: the config score now records two facts about a gateway: whether it still accepts `ws://` from the public internet, and whether it negotiates ML-KEM on HTTPS and WSS. Both penalties are zero for now, and Nym announces each change ahead of time. Operators can already stop public `ws://`. Doing so cuts off old clients that reach the gateway over `ws://`, so each operator chooses when. Do not state penalty values or dates. Changes list: `setup-nginx-proxy-wss.sh` (`proxy_pass` to `127.0.0.1:9000`), `nym-node-install.sh` (`WS_LOCALHOST_ONLY`), `nym-node-cli.py` (`--ws-localhost-only`), Ansible (`ws_localhost_only`), the rewards page, the proxy configuration page. Network Tunnel Manager: no change.
+- [ ] **Step 2: Record real output for the Validate steps.** On the Task 6, step 4 host (Ubuntu 26.04 or Debian 13, certificate present, `ws_localhost_only=true`) and on one Ubuntu 24.04 gateway, run every command of the Validate step below and save the output. The snippets quote this output. Do not type expected output from memory. Run the `openssl` commands from a machine whose `openssl version` prints `3.5.0` or later: an older `openssl` does not know the group `X25519MLKEM768` and fails before it connects.
 
-- [ ] **Step 3: Write `wss-only-upgrade-manual.mdx`.** Steps:
-
-1. "Check that WSS works first": `openssl s_client -connect <HOSTNAME>:9001 </dev/null 2>/dev/null | grep 'Verify return code'` must print `Verify return code: 0 (ok)`. For a node with an IP certificate use `<IP>:9001 -verify_ip <IP>`. Stop here if it does not.
-2. "Rerun the nginx script" (download line, `HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh`), or by hand: `proxy_pass http://127.0.0.1:9000;` in the `9001` server block, `nginx -t && systemctl reload nginx`.
-3. "Bind the client port to localhost": `nym-node run --mode <MODE> -w --init-only --entry-bind-address 127.0.0.1:9000`, then `systemctl restart nym-node`. Or `nym-node-cli.py install --ws-localhost-only`.
-4. "Validate":
+Also read one real annotation and confirm the path of the two fields:
 
 ```sh
-ss -lntup | grep -E ':9000|:9001'
+curl -s https://validator.nymtech.net/api/v2/nym-nodes/annotation/<NODE_ID> | jq '.annotation.detailed_performance.config_score | {offers_plain_ws, negotiates_mlkem}'
 ```
 
-Expect `nym-node` on `127.0.0.1:9000` and `nginx` on `tcp/9001`. From another machine: `curl -m 5 http://<HOSTNAME>:9000/` fails to connect, the step 1 command still prints `Verify return code: 0 (ok)`, and `openssl s_client -connect <HOSTNAME>:8443 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'` prints `Negotiated TLS1.3 group: X25519MLKEM768` on Ubuntu 26.04 or Debian 13 (use `:443` when the landing page is on `443`, that is `HTTPS_PORT=443` or a gateway without WireGuard). A handshake failure on that last command means the gateway will get the ML-KEM penalty once it is above zero.
+Expected on a nym-api that runs the Task 5 release: an object with both keys. If the keys are missing, or the path differs, stop and fix the command in steps 4 and 5 before you write them. If Task 5, step 1 is not supplied yet, nym-api passes no probe result and both values are `null` for every node: the snippets then state that `null` is the only value until Nym turns the probes on, and the builder reports this open point.
 
-- [ ] **Step 4: Write `wss-only-upgrade-ansible.mdx`.** Steps: `git pull`; set `ws_localhost_only: true` in `group_vars` or per host; run `ansible-playbook deploy.yml -l <HOST>` (the `nym` and `nginx` roles both change, so do not limit the run with `-t nginx`); "Ports" (no new port to open; `tcp/9000` can be closed at the provider); "Validate" (`ansible all -m shell -a "ss -lntup | grep -E ':9000|:9001'"` and the commands of the manual tab, with `nginx_https_port` deciding `443` or `8443`). Closing paragraph: on a host without a valid certificate the role leaves the listener public and says so; run the playbook again after the certificate exists. On a host that announces an address the certificate does not cover, the play fails and names the address: open `tcp/80` on that address and run again, or stop announcing it. The manual tab states the same for the script and `nym-node-cli.py`.
+- [ ] **Step 3: Write `wss-only-changelog-entry.mdx`.** The Callout and the Changes list live in this snippet, so the changelog page holds only the heading, the imports and the tabs.
 
-- [ ] **Step 5: Build and commit**
+````mdx
+import { Callout } from 'nextra/components';
 
-Run: `cd documentation/docs && pnpm build`
-Expected: no MDX error.
+<Callout>
+**The config score of a gateway now records two more facts:** whether the gateway accepts `ws://` from the public internet, and whether it negotiates ML-KEM (`X25519MLKEM768`) on HTTPS and WSS. Both penalties are `0` for now. Nym announces each change in the [penalty schedule](#gateway-tls-penalty-schedule) before it takes effect.
+
+**You can stop public `ws://` now with the [steps below](#steps-to-bind-ws-to-localhost).** Old clients that reach your gateway over `ws://` then lose it, so you choose when. Read [Gateway TLS penalties](/operators/tokenomics/mixnet-rewards#gateway-tls-penalties) first.
+</Callout>
+
+**Changes**
+
+- [Gateway TLS penalties](/operators/tokenomics/mixnet-rewards#gateway-tls-penalties): what the monitor checks, how the score changes and how to avoid each penalty
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): the WSS proxy points at `127.0.0.1:9000` and sends `X-Real-IP`; with `WS_LOCALHOST_ONLY=true` it checks that the certificate covers every announced address
+- [`nym-node-install.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-install.sh): `WS_LOCALHOST_ONLY=true` binds the client port to `127.0.0.1:9000`
+- [`nym-node-cli.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-cli.py): new `--ws-localhost-only`
+- [Ansible](/operators/orchestration/ansible): new `ws_localhost_only`, default `false`
+- [Proxy configuration](/operators/nodes/nym-node/configuration/proxy-configuration): the same change by hand
+- The network monitor now connects to gateways that announce WSS over `wss://`, through nginx. `nym-node` reads the client address from `X-Real-IP`, and only from a connection that comes from a loopback address
+- [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh): no change, `tcp/9000` stays open on the host
+````
+
+Add one line under the Callout only when the value exists: the `nym-node` release that reads `X-Real-IP` (SUPPLIED DURING BUILDING: the release name and `nym-node` version of Task 9). An operator must run that release before the steps. Do not state penalty values or dates in this snippet.
+
+- [ ] **Step 4: Write `wss-only-upgrade-manual.mdx`.** First line: `import { Steps } from 'nextra/components';`. Intro line: `For gateways that serve WSS with a valid certificate. Run everything as root, in this order.` Steps, each `#### Title [#wss-only-manual-<slug>]`:
+
+1. "Check that WSS works first" (`#wss-only-manual-check-that-wss-works-first`): `openssl s_client -connect <HOSTNAME>:9001 -servername <HOSTNAME> </dev/null 2>/dev/null | grep 'Verify return code'` must print `Verify return code: 0 (ok)`. For a gateway with an IP certificate: `openssl s_client -connect <PUBLIC_IP>:9001 -verify_ip <PUBLIC_IP> </dev/null 2>/dev/null | grep 'Verify return code'`, once for each announced address. Stop here if it does not: get a certificate first (link the phase 2 guide when it exists).
+2. "Rerun the nginx script" (`#wss-only-manual-rerun-the-nginx-script`): the download line of the bridges guide, then `WS_LOCALHOST_ONLY=true HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh`. By hand: `proxy_pass http://127.0.0.1:9000;` and `proxy_set_header X-Real-IP $remote_addr;` in the `9001` server block, then `nginx -t && systemctl reload nginx`. State what a failure means: the script exits non-zero and names an announced address that the certificate does not cover. The operator opens `tcp/80` on that address and runs the script again, or stops announcing the address, or keeps `ws://` public.
+3. "Bind the client port to localhost" (`#wss-only-manual-bind-the-client-port-to-localhost`): `nym-node run --mode <MODE> -w --init-only --entry-bind-address 127.0.0.1:9000`, then `systemctl restart nym-node`. Or `nym-node-cli.py install --ws-localhost-only`.
+4. "Validate" (`#wss-only-manual-validate`), with these four checks in this order. Paste the recorded output of step 2 where a block says so.
+
+On the gateway:
+
+```sh
+ss -lntp | grep -E ':9000|:9001'
+```
+
+Expected: one line with `127.0.0.1:9000` and `nym-node`, one or more lines with `:9001` and `nginx`, and no line with `0.0.0.0:9000`, `*:9000` or `[::]:9000`. Show the recorded output in a `text` block.
+
+From another machine, `ws://` is closed:
+
+```sh
+curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://<HOSTNAME>:9000/
+```
+
+Expected:
+
+```text
+000
+```
+
+From another machine with OpenSSL 3.5 or later (`openssl version`), ML-KEM on WSS:
+
+```sh
+openssl s_client -connect <HOSTNAME>:9001 -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep -E 'Negotiated TLS1.3 group|Verify return code'
+```
+
+Expected on Ubuntu 26.04 or Debian 13:
+
+```text
+Negotiated TLS1.3 group: X25519MLKEM768
+Verify return code: 0 (ok)
+```
+
+ML-KEM on the HTTPS port. A WireGuard gateway serves HTTPS on `8443`:
+
+```sh
+openssl s_client -connect <HOSTNAME>:8443 -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep -E 'Negotiated TLS1.3 group|Verify return code'
+```
+
+A gateway that keeps the landing page on `443` (`HTTPS_PORT=443`, or a gateway without WireGuard) uses the same command with `<HOSTNAME>:443`. The expected output is the same two lines. A gateway with an IP certificate replaces `-servername <HOSTNAME>` with `-verify_ip <PUBLIC_IP>` and connects to `<PUBLIC_IP>`.
+
+State the failure case in the snippet: on Ubuntu 22.04, Ubuntu 24.04 or Debian 12 the two ML-KEM commands print nothing, because the handshake fails. The monitor makes the same handshake on both ports. That gateway gets the ML-KEM penalty once the penalty is above zero, and the fix is the distro upgrade. Binding `ws://` to localhost still works on those distros.
+
+The score breakdown, from any machine:
+
+```sh
+curl -s https://validator.nymtech.net/api/v2/nym-nodes/annotation/<NODE_ID> | jq '.annotation.detailed_performance.config_score | {offers_plain_ws, negotiates_mlkem}'
+```
+
+Expected after the next probe of the gateway:
+
+```json
+{
+  "offers_plain_ws": false,
+  "negotiates_mlkem": true
+}
+```
+
+State in the snippet: `null` means the monitor has no probe result for the gateway yet, and `null` carries no penalty. SUPPLIED DURING BUILDING: how long an operator waits for a new probe result (the probe interval of Task 3, step 1, plus the refresh time of nym-api). Without that value, write `after the next probe` and no duration.
+
+Closing paragraph under `</Steps>`: to go back, run `nym-node run --mode <MODE> -w --init-only --entry-bind-address '[::]:9000'` and restart the node.
+
+- [ ] **Step 5: Write `wss-only-upgrade-ansible.mdx`.** First line: `import { Steps } from 'nextra/components';`. Steps, each `#### Title [#wss-only-ansible-<slug>]`:
+
+1. "Update the playbooks": `git pull` in the clone of `ansible/nym-node`.
+2. "Turn the setting on": `ws_localhost_only: true` in `group_vars/all.yml`, or for one host in the inventory.
+3. "Run the playbook": from `ansible/nym-node/playbooks`, `ansible-playbook deploy.yml -l <INVENTORY_HOST>`. The `nym` and `nginx` roles both change, so do not limit the run with `-t nginx`.
+4. "Ports": no new port to open. `tcp/9000` can be closed at the provider.
+5. "Validate" (`#wss-only-ansible-validate`):
+
+```sh
+ansible all -m shell -a "ss -lntp | grep -E ':9000|:9001'"
+```
+
+Expected for each host: the same lines as in the manual tab (`127.0.0.1:9000` with `nym-node`, `:9001` with `nginx`, no public `:9000`). Then the `curl`, the two `openssl` and the annotation commands of the manual tab, word for word, run from the operator's machine. The HTTPS port is `8443` on a WireGuard gateway and `443` with `nginx_https_port: 443` or on a gateway without WireGuard.
+
+Closing paragraph under `</Steps>`, two cases. On a host without a valid certificate the role leaves the listener public and prints `ws_localhost_only is set, but nginx does not serve a valid WSS certificate on port 9001 yet. The ws:// listener stays public. Run the playbook again after the certificate is issued.` On a host that announces an address the certificate does not cover, the play fails and names the address: open `tcp/80` on that address and run again, stop announcing the address, or set `ws_localhost_only: false`. Quote both messages as Task 6 prints them. The manual tab states the second case for the script and `nym-node-cli.py`.
+
+- [ ] **Step 6: Wire the snippets into `changelog.mdx`.** Add the imports after the `BridgeUpgradeAnsible` import (`changelog.mdx:24`), below the imports of the phase 1 and phase 2 guides if those have landed:
+
+```mdx
+import WssOnlyChangelogEntry from 'components/operators/snippets/wss-only-changelog-entry.mdx';
+import WssOnlyUpgradeManual from 'components/operators/snippets/wss-only-upgrade-manual.mdx';
+import WssOnlyUpgradeAnsible from 'components/operators/snippets/wss-only-upgrade-ansible.mdx';
+```
+
+The page lists the newest change first. Put the section straight after `<VarInfo />` (`changelog.mdx:36`), above `## Nym Bridges Upgrade & Implementation Guide` and above the phase 1 and phase 2 guides if those have landed:
+
+```mdx
+## WSS-Only Gateways and the Config Score
+
+<WssOnlyChangelogEntry />
+
+### Steps to Bind `ws://` to Localhost [#steps-to-bind-ws-to-localhost]
+
+<div>
+  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+    <MyTab>
+<WssOnlyUpgradeManual />
+    </MyTab>
+    <MyTab>
+<WssOnlyUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
+```
+
+Task 12 adds `### Gateway TLS Penalty Schedule` between the entry and the steps. Until Task 12 lands, the link `#gateway-tls-penalty-schedule` in the Callout has no target, so commit Tasks 8 and 12 in the same pull request.
+
+- [ ] **Step 7: Check and commit.** Run the checks of Task 13, steps 1 to 4.
+Expected: every command exits `0`.
 
 ```bash
-git add scripts/nym-node-setup/nym-node-cli.py documentation/docs
+git add scripts/nym-node-setup/nym-node-cli.py scripts/nym-node-setup/tests documentation/docs
 git commit -m "nym-node-cli flag for a localhost ws listener, and the wss-only upgrade guide"
 ```
 
@@ -543,6 +689,213 @@ git add nym-network-monitor-v3
 git commit -m "network monitor agent: open gateway sessions over wss when the gateway announces it"
 ```
 
+### Task 11: Explanation of the two gateway TLS penalties
+
+Do this task before Task 8. It needs the field names of Task 5 and the messages of Task 6, and it can be written while Tasks 9 and 10 are in review.
+
+**Files:**
+- Create: `documentation/docs/.nym-codex/snippets/operators/shared/node-perf-mixnet/gateway-tls-penalties.mdx` (snippet id `nym/operators/shared/node-perf-mixnet/gateway-tls-penalties`)
+- Modify: `documentation/docs/.nym-codex/snippets/operators/shared/node-perf-mixnet/config-score-calculation.mdx` (the numbered list and the formula)
+- Modify: `documentation/docs/content/operators/tokenomics/mixnet-rewards.mdx:8`, `:25` (`diataxis: explanation`)
+- Modify: `documentation/docs/content/operators/performance-and-testing/index.mdx:21`, `:40` (`diataxis: explanation`)
+
+**Interfaces:**
+- Consumes: `offers_plain_ws`, `negotiates_mlkem` (Tasks 1 and 5), `ws_localhost_only` and its two messages (Task 6), `X-Real-IP` (Task 9), the selection rule of Task 10.
+- Produces: the section `#### Gateway TLS Penalties [#gateway-tls-penalties]`, shown at `/operators/tokenomics/mixnet-rewards#gateway-tls-penalties` and `/operators/performance-and-testing#gateway-tls-penalties`. Tasks 7, 8 and 12 link to the first route.
+
+Why a snippet and not a new page: the config score text of both pages is in `.nym-codex/snippets/operators/shared/node-perf-mixnet/`, one file for each section, and both pages import the same files (`documentation/docs/.nym-codex/README.md`, "Add a section"). A separate page would split the config score explanation in two. Both pages are in the sidebar already ("Tokenomics" > "Nym Mixnet Rewards", and "Performance Measurement"), so no `_meta.js` changes. The navigation to the new section is: the table of contents of each page, two new items in the numbered list of "Config Score Calculation", and the links of Tasks 7, 8 and 12.
+
+Rules for the snippet, from the same README: it imports nothing, it can use `Callout`, it links other snippets as `snippet:nym/<id>`, and it reads on its own (no "the table below", no "this page"). Its heading is depth 4, the depth of `#### Has Sufficient Tokens` in `has-sufficient-tokens.mdx`, so use bold labels and tables under it, not deeper headings. Write in the descriptive register of `documentation/docs/STE-STYLE.md`: present tense, active voice, sentences of 25 words or fewer.
+
+- [ ] **Step 1: Count the anchor faults before the change.** From `documentation/docs`: `node lib/archetypes/anchors.mts --list | tail -1`. Note the count for Task 13.
+
+- [ ] **Step 2: Write `gateway-tls-penalties.mdx`.** First line `#### Gateway TLS Penalties [#gateway-tls-penalties]`. The parts, in this order, each with the facts it must state. Take the facts from the design (phase 4, items 1 to 9) and from the code as built, not from this list alone.
+
+1. **Opening Callout** (type `info`): both penalties are `0` now, so no score changes yet. Nym raises them in announced steps. Link the schedule: `/operators/changelog#gateway-tls-penalty-schedule` (Task 12). No value and no date here.
+2. **What the monitor checks.** Two checks, for nodes in a gateway role only. Mixnodes get neither.
+   - `offers_plain_ws`: the monitor opens a plain WebSocket connection (`ws://`) from the public internet to each announced address on the announced client port (default `9000`). If one address completes the upgrade, the value is `true`.
+   - `negotiates_mlkem`: the monitor opens two TLS 1.3 connections, one to the REST API on the announced HTTPS port (`443` or `8443`) and one to the WSS port (`9001`). It connects by hostname, or by a covered IP address for a gateway without a hostname. It offers one key exchange group only, `X25519MLKEM768`, and it validates the certificate. Both handshakes must complete. A gateway that fails one, or that serves no TLS, has the value `false`.
+3. **How the score changes.** Both are soft penalties, computed the way the `has_sufficient_tokens` penalty is: a multiplier, not a zero. Show the two factors in the Callout style of `has-sufficient-tokens.mdx`:
+   - `offers_plain_ws = true → factor = 1 - plain_ws_penalty`, otherwise `1`
+   - `negotiates_mlkem = false → factor = 1 - no_mlkem_penalty`, otherwise `1`
+   - A gateway with no probe result yet has `null` for both values and gets factor `1`.
+   - The factors multiply with the rest of the config score. Link `[Config Score Calculation](snippet:nym/operators/shared/node-perf-mixnet/config-score-calculation)`.
+4. **When the penalties rise.** Both start at `0`. The monitor reports the two values before they cost anything. Nym announces each step before it takes effect. The `ws://` penalty stays at `0` until enough clients run the client release that connects to `wss://<ip>` (the phase 2 client release). Give the reason in one sentence: an older client cannot reach a gateway without a hostname over WSS, so that gateway must keep `ws://` until then. SUPPLIED DURING BUILDING: the name and version of that client release. Without it, write "the client release that supports IP certificates" and link the phase 2 changelog section. Do not write a threshold for "enough": the design holds none.
+5. **Who gets which penalty.** A table, from the design's phase 4, item 7 and the "Changes after planning" section:
+
+   | Gateway | `ws://` penalty | ML-KEM penalty |
+   |---|---|---|
+   | Ubuntu 26.04 or Debian 13, WSS certificate, `ws://` on localhost | No | No |
+   | Ubuntu 26.04 or Debian 13, WSS certificate, public `ws://` | Yes | No |
+   | Ubuntu 22.04, Ubuntu 24.04 or Debian 12, WSS certificate, `ws://` on localhost | No | Yes, until the distro upgrade |
+   | Ubuntu 22.04, Ubuntu 24.04 or Debian 12, WSS certificate, public `ws://` | Yes | Yes |
+   | No WSS certificate, on a supported distro | Yes | Yes |
+
+   One sentence under it: the ML-KEM check depends on the distro because nginx uses the distro's OpenSSL, and ML-KEM needs OpenSSL 3.5. One more: a gateway without a hostname can get an IP certificate on every supported distro, so no gateway gets the `ws://` penalty by necessity. Before you write the table, check each row against Task 3, step 6 and the phase 1 acceptance results. If a row does not match the measured result, stop and report it.
+6. **How to avoid each penalty.** Three actions, each with its link:
+   - ML-KEM: upgrade the server to Ubuntu 26.04 or Debian 13, then run the nginx setup again (link the phase 1 changelog section).
+   - Both: get a WSS certificate. With a hostname, link `/operators/nodes/nym-node/configuration/proxy-configuration`. Without one, get an IP certificate (link the phase 2 changelog section).
+   - `ws://`: turn on `ws_localhost_only` (Ansible) or `--ws-localhost-only` / `WS_LOCALHOST_ONLY=true` (manual). Link `/operators/changelog#steps-to-bind-ws-to-localhost`. State the cost in a Callout of type `warning`: old clients that reach the gateway over `ws://` lose it, so the operator chooses when.
+7. **Every announced address must be reachable.** The rule: a gateway must not announce an address that no announced transport reaches. With `ws://` on localhost, the WSS certificate must cover every announced address: the hostname certificate does that for a gateway with a hostname, and each address must be in the IP certificate for a gateway without one. The tooling enforces it: the Ansible play fails and names the address that is not covered, and `setup-nginx-proxy-wss.sh` and `nym-node-cli.py` exit with the same message. Give the usual case (an IPv4-only IP certificate with an announced IPv6 address) and the three ways out: open `tcp/80` on that address and run again, stop announcing the address, or keep `ws://` public.
+8. **How the monitor reaches a gateway with `ws://` on localhost.** The network monitor connects over `wss://`, through nginx, as every client does. It dials the announced IP address and validates the certificate against the hostname, or against the IP address when the certificate covers it. A broken WSS path counts as a failed measurement: the monitor does not fall back to `ws://` for a gateway that announces WSS. nginx forwards the client address in `X-Real-IP`. `nym-node` reads that header only when the TCP peer is a loopback address, so a client on the public `ws://` port cannot set its own address. An operator who wrote the nginx configuration by hand must add `proxy_set_header X-Real-IP $remote_addr;` to the WSS server block.
+9. **Where to see the two values.** The nym-api node annotation: `https://validator.nymtech.net/api/v2/nym-nodes/annotation/<NODE_ID>`, under `annotation.detailed_performance.config_score`, fields `offers_plain_ws` and `negotiates_mlkem` (the same endpoint that `documentation/docs/content/operators/nodes/nym-node/bonding.mdx:180` names for the balance check). State the three values: `true`, `false`, and `null` for "not probed yet". The design also names the monitor's stored breakdown. SUPPLIED DURING BUILDING: a public URL for it, if operators have one. Without that URL, name the nym-api annotation only. Do not name `/v1/status/config-score-details`: it returns the scoring parameters, not per-node values (Task 5).
+
+- [ ] **Step 3: Add the two factors to `config-score-calculation.mdx`.** Two new list items after item 5, in the wording of that list:
+
+```mdx
+6. Gateways only: if the gateway accepts `ws://` from the public internet (`offers_plain_ws`): `1` if `False`, `1 - plain_ws_penalty` if `True`, as [explained below](snippet:nym/operators/shared/node-perf-mixnet/gateway-tls-penalties)
+7. Gateways only: if the gateway negotiates ML-KEM on HTTPS and WSS (`negotiates_mlkem`): `1` if `True`, `1 - no_mlkem_penalty` if `False`. Both penalties are `0` until Nym announces otherwise
+```
+
+In the formula Callout, append ` \* plain_ws_factor \* mlkem_factor` after `has_sufficient_tokens_factor`. Change nothing else in that file.
+
+- [ ] **Step 4: Import the snippet in both pages.** In `mixnet-rewards.mdx`, after the `HasSufficientTokens` import (`:8`):
+
+```mdx
+import GatewayTlsPenalties from '@snippets/nym/operators/shared/node-perf-mixnet/gateway-tls-penalties.mdx'
+```
+
+and `<GatewayTlsPenalties />` on a new line after `<HasSufficientTokens />` (`:25`). In `performance-and-testing/index.mdx`, the same import after `:21` (that file ends its import lines with `;`) and `<GatewayTlsPenalties />` after `<HasSufficientTokens />` (`:40`).
+
+- [ ] **Step 5: Run the snippet checks.** From `documentation/docs`:
+
+```sh
+node lib/snippets/records.mts
+node lib/snippets/compile.mts
+node lib/snippets/standalone.mts --list | grep gateway-tls-penalties
+```
+
+Expected: the first two exit `0` (the `ci-codex-snippets` workflow runs both on each pull request). The `grep` prints nothing: the new snippet does not refer to text around it.
+
+- [ ] **Step 6: Read the result.** `pnpm dev`, then open `http://localhost:3000/docs/operators/tokenomics/mixnet-rewards#gateway-tls-penalties` and `http://localhost:3000/docs/operators/performance-and-testing#gateway-tls-penalties` (take the port and base path from the `pnpm dev` output).
+Expected: the section shows after "Has Sufficient Tokens" on both pages, the table renders, and each link opens its target.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add documentation/docs/.nym-codex/snippets documentation/docs/content/operators
+git commit -m "Operator docs: explain the ws and ML-KEM config score penalties for gateways"
+```
+
+### Task 12: Planned operator announcement of the penalty schedule
+
+**Files:**
+- Create: `documentation/docs/components/operators/snippets/wss-only-penalty-announcement.mdx`
+- Modify: `documentation/docs/content/operators/changelog.mdx` (one import, one subsection in the section of Task 8)
+
+**Interfaces:**
+- Consumes: the changelog section of Task 8, the deployment values of Task 4, step 4 and Task 5.
+- Produces: the anchor `/operators/changelog#gateway-tls-penalty-schedule`. Task 8 (Callout) and Task 11 (opening Callout) link to it. It is the one place that holds penalty values and dates. No other doc repeats them.
+
+The snippet is planned text. Every cell marked `SUPPLIED DURING BUILDING` below needs a value from Nym before it is published. This plan holds none of them, and the builder does not choose them.
+
+- [ ] **Step 1: Get the values.** Ask for: the release that turns the probes on, the date and the two penalty values of each planned step, and the client release that the `ws://` penalty waits for. The values must equal the deployment configuration (`--plain-ws-penalty`, `--no-mlkem-penalty`, and `plain_ws_penalty`, `no_mlkem_penalty` in nym-api). If no step is decided when this task runs, publish the "Start" row only (step 3) and report the open point.
+
+- [ ] **Step 2: Write the snippet** from this template. Replace every marker.
+
+```mdx
+import { Callout } from 'nextra/components';
+
+<Callout type="info">
+Both gateway TLS penalties are `0` today. This table is the only source for their values. Nym adds a row here before each change takes effect.
+</Callout>
+
+| Step | In effect from (UTC) | Release | `ws://` penalty (`plain_ws_penalty`) | ML-KEM penalty (`no_mlkem_penalty`) |
+| :-- | :-- | :-- | --: | --: |
+| Start: the monitor reports both values | SUPPLIED DURING BUILDING: date | SUPPLIED DURING BUILDING: release | `0` | `0` |
+| 1 | SUPPLIED DURING BUILDING: date | SUPPLIED DURING BUILDING: release | SUPPLIED DURING BUILDING: value | SUPPLIED DURING BUILDING: value |
+| 2 | SUPPLIED DURING BUILDING: date | SUPPLIED DURING BUILDING: release | SUPPLIED DURING BUILDING: value | SUPPLIED DURING BUILDING: value |
+
+A penalty `p` multiplies the config score of a gateway by `1 - p`. The `ws://` penalty stays at `0` until enough clients run SUPPLIED DURING BUILDING: client release name and version.
+
+[Gateway TLS penalties](/operators/tokenomics/mixnet-rewards#gateway-tls-penalties) explains both checks and how to avoid each penalty.
+```
+
+The two `0` values of the "Start" row are from the design, not placeholders. The number of rows follows the supplied schedule: delete the rows that have no supplied values, and add rows when there are more steps.
+
+- [ ] **Step 3: Remove what was not supplied.** A marker must not reach the site. For a step with no supplied values, delete its row. If the client release is not supplied, end the sentence at "until enough clients can connect to a gateway by IP certificate". If the "Start" date and release are not supplied, write the release that ships Task 3 when it is known, and otherwise stop: the section cannot be published before the probes are in a release.
+
+- [ ] **Step 4: Wire it into `changelog.mdx`.** Add the import after the three imports of Task 8:
+
+```mdx
+import WssOnlyPenaltyAnnouncement from 'components/operators/snippets/wss-only-penalty-announcement.mdx';
+```
+
+In the section `## WSS-Only Gateways and the Config Score`, between `<WssOnlyChangelogEntry />` and `### Steps to Bind ...`:
+
+```mdx
+### Gateway TLS Penalty Schedule [#gateway-tls-penalty-schedule]
+
+<WssOnlyPenaltyAnnouncement />
+```
+
+- [ ] **Step 5: Record how to announce a later step.** Add this to the pull request description, for the person who raises a penalty later: (1) confirm that nym-api has its probe source (Task 5, step 1), or the two scores differ for one node; (2) add the row to `wss-only-penalty-announcement.mdx` and add a dated line at the top of the changelog section, before the deployment value changes; (3) change the deployment value on the date of the row. The code default stays `0.0`.
+
+- [ ] **Step 6: Check and commit.** Run Task 13, steps 1 to 4.
+Expected: every command exits `0`, and the marker check prints nothing.
+
+```bash
+git add documentation/docs/components/operators/snippets/wss-only-penalty-announcement.mdx documentation/docs/content/operators/changelog.mdx
+git commit -m "Operator docs: schedule table for the gateway TLS penalties"
+```
+
+### Task 13: Verify the operator docs
+
+Run this task after Tasks 7, 8, 11 and 12, and again before the pull request. All commands run from `documentation/docs`. The scripts are in `documentation/docs/package.json`, and `documentation/README.md` ("Checks") lists what each one checks. The planning checkout had no installed dependencies, so the plan does not quote tool output: record the real output in the pull request.
+
+**Files:**
+- No new file. Fixes go into the files of Tasks 7, 8, 11 and 12.
+
+- [ ] **Step 1: Install.** `pnpm i`.
+Expected: exit `0`.
+
+- [ ] **Step 2: No marker and no invented value in a published file.**
+
+```sh
+grep -rn "SUPPLIED DURING BUILDING" content components .nym-codex/snippets
+```
+
+Expected: no output. Then read the diff of the docs files once for a penalty number, a date or a version, and confirm that each one came from Task 12, step 1 or from a merged release.
+
+- [ ] **Step 3: Snippet checks and runbook lint.**
+
+```sh
+node lib/snippets/records.mts
+node lib/snippets/compile.mts
+pnpm lint:runbooks
+node lib/archetypes/anchors.mts --list | tail -1
+```
+
+Expected: the first three exit `0`. `pnpm lint:runbooks` prints each fault with its file and line, and it exits non-zero on a fault in `ansible.mdx`, in the proxy configuration snippets, or in a partial that a how-to page imports. The anchor count is not above the count of Task 11, step 1. A higher count means a link of Tasks 7, 8, 11 or 12 names an anchor that does not exist.
+
+- [ ] **Step 4: Build the site.**
+
+```sh
+pnpm build
+```
+
+Expected: exit `0`, with no MDX compile error for `changelog.mdx`, `mixnet-rewards.mdx`, `performance-and-testing/index.mdx` or a `wss-only-*.mdx` snippet. This is the command of the `ci-docs` workflow (`.github/workflows/ci-docs.yml:73`). A missing import, an unclosed `<Callout>` or `<Steps>`, or a `<PLACEHOLDER>` outside a code span fails here.
+
+- [ ] **Step 5: Check the links** from the repository root, when `lychee` is installed:
+
+```sh
+lychee documentation/docs/ --config lychee.toml --root-dir documentation/docs/content/
+```
+
+Expected: no broken link in the files of Tasks 7, 8, 11 and 12. The `ci-docs-linkcheck` workflow runs the link check on the pull request if `lychee` is not installed.
+
+- [ ] **Step 6: Read the pages.** `pnpm dev`, then open the changelog section, both explanation pages, the proxy configuration page and the Ansible page.
+Expected: both tabs of the changelog section render with numbered steps, each Validate block shows its command and its expected output, the schedule table has no empty cell, and every link between the five places opens its target.
+
+- [ ] **Step 7: Commit any fix**
+
+```bash
+git add documentation/docs
+git commit -m "Operator docs: fixes from the docs checks"
+```
+
+Skip the commit when the checks needed no fix.
+
 ## Acceptance map
 
 | Design acceptance line | Covered by |
@@ -552,5 +905,6 @@ git commit -m "network monitor agent: open gateway sessions over wss when the ga
 | A gateway that accepts public `ws://` gets the `ws://` penalty | Task 3 `open_plain_ws_is_reported`; Task 1 `plain_ws_applies_its_penalty` |
 | Both penalties at zero: scores unchanged | Task 1 `zero_penalties_leave_every_score_unchanged`; Task 4 `default_penalties_reproduce_the_old_scores` |
 | Breakdown shows both factors | Task 2 (`ConfigScore`), Task 5 (`ConfigScoreV2`) |
+| Operators can see why their score changed | Task 11 (explanation section), Task 8 (Validate steps that read the breakdown), Task 12 (schedule) |
 | A gateway with `ws://` on localhost keeps its liveness results | Task 10, step 5; Task 6, step 1 |
 | A forwarded address from a public peer is ignored | Task 9, steps 1 and 6 |

@@ -103,16 +103,21 @@ All in `nym_http_api_client::tls` (`common/http-api-client/src/tls.rs`):
 | `wss_covered_ips` | fact (phase 2) | `[]` | IP addresses in the issued certificate |
 | `ws_localhost_only` | `roles/nym/defaults/main.yml` (phase 4) | `false`, phase 5 sets `true` | Bind `ws_bind_address` to `127.0.0.1:9000` |
 
-## Operator upgrade guides
+## Operator documentation
 
-Phases 1, 2, 4 and 5 change gateways, so each ends with a task that writes an operator upgrade guide in the format of the bridges guide (`documentation/docs/content/operators/changelog.mdx:38`, with snippets `bridge-upgrade-manual.mdx` and `bridge-upgrade-ansible.mdx` in `documentation/docs/components/operators/snippets/`): a changelog section with a Callout, a Changes list, and two tabs, "Manual steps" and "Ansible", each ending in a Validate step with exact commands and expected output. Phase 3 needs none. The same phases change the manual scripts in `scripts/nym-node-setup/` (`setup-nginx-proxy-wss.sh`, `nym-node-install.sh`, `nym-node-cli.py`, and where ports change `network-tunnel-manager.sh` and `quic_bridge_deployment.sh`), not only ansible.
+Every phase ships operator-facing documentation: an explanation page that says what changes and what will happen, and MDX snippets in `documentation/docs/components/operators/snippets/` that `documentation/docs/content/operators/changelog.mdx` imports. Phases 1, 2, 4 and 5 change gateways, so they also ship an upgrade guide in the format of the bridges guide (`changelog.mdx:38`, `bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`): a changelog section with a Callout and a Changes list, then "Manual steps" and "Ansible" tabs, each ending in a Validate step with exact commands and expected output. Phase 3 needs no operator action, so it ships an explanation and a changelog entry only. The same phases change the manual scripts in `scripts/nym-node-setup/` (`setup-nginx-proxy-wss.sh`, `nym-node-install.sh`, `nym-node-cli.py`, and where ports change `network-tunnel-manager.sh` and `quic_bridge_deployment.sh`), not only ansible.
 
-| Phase | Task | Snippets |
-|---|---|---|
-| 1 | Task 5 | `pq-tls-upgrade-manual.mdx`, `pq-tls-upgrade-ansible.mdx` |
-| 2 | Task 13 | `ip-certificate-upgrade-manual.mdx`, `ip-certificate-upgrade-ansible.mdx` |
-| 4 | Task 8 | `wss-only-upgrade-manual.mdx`, `wss-only-upgrade-ansible.mdx` |
-| 5 | Task 6 | `ws-removal-upgrade-manual.mdx`, `ws-removal-upgrade-ansible.mdx` |
+Step headings in the snippets follow the docs' runbook form (`documentation/README.md`, "Runbook form"): one level below their section, so `#### Title [#anchor]` under `### Steps to ...`. The bridges guide still uses the older `######` form.
+
+| Phase | Tasks | Explanation | Changelog snippets |
+|---|---|---|---|
+| 1 | 5, 6, 7 | `content/operators/nodes/nym-node/configuration/post-quantum-tls.mdx` | `pq-tls-changelog.mdx`, `pq-tls-upgrade-manual.mdx`, `pq-tls-upgrade-ansible.mdx` |
+| 2 | 13, 14 | `content/operators/nodes/nym-node/configuration/ip-certificates.mdx` | `ip-certificate-changelog.mdx`, `ip-certificate-upgrade-manual.mdx`, `ip-certificate-upgrade-ansible.mdx` |
+| 3 | 7, 8, 9, 10 | `content/operators/nodes/nym-node/configuration/client-tls-key-exchange.mdx`, plus a Rust SDK note (`tls-provider.mdx`) | `client-tls-changes.mdx` (upgrade-step snippets only if the builder finds that operators must act) |
+| 4 | 7, 8, 11, 12, 13 | `gateway-tls-penalties.mdx`, imported into the rewards and performance pages | `wss-only-changelog-entry.mdx`, `wss-only-upgrade-manual.mdx`, `wss-only-upgrade-ansible.mdx`, `wss-only-penalty-announcement.mdx` |
+| 5 | 6, 7, 8, 9, 10 | `content/operators/nodes/nym-node/configuration/ws-removal.mdx`, `ws-removal-timeline.mdx`, port 9000 pages | `ws-removal-changelog.mdx`, `ws-removal-upgrade-manual.mdx`, `ws-removal-upgrade-ansible.mdx`, `ws-removal-advance-notice.mdx` |
+
+Dates, penalty values and versions in these docs stay as marked placeholders until they are supplied during building.
 
 ## Resolved after planning
 

@@ -23,6 +23,8 @@
 - Monitors without an announced HTTPS port try 443, then 8443.
 - Rust tasks end with `cargo fmt`, `cargo clippy --all-targets` on the touched crates, the tests, then a commit. Plain commit messages, no trailers, never push.
 - Ansible paths are relative to `ansible/nym-node/`.
+- Operator docs: every new page has a `diataxis:` frontmatter field. New snippet files for this phase have the prefix `ip-certificate-`. Operator copy is British English in short active sentences, with no marketing tone, no emojis, no em dashes and no hard-wrapped paragraphs. It names no person. It does not use the plan's phase numbers.
+- A value that the design leaves open (a date, a penalty value, the lego pin, a release version) appears in the docs only after it is supplied. Until then the place holds the marker `SUPPLIED DURING BUILDING`. No task invents one.
 
 ## Review Focus
 
@@ -54,6 +56,12 @@ Rust:
 - `common/client-libs/gateway-client/src/client/mod.rs` and `websockets.rs`.
 - `common/client-core/gateways-storage/` (migration, `types.rs`, `backend/fs_backend/manager.rs`), `common/client-core/src/init/types.rs` and `helpers.rs`, `common/client-core/src/client/topology_control/nym_api_provider.rs`.
 - `nym-node-status-api/nym-node-status-api/src/db/models.rs`.
+
+Operator docs (paths relative to `documentation/docs/`):
+
+- Create `content/operators/nodes/nym-node/configuration/ip-certificates.mdx` (explanation page, Task 14). Modify `content/operators/nodes/nym-node/configuration/_meta.js` to list it.
+- Create `components/operators/snippets/ip-certificate-changelog.mdx`, `ip-certificate-upgrade-manual.mdx` and `ip-certificate-upgrade-ansible.mdx` (Task 13). Modify `content/operators/changelog.mdx` to import and render them.
+- Modify `content/operators/nodes/nym-node/configuration/proxy-configuration.mdx` and `content/operators/orchestration/ansible.mdx` (how-to, Tasks 4 and 12), and `components/operators/snippets/ports-nym-node.mdx` (Task 13).
 
 ---
 
@@ -607,7 +615,7 @@ cargo test -p nym-node-status-api
 
 - [ ] **Step 5: Scripts.** `setup-nginx-proxy-wss.sh` no longer requires `HOSTNAME` (`:31`). Without it, the script follows the role's IP path: `install_lego` (Task 4), the port 80 vhost with `/var/www/nym-ip`, the lego command recorded in Task 3 with the IPv4-only retry, and the lego timer units. `nym-node-install.sh` passes `--announce-wss-port 9001 --announce-wss-covered-ips <ips> --announce-https-port <port>` when the certificate exists and `nym-node run --help` lists the flags. Check: `bash -n` and `shellcheck` on both files, then a run on a fresh Ubuntu 24.04 host and on a fresh Debian 13 host, each followed by `tests/acceptance/phase2.sh`.
 
-- [ ] **Step 6: Docs.** `proxy-configuration.mdx`: a how-to section "Get a certificate without a domain name" with the requirements (port 80 reachable on every address in the certificate; outgoing HTTPS to github.com for the lego download), where the lego binary comes from and how it is verified, the manual commands, the renewal timer, and the three `nym-node` flags. `ansible.mdx`: the variables `public_ipv6`, `ip_cert_enabled`, `lego_version` and `lego_sha256`, and the table "Gateway OS" from the design's "Upgrade paths" section. Build with `cd documentation/docs && pnpm build`.
+- [ ] **Step 6: Docs.** `proxy-configuration.mdx`: a how-to section "Get a certificate without a domain name", with the heading anchor `[#get-a-certificate-without-a-domain-name]` (Tasks 13 and 14 link to it), with the requirements (port 80 reachable on every address in the certificate; outgoing HTTPS to github.com for the lego download), where the lego binary comes from and how it is verified, the manual commands, the renewal timer, and the three `nym-node` flags. `ansible.mdx`: the variables `public_ipv6`, `ip_cert_enabled`, `lego_version` and `lego_sha256`, and the table "Gateway OS" from the design's "Upgrade paths" section. Both pages keep `diataxis: how-to` and hold commands only: the reasons live in the explanation page of Task 14, and each new section links to it (`/operators/nodes/nym-node/configuration/ip-certificates`). Verify with the commands of Task 14, step 5.
 
 - [ ] **Step 7: Commit**
 
@@ -618,16 +626,21 @@ git commit -m "Status API, setup scripts and docs: IP certificates and https on 
 
 ### Task 13: Manual-setup scripts for hostless gateways, and the operator upgrade guide
 
+Task 14 writes the explanation page that this guide links to. Do Task 14 before step 4 of this task, so that no commit holds a link without a target. The task keeps its number because the README table "Operator upgrade guides" names it.
+
 **Files:**
 - Modify: `scripts/nym-node-setup/nym-node-cli.py:1105-1130` (`run_nginx_setup`), `:1234-1290` (arguments), `:845` (UFW list)
 - Modify: `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:127-165` (port 80 server block), `scripts/nym-node-setup/quic_bridge_deployment.sh:402-420` (`nginx_wants_443`)
 - Modify: `ansible/nym-node/roles/nginx/tasks/templates/nginx-site.conf.j2:10-13`
-- Modify: `documentation/docs/content/operators/changelog.mdx`
-- Create: `documentation/docs/components/operators/snippets/ip-certificate-upgrade-manual.mdx`, `ip-certificate-upgrade-ansible.mdx`
+- Modify: `documentation/docs/content/operators/changelog.mdx` (three imports after `:24`, one new section above `:38`)
+- Modify: `documentation/docs/components/operators/snippets/ports-nym-node.mdx:5` (the comment on the `80/tcp` line)
+- Create: `documentation/docs/components/operators/snippets/ip-certificate-changelog.mdx`, `ip-certificate-upgrade-manual.mdx`, `ip-certificate-upgrade-ansible.mdx`
 
 **Interfaces:**
-- Consumes: Tasks 1 to 6 and 12. Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`): a `##` section with a `Callout`, a **Changes** list that links each changed script and doc, `### Steps to ...` with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible") that render the two snippets, each snippet a `<Steps>` list with `###### Title [#anchor]` headings and a last step "Validate". Import the two snippets after `changelog.mdx:24`. The newest guide goes first, above the bridges section.
+- Consumes: Tasks 1 to 6 and 12, and the page of Task 14 (route `/operators/nodes/nym-node/configuration/ip-certificates`). Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`): a `##` section with a `Callout`, a **Changes** list that links each changed script and doc, a `###` heading with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible") that render the two snippets, each snippet a `<Steps>` list with `#### Title [#anchor]` headings and a last step "Validate".
 - Produces: `nym-node-cli.py install --public-ipv6 <ADDR>`; environment variable `PUBLIC_IPV6` for `setup-nginx-proxy-wss.sh` and `nym-node-install.sh`.
+- Produces, in the docs: the three snippets above, each with the prefix `ip-certificate-` so that no name collides with the snippets of the other phases; the changelog section `## IP Address Certificates: WSS Without a Domain Name [#ip-address-certificates]` with the sub-heading `### Steps to Get an IP Certificate [#steps-to-get-an-ip-certificate]`. Every anchor inside the two step snippets starts with `ip-certificate-manual-` or `ip-certificate-ansible-`.
+- Placeholders in the operator copy, in the spelling the docs already use (`documentation/docs/lib/archetypes/placeholders.json`): `<EMAIL>`, `<MODE>`, `<HOSTNAME>`. This guide adds `<IP>` (the node's public IPv4 address), `<IPV6>` (its public IPv6 address), `<HTTPS_PORT>` (`8443` on a WireGuard gateway, `443` otherwise) and `<HOST>` (the inventory name). Each stays inside a code span or a code fence, because MDX reads a bare `<NAME>` as a component.
 
 On WireGuard gateways the port 80 server block proxies the landing page to `127.0.0.1:8080` and does not redirect (`nginx-site.conf.j2:19-31`, `setup-nginx-proxy-wss.sh:149-160`). The http-01 challenge works only because `location ^~ /.well-known/acme-challenge/` comes with a `^~` prefix match that wins over `location /`. Both files have it today. The IP path must keep it, and a hand-made config that followed the bridges guide (`location / { proxy_pass http://127.0.0.1:8080; }` alone) does not have it.
 
@@ -639,38 +652,254 @@ Expected: `ok` and `404` from nginx, not a response from nym-node. If either dif
 - [ ] **Step 3: `quic_bridge_deployment.sh`.** `nginx_wants_443` reads the nginx config to decide who holds `443`. The IP vhost uses `listen 443 ssl default_server;`. On a hostless non-WireGuard-port setup (`HTTPS_PORT=443`) run `./quic_bridge_deployment.sh` and check `ss -ltnpH 'sport = :443'`.
 Expected: `nginx` holds `443`. If the bridge took it, extend the pattern in `nginx_wants_443` to accept `default_server` after `ssl`. `network-tunnel-manager.sh` needs no change: `NETWORK_FIREWALL_TCP_PORTS` (`:564`) already has `80`, `443`, `8443` and `9001`.
 
-- [ ] **Step 4: Write the changelog section** "IP Address Certificates: WSS Without a Domain Name". Callout: a gateway with no hostname can now get a Let's Encrypt certificate for its IP address and serve `wss://<IP>:9001` and HTTPS. This works on every supported distro: the tooling installs a pinned lego release binary from the official GitHub releases into `/usr/local/bin`, after it has checked the binary's SHA-256 against the release's published checksums. nginx and certbot stay distro packages. Port `80` must be reachable on every address in the certificate. Changes list: `setup-nginx-proxy-wss.sh` (runs without `HOSTNAME`), `nym-node-install.sh` (three new `nym-node` flags), `nym-node-cli.py` (`--public-ipv6`, nginx setup without a hostname), Ansible (`public_ipv6`, `ip_cert_enabled`, the `nginx` role without a hostname), the proxy configuration page. Network Tunnel Manager and `quic_bridge_deployment.sh`: no change.
+- [ ] **Step 4: Write `ip-certificate-changelog.mdx`,** the changelog entry. It imports `Callout` from `nextra/components` and holds a `Callout` and a **Changes** list, in the shape of `changelog.mdx:40-53`.
 
-- [ ] **Step 5: Write `ip-certificate-upgrade-manual.mdx`.** Steps:
+The `Callout` has three paragraphs. Use this copy, and change a statement only where the built behaviour differs:
 
-1. "Check the requirements": `curl -sI https://github.com | head -1` prints an HTTP status line (the host can reach the lego download), and `tcp/80` is open at the provider.
-2. "Run the nginx script without a hostname": download line, then `EMAIL=<EMAIL> PUBLIC_IPV6=<IPV6> bash setup-nginx-proxy-wss.sh` (leave `PUBLIC_IPV6` out without IPv6). WireGuard gateways get HTTPS on `8443`; `HTTPS_PORT=443` keeps `443`.
-3. "Set up nginx by hand?": the port `80` server block needs `location ^~ /.well-known/acme-challenge/ { root /var/www/nym-ip; default_type "text/plain"; try_files $uri =404; }` ahead of `location / { proxy_pass http://127.0.0.1:8080; }`; then the lego install commands of Task 4 and the lego command recorded in Task 3, and `ssl_certificate` paths that point at the new files.
-4. "Announce it": `nym-node run --mode <MODE> -w --init-only --announce-wss-port 9001 --announce-wss-covered-ips <IP>[,<IPV6>] --announce-https-port <8443 or 443>`, then `systemctl restart nym-node`.
-5. "Open the ports": `./network-tunnel-manager.sh configure_network_firewall` (it already opens `80`, `8443` and `9001`), and open `tcp/80`, `tcp/9001` and `tcp/8443` or `tcp/443` at the provider.
-6. "Validate":
+```mdx
+<Callout>
+**A gateway without a domain name can now have a trusted certificate.** Let's Encrypt issues certificates for IP addresses. The setup script and Ansible request one for the public addresses of your node. Your gateway then serves `wss://<IP>:9001` and HTTPS. A gateway that has a hostname keeps its hostname certificate and needs no change.
 
-```sh
-ss -lntup | grep nginx
-/usr/local/bin/lego --version
-systemctl list-timers lego-renew.timer
-openssl s_client -connect <IP>:9001 -verify_return_error -verify_ip <IP> </dev/null 2>/dev/null | grep 'Verify return code'
-openssl s_client -connect <IP>:8443 -verify_return_error -verify_ip <IP> </dev/null 2>/dev/null | grep 'Verify return code'
-curl -s http://<IP>:8080/api/v1/gateway/client-interfaces/mixnet-websockets
+**Open `tcp/80` in the firewall or security group of your provider, for IPv4 and for IPv6.** Let's Encrypt connects to port `80` on each address when it issues the certificate and at every renewal. The certificate is valid for about six days and renews on its own.
+
+**Please follow the [steps below](#steps-to-get-an-ip-certificate).** Read [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates) first. That page explains what changes on your server and what comes next.
+</Callout>
 ```
 
-Expect `nginx` on `tcp/80`, `8443` and `9001`; `lego version <lego_version>`; the timer listed; `Verify return code: 0 (ok)` twice; JSON with `"wss_port":9001`, `"wss_covered_ips":["<IP>"]` and `"https_port":8443`. With `HTTPS_PORT=443`: `nginx` on `tcp/443` in place of `8443`, use `<IP>:443`, and `"https_port":443`. For IPv6 use `[<IPV6>]:9001` and `-verify_ip <IPV6>`.
+The **Changes** list has one bullet for each line of this table, in this order. Link the scripts to `https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/<file>`, as the bridges guide does.
 
-- [ ] **Step 6: Write `ip-certificate-upgrade-ansible.mdx`.** Steps: "Update the playbooks" (`git pull`); "Set the variables" (leave `hostname=""`; optional `public_ipv6=<IPV6>` per host); "Run the node and nginx roles" (`ansible-playbook deploy.yml -l <HOST>`: the `nym` role must run too, because it announces the new fields, so `-t nginx` alone is not enough for a hostless node; hostname nodes that only want the HTTPS port announced also run without `-t`); "Open the ports at your provider" (`tcp/80`, `tcp/9001`, and `tcp/8443` or `tcp/443`); "Validate" (`ansible all -m shell -a "ss -lntup | grep nginx"`, then the `openssl s_client` and `curl` commands of the manual tab, same expected output, `nginx_https_port: 443` in place of `HTTPS_PORT=443`). Closing paragraph: a failed lego download or checksum check fails the play for that host and leaves the node unchanged; run the playbook again.
+| Link text | Link target | Text after the colon |
+|---|---|---|
+| `setup-nginx-proxy-wss.sh` | the script on GitHub | runs without `HOSTNAME`, installs the pinned `lego` binary into `/usr/local/bin` after a checksum check, requests the IP certificate and sets up the renewal timer |
+| `nym-node-install.sh` | the script on GitHub | passes `--announce-wss-port`, `--announce-wss-covered-ips` and `--announce-https-port` when the certificate exists |
+| `nym-node-cli.py` | the script on GitHub | new `--public-ipv6`, nginx setup without `--hostname` |
+| Ansible | `/operators/orchestration/ansible` | the `nginx` role runs without a hostname; new `public_ipv6`, `ip_cert_enabled`, `lego_version` and `lego_sha256` |
+| `nym-node` | `/operators/nodes/nym-node` | from version `NYM_NODE_VERSION`, announces the addresses that the WSS certificate covers and the HTTPS port |
+| Clients | no link | from release `CLIENT_RELEASE`, connect to `wss://<IP>:9001` first, then to `wss://<HOSTNAME>:9001` |
+| Get a certificate without a domain name | `/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name` | the commands for a manual setup |
+| IP address certificates | `/operators/nodes/nym-node/configuration/ip-certificates` | what changes on your server and what comes next. Read before you upgrade |
+| Network Tunnel Manager and `quic_bridge_deployment.sh` | the scripts on GitHub | no change. If step 3 changed `nginx_wants_443`, replace this bullet with one that states that change |
 
-- [ ] **Step 7: Build and commit**
+`NYM_NODE_VERSION` and `CLIENT_RELEASE` are SUPPLIED DURING BUILDING: the `nym-node` version that ships Task 6 and the release that ships Task 11. Take them from the release branch. Do not invent a value. If the release has no number when this step runs, leave the marker `SUPPLIED DURING BUILDING` in the bullet and replace it before the release; step 8 finds every marker that is left. The proxy configuration link needs the anchor `get-a-certificate-without-a-domain-name` on the section of Task 12, step 6.
 
-Run: `bash -n` and `shellcheck` on the changed shell scripts; `cd documentation/docs && pnpm build`.
-Expected: no error.
+- [ ] **Step 5: Write `ip-certificate-upgrade-manual.mdx`.** First line under the import: `For gateways without a hostname. A gateway that has a hostname keeps its certificate. Run everything as root, in this order.` Then a `<Steps>` list with these six steps. Each heading has the form `#### Title [#ip-certificate-manual-<slug>]`.
+
+1. "Open port 80 at your provider" (`#ip-certificate-manual-open-port-80`): open `tcp/80` in the firewall or security group of the provider, for IPv4 and, if the node has a public IPv6 address, for IPv6. Let's Encrypt connects to it at issue and at every renewal. Then `curl -sI https://github.com | head -1` prints an HTTP status line: the host can reach the `lego` download.
+2. "Run the nginx script without a hostname" (`#ip-certificate-manual-run-the-nginx-script`): the download line of `bridge-upgrade-manual.mdx:9`, then `EMAIL=<EMAIL> PUBLIC_IPV6=<IPV6> bash setup-nginx-proxy-wss.sh` (leave `PUBLIC_IPV6` out without IPv6). One bullet states what the script does: it installs the pinned `lego` release into `/usr/local/bin` after a SHA-256 check, requests the certificate and installs `lego-renew.timer`. One bullet: WireGuard gateways get HTTPS on `8443`; `HTTPS_PORT=443` keeps `443`. One bullet: a checksum error stops the script before it installs anything, and the node stays as it was.
+3. "Set up nginx by hand?" (`#ip-certificate-manual-nginx-by-hand`): the port `80` server block needs `location ^~ /.well-known/acme-challenge/ { root /var/www/nym-ip; default_type "text/plain"; try_files $uri =404; }` ahead of `location / { proxy_pass http://127.0.0.1:8080; }`; then a link to the how-to section of Task 12, step 6 for the `lego` install and certificate commands, and `ssl_certificate` paths that point at the new files.
+4. "Announce the certificate" (`#ip-certificate-manual-announce`): `nym-node run --mode <MODE> -w --init-only --announce-wss-port 9001 --announce-wss-covered-ips <IP>,<IPV6> --announce-https-port <HTTPS_PORT>`, then `systemctl restart nym-node`. One bullet: list only the addresses that the certificate covers (step 6 shows them), and do not announce an address that clients cannot connect on.
+5. "Open the ports on the host" (`#ip-certificate-manual-open-the-ports`): `./network-tunnel-manager.sh configure_network_firewall` (it already opens `80`, `8443` and `9001`), and open `tcp/9001` and `tcp/8443` or `tcp/443` at the provider next to `tcp/80`. Keep `tcp/9000` open: clients older than `CLIENT_RELEASE` reach a gateway without a hostname over `ws://` only.
+6. "Validate" (`#ip-certificate-manual-validate`). On the node:
+
+```sh
+/usr/local/bin/lego --version
+systemctl is-active lego-renew.timer
+systemctl list-timers lego-renew.timer --no-pager
+ss -lntup | grep nginx
+openssl s_client -connect <IP>:9001 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate
+openssl s_client -connect <IP>:9001 -verify_return_error -verify_ip <IP> </dev/null 2>/dev/null | grep 'Verify return code'
+openssl s_client -connect <IP>:<HTTPS_PORT> -verify_return_error -verify_ip <IP> </dev/null 2>/dev/null | grep 'Verify return code'
+curl -s http://127.0.0.1:8080/api/v1/gateway/client-interfaces/mixnet-websockets
+```
+
+From another machine, for port `80`:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' http://<IP>/.well-known/acme-challenge/missing
+curl -g -s -o /dev/null -w '%{http_code}\n' 'http://[<IPV6>]/.well-known/acme-challenge/missing'
+```
+
+The snippet lists the expected output as bullets, one for each command, in this order:
+
+| Command | Expected output in the snippet |
+|---|---|
+| `lego --version` | `lego version LEGO_VERSION` followed by the platform. `LEGO_VERSION` is SUPPLIED DURING BUILDING: the value of `lego_version` from Task 1 |
+| `systemctl is-active` | `active` |
+| `systemctl list-timers` | one line for `lego-renew.timer`, with the next run at most seven hours ahead |
+| `ss` | `nginx` on `tcp/80`, `<HTTPS_PORT>` and `9001` |
+| `openssl x509` | a line `IP Address:<IP>`, with `IP Address:<IPV6>` next to it when the certificate covers IPv6, and `notAfter=` with a date about six days ahead. Copy the real output of the Task 3 host into the snippet with the addresses replaced, because OpenSSL prints an IPv6 address in its long form |
+| `openssl s_client -verify_ip`, both ports | `Verify return code: 0 (ok)` |
+| `curl` on `8080` | JSON with `"wss_port":9001`, `"wss_covered_ips":["<IP>"]` (and the IPv6 address when covered) and `"https_port":<HTTPS_PORT>` |
+| `curl` on port `80` | `404`: nginx answered. `000` means that port `80` is closed. Open it at the provider |
+
+After the table's bullets, three more bullets: for IPv6 use `[<IPV6>]:9001` and `-verify_ip <IPV6>`; an address that is missing from `wss_covered_ips` has port `80` closed, so open it and run the script again, or stop announcing that address; with `HTTPS_PORT=443`, `nginx` is on `tcp/443` in place of `8443` and `"https_port"` is `443`.
+
+Run every command of this step on the Task 13, step 2 host before you write the expected output, and write what the host printed.
+
+- [ ] **Step 6: Write `ip-certificate-upgrade-ansible.mdx`.** First line: `For gateways without a hostname. Other nodes keep their setup.` Then a `<Steps>` list, headings in the form `#### Title [#ip-certificate-ansible-<slug>]`:
+
+1. "Update the playbooks" (`#ip-certificate-ansible-update-the-playbooks`): `git pull`, with the sentence of `bridge-upgrade-ansible.mdx:7`.
+2. "Open port 80 at your provider" (`#ip-certificate-ansible-open-port-80`): the same text as step 1 of the manual tab, without the `curl` line. Also `tcp/9001`, and `tcp/8443` or `tcp/443`.
+3. "Set the variables" (`#ip-certificate-ansible-set-the-variables`): leave `hostname=""`; optional `public_ipv6=<IPV6>` for each host that has a public IPv6 address with port `80` reachable. `ip_cert_enabled: false` keeps a host on `ws://` only.
+4. "Run the node and nginx roles" (`#ip-certificate-ansible-run-the-roles`): from `ansible/nym-node/playbooks`, `ansible-playbook deploy.yml -l <HOST>`. The `nym` role must run too, because it announces the new fields, so `-t nginx` alone is not enough for a hostless node. Hostname nodes that only want the HTTPS port announced also run without `-t`. One bullet: read the end of the play output. A line `The WSS certificate does not cover ...` names an address that clients reach over `ws://` only (the message of Task 5, step 3).
+5. "Validate" (`#ip-certificate-ansible-validate`). From the control machine:
+
+```sh
+ansible <HOST> -b -m shell -a "/usr/local/bin/lego --version; systemctl is-active lego-renew.timer; ss -lntup | grep nginx"
+ansible <HOST> -m shell -a "curl -s http://127.0.0.1:8080/api/v1/gateway/client-interfaces/mixnet-websockets"
+openssl s_client -connect <IP>:9001 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate
+openssl s_client -connect <IP>:9001 -verify_return_error -verify_ip <IP> </dev/null 2>/dev/null | grep 'Verify return code'
+openssl s_client -connect <IP>:<HTTPS_PORT> -verify_return_error -verify_ip <IP> </dev/null 2>/dev/null | grep 'Verify return code'
+curl -s -o /dev/null -w '%{http_code}\n' http://<IP>/.well-known/acme-challenge/missing
+```
+
+Expected output: the same bullets as the manual tab, with `nginx_https_port: 443` in place of `HTTPS_PORT=443`. Run the commands against the Task 5 host first and write what they printed.
+
+Closing paragraph after `</Steps>`: a failed `lego` download or checksum check fails the play for that host and leaves the node unchanged. Run the playbook again.
+
+- [ ] **Step 7: Wire the snippets into `changelog.mdx` and update the ports snippet.**
+
+Add these three lines after the last snippet import (`import BridgeUpgradeAnsible ...` at `:24` today; after the phase 1 imports if they are there):
+
+```mdx
+import IpCertificateChangelog from 'components/operators/snippets/ip-certificate-changelog.mdx';
+import IpCertificateUpgradeManual from 'components/operators/snippets/ip-certificate-upgrade-manual.mdx';
+import IpCertificateUpgradeAnsible from 'components/operators/snippets/ip-certificate-upgrade-ansible.mdx';
+```
+
+Add this section directly after `<VarInfo />` (`:36`), above every other `##` section. The page is sorted newest first, so it goes above the bridges guide (`:38`) and above the phase 1 guide if that guide is already on the page:
+
+```mdx
+## IP Address Certificates: WSS Without a Domain Name [#ip-address-certificates]
+
+<IpCertificateChangelog />
+
+### Steps to Get an IP Certificate [#steps-to-get-an-ip-certificate]
+
+<div>
+  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+    <MyTab>
+<IpCertificateUpgradeManual />
+    </MyTab>
+    <MyTab>
+<IpCertificateUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
+```
+
+`changelog.mdx` keeps `diataxis: reference`. In `ports-nym-node.mdx:5`, change the comment of the `ufw allow 80/tcp` line to `# HTTP - landing page and Let's Encrypt certificate checks` and keep the column of the `#`.
+
+- [ ] **Step 8: Check the scripts and the docs**
+
+```bash
+bash -n scripts/nym-node-setup/setup-nginx-proxy-wss.sh scripts/nym-node-setup/quic_bridge_deployment.sh
+shellcheck scripts/nym-node-setup/setup-nginx-proxy-wss.sh scripts/nym-node-setup/quic_bridge_deployment.sh
+grep -c "import IpCertificate" documentation/docs/content/operators/changelog.mdx
+grep -n "^## " documentation/docs/content/operators/changelog.mdx | head -1
+grep -rn "SUPPLIED DURING BUILDING\|NYM_NODE_VERSION\|CLIENT_RELEASE\|LEGO_VERSION" documentation/docs/content/operators documentation/docs/components/operators/snippets
+```
+
+Expected: no output from `bash -n` and `shellcheck`; `3`; the line `## IP Address Certificates: WSS Without a Domain Name [#ip-address-certificates]`; and no line from the last `grep` once the release values are in. A line from the last `grep` before the release is a value that is still to be supplied: list each one in the commit message. Then run the docs verification of Task 14, step 5. Expected: the results that step gives.
+
+- [ ] **Step 9: Commit**
 
 ```bash
 git add scripts/nym-node-setup ansible/nym-node documentation/docs
 git commit -m "Manual setup without a hostname, and the IP certificate upgrade guide"
+```
+
+### Task 14: Explanation page "IP address certificates"
+
+**Files:**
+- Create: `documentation/docs/content/operators/nodes/nym-node/configuration/ip-certificates.mdx`
+- Modify: `documentation/docs/content/operators/nodes/nym-node/configuration/_meta.js`
+
+**Interfaces:**
+- Consumes: the built behaviour of Tasks 1 to 11, the lego record of Task 3, step 1, and the design (`docs/design/web-pki-mlkem/2026-12-07-gateway-pq-tls-design.md`: "Phase 2", "Phase 4" items 5 to 9, "Phase 5", "Upgrade paths", "Decisions").
+- Produces: the route `/operators/nodes/nym-node/configuration/ip-certificates`, a sidebar entry "IP Address Certificates" under "Configuration", and these anchors, which Task 13 and the how-to pages link to: `#why`, `#lego`, `#port-80`, `#ipv4-and-ipv6`, `#renewal`, `#announced-fields`, `#clients`, `#what-comes-next`.
+
+This page is the Diataxis "explanation" for phase 2. It says why and what happens. It holds no procedure: commands live in the how-to section of Task 12, step 6 and in the upgrade guide of Task 13, and the page links to both. The model for tone and length is `documentation/docs/components/operators/snippets/bridge-port-443.mdx`, rendered at `configuration/index.mdx:284`. The page is a file of its own, not a section of `configuration/index.mdx`, because that file has `diataxis: how-to`.
+
+Operator copy does not use the words "phase 2", "phase 4" or "phase 5". It says "this release" and "a later release".
+
+- [ ] **Step 1: Add the page to the navigation.** `configuration/_meta.js` becomes:
+
+```js
+export default {
+  "proxy-configuration": "WSS & Reverse Proxy",
+  "ip-certificates": "IP Address Certificates"
+}
+```
+
+`configuration/index.mdx` has `asIndexPage: true`, so the new page shows in the sidebar under "Nodes & Validators Guides", "Nym Node", "Configuration", below "WSS & Reverse Proxy". No other `_meta.js` changes.
+
+- [ ] **Step 2: Write the frontmatter and the title.**
+
+```mdx
+---
+title: "IP Address Certificates for Nym Gateways"
+sidebarTitle: "IP Address Certificates"
+description: "Why a Nym gateway without a domain name can have a trusted TLS certificate, how the certificate is issued and renewed, what the gateway announces, and what changes for clients."
+schemaType: "TechArticle"
+section: "Operators"
+lastUpdated: "LAST_UPDATED"
+diataxis: explanation
+---
+
+import { Callout } from 'nextra/components';
+
+# IP Address Certificates
+```
+
+`LAST_UPDATED` is SUPPLIED DURING BUILDING: the date on which the page is written, in the form `YYYY-MM-DD`.
+
+- [ ] **Step 3: Write the eight sections.** One `##` heading each, with the anchor of the table. Each section states every fact of its row. Before you write a row, check it against the source in the last column. If the built behaviour differs from the row, write the built behaviour and note the difference in the commit message.
+
+| Heading and anchor | The section states | Check against |
+|---|---|---|
+| `## Why a gateway without a domain can have a certificate [#why]` | Let's Encrypt issues certificates for IP addresses. A gateway needs no domain name for a publicly trusted certificate. The certificate uses the Let's Encrypt `shortlived` profile: valid for 160 hours, about six days. It renews on its own. The key is ECDSA P-384. A gateway that has a hostname keeps its hostname certificate from certbot and gets no IP certificate. With the certificate, the gateway serves `wss://<IP>:9001` and HTTPS on `443` or `8443`. Every supported distro can do this: Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13 | Design, phase 2, items 2 and 5; Task 3, step 1 record |
+| `## How lego is installed [#lego]` | The ACME client for IP certificates is `lego`. The setup script and Ansible download one pinned release from the official GitHub releases (https://github.com/go-acme/lego/releases), for `amd64` or `arm64`. They check the SHA-256 of the download against the pinned value, which comes from the checksums file that the release publishes. Only then do they install the binary as `/usr/local/bin/lego`. A checksum mismatch or another CPU architecture stops the run before anything is installed, and the node keeps working as before. The pinned version is `LEGO_VERSION`. nginx, OpenSSL and certbot stay distro packages. The host needs outgoing HTTPS to `github.com` for the download. Link to the Ansible page for `lego_version` and `lego_sha256` | Task 1; Task 4, step 3; `roles/nginx/defaults/main.yml` |
+| `## What port 80 must allow [#port-80]` | Let's Encrypt proves control of each address with an http-01 challenge: it connects to `tcp/80` on every address in the certificate and reads a file under `/.well-known/acme-challenge/`. Port `80` must accept inbound connections from any source, at issue and at every renewal, so it stays open. The operator opens it in the provider's firewall or security group, for IPv4 and for IPv6. This is in a `Callout type="warning"`. nginx serves the challenge from `/var/www/nym-ip` and still serves the landing page on port `80`. If port `80` closes, renewal fails and the certificate expires within about six days | Design, phase 2, item 1; Task 2; Task 13, step 1 |
+| `## IPv4 and IPv6 [#ipv4-and-ipv6]` | The tooling requests one certificate for the IPv4 address and, when `public_ipv6` or `PUBLIC_IPV6` is set, the IPv6 address. If that request fails, for example because port `80` is closed on IPv6, it requests a certificate for the IPv4 address only. The node then still announces its IPv6 address, clients reach that address over `ws://` only, and the tooling prints a warning that names it. The rule: the addresses a gateway announces must match what clients and monitors can connect on. A gateway must not announce an address that no announced transport can reach. Three ways to resolve an uncovered address: open port `80` on it and run the setup again; stop announcing it; keep `ws://` public. A later release refuses to bind `ws://` to localhost while an announced address is not covered | Design, phase 2, item 3 and phase 4, item 9; Task 3, step 7; Task 5, step 3 |
+| `## Renewal [#renewal]` | A systemd timer, `lego-renew.timer`, runs four times a day. Each run renews only when the certificate is near the end of its life, then reloads nginx. Most runs do nothing. No operator action is needed. Give the point at which renewal happens from the Task 3 record. Link to the Validate step of the upgrade guide for the commands that show the timer and the expiry date | Task 3, step 1 record and step 5 |
+| `## What the gateway announces [#announced-fields]` | Two new fields in the `mixnet_websockets` section of the node's self-described API (`/api/v1/gateway/client-interfaces/mixnet-websockets`): `wss_covered_ips`, the IP addresses in the WSS certificate, and `https_port`, the port of the HTTPS vhost (`443` or `8443`). A table gives, for each field, the `nym-node` flag (`--announce-wss-covered-ips`, `--announce-https-port`), the environment variable (`NYMNODE_ENTRY_ANNOUNCE_WSS_COVERED_IPS`, `NYMNODE_ENTRY_ANNOUNCE_HTTPS_PORT`) and the `config.toml` key in `[gateway_tasks]` (`announce_wss_covered_ips`, `announce_https_port`). The node announces them only after the certificate exists. No bond change. A node on `nym-node` older than `NYM_NODE_VERSION` does not announce them, and the tooling then leaves the flags out. Monitors that find no announced HTTPS port try `443`, then `8443` | README, "Self-described fields"; Task 5; Task 6 |
+| `## What clients do [#clients]` | A client from release `CLIENT_RELEASE` tries `wss://<IP>:9001` first, only for an address that the gateway lists in `wss_covered_ips` and also announces. An IPv6 address has brackets: `wss://[<IPV6>]:9001`. Next it tries `wss://<HOSTNAME>:9001` if the gateway has a hostname. Last it uses `ws://`. The client validates the certificate against the IP address. Older clients ignore the WSS port of a gateway without a hostname and connect over `ws://`, so port `9000` stays open for now. State what a client does on a certificate validation failure only after you read `connect_async_with_fallback` in the released client: the rule depends on whether phase 5, Task 1 shipped with this release | Design, phase 2, item 7 and "Client connection order across the phases"; Tasks 9 to 11 |
+| `## What comes next [#what-comes-next]` | Two later changes, with no date. First, the config score gains two penalties for gateways: one for a gateway that still accepts `ws://` from the public internet, one for a gateway that does not negotiate ML-KEM key exchange (ML-KEM needs Ubuntu 26.04 or Debian 13). Both start at zero and change no score. Nym announces the values and the dates before they rise. An opt-in setting will bind `ws://` to localhost. Second, `ws://` is retired: clients stop using it, and a gateway without a certificate then drops out of client selection. Nym announces those dates too. End with the table "Gateway OS" from the design's "Upgrade paths" section, without the phase numbers | Design, phase 4, items 5 to 7, phase 5, and "Upgrade paths" |
+
+Values in this page that are SUPPLIED DURING BUILDING: `LAST_UPDATED`, `LEGO_VERSION` (Task 1), `NYM_NODE_VERSION` and `CLIENT_RELEASE` (as in Task 13, step 4). The penalty values, the dates on which they rise and the dates of the `ws://` retirement are not known in this phase. The page gives no date and no value for them. It says "Nym announces the dates in the changelog". Do not write an estimate.
+
+Close the page with a `## Next steps` list of three links: the how-to section "Get a certificate without a domain name" (`/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name`), the upgrade guide (`/operators/changelog#ip-address-certificates`) and the Ansible page (`/operators/orchestration/ansible`).
+
+- [ ] **Step 4: Check the copy against the writing rules.**
+
+```bash
+PAGE=documentation/docs/content/operators/nodes/nym-node/configuration/ip-certificates.mdx
+grep -n "phase [0-9]" "$PAGE"
+grep -n " -- " "$PAGE"
+grep -n $'\xe2\x80\x94' "$PAGE"
+grep -c "^diataxis: explanation$" "$PAGE"
+grep -c '^## .* \[#' "$PAGE"
+```
+
+Expected: no line from the first three (phase numbers, a spaced double hyphen, an em dash), `1`, and `8` (the eight sections; `## Next steps` has no anchor). Then read the page once more for the rules of the docs: British English, short active sentences, no marketing tone, one paragraph a line with no hard wrap.
+
+- [ ] **Step 5: Verify the docs site.** These are the commands of the docs CI (`.github/workflows/ci-docs.yml`: "Verify doc versions", "Install project dependencies", "Build project") and the lint for how-to pages (`lint:runbooks` in `documentation/docs/package.json`). Node must be `^22.18` or `>=23.6`, pnpm `11.1.2`.
+
+```bash
+documentation/scripts/verify-doc-versions.sh
+cd documentation/docs
+pnpm i
+pnpm run lint:runbooks > /tmp/runbooks-after.txt; echo "lint exit $?"
+pnpm run build; echo "build exit $?"
+find .next/server/app -path '*nym-node/configuration/ip-certificates*' | head -1
+grep -rl "steps-to-get-an-ip-certificate" .next/server/app/operators | head -1
+```
+
+Expected:
+
+- `verify-doc-versions.sh` exits 0.
+- `pnpm run build` prints `build exit 0`, with no `Module not found` and no MDX compile error. A wrong snippet import path or a bare `<NAME>` outside a code span fails here.
+- `find` prints one path: the build made the new page. `grep` prints one path: the changelog holds the new section (run this line after Task 13, step 7).
+- `lint:runbooks` checks pages with `diataxis: how-to` or `tutorial`. The new page and the changelog are not of those types, so it reports no fault for them. Compare its result with the same command on the commit before Task 12: the exit code is the same, and `proxy-configuration.mdx` has no fault that it did not have before. Nobody has recorded that baseline. Record it first in a second worktree at that commit, and put both counts in the commit message.
+
+Then start `pnpm dev`, open `http://localhost:3000/docs/operators/nodes/nym-node/configuration/ip-certificates` and `http://localhost:3000/docs/operators/changelog`, and check by eye: the sidebar entry, the eight sections, the "Manual steps" and "Ansible" tabs, and that each link of the Changes list opens its target. If the dev server uses another base path, take it from `basePath` in `documentation/docs/next.config.*`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add documentation/docs/content/operators/nodes/nym-node/configuration
+git commit -m "Operator docs: explanation page for IP address certificates"
 ```
 
 ## Acceptance map
@@ -683,3 +912,5 @@ git commit -m "Manual setup without a hostname, and the IP certificate upgrade g
 | Client connects to a hostname gateway without an IP attempt | Task 9 test, Task 11, step 5 |
 | IPv6 challenge fails: IPv4-only certificate, only IPv4 covered | Task 3, step 7; Task 5, step 4 |
 | Three renewal cycles, no rate limit | Task 3, step 8 |
+| The docs state that port 80 must be reachable on every address in the certificate (phase 2, item 1) | Task 12, step 6; Task 13, steps 4 to 6; Task 14, step 3 |
+| Each operator-facing change ships an upgrade guide with a callout, a Changes list, two tabs and a Validate step (Constraints) | Task 13, steps 4 to 8 |

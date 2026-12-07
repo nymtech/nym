@@ -2,29 +2,29 @@
 
 ## MODIFIED Requirements
 
-### Requirement: A gateway has up to three listeners, tried in order
+### Requirement: A gateway has two listeners, tried in order
 
-The client SHALL hold a gateway's listeners as `GatewayListeners { primary, tls_fallback, fallback }` (`RoutingNode::entry_listeners`). When the gateway has `wss://` candidates, `primary` SHALL be the first, `tls_fallback` the second when there is one, and `fallback` the plain `ws://` address. When it has none, `primary` and `fallback` SHALL be the `ws://` addresses. When connecting, the client SHALL try `primary`, then `tls_fallback`, then `fallback`.
+The client SHALL hold a gateway's listeners as `GatewayListeners { primary, fallback }`, built from `RoutingNode::ws_entry_address_with_fallback(prefer_ipv6, no_hostname)`, or from `RoutingNode::wss_entry_address_with_fallback(prefer_ipv6, no_hostname)` when the client sets `must_use_tls`. When the gateway announces a WSS port, `primary` SHALL be `wss://<announced ip>:<wss_port>`, and `fallback` SHALL be `wss://<hostname>:<wss_port>` when the gateway has a hostname and the client does not set `no_hostname`, otherwise `ws://<announced ip>:<ws_port>`, or no `fallback` when the client sets `must_use_tls`. When the gateway announces no WSS port, `primary` and `fallback` SHALL be the addresses the client used before phase 2. When connecting, the client SHALL try `primary`, then `fallback`.
 
-The client SHALL move to the next listener only when it cannot open a TCP connection to the current one: a DNS failure, no address, a refused connection, an unreachable host or a timeout. A failure after the TCP connection is open (a TLS failure, a certificate validation failure, or a failed WebSocket upgrade) MUST end the attempt for that gateway with that error, and the client MUST NOT try a further listener. This rule holds between every pair of listeners, including from `wss://<ip>` to `wss://<hostname>`.
+The client SHALL move to `fallback` only when it cannot open a TCP connection to `primary`: a DNS failure, no address, a refused connection, an unreachable host or a timeout. A failure after the TCP connection is open (a TLS failure, a certificate validation failure, or a failed WebSocket upgrade) MUST end the attempt for that gateway with that error, and the client MUST NOT try `fallback`. This rule holds for both kinds of `fallback`, `wss://<hostname>` and `ws://<ip>`. Every announced address of a gateway that announces a WSS port must be covered by its certificate, so a gateway with a hostname and no IP certificate is not reachable through `fallback` under this rule.
 
 When plain `ws://` is not allowed (see "Plain ws is off by default"), the client MUST skip every listener with scheme `ws`.
 
-#### Scenario: A covered address and a hostname
-- **WHEN** a gateway has hostname `gateway.example`, covered address `1.2.3.4` and WSS port 9001
-- **THEN** `primary` is `wss://1.2.3.4:9001`, `tls_fallback` is `wss://gateway.example:9001` and `fallback` is `ws://1.2.3.4:9000`
+#### Scenario: A WSS port and a hostname
+- **WHEN** a gateway has hostname `gateway.example`, announced address `1.2.3.4` and WSS port 9001
+- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `wss://gateway.example:9001`
 
-#### Scenario: A gateway without a WSS port
-- **WHEN** a gateway announces no WSS port
-- **THEN** `primary` is a `ws://` address and `tls_fallback` is absent
+#### Scenario: A WSS port and no hostname
+- **WHEN** a gateway has announced address `1.2.3.4`, WSS port 9001 and no hostname
+- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `ws://1.2.3.4:9000`
 
-#### Scenario: A refused TCP connection moves to the next listener
-- **WHEN** the TCP connection to `primary` is refused and `tls_fallback` accepts
-- **THEN** the client connects through `tls_fallback` and makes no connection to `fallback`
+#### Scenario: A refused TCP connection moves to the fallback
+- **WHEN** the TCP connection to `primary` is refused and `fallback` accepts
+- **THEN** the client connects through `fallback`
 
 #### Scenario: An untrusted certificate does not fall back
 - **WHEN** `primary` accepts the TCP connection and presents a certificate the client does not trust
-- **THEN** the attempt fails with an error that names the certificate, and no connection is made to any other listener
+- **THEN** the attempt fails with an error that names the certificate, and no connection is made to `fallback`, whether it is `wss://<hostname>` or `ws://<ip>`
 
 #### Scenario: Bytes that are not TLS do not fall back
 - **WHEN** `primary` accepts the TCP connection and answers with bytes that are not a TLS handshake

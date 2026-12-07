@@ -16,7 +16,7 @@ Every hostless gateway can get an IP certificate, on any supported distro. A gat
 - **Preference by filter.** When at least one gateway announces WSS, selection returns only those. When none does, it returns all, so a network with no WSS still works while `allow_plain_ws` is true. A gateway the user names is used as named.
 - **A setting, not a removal.** `allow_plain_ws` keeps local and test networks working after the default changes.
 - **A stored `ws://` registration is refused, not silently used.** The error names the address and tells the user to choose a gateway that announces WSS.
-- **The uncovered-address check stays a failure under the new default.** A hostless gateway with an IPv4-only certificate and an announced IPv6 address fails its run until the operator covers the address, stops announcing it, or sets the listener public on purpose. A silent public listener would hide an inventory that announces an address clients cannot use.
+- **The uncovered-address check stays a failure under the new default.** Every announced address must be covered by the certificate. A gateway with an IPv4-only certificate and an announced IPv6 address fails its run until the operator covers the address or stops announcing it. A silent public listener would hide an inventory that announces an address clients cannot use.
 - **The operator default flips with the client default.** The phase 4 guard stays: the listener moves to localhost only when nginx serves a valid WSS certificate.
 
 ## Network monitor liveness (resolved 2026-12-07)

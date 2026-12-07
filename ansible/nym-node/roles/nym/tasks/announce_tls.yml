@@ -1,0 +1,47 @@
+---
+# Announces WSS, the addresses the IP address certificate covers and the HTTPS port.
+# The nginx role includes this file once the IP address certificate exists.
+# nym-node is restarted only when its config file changes.
+
+# a run with --tags nginx skips config.yml, which sets this
+- name: Check whether nym-node knows the TLS announcement flags
+  command: "{{ nym_install_dir }}/nym-node run --help"
+  register: nym_node_run_help_announce
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: nym_node_tls_announce is not defined
+
+- name: Set whether nym-node knows the TLS announcement flags
+  set_fact:
+    nym_node_tls_announce: "{{ '--announce-wss-covered-ips' in nym_node_run_help_announce.stdout | default('') }}"
+  when: nym_node_tls_announce is not defined
+
+- name: Read the nym-node config before the announcement
+  stat:
+    path: "{{ nym_node_config_file }}"
+    checksum_algorithm: sha256
+  register: nym_config_before
+
+- name: Announce WSS, the covered addresses and the HTTPS port
+  command:
+    cmd: >-
+      {{ nym_install_dir }}/nym-node run
+      --mode {{ mode }}
+      -w --init-only
+      --announce-wss-port {{ wss_port }}
+      {% if nym_node_tls_announce | default(false) | bool %}--announce-wss-covered-ips {{ wss_covered_ips | join(',') }}
+      --announce-https-port {{ nginx_https_port }}{% endif %}
+  changed_when: false
+
+- name: Read the nym-node config after the announcement
+  stat:
+    path: "{{ nym_node_config_file }}"
+    checksum_algorithm: sha256
+  register: nym_config_after
+
+- name: Restart nym-node to publish the announcement
+  systemd:
+    name: nym-node
+    state: restarted
+  when: nym_config_before.stat.checksum | default('') != nym_config_after.stat.checksum | default('')

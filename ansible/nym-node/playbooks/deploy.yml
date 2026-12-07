@@ -13,12 +13,12 @@
 
     # nginx: landing page, reverse proxy and WSS. Runs on every gateway (entry
     # and exit). Off for mixnodes by default - set nginx_enabled=true in the
-    # inventory if your mixnode has a hostname and should get the reverse proxy
-    # needs `hostname` (DNS pointing to the node) and `email` for the certificate;
-    # skipped when no hostname is set
+    # inventory if your mixnode should get the reverse proxy.
+    # Needs `email` for the certificates. Every node gets an IP address certificate;
+    # a node with a `hostname` (DNS pointing to the node) also gets a hostname certificate
     - role: nginx
       tags: nginx
-      when: (nginx_enabled | default(mode != 'mixnode') | bool) and (hostname | default('') | length > 0)
+      when: nginx_enabled | default(mode != 'mixnode') | bool
     # NTM runs on exit gateways and WireGuard entry gateways and owns their firewall
     # A non-WireGuard entry-gateway is ufw-managed (see roles/nym/tasks/main.yml)
     # Mixnodes never run NTM, even if wireguard_enabled is set
@@ -28,9 +28,9 @@
     - role: quic
       when: mode != 'mixnode' and (wireguard_enabled | default(false) | bool)
 
-  # A certbot error in the nginx role does not stop the tunnel and quic roles, so the host
-  # is not left half configured. The play fails for that host here, with certbot's error.
-  # Tagged always so that a run with -t nginx also reports it.
+  # A certbot or lego error in the nginx role does not stop the tunnel and quic roles, so
+  # the host is not left half configured. The play fails for that host here, with the
+  # error. Tagged always so that a run with -t nginx also reports it.
   post_tasks:
     - name: Fail on a certbot error
       fail:
@@ -41,4 +41,9 @@
       fail:
         msg: "{{ nginx_cert_key_problem }}"
       when: nginx_cert_key_problem is defined
+      tags: always
+    - name: Fail on an IP address certificate error
+      fail:
+        msg: "lego failed on {{ inventory_hostname }}: {{ lego_error | default('') }}"
+      when: lego_result is defined and lego_result.rc | default(0) != 0
       tags: always

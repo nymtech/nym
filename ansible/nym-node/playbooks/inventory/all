@@ -22,6 +22,7 @@
 ## email, ansible_user, moniker, description,  mode, wireguard_enabled
 ## nginx_enabled: landing page + reverse proxy + WSS, default true for gateways, false for mixnodes
 ## announce_wss: announce the WSS port to clients, default follows nginx; set true if you run your own WSS proxy
+## public_ipv6: the node's public IPv6 address, announced and put in the IP address certificate; set it only when port 80 is reachable on it
 
 ## --PRIORITY ORDER--
 ## anything setup globaly can be overwritten in this file per node  

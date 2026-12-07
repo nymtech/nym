@@ -1,18 +1,19 @@
 server {
-    listen 80;
-    listen [::]:80;
+    listen 80{{ ' default_server' if nginx_site.default_server else '' }};
+    listen [::]:80{{ ' default_server' if nginx_site.default_server else '' }};
 
-    server_name {{ hostname }};
+    server_name {{ nginx_site.server_name }};
 
-    root /var/www/{{ hostname }};
+    root {{ nginx_site.web_root }};
     index index.html;
 
+    # must stay a ^~ match ahead of the proxy below: http-01 for hostname and IP certificates
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         try_files $uri =404;
     }
 
-{% if nginx_https_port | int == 443 %}
+{% if nginx_https_port | int == 443 and nginx_site_tls | default(true) | bool %}
     location / {
         return 301 https://$host$request_uri;
     }

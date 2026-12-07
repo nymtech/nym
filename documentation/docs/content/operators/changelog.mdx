@@ -3,7 +3,7 @@ title: "Nym Node Changelog & Release History"
 description: "Complete changelog for Nym node releases, binary updates, SDK changes, and network upgrades. Sorted newest first with links to relevant documentation."
 schemaType: "TechArticle"
 section: "Operators"
-lastUpdated: "2026-02-01"
+lastUpdated: "2026-12-07"
 diataxis: reference
 ---
 
@@ -22,6 +22,9 @@ import CVENginx2ManualFix from 'components/operators/snippets/cve-nginx2root-fix
 import CVENginx2AnsibleFix from 'components/operators/snippets/ansible-cve-nginx2root-fix.mdx';
 import BridgeUpgradeManual from 'components/operators/snippets/bridge-upgrade-manual.mdx';
 import BridgeUpgradeAnsible from 'components/operators/snippets/bridge-upgrade-ansible.mdx';
+import PqTlsChangelog from 'components/operators/snippets/pq-tls-changelog.mdx';
+import PqTlsUpgradeManual from 'components/operators/snippets/pq-tls-upgrade-manual.mdx';
+import PqTlsUpgradeAnsible from 'components/operators/snippets/pq-tls-upgrade-ansible.mdx';
 
 
 
@@ -34,6 +37,23 @@ This page displays a full list of all the changes during our release cycle from 
 **Note:** Any information published on this page was up to date at the time of writing. We do *not* maintain changelog retrospectively.
 
 <VarInfo />
+
+## Post-Quantum TLS Upgrade Guide [#post-quantum-tls-upgrade-guide]
+
+<PqTlsChangelog />
+
+### Steps to Upgrade Gateway TLS [#steps-to-upgrade-gateway-tls]
+
+<div>
+  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+    <MyTab>
+<PqTlsUpgradeManual />
+    </MyTab>
+    <MyTab>
+<PqTlsUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
 
 ## Nym Bridges Upgrade & Implementation Guide
 

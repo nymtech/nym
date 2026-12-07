@@ -1,0 +1,57 @@
+---
+# Deploys the HTTP vhosts, enables the HTTPS and WSS vhosts of every site whose certificate
+# exists, and disables them for a site without one. site.yml imports this file twice: before
+# the certificate requests, so that HTTPS and WSS stay up while the ACME clients run, and
+# after them.
+
+- name: Check which certificates exist
+  stat:
+    path: "{{ nginx_site.fullchain }}"
+  loop: "{{ nginx_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.name }}"
+  register: nginx_cert_stat
+
+- name: Sort the sites by certificate
+  set_fact:
+    nginx_tls_sites: "{{ nginx_cert_stat.results | selectattr('stat.exists') | map(attribute='nginx_site') | list }}"
+    nginx_plain_sites: "{{ nginx_cert_stat.results | rejectattr('stat.exists') | map(attribute='nginx_site') | list }}"
+
+# the HTTP vhost of a site redirects to HTTPS on 443 only once its certificate exists
+- name: Deploy HTTP vhost
+  template:
+    src: "{{ nginx_site.site_template }}"
+    dest: "/etc/nginx/sites-available/{{ nginx_site.name }}"
+    mode: "0644"
+  loop: "{{ nginx_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.name }}"
+  vars:
+    nginx_site_tls: "{{ nginx_site in nginx_tls_sites }}"
+  notify: Restart nginx
+
+- name: Enable HTTP vhost (force correct symlink)
+  file:
+    src: "/etc/nginx/sites-available/{{ nginx_site.name }}"
+    dest: "/etc/nginx/sites-enabled/{{ nginx_site.name }}"
+    state: link
+    force: true
+  loop: "{{ nginx_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.name }}"
+  notify: Restart nginx
+
+- name: Disable the HTTPS and WSS vhosts of a site without a certificate
+  file:
+    path: "/etc/nginx/sites-enabled/{{ item.0[item.1] }}"
+    state: absent
+  loop: "{{ nginx_plain_sites | product(['ssl_name', 'wss_name']) | list }}"
+  loop_control:
+    label: "{{ item.0[item.1] }}"
+  notify: Restart nginx
+
+- name: Deploy the HTTPS and WSS vhosts of a site with a certificate
+  import_tasks: tls-vhosts.yml

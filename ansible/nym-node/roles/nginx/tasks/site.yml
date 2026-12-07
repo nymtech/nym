@@ -1,0 +1,172 @@
+---
+- name: Install nginx and certbot
+  apt:
+    name:
+      - nginx
+      - certbot
+      - python3-certbot-nginx
+    state: present
+    update_cache: yes
+
+- name: Detect the OpenSSL version nginx runs with
+  import_tasks: openssl.yml
+
+- name: Ensure nginx snippets directory exists
+  file:
+    path: /etc/nginx/snippets
+    state: directory
+    mode: "0755"
+
+# own SSL defaults - don't rely on certbot files
+- name: Install Nym SSL options snippet
+  template:
+    src: nym-ssl-options.conf.j2
+    dest: /etc/nginx/snippets/nym-ssl-options.conf
+    mode: "0644"
+  notify: Restart nginx
+
+- name: Report hosts without post-quantum key exchange
+  debug:
+    msg: >-
+      This host has no post-quantum key exchange. nginx runs with OpenSSL
+      {{ nginx_openssl_version }}, and ML-KEM in TLS needs OpenSSL 3.5 or later.
+      Upgrade the host to Ubuntu 26.04 or Debian 13.
+  when: not nginx_openssl_pq | bool
+
+- name: Ensure web root directories exist
+  file:
+    path: "{{ nginx_site.web_root }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ nginx_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.web_root }}"
+
+# render every template once before anything is changed: a missing or broken
+# (custom) template stops the role here, not after HTTPS/WSS have been disabled
+- name: Check the landing page template renders
+  template:
+    src: "{{ nginx_landing_template }}"
+    dest: /tmp/nym-nginx-template-check
+  check_mode: true
+  changed_when: false
+
+- name: Check the vhost templates render
+  template:
+    src: "{{ item.0[item.1] }}"
+    dest: /tmp/nym-nginx-template-check
+  vars:
+    nginx_site: "{{ item.0 }}"
+  loop: "{{ nginx_sites | product(['site_template', 'ssl_template', 'wss_template']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.0[item.1] }}"
+  check_mode: true
+  changed_when: false
+
+# Going back to HTTPS on 443 while the bridge holds 443: let the bridge script release it
+# first (it removes its TLS/443 listener), otherwise nginx can't bind 443.
+- name: Check whether the bridge holds port 443
+  shell: "ss -ltnpH 'sport = :443' | grep -q '\"nym-bridge\"'"
+  register: bridge_on_443
+  changed_when: false
+  failed_when: false
+  when: nginx_https_port | int == 443
+
+- name: Release port 443 from the bridge
+  command:
+    argv:
+      - "{{ nym_install_dir }}/quic_bridge_deployment.sh"
+      - full_bridge_setup
+  environment:
+    NONINTERACTIVE: "1"
+    HTTPS_PORT: "443"
+  when:
+    - nginx_https_port | int == 443
+    - bridge_on_443.rc | default(1) == 0
+
+- name: Deploy landing page
+  template:
+    src: "{{ nginx_landing_template }}"
+    dest: "{{ nginx_site.web_root }}/index.html"
+    mode: "0644"
+  loop: "{{ nginx_sites }}"
+  loop_control:
+    loop_var: nginx_site
+    label: "{{ nginx_site.web_root }}"
+  notify: Restart nginx
+
+# remove default site - safe on fresh + redeploy
+- name: Disable default nginx site symlink
+  file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Restart nginx
+
+- name: Remove default nginx site definition if present
+  file:
+    path: /etc/nginx/sites-available/default
+    state: absent
+  notify: Restart nginx
+
+# with a certificate the TLS vhosts stay enabled, so the restart below and the ACME
+# clients (re-issue included) keep HTTPS and WSS up, and the HTTP-stage nginx -t also
+# checks them with the current SSL snippet. tls-state.yml also deploys the HTTP vhosts.
+- name: Set the TLS vhosts for the existing certificates
+  import_tasks: tls-state.yml
+
+- name: Ensure nginx is enabled and running (needed for ACME http-01)
+  service:
+    name: nginx
+    state: started
+    enabled: yes
+
+- name: Validate nginx configuration (HTTP stage)
+  command: nginx -t
+  changed_when: false
+
+- name: Flush handlers (ensure HTTP is active before the ACME clients)
+  meta: flush_handlers
+
+- name: Obtain the hostname certificate
+  import_tasks: certificate.yml
+  when: hostname | default('') | length > 0
+
+- name: Obtain the IP address certificate
+  import_tasks: ip_certificate.yml
+
+- name: Set the TLS vhosts for the new certificates
+  import_tasks: tls-state.yml
+
+- name: Validate nginx configuration (final)
+  command: nginx -t
+  changed_when: false
+
+- name: Flush handlers (apply restart after successful tests)
+  meta: flush_handlers
+  
+
+# a node announces no address its IP address certificate leaves out: clients take
+# wss://<announced address>, and the network monitor penalises an address that fails
+# the TLS handshake. The node then does not announce WSS, and the post_tasks of
+# deploy.yml fail the host with this error at the end of the play
+- name: Keep the addresses the IP address certificate does not cover
+  set_fact:
+    ip_cert_uncovered_error: >-
+      The IP address certificate does not cover {{ ip_cert_addresses | difference(ip_cert_covered) | join(', ') }}.
+      Open tcp/80 on that address and run again, or stop announcing it.
+  when:
+    - mode | default('') != 'mixnode'
+    - nginx_ip_cert_present | bool
+    - ip_cert_addresses | difference(ip_cert_covered) | length > 0
+
+- name: Announce WSS
+  include_role:
+    name: nym
+    tasks_from: announce_tls
+  when:
+    - mode | default('') != 'mixnode'
+    - nginx_ip_cert_present | bool
+    - ip_cert_covered | length > 0
+    - ip_cert_uncovered_error is not defined
+    - not ansible_check_mode

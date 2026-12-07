@@ -1,0 +1,41 @@
+import { Steps } from 'nextra/components';
+
+For every gateway, with or without a hostname. A gateway that has a hostname keeps its hostname certificate. Mixnodes without `nginx_enabled=true` need no change.
+
+<Steps>
+#### Update the playbooks [#ip-certificate-ansible-update-the-playbooks]
+- In your clone of the [nym repository](https://github.com/nymtech/nym/tree/develop/ansible/nym-node), pull the latest `ansible/nym-node`:
+```sh
+git pull
+```
+
+#### Open port 80 at your provider [#ip-certificate-ansible-open-port-80]
+- Open `tcp/80` in the firewall or security group of your provider, for IPv4 and, if the node has a public IPv6 address, for IPv6. Let's Encrypt connects to it when it issues the certificate and at every renewal.
+- Also open `tcp/9001`, and `tcp/8443` or `tcp/443`.
+
+#### Set the variables [#ip-certificate-ansible-set-the-variables]
+- Keep `hostname=""` for a node without a domain name. A node with a `hostname` keeps it.
+- Optional: set `public_ipv6=<PUBLIC_IPV6>` for each host that has a public IPv6 address with port `80` reachable.
+
+#### Run the node and nginx roles [#ip-certificate-ansible-run-the-roles]
+- From `ansible/nym-node/playbooks`:
+```sh
+ansible-playbook deploy.yml -l <INVENTORY_HOST>
+```
+- Run without `-t nginx` the first time after this upgrade: the `nym` role passes `public_ipv6` to `nym-node`.
+- Read the end of the play output. A line `The WSS certificate does not cover` names an address that clients reach over `ws://` only.
+
+#### Validate [#ip-certificate-ansible-validate]
+- From the control machine:
+```sh
+ansible <INVENTORY_HOST> -b -m shell -a "/usr/local/bin/lego --version; systemctl is-active lego-renew.timer; ss -lntup | grep nginx"
+ansible <INVENTORY_HOST> -m shell -a "curl -s http://127.0.0.1:8080/api/v1/gateway/client-interfaces/mixnet-websockets"
+openssl s_client -connect <PUBLIC_IP>:9001 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate
+openssl s_client -connect <PUBLIC_IP>:9001 -verify_return_error -verify_ip <PUBLIC_IP> </dev/null 2>/dev/null | grep 'Verify return code'
+openssl s_client -connect <PUBLIC_IP>:<HTTPS_PORT> -verify_return_error -verify_ip <PUBLIC_IP> </dev/null 2>/dev/null | grep 'Verify return code'
+curl -s -o /dev/null -w '%{http_code}\n' http://<PUBLIC_IP>/.well-known/acme-challenge/missing
+```
+- Expect the same output as in the [Validate step of the manual tab](#ip-certificate-manual-validate). With `nginx_https_port: 443`, `nginx` is on `tcp/443` in place of `8443`, and `"https_port"` is `443`.
+</Steps>
+
+A failed `lego` download or checksum check stops the play for that host before the `nginx` configuration changes. The roles after `nginx` do not run on that host. A failed certificate request fails the play for that host with `lego failed on <INVENTORY_HOST>:` followed by the error. Run the playbook again after you fix the cause.

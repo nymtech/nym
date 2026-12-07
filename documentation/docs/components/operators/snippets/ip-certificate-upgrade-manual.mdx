@@ -1,0 +1,90 @@
+import { Steps } from 'nextra/components';
+
+For every gateway, with or without a hostname. A gateway that has a hostname keeps its hostname certificate. Mixnodes need no change. Run everything as `root`, in this order.
+
+<Steps>
+#### Open port 80 at your provider [#ip-certificate-manual-open-port-80]
+- Open `tcp/80` in the firewall or security group of your provider, for IPv4 and, if the node has a public IPv6 address, for IPv6. Let's Encrypt connects to it when it issues the certificate and at every renewal.
+- Check that the server can reach the `lego` download. The command prints an HTTP status line:
+```sh
+curl -sI https://github.com | head -1
+```
+
+#### Run the nginx script [#ip-certificate-manual-run-the-nginx-script]
+```sh
+curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh -o setup-nginx-proxy-wss.sh
+EMAIL=<EMAIL> PUBLIC_IPV6=<PUBLIC_IPV6> bash setup-nginx-proxy-wss.sh
+```
+- Leave out `PUBLIC_IPV6=<PUBLIC_IPV6>` when the node has no public IPv6 address. Put `HOSTNAME=<HOSTNAME>` in front of `bash` when the node has a hostname. The script also reads `HOSTNAME`, `PUBLIC_IP`, `PUBLIC_IPV6`, `MODE` and `HTTPS_PORT` from `env.sh` in the current directory.
+- The script installs the pinned `lego` release into `/usr/local/bin` after a SHA-256 check, requests the certificate, installs `lego-renew.timer` and announces the certificate to `nym-node`.
+- WireGuard gateways get HTTPS on `8443`. `HTTPS_PORT=443` in front of `bash` keeps `443`.
+- A checksum error stops the script before it installs `lego` or changes the `nginx` configuration.
+- When the request for all addresses fails, the script requests a certificate for the IPv4 address only and prints `The WSS certificate does not cover` followed by the IPv6 address. When that request fails too, the script prints `lego failed` and exits with a non-zero code.
+
+#### Set up nginx by hand? [#ip-certificate-manual-nginx-by-hand]
+- The port `80` server block needs the challenge location ahead of the proxy to `nym-node`:
+```nginx
+location ^~ /.well-known/acme-challenge/ {
+    root /var/www/nym-ip;
+    default_type "text/plain";
+    try_files $uri =404;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:8080;
+}
+```
+- The `lego` install, the certificate request, the `ssl_certificate` paths and the renewal timer are in [Get a certificate without a domain name](/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name).
+
+#### Announce the certificate [#ip-certificate-manual-announce]
+- The script does this step. Do it yourself only when you set up nginx by hand:
+```sh
+nym-node run --mode <MODE> -w --init-only --announce-wss-port 9001 --announce-wss-covered-ips <PUBLIC_IP>,<PUBLIC_IPV6> --announce-https-port <HTTPS_PORT>
+systemctl restart nym-node
+```
+- List only the addresses that the certificate covers. The Validate step shows them. Do not announce an address that clients cannot connect on.
+
+#### Open the ports on the host [#ip-certificate-manual-open-the-ports]
+- On a node with Network Tunnel Manager, open the ports on the host. The command already opens `80`, `8443` and `9001`:
+```sh
+./network-tunnel-manager.sh configure_network_firewall
+```
+- At your provider, open `tcp/9001` and `tcp/8443` or `tcp/443` next to `tcp/80`.
+- Keep `tcp/9000` open. Clients older than release **SUPPLIED DURING BUILDING: the client release that connects over wss to IP addresses** reach a gateway without a hostname over `ws://` only.
+
+#### Validate [#ip-certificate-manual-validate]
+- On the node:
+```sh
+/usr/local/bin/lego --version
+systemctl is-active lego-renew.timer
+systemctl list-timers lego-renew.timer --no-pager
+ss -lntup | grep nginx
+openssl s_client -connect <PUBLIC_IP>:9001 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate
+openssl s_client -connect <PUBLIC_IP>:9001 -verify_return_error -verify_ip <PUBLIC_IP> </dev/null 2>/dev/null | grep 'Verify return code'
+openssl s_client -connect <PUBLIC_IP>:<HTTPS_PORT> -verify_return_error -verify_ip <PUBLIC_IP> </dev/null 2>/dev/null | grep 'Verify return code'
+curl -s http://127.0.0.1:8080/api/v1/gateway/client-interfaces/mixnet-websockets
+```
+- From another machine, for port `80`:
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' http://<PUBLIC_IP>/.well-known/acme-challenge/missing
+curl -g -s -o /dev/null -w '%{http_code}\n' 'http://[<PUBLIC_IPV6>]/.well-known/acme-challenge/missing'
+```
+- Expect, for each command in order:
+  - `lego version` followed by the pinned version (**SUPPLIED DURING BUILDING: the lego release pinned in `lego_version`**) and the platform, for example `linux/amd64`.
+  - `active`.
+  - One line for `lego-renew.timer`, with the next run at most seven hours ahead.
+  - `nginx` on `tcp/80`, `<HTTPS_PORT>` and `9001`.
+  - The addresses and the expiry date, about six days ahead. OpenSSL prints an IPv6 address in its long form:
+```text
+X509v3 Subject Alternative Name: critical
+    IP Address:<PUBLIC_IP>, IP Address:<PUBLIC_IPV6>
+notAfter=<DATE>
+```
+  - `Verify return code: 0 (ok)` for both ports.
+  - JSON with `"wss_port":9001`, `"wss_covered_ips":["<PUBLIC_IP>","<PUBLIC_IPV6>"]` (the IPv6 address only when the certificate covers it) and `"https_port":<HTTPS_PORT>`.
+  - `404` from both `curl` commands on port `80`: nginx answered. `000` means that port `80` is closed. Open it at your provider.
+- For IPv6, use `[<PUBLIC_IPV6>]:9001` and `-verify_ip <PUBLIC_IPV6>`.
+- An address that is missing from `wss_covered_ips` has port `80` closed. Open it and run the script again, or stop announcing that address.
+- With `HTTPS_PORT=443`, `nginx` is on `tcp/443` in place of `8443`, and `"https_port"` is `443`.
+- On a gateway with a hostname, `openssl s_client -connect <PUBLIC_IP>:9001 -servername <HOSTNAME>` shows the hostname certificate. Without `-servername`, it shows the IP certificate.
+</Steps>

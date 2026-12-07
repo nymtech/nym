@@ -1,0 +1,122 @@
+---
+title: "IP Address Certificates for Nym Gateways"
+sidebarTitle: "IP Address Certificates"
+description: "Why every Nym gateway can have a trusted TLS certificate for its IP addresses, how the certificate is issued and renewed, what the gateway announces, and what changes for clients."
+schemaType: "TechArticle"
+section: "Operators"
+lastUpdated: "SUPPLIED DURING BUILDING: the date you write the page, as YYYY-MM-DD"
+diataxis: explanation
+---
+
+import { Callout } from 'nextra/components';
+
+# IP Address Certificates
+
+Every gateway now gets a TLS certificate for its public IP addresses. A gateway without a domain name can then serve `wss://` and HTTPS. A hostname certificate is an optional extra. The upgrade steps are in the [changelog](/operators/changelog#steps-to-get-an-ip-certificate).
+
+## Why a gateway without a domain can have a certificate [#why]
+
+Let's Encrypt issues certificates for IP addresses. A gateway needs no domain name for a publicly trusted certificate.
+
+The certificate uses the Let's Encrypt `shortlived` profile: it is valid for 160 hours, about six days. It renews on its own. The key is ECDSA P-384.
+
+Every gateway gets the IP certificate, also a gateway with a hostname. A gateway with a hostname keeps its hostname certificate from certbot as well. nginx serves the IP certificate to a client that connects to an IP address, and the hostname certificate to a client that connects to the hostname. A Nym client that connects to an IP address sends no server name, so the IP certificate is on nginx's default server for each port.
+
+With the certificate, the gateway serves `wss://<PUBLIC_IP>:9001` and HTTPS on `443` or `8443`. Every supported distribution can do this: Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13.
+
+## How lego is installed [#lego]
+
+The ACME client for IP certificates is `lego`. The setup script and Ansible download one pinned release from the official GitHub releases (https://github.com/go-acme/lego/releases), for `amd64` or `arm64`.
+
+They check the SHA-256 of the download against the pinned value. The pinned value comes from the checksums file that the release publishes. Only then do they install the binary as `/usr/local/bin/lego`. A checksum mismatch or another CPU architecture stops the run before lego is installed and before the nginx configuration changes. nginx keeps serving its current configuration.
+
+The pinned version is **SUPPLIED DURING BUILDING: the lego release pinned in `lego_version`**. nginx, OpenSSL and certbot stay distribution packages. The host needs outgoing HTTPS to `github.com` for the download.
+
+The Ansible variables are `lego_version` and `lego_sha256`. The [Ansible page](/operators/orchestration/ansible#move-the-lego-pin) shows how to move the pin.
+
+## What port 80 must allow [#port-80]
+
+Let's Encrypt proves control of each address with an http-01 challenge. It connects to `tcp/80` on every address in the certificate and reads a file under `/.well-known/acme-challenge/`.
+
+<Callout type="warning" emoji="⚠️">
+Port `80` must accept inbound connections from any source, at issue and at every renewal, so it stays open. Open it in the firewall or security group of your provider, for IPv4 and for IPv6.
+</Callout>
+
+nginx serves the challenge from `/var/www/nym-ip`, and still serves the landing page on port `80`. If port `80` closes, renewal fails and the certificate expires within about six days.
+
+## IPv4 and IPv6 [#ipv4-and-ipv6]
+
+The tooling requests one certificate for the IPv4 address and, when `public_ipv6` (Ansible) or `PUBLIC_IPV6` (script) is set, the IPv6 address. If that request fails, for example because port `80` is closed on IPv6, it requests a certificate for the IPv4 address only. If that request fails too, the run fails.
+
+A later run requests a new certificate for all addresses while one of them is not covered. If that request fails and the certificate that exists covers the IPv4 address, the run keeps that certificate and does not fail.
+
+After an IPv4-only certificate, the node still announces its IPv6 address. Clients reach that address over `ws://` only, and the tooling prints a warning that names it.
+
+The rule: the addresses that a gateway announces must match what clients and monitors can connect on. A gateway must not announce an address that no announced transport can reach. There are three ways to resolve an address that the certificate does not cover:
+
+- Open port `80` on it and run the setup again.
+- Stop announcing it.
+- Keep `ws://` public.
+
+A later release refuses to bind `ws://` to localhost while an announced address is not covered.
+
+## Renewal [#renewal]
+
+A systemd timer, `lego-renew.timer`, runs four times a day. Each run renews only when the certificate is near the end of its life, then reloads nginx. Most runs do nothing. No operator action is needed.
+
+For the 160-hour certificate, `lego` renews when about half of its lifetime is left, about three days after issue. It renews earlier when Let's Encrypt asks for it through ACME Renewal Information. The setup run itself requests a certificate only when none exists, or when the certificate does not cover all of the node's addresses.
+
+The [Validate step](/operators/changelog#ip-certificate-manual-validate) of the upgrade guide shows the commands that print the timer and the expiry date.
+
+## What the gateway announces [#announced-fields]
+
+The node's self-described API has two new fields in its `mixnet_websockets` section (`/api/v1/gateway/client-interfaces/mixnet-websockets`):
+
+- `wss_covered_ips`: the IP addresses in the WSS certificate.
+- `https_port`: the port of the HTTPS vhost, `443` or `8443`.
+
+| Field | `nym-node` flag | Environment variable | `config.toml` key in `[gateway_tasks]` |
+|---|---|---|---|
+| `wss_covered_ips` | `--announce-wss-covered-ips` | `NYMNODE_ENTRY_ANNOUNCE_WSS_COVERED_IPS` | `announce_wss_covered_ips` |
+| `https_port` | `--announce-https-port` | `NYMNODE_ENTRY_ANNOUNCE_HTTPS_PORT` | `announce_https_port` |
+
+The node announces them only after the certificate exists. A gateway with a hostname announces them too. No bond change is needed.
+
+A node on a `nym-node` version older than **SUPPLIED DURING BUILDING: the nym-node version that ships these flags** does not announce them, and the tooling then leaves the flags out. Monitors that find no announced HTTPS port try `443`, then `8443`.
+
+## What clients do [#clients]
+
+A client from release **SUPPLIED DURING BUILDING: the client release that connects over wss to IP addresses** keeps two addresses for a gateway and tries them in order:
+
+| Gateway | First | Then |
+|---|---|---|
+| Lists covered addresses and has a hostname | `wss://<PUBLIC_IP>:9001` | `wss://<HOSTNAME>:9001` |
+| Lists covered addresses and has no hostname | `wss://<PUBLIC_IP>:9001` | `ws://<PUBLIC_IP>:9000` |
+| Lists no covered address, for example a gateway on an older `nym-node` | as before: `wss://<HOSTNAME>:9001` when the gateway has one | `ws://<PUBLIC_IP>:9000` |
+
+The client uses `wss://<PUBLIC_IP>:9001` only for an address that the gateway lists in `wss_covered_ips` and also announces. An IPv6 address has brackets: `wss://[<PUBLIC_IPV6>]:9001`.
+
+A gateway with a hostname and covered addresses gets no `ws://` connection from these clients. A gateway without a hostname still gets `ws://` when `wss://` fails.
+
+The client validates the certificate against the IP address. If a connection fails for any reason, a certificate that does not validate included, the client tries the second address.
+
+Older clients ignore the WSS port of a gateway without a hostname and connect over `ws://`, so port `9000` stays open for now.
+
+## What comes next [#what-comes-next]
+
+Two later changes have no date yet.
+
+First, the config score gains two penalties for gateways. One is for a gateway that still accepts `ws://` from the public internet. The other is for a gateway that does not negotiate ML-KEM key exchange, which needs Ubuntu 26.04 or Debian 13. Both start at zero and change no score. Nym announces the values and the dates in the [changelog](/operators/changelog) before they rise. An opt-in setting will bind `ws://` to localhost.
+
+Second, `ws://` is retired. Clients stop using it, and a gateway without a certificate then drops out of client selection. Nym announces those dates in the changelog too.
+
+| Gateway OS | ML-KEM key exchange | P-384 certificate | IP certificate | Without a hostname, clients use |
+|---|---|---|---|---|
+| Ubuntu 22.04, 24.04, 25.04, Debian 11, 12 | No | Yes | Yes (pinned lego binary) | `wss://<PUBLIC_IP>`. The ML-KEM penalty applies until the OS is upgraded |
+| Ubuntu 26.04, Debian 13 | Yes | Yes | Yes (pinned lego binary) | `wss://<PUBLIC_IP>` |
+
+## Next steps
+
+- [Get a certificate without a domain name](/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name)
+- [Upgrade guide](/operators/changelog#ip-address-certificates)
+- [Ansible](/operators/orchestration/ansible)

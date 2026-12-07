@@ -1,0 +1,21 @@
+import { Callout } from 'nextra/components';
+
+<Callout>
+**Every gateway can now have a trusted certificate for its IP addresses, with or without a domain name.** Let's Encrypt issues certificates for IP addresses. The setup script and Ansible request one for the public addresses of your node. Your gateway then serves `wss://<PUBLIC_IP>:9001` and HTTPS. A gateway that has a hostname keeps its hostname certificate and gets the IP certificate as well.
+
+**Open `tcp/80` in the firewall or security group of your provider, for IPv4 and for IPv6.** Let's Encrypt connects to port `80` on each address when it issues the certificate and at every renewal. The certificate is valid for about six days and renews on its own.
+
+**Please follow the [steps below](#steps-to-get-an-ip-certificate).** Read [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates) first. That page explains what changes on your server and what comes next.
+</Callout>
+
+**Changes**
+
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): runs with or without `HOSTNAME`, installs the pinned `lego` binary into `/usr/local/bin` after a checksum check, requests the IP certificate, sets up the renewal timer and announces the certificate to `nym-node`
+- [`nym-node-install.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-install.sh): passes `--announce-wss-port`, `--announce-wss-covered-ips` and `--announce-https-port` when the certificate exists, and an exit gateway no longer needs a hostname
+- [`nym-node-cli.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-cli.py): new `--public-ipv6`, nginx setup without `--hostname`
+- [Ansible](/operators/orchestration/ansible): the `nginx` role runs on every gateway, with or without a hostname; new `public_ipv6`, `lego_version` and `lego_sha256`
+- [`nym-node`](/operators/nodes/nym-node): from version **SUPPLIED DURING BUILDING: the nym-node version that ships these flags**, announces the addresses that the WSS certificate covers and the HTTPS port
+- Clients: from release **SUPPLIED DURING BUILDING: the client release that connects over wss to IP addresses**, connect to `wss://<PUBLIC_IP>:9001` first. The second try is `wss://<HOSTNAME>:9001` on a gateway with a hostname, with no `ws://`, and `ws://<PUBLIC_IP>:9000` on a gateway without one
+- [Get a certificate without a domain name](/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name): the commands for a manual setup
+- [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates): what changes on your server and what comes next. Read before you upgrade
+- [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh) and [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): no change

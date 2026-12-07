@@ -16,8 +16,8 @@
 - Certificate: Let's Encrypt profile `shortlived` (160 hours), P-384 key, http-01 challenge through a web root, IP addresses in the SAN.
 - lego flags (unverified, see Task 3): `--key-type ec384`, `--dynamic`, ARI on, `--renew-hook`.
 - Rate limits: 5 certificates per exact identifier set per 7 days, 50 new orders per IPv6 /64 per 7 days. No renewal job may request a certificate on every run.
-- A node with a hostname keeps its hostname certificate and gets no IP certificate.
-- Every gateway without a hostname can get an IP certificate. There is no ACME client detection and no skip path. A checksum mismatch or an unsupported CPU architecture fails the task before anything is installed.
+- Every node offers an IP certificate. A hostname certificate is an optional extra (changed 2026-12-07, during building; see the design's "Changes after planning"). A node with a hostname also keeps its certbot hostname certificate. nginx serves the IP certificate from the `default_server` blocks and the hostname certificate from a `server_name <hostname>` block, on the HTTPS port and on 9001. A failed IP certificate request fails the run. There is no opt-out to stay on `ws://` only.
+- Every gateway can get an IP certificate. There is no ACME client detection and no skip path. A checksum mismatch or an unsupported CPU architecture fails the task before anything is installed.
 - A client tries `wss://<ip>` only for an address in `wss_covered_ips` that is also in the node's announced addresses. IPv6 URLs use brackets: `wss://[2001:db8::1]:9001`.
 - New serde fields have defaults, so old nodes, old nym-api instances and old config files still parse. `BasicEntryInformation`, `SkimmedNodeV1`, `SkimmedNodeV2`, `WebSocketsV1` and `WebSocketsV2` do not change.
 - Monitors without an announced HTTPS port try 443, then 8443.
@@ -32,7 +32,7 @@
 2. A covered IP that the node does not announce (stale flag after an address change). Expected: the client ignores it. Test in Task 9 (`covered_ip_outside_announced_set_is_ignored`).
 3. A new client against a nym-api that has no `/v4` routes yet. Expected: it falls back to the v2 routes and connects as today. Test in Task 8 (`v4_error_falls_back_to_v2`).
 4. An old nym-node binary that does not know `--announce-wss-covered-ips` (operator pins `nym_version`). Expected: the role does not pass the flag and the node starts. Pinned by Task 5, step 1.
-5. A client database written before this release. Expected: the migration adds a nullable column and stored gateways still load. Test in Task 10 (`registration_without_tls_fallback_round_trips`).
+5. A client database written before this release. Expected: stored gateways still load. Since the change of 2026-12-07 (Task 10), phase 2 adds no column, so the store schema is the one from before this release.
 
 ## File Structure
 
@@ -446,7 +446,7 @@ git commit -m "validator-client: v4 skimmed node queries with a fallback to v2"
 - Produces:
   - `EntryDetails::wss_covered_ips: Vec<IpAddr>` (`#[serde(default)]`).
   - `impl TryFrom<&SkimmedNodeV3> for RoutingNode`. The existing `TryFrom<&SkimmedNodeV1>` sets an empty list.
-  - `pub struct EntryListeners { pub primary: String, pub tls_fallback: Option<String>, pub fallback: Option<String> }`.
+  - `pub struct EntryListeners { pub primary: String, pub fallback: Option<String> }`.
   - `pub fn wss_entry_addresses(&self, prefer_ipv6: bool) -> Vec<String>`.
   - `pub fn entry_listeners(&self, prefer_ipv6: bool, no_hostname: bool) -> Option<EntryListeners>`.
   - `ws_entry_address_tls()` returns the first element of `wss_entry_addresses(false)`. `ws_entry_address_with_fallback` is removed; its one caller moves to `entry_listeners` in Task 11.
@@ -456,21 +456,21 @@ Rules for `wss_entry_addresses`. With no `clients_wss_port`: empty. Otherwise, i
 1. One covered address. The usable set is the entries of `ip_addresses` that are also in `wss_covered_ips`. Pick from it as `ws_entry_address_no_tls` picks: the first IPv6 entry when `prefer_ipv6` and one exists, otherwise the first entry. Format `wss://{SocketAddr::new(ip, wss_port)}`.
 2. `wss://{hostname}:{wss_port}` when a hostname exists.
 
-Rules for `entry_listeners`. Take `wss_entry_addresses`, without the hostname entry when `no_hostname`. If it is not empty: `primary` is its first element, `tls_fallback` its second, `fallback` the `ws://` address of the first IP in preference order. If it is empty: the two `ws://` addresses the removed `ws_entry_address_with_fallback` returned, as `primary` and `fallback`. `None` when the node has no `entry`.
+Rules for `entry_listeners` (changed on 2026-12-07, during the build). With a covered address: `primary` is `wss://<covered ip>`, and `fallback` is `wss://<hostname>:<wss_port>` when the gateway has a hostname and `no_hostname` is not set, otherwise the `ws://` address of the first IP in preference order. Without a covered address: the two addresses the removed `ws_entry_address_with_fallback` returned, as `primary` and `fallback`. `None` when the node has no `entry`.
 
 - [ ] **Step 1: Write the failing tests** in `node.rs`. Extend the `gateway` helper with `ips: Vec<IpAddr>` and `covered: Vec<IpAddr>`:
 
 | Test | Node | Call | Expected |
 |---|---|---|---|
-| `hostless_covered_gateway_uses_wss_ip` | ips `[1.2.3.4]`, covered `[1.2.3.4]`, wss 9001, no hostname | `entry_listeners(false, false)` | primary `wss://1.2.3.4:9001`, tls_fallback `None`, fallback `ws://1.2.3.4:9000` |
+| `hostless_covered_gateway_uses_wss_ip` | ips `[1.2.3.4]`, covered `[1.2.3.4]`, wss 9001, no hostname | `entry_listeners(false, false)` | primary `wss://1.2.3.4:9001`, fallback `ws://1.2.3.4:9000` |
 | `ipv6_candidate_has_brackets` | ips `[1.2.3.4, 2001:db8::1]`, covered both | `wss_entry_addresses(true)` | `["wss://[2001:db8::1]:9001"]` |
 | `ipv4_is_used_without_ipv6_preference` | same | `wss_entry_addresses(false)` | `["wss://1.2.3.4:9001"]` |
 | `hostname_gateway_has_no_ip_candidate` | hostname `gateway.example`, covered `[]` | `wss_entry_addresses(false)` | `["wss://gateway.example:9001"]` |
-| `covered_ip_then_hostname` | hostname and covered `[1.2.3.4]` | `entry_listeners(false, false)` | primary `wss://1.2.3.4:9001`, tls_fallback `wss://gateway.example:9001`, fallback `ws://1.2.3.4:9000` |
+| `covered_ip_then_hostname` | hostname and covered `[1.2.3.4]` | `entry_listeners(false, false)` | primary `wss://1.2.3.4:9001`, fallback `wss://gateway.example:9001` (no `ws://`) |
 | `covered_ip_outside_announced_set_is_ignored` | ips `[1.2.3.4]`, covered `[5.6.7.8]`, no hostname | `wss_entry_addresses(false)` | `[]` |
 | `ipv4_only_certificate_ignores_ipv6_preference` | ips both, covered `[1.2.3.4]` | `wss_entry_addresses(true)` | `["wss://1.2.3.4:9001"]` |
-| `no_wss_port_means_no_wss` | covered `[1.2.3.4]`, wss `None` | `entry_listeners(false, false)` | primary `ws://1.2.3.4:9000`, tls_fallback `None` |
-| `no_hostname_flag_drops_the_hostname_candidate` | hostname and covered `[1.2.3.4]` | `entry_listeners(false, true)` | primary `wss://1.2.3.4:9001`, tls_fallback `None` |
+| `no_wss_port_means_no_wss` | covered `[1.2.3.4]`, wss `None` | `entry_listeners(false, false)` | primary `ws://1.2.3.4:9000`, fallback `None` |
+| `no_hostname_flag_drops_the_hostname_candidate` | hostname and covered `[1.2.3.4]` | `entry_listeners(false, true)` | primary `wss://1.2.3.4:9001`, fallback `ws://1.2.3.4:9000` |
 
 Port the two existing `ws_entry_address_with_fallback_*` tests (`node.rs:238-260`) to `entry_listeners` with the same expected addresses.
 
@@ -490,38 +490,25 @@ git add common/topology nym-node
 git commit -m "topology: build wss candidates from covered IP addresses, with IPv6 brackets"
 ```
 
-### Task 10: `GatewayListeners` gains `tls_fallback`, and the client tries the candidates in order
+### Task 10: the client tries `primary`, then `fallback` (two slots)
+
+Changed on 2026-12-07, during the build. The first version of this task added a third slot, `tls_fallback`, with a store migration, and walked the three slots in `connect_async_with_fallback`. That version was built and then removed: `GatewayListeners` keeps the two slots of the base branch, `primary` and `fallback`, and `connect_async_with_fallback`, the gateways store, its `.sqlx` data and the wasm store are the same as on the base branch. Task 9 puts `wss://<hostname>` in `fallback` behind a covered address.
 
 **Files:**
-- Modify: `common/client-libs/gateway-client/src/client/mod.rs:71-75`, `:200-212`; `common/client-libs/gateway-client/src/client/websockets.rs:133-166`; `common/client-libs/gateway-client/src/client/tests.rs:116`
-- Create: `common/client-core/gateways-storage/fs_gateways_migrations/20261207120000_add_tls_fallback_listener.sql`
-- Modify: `common/client-core/gateways-storage/src/types.rs:205-251`, `:410`; `common/client-core/gateways-storage/src/backend/fs_backend/manager.rs:163-199`; `common/client-core/gateways-storage/src/backend/fs_backend/mod.rs:224`
-- Modify (struct literals): `common/client-core/src/init/types.rs:85`, `:425`; `nym-api/src/network_monitor/monitor/sender.rs:64`
+- Modify: `common/client-libs/gateway-client/src/client/tests.rs`
 
-**Interfaces:**
-- Produces: `GatewayListeners { pub primary: Url, pub tls_fallback: Option<Url>, pub fallback: Option<Url> }`; `RawGatewayPublishedData::tls_fallback_listener: Option<String>`; column `remote_gateway_details.tls_fallback_listener TEXT` (nullable).
-- `connect_async_with_fallback` tries `primary`, then `tls_fallback`, then `fallback`, and returns the first success or the last error. In this phase any error moves on to the next candidate, as today. Phase 5, Task 1 narrows that rule.
+- [ ] **Step 1: Write the test.** `connection_falls_back_when_the_primary_refuses`: bind a `TcpListener` on `127.0.0.1:0` and drop it (a closed port) for `primary`, start `spawn_fake_gateway` for `fallback`, call `establish_connection()`, assert `Ok`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [ ] **Step 2: Run it.** `cargo test -p nym-gateway-client connection_falls_back`. Expected: PASS, because the base code already falls back.
 
-`common/client-libs/gateway-client/src/client/tests.rs`: `connection_falls_through_to_the_third_candidate`. Bind two `TcpListener`s on `127.0.0.1:0` and drop them (closed ports) for `primary` and `tls_fallback` (as `ws://` URLs), start `spawn_fake_gateway` for `fallback`, call `establish_connection()`, assert `Ok`.
-
-`common/client-core/gateways-storage/src/backend/fs_backend/mod.rs`: `tls_fallback_listener_round_trips` (store a registration with `tls_fallback: Some("wss://gateway.example:9001")`, load it, assert equality) and `registration_without_tls_fallback_round_trips` (`None` in, `None` out).
-
-- [ ] **Step 2: Run them.** `cargo test -p nym-gateway-client connection_falls_through && cargo test -p nym-client-core-gateways-storage tls_fallback`. Expected: compile errors.
-
-- [ ] **Step 3: Implement.** Migration: `ALTER TABLE remote_gateway_details ADD COLUMN tls_fallback_listener TEXT;` with the licence header of the neighbouring files. Add the column to the two SQL statements in `manager.rs` and to the row type. Regenerate the offline query data: `cd common/client-core/gateways-storage && cargo sqlx prepare` (the crate has a `.sqlx` directory; see its `build.rs` for the database URL it expects). Add the field to every struct literal the compiler reports.
-
-- [ ] **Step 4: Run the tests.** Expected: PASS.
-
-- [ ] **Step 5: fmt, clippy, tests, commit**
+- [ ] **Step 3: fmt, clippy, tests, commit.**
 
 ```bash
-cargo fmt -p nym-gateway-client -p nym-client-core-gateways-storage -p nym-client-core -p nym-api
-cargo clippy -p nym-gateway-client -p nym-client-core-gateways-storage -p nym-client-core -p nym-api --all-targets -- -D warnings
-cargo test -p nym-gateway-client -p nym-client-core-gateways-storage
-git add common/client-libs/gateway-client common/client-core nym-api
-git commit -m "gateway-client: a second TLS listener, tried between the primary and the ws fallback"
+cargo fmt -p nym-gateway-client
+cargo clippy -p nym-gateway-client --all-targets -- -D warnings
+cargo test -p nym-gateway-client
+git add common/client-libs/gateway-client
+git commit -m "gateway-client: test that a refused primary falls back"
 ```
 
 ### Task 11: Clients and monitors use the v4 nodes and the new listeners
@@ -545,18 +532,16 @@ fn hostless_covered_gateway_selects_wss_ip_with_ws_fallback() {
     let SelectedGateway::Remote { gateway_listeners, .. } =
         SelectedGateway::from_topology_node(node, false, false).unwrap() else { panic!() };
     assert_eq!(gateway_listeners.primary.as_str(), "wss://1.2.3.4:9001/");
-    assert_eq!(gateway_listeners.tls_fallback, None);
     assert_eq!(gateway_listeners.fallback.unwrap().as_str(), "ws://1.2.3.4:9000/");
 }
 
 #[test]
-fn must_use_tls_keeps_both_tls_candidates_and_no_ws() {
+fn must_use_tls_falls_back_to_wss_hostname() {
     let node = routing_node(Some("gateway.example"), vec!["1.2.3.4"], vec!["1.2.3.4"], Some(9001));
     let SelectedGateway::Remote { gateway_listeners, .. } =
         SelectedGateway::from_topology_node(node, true, false).unwrap() else { panic!() };
     assert_eq!(gateway_listeners.primary.as_str(), "wss://1.2.3.4:9001/");
-    assert_eq!(gateway_listeners.tls_fallback.unwrap().as_str(), "wss://gateway.example:9001/");
-    assert_eq!(gateway_listeners.fallback, None);
+    assert_eq!(gateway_listeners.fallback.unwrap().as_str(), "wss://gateway.example:9001/");
 }
 
 #[test]
@@ -573,7 +558,7 @@ fn must_use_tls_rejects_a_gateway_without_wss() {
 
 - [ ] **Step 2: Run them.** `cargo test -p nym-client-core init::types`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** `from_topology_node` builds its three URLs from `entry_listeners(prefer_ipv6, no_hostname)` and sets `fallback` to `None` when `must_use_tls`. `gateways_for_init` and `NymApiTopologyProvider::try_get_extended_topology` fetch through the `_v4_or_v2` methods of Task 8 and convert with `TryFrom<&SkimmedNodeV3>`. Remove the deprecated wrapper from Task 9. The network-monitor-v3 route client (`nym-network-monitor-v3/nym-network-monitor-route-client/src/session.rs:63-75`) calls `from_topology_node` and needs no change.
+- [ ] **Step 3: Implement.** `from_topology_node` builds its two URLs from `entry_listeners(prefer_ipv6, no_hostname)`. When `must_use_tls`, it takes them from `wss_candidates(prefer_ipv6, !no_hostname)` instead: `primary` is the first `wss://` candidate and `fallback` the second, so there is no `ws://`. With `must_use_tls` and `no_hostname` it uses the covered IP candidates only, and rejects a gateway without one (`UnsupportedWssProtocol`); test `must_use_tls_without_hostname_rejects_a_gateway_without_covered_ips`. `gateways_for_init` and `NymApiTopologyProvider::try_get_extended_topology` fetch through the `_v4_or_v2` methods of Task 8 and convert with `TryFrom<&SkimmedNodeV3>`. Remove the deprecated wrapper from Task 9. The network-monitor-v3 route client (`nym-network-monitor-v3/nym-network-monitor-route-client/src/session.rs:63-75`) calls `from_topology_node` and needs no change.
 
 - [ ] **Step 4: Run the tests and the workspace check.** `cargo test -p nym-client-core && cargo check --workspace --all-targets`. Expected: PASS, no error.
 

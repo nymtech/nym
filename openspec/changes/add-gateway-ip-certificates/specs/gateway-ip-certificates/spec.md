@@ -30,7 +30,7 @@ They MUST NOT detect or require a distro-packaged ACME client for IP certificate
 
 ### Requirement: The IP certificate is a Let's Encrypt shortlived P-384 certificate for the announced public addresses
 
-On a gateway without a hostname the role and the script SHALL request a certificate from Let's Encrypt with the `shortlived` profile, an ECDSA P-384 key and the http-01 challenge through a web root. The subject alternative names SHALL be the public IP addresses the node announces: its IPv4 address and, when `public_ipv6` (ansible) or `PUBLIC_IPV6` (script) is set, that IPv6 address. They SHALL first request one certificate for all of those addresses. If that order fails, they SHALL request a certificate for the IPv4 address only, and SHALL then print a warning that names each announced address the certificate does not cover and states that clients reach that address over `ws://` only. A gateway with a hostname MUST keep its hostname certificate and MUST NOT get an IP certificate.
+On every gateway, with or without a hostname, the role and the script SHALL request a certificate from Let's Encrypt with the `shortlived` profile, an ECDSA P-384 key and the http-01 challenge through a web root. The subject alternative names SHALL be the public IP addresses the node announces: its IPv4 address and, when `public_ipv6` (ansible) or `PUBLIC_IPV6` (script) is set, that IPv6 address. They SHALL first request one certificate for all of those addresses. If that order fails, they SHALL request a certificate for the IPv4 address only, and SHALL then print a warning that names each announced address the certificate does not cover and states that clients reach that address over `ws://` only. A gateway with a hostname MUST also keep its certbot hostname certificate. A failed IP certificate request MUST fail the run, and there MUST be no setting that skips the IP certificate.
 
 #### Scenario: A hostless gateway gets a trusted certificate on every supported distro
 - **WHEN** the role runs on Ubuntu 22.04, 24.04 or 26.04, or on Debian 12 or 13, with no hostname and port 80 reachable
@@ -40,13 +40,17 @@ On a gateway without a hostname the role and the script SHALL request a certific
 - **WHEN** the order for the IPv4 and IPv6 addresses fails because the IPv6 challenge fails
 - **THEN** the gateway gets a certificate for the IPv4 address only, announces only that address in `wss_covered_ips`, and the run prints a warning that names the IPv6 address
 
-#### Scenario: A hostname gateway is not changed
+#### Scenario: A hostname gateway gets both certificates
 - **WHEN** the role runs on a gateway with a hostname
-- **THEN** it keeps the hostname certificate and requests no IP certificate
+- **THEN** it keeps the certbot hostname certificate and also gets an IP certificate
+
+#### Scenario: A failed IP certificate request fails the run
+- **WHEN** the IPv4-only request also fails
+- **THEN** the run fails for that host
 
 ### Requirement: The port 80 vhost serves the http-01 challenge for the IP addresses
 
-On a gateway without a hostname the role and the script SHALL add a default HTTP server on port 80 for the node's IP addresses with its own web root (`/var/www/nym-ip`). In every port 80 server block they write, for a hostname or for IP addresses, `location ^~ /.well-known/acme-challenge/` MUST be present and MUST take precedence over the location that proxies the landing page to `127.0.0.1:8080`.
+On every gateway the role and the script SHALL add a default HTTP server on port 80 for the node's IP addresses with its own web root (`/var/www/nym-ip`). In every port 80 server block they write, for a hostname or for IP addresses, `location ^~ /.well-known/acme-challenge/` MUST be present and MUST take precedence over the location that proxies the landing page to `127.0.0.1:8080`.
 
 #### Scenario: The challenge path is served by nginx on a WireGuard gateway
 - **WHEN** a file `probe` exists in the challenge directory of a gateway that serves HTTPS on 8443 and proxies port 80 to nym-node
@@ -66,11 +70,15 @@ The role and the script SHALL install a systemd timer that runs `lego renew` wit
 
 ### Requirement: The vhosts use the IP certificate and the node announces only after it exists
 
-On a gateway without a hostname the HTTPS vhost and the WSS vhost SHALL use the IP certificate and SHALL be the default servers of their ports. The node SHALL announce its WSS port, its `wss_covered_ips` and its `https_port` only after the certificate exists. `wss_covered_ips` MUST list exactly the addresses in the issued certificate. `https_port` MUST equal the port nginx serves HTTPS on (443 or 8443, from `nginx_https_port` or `HTTPS_PORT`). The role MUST NOT pass the new flags to a nym-node version that does not know them.
+On every gateway the HTTPS vhost and the WSS vhost with the IP certificate SHALL be the default servers of their ports, because rustls sends no SNI for an IP address. On a gateway with a hostname, a second HTTPS vhost and a second WSS vhost SHALL serve the hostname certificate under `server_name <hostname>`. The node SHALL announce its WSS port, its `wss_covered_ips` and its `https_port` only after the certificate exists. `wss_covered_ips` MUST list exactly the addresses in the issued certificate. `https_port` MUST equal the port nginx serves HTTPS on (443 or 8443, from `nginx_https_port` or `HTTPS_PORT`). The role MUST NOT pass the new flags to a nym-node version that does not know them.
 
 #### Scenario: The announcement matches what nginx serves
 - **WHEN** the role has finished on a hostless WireGuard gateway with HTTPS on 8443
 - **THEN** `/api/v1/gateway/client-interfaces/mixnet-websockets` returns `wss_port` 9001, `wss_covered_ips` with the certificate's addresses and `https_port` 8443
+
+#### Scenario: nginx picks the certificate by SNI
+- **WHEN** a gateway with hostname `gateway.example` has both certificates
+- **THEN** `openssl s_client -connect <IP>:9001 -servername gateway.example` gets the hostname certificate, and the same command without `-servername` gets the IP certificate, on 9001 and on the HTTPS port
 
 #### Scenario: No certificate, no announcement
 - **WHEN** certificate issuance fails on a hostless gateway

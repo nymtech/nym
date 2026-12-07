@@ -278,20 +278,20 @@ Acceptance:
 
 Scope: the nginx and nym roles in ansible, nym-node (self-described API), `common/topology`, the network monitoring services, the operator docs and `scripts/nym-node-setup`.
 
-1. The nginx role runs on gateways without a hostname. It adds an HTTP vhost on port 80 for the node's IP addresses, with its own web root, because today's vhost and web root are keyed on `hostname`. Port 80 must be reachable on every address in the certificate. The docs state this requirement.
+1. The nginx role runs on every gateway, with or without a hostname. It adds a default HTTP vhost on port 80 for the node's IP addresses, with its own web root, because today's vhost and web root are keyed on `hostname`. Port 80 must be reachable on every address in the certificate. The docs state this requirement.
 2. The role gets a Let's Encrypt `shortlived` certificate with the P-384 key type from phase 1. The ACME client for IP certificates is a pinned lego release binary from the official GitHub releases (https://github.com/go-acme/lego/releases), on every supported distro (decided 2026-12-07):
    - Ansible and `setup-nginx-proxy-wss.sh` download the release tarball for the host's architecture, check its SHA-256 against the pinned value from the release's published checksums file, and install the binary into `/usr/local/bin`. The version and the checksums are variables. The release must be 4.35 or later, the first with IP identifiers and ACME profiles.
    - A checksum mismatch stops the run before anything is installed, and the node keeps working as it does today.
-   - Hostname certificates stay on the distro certbot. There is no detection of a distro ACME client and no skip path: every gateway without a hostname can get an IP certificate. Distro ACME clients were not enough: Ubuntu 26.04 and Debian 13 ship certbot 4.0.0, and only Debian 13 backports ship a capable lego.
+   - Hostname certificates stay on the distro certbot. There is no detection of a distro ACME client and no skip path: every gateway can get an IP certificate. Distro ACME clients were not enough: Ubuntu 26.04 and Debian 13 ship certbot 4.0.0, and only Debian 13 backports ship a capable lego.
 3. The certificate's SANs are the public addresses the node announces (`--public-ips`, `ansible/nym-node/roles/nym/tasks/config.yml:23`). The role first requests one certificate for the IPv4 and IPv6 addresses. If that order fails, for example because the IPv6 challenge fails, it requests a certificate for the IPv4 address only. A shared IPv6 /64 can hit the 50-orders-per-week limit, which is another reason for the fallback. After an IPv4-only fallback the node still announces its IPv6 address, which clients can reach over `ws://` only. The role prints a warning that names the uncovered address, because phase 4 refuses to close public `ws://` while it exists.
 4. Renewal is safe for a 160-hour certificate:
    - A systemd timer from ansible runs `lego renew` with `--dynamic` (renew by a share of the lifetime, not a fixed 30 days) and ARI on, `--key-type ec384`, and `--renew-hook` to reload nginx. A plain `lego renew` renews on every run, because its default threshold is 30 days, and a daily timer would exceed 5 certificates per week.
-5. The HTTPS and WSS vhosts use the IP certificate when the node has no hostname. A node with a hostname keeps its hostname certificate.
+5. Every node offers an IP certificate. A hostname certificate is an optional extra (decided 2026-12-07, after planning). nginx picks the certificate by SNI, and rustls sends no SNI for an IP address. So on the HTTPS port and on 9001 the IP certificate is on the `default_server` block, and the hostname certificate, when the node has a hostname, is on a `server_name <hostname>` block. A failed IP certificate request fails the run, as a failed hostname certificate does in phase 1. There is no setting to stay on `ws://` only.
 6. Once the certificate exists, the node announces its WSS port (`--announce-wss-port`), as hostname nodes do today. It also announces two new self-described fields:
    - the IP addresses its WSS certificate covers. ansible passes them to nym-node, and nym-node adds them to its self-described `mixnet_websockets` section.
    - its HTTPS port (443 or 8443), from `nginx_https_port`.
    No bond change is needed. These fields travel in the self-description, which nym-api already caches.
-7. Clients build the WSS URL with `SocketAddr` for IP addresses, so IPv6 gets brackets. They try `wss://<ip>:<wss_port>` first, but only for an address the gateway lists as covered, then `wss://<hostname>:<wss_port>` if the gateway has a hostname (decided 2026-12-07). Without the covered-address signal, the IP attempt would fail on every hostname gateway, because rustls sends no SNI for an IP and nginx serves the hostname certificate. Among covered addresses, clients use the same IPv4/IPv6 preference rule as `ws_entry_address_no_tls`. rustls verifies the IP against the certificate's IP SAN.
+7. Clients build the WSS URL with `SocketAddr` for IP addresses, so IPv6 gets brackets. They try `wss://<ip>:<wss_port>` first, but only for an address the gateway lists as covered, then `wss://<hostname>:<wss_port>` if the gateway has a hostname (decided 2026-12-07). A client holds two listeners, so a gateway with a covered address and a hostname gets no `ws://` fallback, and a gateway with a covered address and no hostname gets `ws://<ip>` as the fallback (changed 2026-12-07, during the build). Without the covered-address signal, the IP attempt would fail on every hostname gateway, because rustls sends no SNI for an IP and nginx serves the hostname certificate. Among covered addresses, clients use the same IPv4/IPv6 preference rule as `ws_entry_address_no_tls`. rustls verifies the IP against the certificate's IP SAN.
 8. The network monitor and nym-node-status-api reach gateways over `wss://<ip>` for covered addresses and `https://<ip>:<https_port>` with the announced HTTPS port. Without an announced port, they try 443 and then 8443. They keep the hostname path for nodes that have one.
 
 Acceptance:
@@ -299,7 +299,8 @@ Acceptance:
 - A gateway with no hostname on each supported distro (Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13) gets a trusted certificate, serves WSS on 9001, and announces WSS, its covered IPs and its HTTPS port.
 - A lego download whose SHA-256 does not match the pinned value is not installed, and the node is left as it was.
 - A client connects to that gateway over `wss://<ip>` with certificate validation on, for both IPv4 and IPv6 (`wss://[2001:db8::1]:9001`).
-- A client connects to a hostname gateway without an IP attempt.
+- A client connects to a gateway that announces no covered IP address, for example an older gateway with a hostname, without an IP attempt.
+- On a gateway with a hostname, a TLS client that sends the hostname as SNI gets the hostname certificate, and a client that sends no SNI gets the IP certificate.
 - When the IPv6 challenge fails, the gateway still gets an IPv4-only certificate and lists only the IPv4 address as covered.
 - The certificate renews without operator action across at least three renewal cycles, nginx serves each new certificate, and no renewal run hits a rate limit.
 
@@ -442,23 +443,33 @@ sequenceDiagram
 
 ### Client connection order across the phases
 
+A client holds two listeners for a gateway, `primary` and `fallback`, and tries them in that order. Until phase 5:
+
+| Gateway | `primary` | `fallback` |
+|---|---|---|
+| Announces a covered IP address and has a hostname | `wss://<covered ip>:<wss_port>` | `wss://<hostname>:<wss_port>`, no `ws://` |
+| Announces a covered IP address, has no hostname, or the client sets `no_hostname` | `wss://<covered ip>:<wss_port>` | `ws://<ip>:<ws_port>` |
+| Announces no covered IP address | as before phase 2: `wss://<hostname>:<wss_port>` when the gateway announces WSS, else `ws://` | as before phase 2: `ws://<ip>:<ws_port>` |
+
+With `must_use_tls`, `fallback` is `wss://<hostname>:<wss_port>` if the gateway has a hostname, otherwise there is none. With `no_hostname` as well, the client uses a covered IP address only and rejects a gateway without one.
+
 ```mermaid
 flowchart TD
-    start([Client picks a gateway]) --> wssip{"Gateway announces WSS?"}
-    wssip -- yes --> cov{"Gateway lists a<br/>covered IP?"}
+    start([Client picks a gateway]) --> cov{"Gateway lists a<br/>covered IP?"}
     cov -- yes --> a1["Try wss://ip:wss_port<br/>(IPv6 in brackets)"]
-    cov -- no --> hn
-    a1 -- "cannot connect" --> hn{"Has hostname?"}
-    a1 -- "certificate invalid" --> skip
+    cov -- no --> wss{"Hostname with<br/>a WSS port?"}
+    a1 -- "fails" --> hn{"Has hostname?"}
     hn -- yes --> a2["Try wss://hostname:wss_port"]
     hn -- no --> fb
-    a2 -- "cannot connect" --> fb
-    a2 -- "certificate invalid" --> skip
-    wssip -- no --> fb{"Phase 5 done?"}
-    fb -- "no" --> ws["ws://ip:ws_port, log deprecation warning"]
+    wss -- yes --> a3["Try wss://hostname:wss_port"]
+    wss -- no --> fb
+    a3 -- "fails" --> fb{"Phase 5 done?"}
+    fb -- "no" --> ws["ws://ip:ws_port"]
     fb -- "yes" --> skip["Gateway unusable, pick another"]
+    a2 -- "fails" --> skip
     a1 -- ok --> done([Connected])
     a2 -- ok --> done
+    a3 -- ok --> done
     ws --> done
 ```
 
@@ -481,7 +492,8 @@ All decided on 2026-12-07.
 - nginx and OpenSSL are distro packages only. Nym builds and ships no specially linked nginx or OpenSSL, so ML-KEM needs Ubuntu 26.04 or Debian 13. Other tools may come from official upstream sources (revised 2026-12-07; the first version of this decision ruled out everything from outside the distro).
 - Client group order: `X25519MLKEM768`, then `SECP384R1`.
 - All new clients use aws-lc-rs. `ring` stays only in dependencies that cannot change. Phase 3 includes nym-vpn-client and nym-bridges.
-- Client connection order: TLS by IP, then TLS by hostname. Clients try an IP only when the gateway lists it as covered by its certificate.
+- Client connection order: TLS by IP, then TLS by hostname. Clients try an IP only when the gateway lists it as covered by its certificate. A client holds two listeners; behind a covered IP the second one is `wss://<hostname>` when the gateway has a hostname, and `ws://<ip>` otherwise (changed on 2026-12-07; see "Changes after planning").
+- Every node offers an IP certificate, and a hostname certificate is an optional extra. Decided on 2026-12-07, after planning; see "Changes after planning".
 - Phase 2 IP certificates come from a pinned lego release binary from the official GitHub releases, verified against the release's published SHA-256 checksums and installed into `/usr/local/bin` by ansible and `setup-nginx-proxy-wss.sh`, on every supported distro. Hostname certificates stay on the distro certbot. Confirmed by the owner on 2026-12-07.
 - Until phase 5, a client falls back to `ws://` with a warning only when it cannot connect to the WSS port. A certificate validation failure makes the gateway unusable for that client. Phase 5 removes the fallback.
 - Gateways keep TLS 1.2 for old clients.
@@ -526,3 +538,11 @@ Made on 2026-12-07, after the implementation plans and OpenSpec changes were fir
 - Phase 4: a hostless Ubuntu 26.04 gateway no longer gets both penalties by necessity.
 - Phase 4 gains two work items: the monitor agent's `wss://` session, and the forwarded client address in nym-node with the `X-Real-IP` header in the WSS vhost. Both come before the setting that binds `ws://` to localhost.
 - Announced addresses must match what clients and monitors can connect on. The tooling refuses to bind `ws://` to localhost while an announced address is not covered by the WSS certificate. This settles the case of a hostless gateway with an IPv4-only certificate and an announced IPv6 address.
+
+Made on 2026-12-07, during the phase 2 build:
+
+- Every node offers an IP certificate. A hostname certificate is an optional extra. This replaces the rule that a node with a hostname keeps its hostname certificate and gets no IP certificate. The ansible role and `setup-nginx-proxy-wss.sh` request the lego IP certificate on every node, and a node with a hostname also keeps its certbot hostname certificate. nginx serves the IP certificate from the `default_server` blocks and the hostname certificate from a `server_name <hostname>` block, on the HTTPS port and on 9001. Every node announces `wss_covered_ips`.
+- `ip_cert_enabled: false` is no longer a way to stay on `ws://` only. A failed IP certificate request fails the run.
+- A client with `must_use_tls` and `no_hostname` uses covered IP addresses only, and rejects a gateway that announces no covered IP address.
+- The network monitor uses only `wss://<covered ip>` for a gateway without a hostname, with no `ws://` fallback. An invalid certificate fails the test.
+- Clients keep two listeners, `primary` and `fallback`, as before phase 2. The third slot, `tls_fallback`, and its storage column are removed. Behind `wss://<covered ip>`, the fallback is `wss://<hostname>` for a gateway with a hostname, so upgraded clients do not use `ws://` for it, and `ws://<ip>` for a gateway without a hostname or when the client sets `no_hostname`. A gateway that announces no covered address gets the listeners from before phase 2. See "Client connection order across the phases".

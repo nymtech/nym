@@ -6,13 +6,13 @@ A gateway without a hostname has no certificate today, so clients reach it over 
 
 ## What Changes
 
-- The ansible nginx role and `setup-nginx-proxy-wss.sh` run on a gateway without a hostname. They add a port 80 vhost for the node's IP addresses with its own web root.
+- The ansible nginx role and `setup-nginx-proxy-wss.sh` give every node an IP certificate, with or without a hostname. A hostname certificate is an optional extra. They add a default port 80 vhost for the node's IP addresses with its own web root. nginx serves the IP certificate from the `default_server` blocks and the hostname certificate from a `server_name <hostname>` block.
 - They request a Let's Encrypt `shortlived` certificate (160 hours, P-384 key, http-01) for the node's public IP addresses, on every supported distro. The ACME client is a pinned lego release binary from the official GitHub releases (https://github.com/go-acme/lego/releases). The tooling checks its SHA-256 against the pinned value from the release's published checksums file and installs it into `/usr/local/bin`. The version and the checksums are variables. Hostname certificates stay on the distro certbot.
 - The request covers IPv4 and IPv6 first, and falls back to IPv4 only.
 - Renewal runs without operator action and stays inside the Let's Encrypt rate limits.
 - nym-node announces two new self-described fields in `mixnet_websockets`: `wss_covered_ips` and `https_port`, set with `--announce-wss-covered-ips` and `--announce-https-port`.
 - nym-api serves the new fields on new routes, `/v4/unstable/nym-nodes/skimmed` and `/v4/unstable/nym-nodes/skimmed/entry-gateways`, with a new model `SkimmedNodeV3`. The existing skimmed models and routes do not change.
-- Clients build `wss://` candidates in this order: one covered IP address, then the hostname. IPv6 addresses get brackets. `GatewayListeners` gains a `tls_fallback` slot.
+- Clients build `wss://` candidates in this order: one covered IP address, then the hostname. IPv6 addresses get brackets. `GatewayListeners` keeps its two slots. Behind `wss://<covered ip>`, the fallback is `wss://<hostname>` for a gateway with a hostname and `ws://<ip>` for a gateway without one.
 - nym-node-status-api tries `https://<ip>:8443` after `https://<ip>` and brackets IPv6 hosts.
 - The operator docs gain an upgrade guide with "Manual steps" and "Ansible" tabs.
 
@@ -29,13 +29,13 @@ A gateway without a hostname has no certificate today, so clients reach it over 
 
 ## Decision on the ACME source
 
-An earlier version of the design allowed only distro-packaged ACME clients, which limited this change to Debian 13 with backports (at most 37 of 733 self-reported nodes). The owner resolved this on 2026-12-07: the ACME client may come from official upstream sources. Only specially linked nginx or OpenSSL packages stay ruled out. The pinned lego binary is the builder's call under that decision. Every gateway without a hostname can now get an IP certificate, and there is no detection of a distro ACME client and no skip path.
+An earlier version of the design allowed only distro-packaged ACME clients, which limited this change to Debian 13 with backports (at most 37 of 733 self-reported nodes). The owner resolved this on 2026-12-07: the ACME client may come from official upstream sources. Only specially linked nginx or OpenSSL packages stay ruled out. The pinned lego binary is the builder's call under that decision. Every gateway can now get an IP certificate, and there is no detection of a distro ACME client and no skip path.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `gateway-ip-certificates`: how the ansible roles and the manual setup script obtain, serve and renew an IP address certificate on a gateway without a hostname.
+- `gateway-ip-certificates`: how the ansible roles and the manual setup script obtain, serve and renew an IP address certificate on every gateway, next to an optional hostname certificate.
 - `gateway-tls-announcement`: the self-described fields that tell clients and monitors which addresses the WSS certificate covers and which port serves HTTPS, and how nym-api carries them.
 - `client-gateway-transport`: how a client builds and orders the listener addresses of a gateway.
 

@@ -22,7 +22,7 @@ So this change can reach every hostless gateway, whatever its distro.
 - **Covered addresses are announced.** rustls sends no SNI for an IP address, so nginx serves its default certificate. Without the `wss_covered_ips` signal a `wss://<ip>` attempt fails on every hostname gateway.
 - **Both new fields live in `mixnet_websockets`.** nym-api and the monitor already fetch that section. No bond change.
 - **New nym-api model and routes.** bincode is positional, so `BasicEntryInformation`, `SkimmedNodeV1` and `SkimmedNodeV2` are frozen. A new client falls back to the v2 routes when a nym-api has no `/v4` routes yet.
-- **A third listener slot.** `GatewayListeners` is persisted with two slots. `tls_fallback` holds `wss://<hostname>` behind `wss://<ip>`, and `fallback` stays the plain `ws://` address.
+- **Two listener slots, as before.** `GatewayListeners` keeps `primary` and `fallback`. Behind `wss://<covered ip>`, `fallback` is `wss://<hostname>` when the gateway has a hostname, so an upgraded client does not use `ws://` for that gateway, and `ws://<ip>` when it has none. A third slot, `tls_fallback`, was built and removed on 2026-12-07: it needed a store migration and a third step in the connection code.
 - **The node announces after the certificate exists.** The nym role runs before the nginx role, so a hostless node announces through a later task, never before nginx serves the certificate.
 - **nym-node-status-api tries 443, then 8443.** It reads a frozen nym-api model and cannot see the announced HTTPS port.
 

@@ -65,9 +65,9 @@ The v4 routes exist because clients fetch skimmed nodes with bincode (`common/cl
 
 ### Client connection types (phase 2 defines, phase 5 changes behaviour)
 
-- `nym_gateway_client::client::GatewayListeners { primary: Url, tls_fallback: Option<Url>, fallback: Option<Url> }`. `fallback` stays the plain `ws://` address.
+- `nym_gateway_client::client::GatewayListeners { primary: Url, fallback: Option<Url> }`, as before phase 2. Behind `wss://<covered ip>`, `fallback` is `wss://<hostname>` when the gateway has a hostname, otherwise `ws://<ip>` (changed on 2026-12-07; the `tls_fallback` slot was removed).
 - `RoutingNode::wss_entry_addresses(&self, prefer_ipv6: bool) -> Vec<String>`: the ordered `wss://` candidates, covered IPs first, then the hostname.
-- `RoutingNode::entry_listeners(&self, prefer_ipv6: bool, no_hostname: bool) -> Option<EntryListeners>` with `EntryListeners { primary: String, tls_fallback: Option<String>, fallback: Option<String> }`.
+- `RoutingNode::entry_listeners(&self, prefer_ipv6: bool, no_hostname: bool) -> Option<EntryListeners>` with `EntryListeners { primary: String, fallback: Option<String> }`.
 
 ### Config score (phase 4)
 
@@ -96,10 +96,12 @@ All in `nym_http_api_client::tls` (`common/http-api-client/src/tls.rs`):
 | `nginx_openssl_version`, `nginx_openssl_pq` | facts set by `roles/nginx/tasks/openssl.yml` (phase 1) | | OpenSSL version nginx runs with, and whether it is 3.5 or later |
 | `certbot_result` | fact registered by the nginx role (phase 1) | | Read by the `post_tasks` of `deploy.yml` |
 | `public_ipv6` | inventory (phase 2) | `""` | Public IPv6 address to announce and to put in the IP certificate |
-| `ip_cert_enabled` | `roles/nginx/defaults/main.yml` (phase 2) | `true` | Request an IP certificate when `hostname` is empty |
 | `lego_version`, `lego_sha256` | `roles/nginx/defaults/main.yml` (phase 2) | Supplied during building | Pinned lego release and the SHA-256 of its `amd64` and `arm64` tarballs, from the release's published checksums file |
 | `lego_bin` | `roles/nginx/defaults/main.yml` (phase 2) | `/usr/local/bin/lego` | Where the verified binary is installed |
-| `nginx_server_name`, `nginx_web_root`, `nginx_cert_fullchain`, `nginx_cert_privkey` | facts (phase 2) | | What the vhost templates use in place of `hostname` paths |
+| `nginx_sites`, `nginx_ip_site`, `nginx_hostname_site` | facts (phase 2) | | One entry per site: the IP site (`nym-ip`, `default_server`, lego certificate) on every node, and the hostname site (certbot certificate) on a node with a hostname. The vhost templates read `nginx_site.server_name`, `web_root`, `fullchain`, `privkey` and `default_server` in place of `hostname` paths |
+| `nginx_tls_sites` | fact (phase 2) | | The sites whose certificate exists, so their HTTPS and WSS vhosts are enabled |
+| `ip_cert_addresses` | fact (phase 2) | | `public_ip`, then `public_ipv6` when set: the addresses the IP certificate requests |
+| `lego_server`, `lego_path` | `roles/nginx/defaults/main.yml` (phase 2) | Let's Encrypt production, `/var/lib/lego` | ACME directory and lego data directory |
 | `wss_covered_ips` | fact (phase 2) | `[]` | IP addresses in the issued certificate |
 | `ws_localhost_only` | `roles/nym/defaults/main.yml` (phase 4) | `false`, phase 5 sets `true` | Bind `ws_bind_address` to `127.0.0.1:9000` |
 

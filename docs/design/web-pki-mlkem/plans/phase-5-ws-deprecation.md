@@ -54,35 +54,38 @@
 
 ### Task 1: Fall back only when TCP cannot connect
 
+> Changed on 2026-12-07, during the phase 2 build: phase 2 keeps two listener slots, `GatewayListeners { primary, fallback }`. There is no `tls_fallback`. Behind `wss://<covered ip>`, `fallback` is `wss://<hostname>` for a gateway with a hostname and `ws://<ip>` for a gateway without one. This task and its tests use the two slots.
+
 **Files:**
 - Modify: `common/client-libs/gateway-client/src/client/websockets.rs:23-166`
 - Modify: `common/client-libs/gateway-client/Cargo.toml` (`[dev-dependencies]`: `tokio-rustls = { workspace = true }`, `rcgen = "0.13"`)
 - Test: `common/client-libs/gateway-client/src/client/tests.rs`
 
 **Interfaces:**
-- Consumes: `GatewayListeners { primary, tls_fallback, fallback }` (phase 2).
+- Consumes: `GatewayListeners { primary, fallback }` (phase 2).
 - Produces, private to `websockets.rs`:
   - `enum ConnectFailure { NoTcp(GatewayClientError), AfterTcp(GatewayClientError) }`
   - `async fn connect_async_inner(...) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), ConnectFailure>`
-- `connect_async_with_fallback` keeps its signature. It walks `primary`, `tls_fallback`, `fallback`; on `NoTcp` it logs and tries the next; on `AfterTcp` it returns that error at once; after the last listener it returns the last error.
+- `connect_async_with_fallback` keeps its signature. It tries `primary`, then `fallback`. On `NoTcp` from `primary` it logs and tries `fallback`; on `AfterTcp` it returns that error at once; when `fallback` also fails it returns that error.
 
 Both code paths must open the TCP connection themselves. Today the path without the hickory resolver calls `tokio_tungstenite::connect_async_tls_with_config`, which hides the stage (`websockets.rs:114-120`). Replace it with: resolve with `tokio::net::lookup_host`, connect a `TcpStream`, then `client_async_tls_with_config`, as the hickory path does at `:88-93`. Keep the `connection_fd_callback` call on the socket before `connect` in both paths.
 
 - [ ] **Step 1: Write the failing tests** in `tests.rs`. Helpers: `closed_port() -> u16`; `counting_fake_gateway() -> (Url, Arc<AtomicUsize>)` (the existing `spawn_fake_gateway` plus a counter of accepted TCP connections); `garbage_server() -> u16` (accepts, writes `b"HTTP/1.1 400 Bad Request\r\n\r\n"`, closes); `self_signed_tls_server() -> u16` (`tokio_rustls::TlsAcceptor` with an `rcgen` certificate for `127.0.0.1` that no root store trusts).
 
-| Test | primary | tls_fallback | fallback | Assert |
-|---|---|---|---|---|
-| `refused_tcp_falls_back_to_ws` | `wss://127.0.0.1:<closed>` | none | counting gateway | `Ok`, counter 1 |
-| `refused_tcp_tries_the_tls_fallback_first` | `wss://127.0.0.1:<closed>` | `ws://` counting gateway A | counting gateway B | `Ok`, A 1, B 0 |
-| `tls_garbage_does_not_fall_back` | `wss://127.0.0.1:<garbage>` | none | counting gateway | `Err(NetworkConnectionFailed { .. })`, counter 0 |
-| `untrusted_certificate_does_not_fall_back` | `wss://127.0.0.1:<self-signed>` | none | counting gateway | `Err(NetworkConnectionFailed { source, .. })` where `source` is `tungstenite::Error::Tls(_)`, counter 0 |
-| `tls_failure_on_ip_does_not_try_the_hostname` | `wss://127.0.0.1:<garbage>` | counting gateway | none | `Err`, counter 0 |
-| `rejected_upgrade_does_not_fall_back` | `ws://127.0.0.1:<garbage>` | none | counting gateway | `Err`, counter 0 |
-| `unresolvable_host_falls_back` | `wss://gateway.invalid:9001` | none | counting gateway | `Ok`, counter 1 |
+| Test | primary | fallback | Assert |
+|---|---|---|---|
+| `refused_tcp_falls_back_to_ws` | `wss://127.0.0.1:<closed>` | counting gateway (`ws://`) | `Ok`, counter 1 |
+| `refused_tcp_falls_back_to_the_hostname` | `wss://127.0.0.1:<closed>` | `wss://localhost:<self-signed>` with the test certificate trusted for `localhost` | `Ok`, one TLS connection to the fallback |
+| `tls_garbage_does_not_fall_back` | `wss://127.0.0.1:<garbage>` | counting gateway | `Err(NetworkConnectionFailed { .. })`, counter 0 |
+| `untrusted_certificate_does_not_fall_back` | `wss://127.0.0.1:<self-signed>` | counting gateway | `Err(NetworkConnectionFailed { source, .. })` where `source` is `tungstenite::Error::Tls(_)`, counter 0 |
+| `rejected_upgrade_does_not_fall_back` | `ws://127.0.0.1:<garbage>` | counting gateway | `Err`, counter 0 |
+| `unresolvable_host_falls_back` | `wss://gateway.invalid:9001` | counting gateway | `Ok`, counter 1 |
 
-Run each case with `use_hickory_dns` false, and the first, third and fourth also with it true. Replace the phase 2 test `connection_falls_through_to_the_third_candidate` only if it now fails; its closed ports are `NoTcp`, so it should still pass.
+`untrusted_certificate_does_not_fall_back` also covers the step from `wss://<ip>` to `wss://<hostname>`: with two slots, a certificate failure on the covered IP must not reach the hostname listener either. If trusting a test certificate in `refused_tcp_falls_back_to_the_hostname` needs a hook the client does not have, use a counting TLS server that records the accepted TCP connection and assert the counter instead of `Ok`.
 
-- [ ] **Step 2: Run them.** `cargo test -p nym-gateway-client -- fall_back falls_back tls_fallback hostname`. Expected: the three "does not" cases FAIL (the counter is 1), the others pass.
+Run each case with `use_hickory_dns` false, and the first, third and fourth also with it true. Keep the phase 2 test in which a refused primary falls back to the second listener; its closed port is `NoTcp`, so it should still pass.
+
+- [ ] **Step 2: Run them.** `cargo test -p nym-gateway-client -- fall_back falls_back hostname`. Expected: the three "does not" cases FAIL (the counter is 1), the others pass.
 
 - [ ] **Step 3: Implement** the enum, the restructured `connect_async_inner` and the loop.
 

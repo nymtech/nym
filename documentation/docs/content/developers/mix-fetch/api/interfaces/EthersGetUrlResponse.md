@@ -16,7 +16,7 @@ The ethers v6 `GetUrlResponse` shape.
 
 #### Source
 
-[mix-fetch/src/index.ts:72](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L72)
+[mix-fetch/src/index.ts:80](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L80)
 
 ***
 
@@ -26,7 +26,7 @@ The ethers v6 `GetUrlResponse` shape.
 
 #### Source
 
-[mix-fetch/src/index.ts:73](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L73)
+[mix-fetch/src/index.ts:81](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L81)
 
 ***
 
@@ -36,7 +36,7 @@ The ethers v6 `GetUrlResponse` shape.
 
 #### Source
 
-[mix-fetch/src/index.ts:74](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L74)
+[mix-fetch/src/index.ts:82](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L82)
 
 ***
 
@@ -46,4 +46,4 @@ The ethers v6 `GetUrlResponse` shape.
 
 #### Source
 
-[mix-fetch/src/index.ts:75](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L75)
+[mix-fetch/src/index.ts:83](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L83)

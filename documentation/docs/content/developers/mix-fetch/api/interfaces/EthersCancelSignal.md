@@ -16,7 +16,7 @@ The parts of an ethers v6 `FetchCancelSignal` that `mixGetUrl` reads.
 
 #### Source
 
-[mix-fetch/src/index.ts:66](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L66)
+[mix-fetch/src/index.ts:74](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L74)
 
 ## Methods
 
@@ -34,4 +34,4 @@ The parts of an ethers v6 `FetchCancelSignal` that `mixGetUrl` reads.
 
 #### Source
 
-[mix-fetch/src/index.ts:67](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L67)
+[mix-fetch/src/index.ts:75](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L75)

@@ -53,11 +53,25 @@ const toBody = async (
   };
 };
 
+// fetch() upper-cases only these methods. Other method names are case-sensitive.
+const NORMALISED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT']);
+const normaliseMethod = (method: string): string =>
+  NORMALISED_METHODS.has(method.toUpperCase()) ? method.toUpperCase() : method;
+
+/**
+ * The signal that applies to a fetch() call. As in fetch(), `init.signal` wins over the
+ * Request's signal, and an explicit `null` removes the Request's signal.
+ */
+export const pickSignal = (input: MixFetchInput, init?: RequestInit): AbortSignal | null | undefined => {
+  if (init?.signal !== undefined) return init.signal;
+  return isRequest(input) ? input.signal : undefined;
+};
+
 /** Normalise the arguments of a fetch() call into the shape that smolmix-wasm reads. */
 export const toMixRequest = async (input: MixFetchInput, init?: RequestInit): Promise<MixFetchRequest> => {
   const request = isRequest(input) ? input : undefined;
   const url = request ? request.url : String(input);
-  const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
+  const method = normaliseMethod(init?.method ?? request?.method ?? 'GET');
   const headers = toPlainHeaders(init?.headers ?? request?.headers);
 
   // As in fetch(), a null or missing `init.body` keeps the Request's body.

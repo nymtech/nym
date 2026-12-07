@@ -1,7 +1,7 @@
 // Unit checks of the fetch() argument handling. No network access.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toMixRequest, toResponse, withSignal } from '../dist/request.js';
+import { pickSignal, toMixRequest, toResponse, withSignal } from '../dist/request.js';
 
 const decode = (bytes) => new TextDecoder().decode(bytes);
 
@@ -168,4 +168,21 @@ test('withSignal handles a rejection of the abandoned work', async () => {
   } finally {
     process.off('unhandledRejection', onUnhandled);
   }
+});
+
+test('standard methods are upper-cased and other methods keep their case, as in fetch()', async () => {
+  assert.equal((await toMixRequest('https://example.com/', { method: 'patch' })).init.method, 'patch');
+  assert.equal((await toMixRequest('https://example.com/', { method: 'delete' })).init.method, 'DELETE');
+  assert.equal((await toMixRequest('https://example.com/', { method: 'MiXeD' })).init.method, 'MiXeD');
+});
+
+test('init.signal wins over the Request signal, and null removes it', () => {
+  const initSignal = new AbortController().signal;
+  // A Request makes its own signal that follows the one it is given.
+  const request = new Request('https://example.com/', { signal: new AbortController().signal });
+  assert.equal(pickSignal(request), request.signal);
+  assert.equal(pickSignal(request, {}), request.signal);
+  assert.equal(pickSignal(request, { signal: initSignal }), initSignal);
+  assert.equal(pickSignal(request, { signal: null }), null);
+  assert.equal(pickSignal('https://example.com/'), undefined);
 });

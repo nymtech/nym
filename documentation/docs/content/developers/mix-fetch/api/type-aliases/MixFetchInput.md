@@ -10,4 +10,4 @@
 
 ## Source
 
-mix-fetch/src/request.ts:11
+[mix-fetch/src/request.ts:11](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/request.ts#L11)

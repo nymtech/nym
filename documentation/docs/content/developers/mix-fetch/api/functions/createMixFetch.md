@@ -22,4 +22,4 @@ times; the underlying tunnel is a singleton.
 
 ## Source
 
-[mix-fetch/src/index.ts:133](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L133)
+[mix-fetch/src/index.ts:149](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-fetch/src/index.ts#L149)

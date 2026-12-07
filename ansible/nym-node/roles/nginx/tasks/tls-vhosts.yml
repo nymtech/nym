@@ -1,0 +1,46 @@
+---
+# HTTPS and WSS vhosts. main.yml imports this file only when a certificate exists:
+# before certbot for an existing certificate, and after certbot again.
+
+- name: Deploy HTTPS vhost for {{ hostname }}
+  template:
+    src: "{{ nginx_site_ssl_template }}"
+    dest: "/etc/nginx/sites-available/{{ hostname }}-ssl"
+    mode: "0644"
+  notify: Restart nginx
+
+- name: Enable HTTPS vhost (force correct symlink)
+  file:
+    src: "/etc/nginx/sites-available/{{ hostname }}-ssl"
+    dest: "/etc/nginx/sites-enabled/{{ hostname }}-ssl"
+    state: link
+    force: true
+  notify: Restart nginx
+
+# older docs/script setups named the WSS vhost wss-config-nym; next to
+# nym-wss-config it is a second 9001 server for the same name. Removed only
+# when the cert exists, i.e. when nym-wss-config is deployed below, so a node
+# never ends up without WSS.
+- name: Remove legacy WSS vhost from older docs/script setups
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/nginx/sites-enabled/wss-config-nym
+    - /etc/nginx/sites-available/wss-config-nym
+  notify: Restart nginx
+
+- name: Deploy WSS vhost
+  template:
+    src: "{{ nginx_wss_template }}"
+    dest: "/etc/nginx/sites-available/nym-wss-config"
+    mode: "0644"
+  notify: Restart nginx
+
+- name: Enable WSS vhost (force correct symlink)
+  file:
+    src: "/etc/nginx/sites-available/nym-wss-config"
+    dest: "/etc/nginx/sites-enabled/nym-wss-config"
+    state: link
+    force: true
+  notify: Restart nginx

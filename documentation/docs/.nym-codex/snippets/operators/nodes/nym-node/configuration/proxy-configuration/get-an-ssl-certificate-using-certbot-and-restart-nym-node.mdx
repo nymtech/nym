@@ -1,8 +1,19 @@
 #### Get an `SSL` certificate using certbot and restart `nym-node` [#get-an-ssl-certificate-using-certbot-and-restart-nym-node]
 
+- Request a certificate with an ECDSA P-384 key:
 ```sh
 apt install certbot python3-certbot-nginx
-certbot certonly --nginx --non-interactive --agree-tos -m <EMAIL> -d <HOSTNAME>
+certbot certonly --nginx --non-interactive --agree-tos --key-type ecdsa --elliptic-curve secp384r1 -m <EMAIL> -d <HOSTNAME>
+```
+
+- If you already have a certificate for `<HOSTNAME>` from an earlier setup, check its key. certbot 1.21 (Ubuntu 22.04) issues RSA keys, and certbot 2.0 and later issue P-256 keys:
+```sh
+openssl x509 -in /etc/letsencrypt/live/<HOSTNAME>/cert.pem -noout -text | grep -E 'Public Key Algorithm|NIST CURVE'
+```
+
+- If the output does not contain `NIST CURVE: P-384`, re-issue the certificate once with a P-384 key. Later renewals keep the P-384 key:
+```sh
+certbot certonly --nginx --non-interactive --agree-tos --cert-name <HOSTNAME> --key-type ecdsa --elliptic-curve secp384r1 --force-renewal -m <EMAIL> -d <HOSTNAME>
 ```
 
 - Serve HTTPS with that certificate. On a WireGuard gateway use port `8443`, because the bridge's TLS transport uses `443`. On other nodes use `443`:

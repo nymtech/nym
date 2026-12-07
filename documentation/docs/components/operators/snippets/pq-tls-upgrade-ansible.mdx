@@ -1,0 +1,56 @@
+import { Steps } from 'nextra/components';
+
+For gateways with a hostname. Other nodes keep their setup.
+
+<Steps>
+#### Update the playbooks [#pq-tls-upgrade-ansible-update-the-playbooks]
+- In your clone of the [nym repository](https://github.com/nymtech/nym/tree/develop/ansible/nym-node), pull the latest `ansible/nym-node`:
+```sh
+git pull
+```
+
+#### Run the nginx role [#pq-tls-upgrade-ansible-run-the-nginx-role]
+- From `ansible/nym-node/playbooks`, run only the `nginx` role. Use `-l` to limit the run to some nodes:
+```sh
+ansible-playbook deploy.yml -t nginx
+```
+- For each host below OpenSSL 3.5, the run prints this message, with the version of the host:
+```text
+ok: [<INVENTORY_HOST>] => {
+    "msg": "This host has no post-quantum key exchange. nginx runs with OpenSSL 3.0.13, and ML-KEM in TLS needs OpenSSL 3.5 or later. Upgrade the host to Ubuntu 26.04 or Debian 13."
+}
+```
+- For a host whose certificate had an RSA or P-256 key, the task "Re-issue the certificate once with a P-384 key" reports `changed` once. On a second run that task is skipped, and "Obtain or keep the certificate" reports `ok`. With `-v`, certbot's output shows `Certificate not yet due for renewal`.
+- After the re-issue, the role checks that the key is P-384. If certbot kept the old key, the other roles still run, the host keeps its current certificate, and the play ends with `failed=1` for that host and this message:
+```text
+fatal: [<INVENTORY_HOST>]: FAILED! => {"changed": false, "msg": "The certificate for <HOSTNAME> still has a key of type RSA after a forced re-issue with --key-type ecdsa --elliptic-curve secp384r1: certbot kept the old key. Check the certbot version and /etc/letsencrypt/renewal/<HOSTNAME>.conf. The node keeps serving the old certificate. No further forced renewal runs while /var/lib/nym-node/p384-reissue-<HOSTNAME> exists. Fix certbot, delete that file, and run again."}
+```
+- The file `/var/lib/nym-node/p384-reissue-<HOSTNAME>` records the re-issue. While it exists and the key is not P-384, the role does not force another renewal, because each forced renewal counts against the Let's Encrypt rate limit. Each run fails the host with the same message. The role deletes the file once the key is P-384. To try the re-issue again, fix certbot, then delete the file on the host and run the role.
+- For a host where certbot failed, the other roles still run. The host keeps its current certificate and vhosts, and the play ends with `failed=1` for that host and this line, followed by certbot's error:
+```text
+fatal: [<INVENTORY_HOST>]: FAILED! => {"changed": false, "msg": "certbot failed on <INVENTORY_HOST>: ..."}
+```
+- Custom templates in `playbooks/templates/` must not set `ssl_ecdh_curve`. Otherwise `nginx -t` reports `"ssl_ecdh_curve" directive is duplicate` and the role stops before nginx restarts.
+
+#### Ports [#pq-tls-upgrade-ansible-ports]
+- No new port. `nginx_https_port` still decides the HTTPS port: `8443` on WireGuard gateways by default, `443` on other nodes or with `nginx_https_port: 443`.
+
+#### Validate [#pq-tls-upgrade-ansible-validate]
+```sh
+ansible all -m shell -a "nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'; ss -lntp | grep nginx"
+```
+- Expect `OpenSSL 3.5` or later on the hosts that get ML-KEM, and `nginx` on `tcp/80`, `9001` and the HTTPS port: `8443`, or `443` with `nginx_https_port: 443` and on nodes without WireGuard. Use that port as `<PORT>` below
+- From your own machine, with OpenSSL 3.5 or later (`openssl version`), for each gateway:
+```sh
+openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect <HOSTNAME>:9001 -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> </dev/null 2>/dev/null | openssl x509 -noout -text | grep 'NIST CURVE'
+```
+- On a gateway with OpenSSL 3.5 or later, expect:
+```text
+Negotiated TLS1.3 group: X25519MLKEM768
+Negotiated TLS1.3 group: X25519MLKEM768
+                NIST CURVE: P-384
+```
+- On a gateway with OpenSSL below 3.5, expect `Negotiated TLS1.3 group: <NULL>` from the first two commands and `NIST CURVE: P-384` from the third
+</Steps>

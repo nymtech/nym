@@ -351,7 +351,8 @@ class NodeSetupCLI:
         #   needs_quic       -> WireGuard gateways run the bridge (it forwards into
         #                       the node's WireGuard; useless without it)
         #   needs_nginx      -> any gateway (entry or exit): landing page,
-        #                       reverse proxy and WSS; runs only with a hostname
+        #                       reverse proxy and WSS, with an IP address certificate
+        #                       and, with a hostname, a hostname certificate
         #   needs_exit_setup -> exit-gateway OR any WireGuard node
         #                       (NTM routing + firewall, exit-policy iptables)
         #   needs_ufw        -> only where NTM does NOT manage the firewall:
@@ -1103,12 +1104,9 @@ class NodeSetupCLI:
         return env
 
     def run_nginx_setup(self):
-        """Run the nginx/WSS setup script, skip cleanly without hostname/email, report failures"""
-        if not os.environ.get("HOSTNAME"):
-            print("\n[INFO] No hostname set - skipping nginx reverse proxy and WSS setup.")
-            return
+        """Run the nginx/WSS setup script, skip cleanly without email, report failures"""
         if not os.environ.get("EMAIL"):
-            print("\n[WARN] No email set - skipping nginx reverse proxy and WSS setup (needed for the certificate).")
+            print("\n[WARN] No email set - skipping nginx reverse proxy and WSS setup (needed for the certificates).")
             return
         rc = self.run_script(self.nginx_proxy_wss_sh)
         if rc == 3:
@@ -1121,7 +1119,8 @@ class NodeSetupCLI:
             url = self._return_script_url("setup-nginx-proxy-wss.sh")
             print(
                 f"\n[WARN] nginx/WSS setup failed (exit code {rc}); the node continues without WSS.\n"
-                "Check that your DNS A/AAAA records point to this server and port 80 is reachable, then rerun:\n"
+                "Check that port 80 is reachable on every public address of this server and, with a hostname,\n"
+                "that your DNS A/AAAA records point to it, then rerun:\n"
                 f"  curl -fsSL {url} -o setup-nginx-proxy-wss.sh\n"
                 "  set -a && source env.sh && set +a && bash setup-nginx-proxy-wss.sh"
             )
@@ -1140,6 +1139,11 @@ class NodeSetupCLI:
             saved = self._read_env_file(Path("env.sh")).get("HTTPS_PORT")
             if saved:
                 os.environ["HTTPS_PORT"] = saved
+        # public IPv6 address: announced by nym-node-install.sh and covered by the IP address
+        # certificate of setup-nginx-proxy-wss.sh. Saved to env.sh for later reruns.
+        if getattr(args, "public_ipv6", None):
+            os.environ["PUBLIC_IPV6"] = args.public_ipv6
+            self._upsert_env_vars({"PUBLIC_IPV6": args.public_ipv6})
         # Pass uplink override to all helper scripts if provided
         # NETWORK_DEVICE remains the backward-compatible override for both families
         uplink_updates = {}
@@ -1165,8 +1169,9 @@ class NodeSetupCLI:
             self.setup_ufw()
 
         # nginx reverse proxy + WSS: every gateway (entry or exit) serves the
-        # landing page and WSS endpoint. The certificate needs a DNS hostname
-        # and an email, so this is skipped when either is missing.
+        # landing page and WSS endpoint with an IP address certificate, and with a
+        # hostname certificate when it has a hostname. The certificates need an email,
+        # so this is skipped without one.
         if self.needs_nginx:
             self.run_nginx_setup()
 
@@ -1255,6 +1260,11 @@ class ArgParser:
         install_parser.add_argument("--moniker", help="Public moniker displayed in explorer & NymVPN app")
         install_parser.add_argument("--description", help="Short public description of the node")
         install_parser.add_argument("--public-ip", help="External IPv4 address (autodetected if omitted)")
+        install_parser.add_argument(
+            "--public-ipv6",
+            help="Public IPv6 address to announce and to put in the IP address certificate "
+                 "(set it only when port 80 is reachable on it)",
+        )
 
         install_parser.add_argument(
             "--host-ssh-port",

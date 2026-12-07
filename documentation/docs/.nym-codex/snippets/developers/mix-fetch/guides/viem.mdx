@@ -5,7 +5,7 @@ viem's [`http` transport](https://viem.sh/docs/clients/transports/http) takes a 
 ```ts
 import { createPublicClient, http } from 'viem';
 import { bsc } from 'viem/chains';
-import { setupMixTunnel, mixFetch } from '@nymproject/mix-fetch';
+import { setupMixTunnel, mixFetch, disconnectMixTunnel } from '@nymproject/mix-fetch';
 
 await setupMixTunnel();
 const client = createPublicClient({
@@ -13,6 +13,10 @@ const client = createPublicClient({
   transport: http('https://bsc-dataseed.bnbchain.org', { fetchFn: mixFetch, timeout: 60_000 }),
 });
 console.log(await client.getBlockNumber());
+
+await disconnectMixTunnel();
 ```
 
 Set `timeout` above viem's default of 10 s: the first request after tunnel setup can take longer. Batching, retries and the other `http` options work as usual.
+
+In Node.js, a script does not exit by itself after the tunnel starts. When the script is done, call `process.exit()` after `disconnectMixTunnel()`. See [Run in Node.js](snippet:nym/developers/mix-tunnel/get-started/node-js).

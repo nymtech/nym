@@ -15,4 +15,8 @@ console.log(await provider.getBlockNumber());
 
 `staticNetwork` skips the `eth_chainId` request at start-up. To route every ethers request in the process, including those from libraries that make their own providers, call `FetchRequest.registerGetUrl(mixGetUrl)` instead. A `FetchRequest` with its own `getUrlFunc` overrides it.
 
-`mixGetUrl` applies the request's `timeout` and ethers' cancel signal. ethers handles redirects, retries and throttling itself. `@nymproject/mix-fetch` does not depend on ethers.
+`mixGetUrl` applies the request's `timeout` and ethers' cancel signal. ethers handles retries and throttling itself. `mixGetUrl` follows redirects inside the tunnel, because ethers sends a redirected request with a new `FetchRequest` that does not keep the `getUrlFunc` of the first one. Like ethers' own transport, `mixGetUrl` refuses a request with credentials (`setCredentials`) over plain `http://` unless `allowInsecureAuthentication` is set. `@nymproject/mix-fetch` does not depend on ethers.
+
+A 301, 302 or 303 redirect of a JSON-RPC `POST` becomes a `GET` without a body, as in `fetch()`, and the call then fails. Give the provider the final URL of the RPC endpoint.
+
+In Node.js, a script does not exit by itself after the tunnel starts. When the script is done, call `process.exit()` after `disconnectMixTunnel()`. See [Run in Node.js](snippet:nym/developers/mix-tunnel/get-started/node-js).

@@ -1,6 +1,10 @@
 ## Run in Node.js [#node-js]
 
-The mix-* packages run in Node.js 22 or later with the same API as in the browser. Install them as usual: the `node` export condition of `mix-tunnel` selects a Node build, so the import lines do not change.
+The mix-* packages run in Node.js 22 or later with the same API as in the browser. Install them as usual: the `node` export condition of `mix-tunnel` selects a Node build, so the import lines do not change. The example below uses `mix-fetch`:
+
+```sh
+npm install @nymproject/mix-fetch
+```
 
 ```js
 import { setupMixTunnel, mixFetch, disconnectMixTunnel } from '@nymproject/mix-fetch';

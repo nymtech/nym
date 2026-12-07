@@ -1,6 +1,6 @@
 ## Timeouts and cancellation [#timeouts-and-cancellation]
 
-`mixFetch` accepts an `AbortSignal` in `init.signal`, or from a `Request`. When the signal aborts, the promise rejects with the signal's reason. The request inside the tunnel is not cancelled: it runs to completion and `mixFetch` discards the result.
+`mixFetch` accepts an `AbortSignal` in `init.signal`, or from a `Request`. As with `fetch()`, `init.signal` overrides the signal of a `Request`, and `signal: null` removes it. When the signal aborts, the promise rejects with the signal's reason, also while `mixFetch` reads the request body or waits for the tunnel. If the abort comes before the request is sent, `mixFetch` does not send it. After that point, the request inside the tunnel is not cancelled: it runs to completion and `mixFetch` discards the result.
 
 To set a timeout, pass `AbortSignal.timeout()`:
 

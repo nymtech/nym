@@ -1,0 +1,556 @@
+# Phase 4: Config Score Penalties for `ws://` and Missing ML-KEM Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The config score has two new soft penalties for gateways, one for a public `ws://` listener and one for a failed ML-KEM handshake. Both start at zero, both show in the score breakdown, and operators get an ansible setting that stops public `ws://`.
+
+**Architecture:** `nym-config-score` gains two optional inputs and two penalty factors that multiply the score the way `chain_interactions_penalty` does. The monitor orchestrator probes each gateway, stores the result in a new capability table next to `node_chain_capability`, and the config-score materialiser reads it from there. The penalties are configuration values with a default of `0.0`. The ansible nym role gets `ws_localhost_only`, which binds the nym-node WebSocket listener to `127.0.0.1:9000` once nginx serves a valid WSS certificate.
+
+**Tech Stack:** Rust (rustls 0.23 on aws-lc-rs, tokio-rustls, tokio-tungstenite, sqlx/SQLite, clap), Ansible.
+
+**Spec:** `docs/design/web-pki-mlkem/2026-12-07-gateway-pq-tls-design.md`, section "Phase 4". Shared names: `docs/design/web-pki-mlkem/plans/README.md`.
+
+## Global Constraints
+
+- Both penalties default to `0.0`. With both at zero every node's config score equals its score before this phase.
+- The penalties apply only to nodes in a gateway role. A mixnode has no probe result and gets no penalty.
+- The ML-KEM probe offers only `X25519MLKEM768`, over TLS 1.3, to the REST API on the announced HTTPS port and to the WSS port. It connects by hostname when the gateway has one, otherwise by a covered IP address. A gateway that completes both handshakes passes. A gateway that fails either, or offers no TLS, gets the penalty.
+- The `ws://` probe opens a plain WebSocket connection to the announced `clients_ws_port` on a public address. A gateway that accepts it gets the penalty.
+- The calculator never contacts a node. Probe results reach it through the capability cache.
+- `ws_localhost_only` defaults to `false` in this phase. It binds `ws_bind_address` to `127.0.0.1:9000`, and the nginx WSS proxy points at `127.0.0.1:9000`. It does not depend on the firewall.
+- SUPPLIED DURING BUILDING, not in this plan: the penalty values, the dates they rise, which monitor component runs the probes, how often, and from how many vantage points. Do not invent them.
+- Every Rust task ends with `cargo fmt`, `cargo clippy --all-targets` on the touched crates, the tests, then a commit. Plain commit messages, no trailers, never push.
+
+## Resolved: how the network monitor measures a gateway without public `ws://`
+
+Decision (2026-12-07): the network-monitor-v3 agent connects to gateways over `wss://`, through nginx, and nginx forwards the client address to nym-node. Tasks 9 and 10 implement it. They are in this phase for two reasons: the agent needs the gateway's hostname, WSS port and covered addresses in the orchestrator's description, which Task 2 adds, and `ws_localhost_only` (Task 6) is the first change that closes the agent's old path. Task 6 must not be released before Tasks 9 and 10 are live on the monitor and in a nym-node release.
+
+What the decision changes:
+
+- The agent loses its "no operator proxy in the measurement path" property (`nym-network-monitor-v3/nym-network-monitor-agent/src/mixnet/client_session/mod.rs:50-59`). nginx is now inside the client phase of a gateway liveness run, as it is for every client.
+- The gateway does not need the agent's source IP to grant the monitor session. It grants it by the on-chain identity that the registration handshake proves (`gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:476-491`), and that comment forbids the source IP as a ground. The forwarded address therefore serves the handler's `peer_address` (logs and the tracing span), not authorisation.
+
+## Review Focus
+
+1. A gateway with no probe row yet (new bond, or the prober has not run). Expected: no penalty and no deferral of its score. Test in Task 4 (`unprobed_gateway_is_scored_without_tls_penalties`).
+2. A gateway that announces neither a hostname nor a covered IP. Expected: `negotiates_mlkem = false` with no connection attempt. Test in Task 3 (`no_tls_endpoint_fails_mlkem`).
+3. A gateway that announces no HTTPS port. Expected: the probe tries 443, then 8443, and passes if either completes. Test in Task 3 (`https_port_candidates`).
+4. An orchestrator database from before this phase, and an agent or API consumer that reads the stored breakdown. Expected: the migration adds nullable columns and old rows read as `None`. Test in Task 2 (`config_score_row_without_tls_columns_reads_as_none`).
+5. A first deploy with `ws_localhost_only=true` before a certificate exists. Expected: the listener stays public, the role says why, and WSS is not lost. Pinned by Task 6, step 5.
+6. A client that reaches the public `ws://` port and sends its own `X-Real-IP` header. Expected: nym-node ignores the header, because the TCP peer is not a loopback address. Test in Task 9 (`forwarded_address_is_ignored_from_a_public_peer`).
+7. A gateway that announces WSS and serves a certificate the agent does not trust. Expected: the run fails as a measurement, with no fall back to `ws://`. Test in Task 10 (`untrusted_certificate_fails_the_session`).
+8. A hostless gateway whose certificate covers IPv4 only, when the rotation assigns its IPv6 address. Expected: that run uses `ws://`, as today, because the monitor uses `wss://` only at a covered address or by hostname. Test in Task 10 (`uncovered_address_without_hostname_uses_plain_ws`). The same gateway cannot bind `ws://` to localhost: Task 6 fails the play and names the IPv6 address. Pinned by Task 6, step 7.
+
+## File Structure
+
+- `common/nym-config-score/src/lib.rs`: inputs, penalties, breakdown, tests.
+- `nym-network-monitor-v3/nym-network-monitor-orchestrator/migrations/07_gateway_tls_capability.sql` (new).
+- `nym-network-monitor-v3/nym-network-monitor-orchestrator/src/orchestrator/gateway_tls_prober.rs` (new): targets, the two probes, the `GatewayTlsProber` trait.
+- `nym-network-monitor-v3/nym-network-monitor-orchestrator/src/orchestrator/gateway_tls_refresher.rs` (new): the sweep, modelled on `chain_capability_refresher.rs`.
+- `.../src/orchestrator/node_refresher.rs`, `.../src/storage/{models.rs,manager.rs,mod.rs}`, `.../src/aggregation/materialiser/{config_score.rs,mod.rs}`, `.../src/orchestrator/{config.rs,mod.rs}`, `.../src/cli/{run_orchestrator.rs,env.rs}`.
+- `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:682-703` (`ConfigScore`).
+- `nym-api/nym-api-requests/src/models/node_status.rs:660-715` (`ConfigScoreV2`), `nym-api/src/node_status_api/cache/config_score.rs`, `nym-api/src/node_status_api/cache/refresher.rs:70,100,440-449`, `nym-api/src/support/config/mod.rs:773,795-800,814`.
+- `ansible/nym-node/roles/nym/defaults/main.yml`, `roles/nym/tasks/config.yml`, `roles/nginx/tasks/templates/wss-config.conf.j2:31`.
+- `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:240`, operator docs.
+- `gateway/src/node/client_handling/websocket/listener.rs`, `gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:124,165-180`, `connection_handler/mod.rs:105` (Task 9).
+- `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:226-236`, `nym-network-monitor-v3/nym-network-monitor-orchestrator/src/storage/models.rs:765`, `nym-network-monitor-v3/nym-network-monitor-agent/src/agent/tested_node.rs:85-108`, `nym-network-monitor-v3/nym-network-monitor-agent/src/mixnet/client_session/mod.rs:46-135` (Task 10).
+
+---
+
+### Task 1: `nym-config-score` inputs and penalties
+
+**Files:**
+- Modify: `common/nym-config-score/src/lib.rs:14-122`, tests from `:131`
+- Modify (struct literals): `nym-api/src/node_status_api/cache/config_score.rs:14-27`, `nym-network-monitor-v3/nym-network-monitor-orchestrator/src/aggregation/materialiser/config_score.rs:127-132`
+
+**Interfaces:**
+- Produces:
+  - `NodeConfigInputs::offers_plain_ws: Option<bool>`, `NodeConfigInputs::negotiates_mlkem: Option<bool>`.
+  - `ConfigScoreBreakdown::offers_plain_ws: Option<bool>`, `ConfigScoreBreakdown::negotiates_mlkem: Option<bool>` (copied from the inputs).
+  - `pub fn with_gateway_tls_penalties(mut self, plain_ws_penalty: f64, no_mlkem_penalty: f64) -> Self` on `ConfigScoreCalculator`. `ConfigScoreCalculator::new` keeps its signature and sets both to `0.0`.
+
+Scoring rule, inside the existing `Some(reported_version)` branch after the chain penalty: when `offers_plain_ws == Some(true)`, `score *= 1.0 - plain_ws_penalty`; when `negotiates_mlkem == Some(false)`, `score *= 1.0 - no_mlkem_penalty`. `None` changes nothing.
+
+- [ ] **Step 1: Write the failing tests.** Add `offers_plain_ws: None, negotiates_mlkem: None` to the eight existing input literals, and add a helper `gateway_inputs(ws: Option<bool>, mlkem: Option<bool>) -> NodeConfigInputs` (head version, terms accepted, balance at the minimum). The test penalties `0.1` and `0.3` are arbitrary test values, not the production values.
+
+```rust
+#[test]
+fn zero_penalties_leave_every_score_unchanged() {
+    let calc = calculator(); // penalties default to 0.0
+    for (ws, mlkem) in [(Some(true), Some(false)), (Some(false), Some(true)), (None, None)] {
+        assert_eq!(calc.score(&gateway_inputs(ws, mlkem)).score, 1.0);
+    }
+}
+
+#[test]
+fn plain_ws_applies_its_penalty() {
+    let calc = calculator().with_gateway_tls_penalties(0.1, 0.3);
+    let outcome = calc.score(&gateway_inputs(Some(true), Some(true)));
+    assert!((outcome.score - 0.9).abs() < 1e-9);
+    assert_eq!(outcome.offers_plain_ws, Some(true));
+}
+
+#[test]
+fn missing_mlkem_applies_its_penalty() {
+    let calc = calculator().with_gateway_tls_penalties(0.1, 0.3);
+    let outcome = calc.score(&gateway_inputs(Some(false), Some(false)));
+    assert!((outcome.score - 0.7).abs() < 1e-9);
+    assert_eq!(outcome.negotiates_mlkem, Some(false));
+}
+
+#[test]
+fn both_penalties_multiply_with_the_chain_penalty() {
+    let calc = calculator().with_gateway_tls_penalties(0.1, 0.3);
+    let mut inputs = gateway_inputs(Some(true), Some(false));
+    inputs.balance = Some(coin(MINIMUM - 1));
+    // 1.0 * (1 - 0.2) * (1 - 0.1) * (1 - 0.3)
+    assert!((calc.score(&inputs).score - 0.504).abs() < 1e-9);
+}
+
+#[test]
+fn a_node_without_probe_results_gets_no_tls_penalty() {
+    let calc = calculator().with_gateway_tls_penalties(0.1, 0.3);
+    assert_eq!(calc.score(&gateway_inputs(None, None)).score, 1.0);
+}
+
+#[test]
+fn a_wss_only_mlkem_gateway_gets_no_tls_penalty() {
+    let calc = calculator().with_gateway_tls_penalties(0.1, 0.3);
+    assert_eq!(calc.score(&gateway_inputs(Some(false), Some(true))).score, 1.0);
+}
+```
+
+- [ ] **Step 2: Run them.** `cargo test -p nym-config-score`. Expected: compile errors.
+
+- [ ] **Step 3: Implement** the fields, the builder method and the rule. In the two caller files add `offers_plain_ws: None, negotiates_mlkem: None` to the literals so the workspace compiles; Tasks 4 and 5 replace them.
+
+- [ ] **Step 4: Run the tests.** Expected: 14 passed.
+
+- [ ] **Step 5: fmt, clippy, tests, commit**
+
+```bash
+cargo fmt -p nym-config-score -p nym-api -p nym-network-monitor-orchestrator
+cargo clippy -p nym-config-score -p nym-api -p nym-network-monitor-orchestrator --all-targets -- -D warnings
+cargo test -p nym-config-score
+git add common/nym-config-score nym-api nym-network-monitor-v3
+git commit -m "config-score: optional ws and ML-KEM inputs with penalties that default to zero"
+```
+
+### Task 2: Orchestrator storage for probe targets, probe results and the breakdown
+
+**Files:**
+- Create: `nym-network-monitor-v3/nym-network-monitor-orchestrator/migrations/07_gateway_tls_capability.sql`
+- Modify: `.../src/storage/models.rs:478-520` (`NodeDescription`), `:827-861`, `:880-919`
+- Modify: `.../src/storage/manager.rs:847`, `:1979-2072`, `:2093-2135`; `.../src/storage/mod.rs:548-560`
+- Modify: `.../src/orchestrator/node_refresher.rs:140-178`
+- Modify: `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:682-703`
+
+**Interfaces:**
+- Consumes: `WebSockets::wss_covered_ips`, `WebSockets::https_port` (phase 2), `HostInformation::hostname`.
+- Produces:
+  - Columns on `nym_node_description`, all nullable: `hostname TEXT`, `clients_wss_port INTEGER`, `wss_covered_ips TEXT` (comma-separated), `https_port INTEGER`. Same-named fields on `NodeDescription`.
+  - Table `node_gateway_tls_capability (node_id INTEGER PRIMARY KEY REFERENCES nym_node_bond (node_id) NOT NULL, offers_plain_ws BOOLEAN NOT NULL, negotiates_mlkem BOOLEAN NOT NULL, wss_certificate_valid BOOLEAN, refreshed_at TIMESTAMP NOT NULL, next_refresh_due_at TIMESTAMP NOT NULL)`.
+  - Columns on `mixnet_epoch_config_score`, nullable: `offers_plain_ws BOOLEAN`, `negotiates_mlkem BOOLEAN`. Same-named `Option<bool>` fields on `MixnetEpochConfigScore` and on the public `ConfigScore` (`#[serde(default)]`).
+  - `pub(crate) struct NodeGatewayTlsCapability { node_id: i64, offers_plain_ws: bool, negotiates_mlkem: bool, wss_certificate_valid: Option<bool>, refreshed_at: OffsetDateTime, next_refresh_due_at: OffsetDateTime }`.
+  - `pub(crate) struct GatewayTlsTarget { node_id: i64, announced_ips: Vec<IpAddr>, clients_ws_port: u16, hostname: Option<String>, clients_wss_port: Option<u16>, wss_covered_ips: Vec<IpAddr>, https_port: Option<u16> }`.
+  - Storage methods: `batch_upsert_node_gateway_tls_capabilities(&self, rows: &[NodeGatewayTlsCapability])`, `get_gateways_awaiting_tls_refresh(&self) -> anyhow::Result<Vec<GatewayTlsTarget>>` (described nodes with `gateway_enabled`, with no row or a row past `next_refresh_due_at`).
+  - `ConfigScoreCandidate` gains `gateway_enabled: bool`, `offers_plain_ws: Option<bool>`, `negotiates_mlkem: Option<bool>`; `get_config_score_candidates` left-joins the new table.
+
+`wss_certificate_valid` records the design decision "the network monitor flags gateways whose WSS certificate does not validate". It is `NULL` when the gateway announces no WSS port.
+
+- [ ] **Step 1: Write the failing tests** in the storage test module of `manager.rs` (it has an in-memory database helper; see the tests near `:4515`):
+
+- `gateway_tls_capability_round_trips`: upsert one row, read the candidates, assert `offers_plain_ws == Some(true)` and `negotiates_mlkem == Some(false)` for that node and `None` for a second described node with no row.
+- `gateways_awaiting_tls_refresh_skips_mixnodes_and_fresh_rows`: three described nodes (a mixnode, a gateway with a row due tomorrow, a gateway with no row); assert only the third is returned, with its `hostname`, `clients_wss_port`, `wss_covered_ips` and `https_port` as stored.
+- `config_score_row_without_tls_columns_reads_as_none`: insert a `MixnetEpochConfigScore` with both new fields `None`, read it back through `get_mixnet_epoch_config_scores`, assert `None`, and assert `api::ConfigScore::from(row)` has both `None`.
+
+- [ ] **Step 2: Run them.** `cargo test -p nym-network-monitor-orchestrator gateway_tls config_score_row_without`. Expected: compile errors.
+
+- [ ] **Step 3: Write the migration** with the DDL above, in the commented style of `05_config_score.sql`. `build.rs` applies it to the compile-time database on the next build.
+
+- [ ] **Step 4: Implement** the models, queries and conversions. In `node_refresher.rs:148-160` read `wss_port`, `wss_covered_ips` and `https_port` from the same `websockets` value and the hostname from the host information the refresher already fetched, and replace the comment at `:146-147` that says the wss port is not read.
+
+- [ ] **Step 5: Run the tests.** Expected: PASS.
+
+- [ ] **Step 6: fmt, clippy, tests, commit**
+
+```bash
+cargo fmt -p nym-network-monitor-orchestrator -p nym-network-monitor-orchestrator-requests
+cargo clippy -p nym-network-monitor-orchestrator -p nym-network-monitor-orchestrator-requests --all-targets -- -D warnings
+cargo test -p nym-network-monitor-orchestrator -p nym-network-monitor-orchestrator-requests
+git add nym-network-monitor-v3
+git commit -m "monitor orchestrator: store gateway TLS probe targets, results and score factors"
+```
+
+### Task 3: The probes and the sweep that runs them
+
+**Files:**
+- Create: `.../src/orchestrator/gateway_tls_prober.rs`, `.../src/orchestrator/gateway_tls_refresher.rs`
+- Modify: `.../src/orchestrator/mod.rs:34`, `:360-368`, and the task start block after `:398`
+- Modify: `.../src/orchestrator/config.rs:215-231`, `:379-386`, `:534-538`; `.../src/cli/run_orchestrator.rs:232-254`, `:336-340`; `.../src/cli/env.rs:99`
+- Modify: `nym-network-monitor-v3/nym-network-monitor-orchestrator/Cargo.toml`
+
+**Interfaces:**
+- Consumes: `GatewayTlsTarget`, `NodeGatewayTlsCapability`, the two storage methods (Task 2).
+- Produces:
+  - `pub(crate) struct GatewayTlsProbeResult { pub offers_plain_ws: bool, pub negotiates_mlkem: bool, pub wss_certificate_valid: Option<bool> }`.
+  - `#[async_trait] pub(crate) trait GatewayTlsProber: Send + Sync { async fn probe(&self, target: &GatewayTlsTarget) -> GatewayTlsProbeResult; }`.
+  - `pub(crate) struct NetworkGatewayTlsProber { roots: RootCertStore, timeout: Duration }` implementing it.
+  - Pure functions: `fn tls_server_name(target: &GatewayTlsTarget) -> Option<(ServerName<'static>, String)>` (name to verify, host to dial: the hostname, else the first entry of `wss_covered_ips` that is in `announced_ips`, else `None`) and `fn https_port_candidates(target: &GatewayTlsTarget) -> Vec<u16>` (`[announced]`, or `[443, 8443]` when none is announced).
+  - `fn mlkem_only_client_config(roots: RootCertStore) -> Arc<ClientConfig>`: aws-lc-rs default provider with `kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768]`, TLS 1.3 only.
+  - `pub(crate) struct GatewayTlsRefresher<P>` with `new(config: GatewayTlsProbeConfig, prober: P, storage, shutdown_token)` and `run()`, shaped like `ChainCapabilityRefresher`. `GatewayTlsProbeConfig { enabled: bool, ttl: Duration, jitter: Duration, concurrency: NonZeroUsize, timeout: Duration }`.
+  - Flags: `--gateway-tls-probe-enabled` (env `NYM_NETWORK_MONITOR_GATEWAY_TLS_PROBE_ENABLED`, `action = Set`, default `false`), `--gateway-tls-probe-interval` (env `..._GATEWAY_TLS_PROBE_INTERVAL`), `--gateway-tls-probe-jitter`, `--gateway-tls-probe-concurrency`, `--gateway-tls-probe-timeout`.
+
+This task builds its own ML-KEM-only config and does not need phase 3. Add to the orchestrator manifest: `rustls = { workspace = true, features = ["std", "aws-lc-rs"] }`, `tokio-rustls`, `webpki-roots`, `tokio-tungstenite` (all workspace), and dev-dependency `rcgen = "0.13"` (0.13.2 is already in `Cargo.lock`).
+
+Probe rules:
+
+- `offers_plain_ws`: for each address in `announced_ips`, a WebSocket client handshake to `ws://{SocketAddr::new(ip, clients_ws_port)}` within `timeout`. True when any completes the upgrade.
+- `negotiates_mlkem`: false when `tls_server_name` is `None` or `clients_wss_port` is `None`. Otherwise a TLS handshake with `mlkem_only_client_config` to the WSS port must complete, and one to any port of `https_port_candidates` must complete. Certificate validation is on.
+- `wss_certificate_valid`: `None` without a WSS port or a TLS name. Otherwise the result of a handshake to the WSS port with a config that uses the unrestricted aws-lc-rs provider: `Some(false)` only when the error is `rustls::Error::InvalidCertificate`, `Some(true)` when the handshake completes, `None` on a connection error.
+
+- [ ] **Step 1: SUPPLIED DURING BUILDING: who runs the probes.** The design leaves open which monitor component runs them, how often, and from how many vantage points. Get that decision before step 4. This plan wires the prober into the orchestrator as one sweep from one vantage point, off by default, because the orchestrator already owns the capability cache and already queries every node. If the decision is "agents", keep `gateway_tls_prober.rs` and its tests, move the file to the agent crate, and replace step 4 with an assignment kind; the storage of Task 2 does not change. The interval, jitter, concurrency and timeout flags have no default in this plan: take them from the same decision.
+
+- [ ] **Step 2: Write the failing tests** in `gateway_tls_prober.rs`. Helpers: `plain_ws_server()` (a `TcpListener` plus `tokio_tungstenite::accept_async`), `tls_server(kx_groups)` (a `tokio_rustls::TlsAcceptor` with an `rcgen` certificate for IP SAN `127.0.0.1`, returning the port and a `RootCertStore` that trusts it), `target(...)` with `announced_ips = [127.0.0.1]`.
+
+| Test | Setup | Assert |
+|---|---|---|
+| `open_plain_ws_is_reported` | `plain_ws_server` on the ws port | `offers_plain_ws == true` |
+| `closed_plain_ws_is_not_reported` | ws port bound then dropped | `offers_plain_ws == false` |
+| `mlkem_passes_when_both_handshakes_complete` | two `tls_server(aws-lc-rs default groups)`, covered `[127.0.0.1]`, `https_port` announced | `negotiates_mlkem == true`, `wss_certificate_valid == Some(true)` |
+| `mlkem_fails_against_a_classical_server` | two `tls_server([X25519, SECP384R1])` | `negotiates_mlkem == false`, `wss_certificate_valid == Some(true)` |
+| `mlkem_fails_when_only_wss_supports_it` | WSS server default groups, HTTPS server classical | `negotiates_mlkem == false` |
+| `no_tls_endpoint_fails_mlkem` | no hostname, covered `[]` | `negotiates_mlkem == false`, `wss_certificate_valid == None`, and `tls_server_name(&target) == None` |
+| `untrusted_certificate_is_flagged` | `tls_server` whose certificate is not in the prober's roots | `wss_certificate_valid == Some(false)`, `negotiates_mlkem == false` |
+| `https_port_candidates` | announced `Some(8443)`; announced `None` | `[8443]`; `[443, 8443]` |
+| `hostname_wins_over_covered_ip` | hostname `gw.example`, covered `[127.0.0.1]` | `tls_server_name` returns the DNS name `gw.example` |
+
+In `gateway_tls_refresher.rs`, with a mock `GatewayTlsProber` and the in-memory storage: `sweep_stores_a_row_per_due_gateway` (two due gateways, mock returns fixed results, assert two rows with a `next_refresh_due_at` between `ttl` and `ttl + jitter` ahead) and `disabled_sweep_probes_nothing` (`enabled: false`, assert the mock was not called).
+
+- [ ] **Step 3: Run them.** `cargo test -p nym-network-monitor-orchestrator gateway_tls_`. Expected: compile errors.
+
+- [ ] **Step 4: Implement** the prober, the refresher and the wiring: build `GatewayTlsRefresher` next to `chain_capability_refresher` (`orchestrator/mod.rs:363`) with `NetworkGatewayTlsProber` on the webpki roots, and spawn it with the other tasks. Add the config fields, flags and env constants. Validation in `config.rs`: when enabled, interval and timeout must be set and non-zero.
+
+- [ ] **Step 5: Run the tests.** Expected: PASS.
+
+- [ ] **Step 6: Check against real gateways.** Run the orchestrator against a test network with the probe enabled and three gateways: Debian 13 with an IP certificate and `ws_localhost_only`, Ubuntu 24.04 with a hostname, and one hostless gateway without TLS. `sqlite3 <db> 'SELECT * FROM node_gateway_tls_capability'`.
+Expected rows `(offers_plain_ws, negotiates_mlkem)`: `(0, 1)`, `(1, 0)`, `(1, 0)`.
+
+- [ ] **Step 7: fmt, clippy, tests, commit**
+
+```bash
+cargo fmt -p nym-network-monitor-orchestrator
+cargo clippy -p nym-network-monitor-orchestrator --all-targets -- -D warnings
+cargo test -p nym-network-monitor-orchestrator
+git add nym-network-monitor-v3 Cargo.lock
+git commit -m "monitor orchestrator: probe gateways for public ws and ML-KEM key exchange"
+```
+
+### Task 4: The materialiser applies the penalties and stores the factors
+
+**Files:**
+- Modify: `.../src/aggregation/materialiser/config_score.rs:20-45`, `:74-79`, `:106-147`, tests from `:163`
+- Modify: `.../src/aggregation/materialiser/mod.rs:50`, `:121`, `:297`; `.../src/orchestrator/mod.rs:350`; `.../src/orchestrator/config.rs:231`, `:422-427`, `:538`; `.../src/cli/run_orchestrator.rs:251-254`, `:340`; `.../src/cli/env.rs:99-100`
+
+**Interfaces:**
+- Consumes: Task 1 (`with_gateway_tls_penalties`), Task 2 (`ConfigScoreCandidate` fields).
+- Produces: flags `--plain-ws-penalty` (env `NYM_NETWORK_MONITOR_PLAIN_WS_PENALTY`) and `--no-mlkem-penalty` (env `NYM_NETWORK_MONITOR_NO_MLKEM_PENALTY`), both `f64`, `default_value_t = 0.0`, validated to `[0, 1]` like `chain_interactions_penalty` (`config.rs:422`).
+
+- [ ] **Step 1: Write the failing tests** in `materialiser/config_score.rs`, extending the `candidate` helper with `gateway_enabled`, `offers_plain_ws` and `negotiates_mlkem`:
+
+- `unprobed_gateway_is_scored_without_tls_penalties`: a gateway candidate with a cached balance and both probe fields `None`, calculator built with test penalties `0.1` and `0.3`. Assert one score row, `score == 1.0`, `deferred == 0`.
+- `probed_gateway_carries_its_factors`: `Some(true)`, `Some(false)`. Assert `score` is `0.63` within `1e-9`, and the row has `offers_plain_ws == Some(true)`, `negotiates_mlkem == Some(false)`.
+- `mixnode_never_gets_tls_factors`: `gateway_enabled: false` with stray `Some(true)`, `Some(false)` values. Assert `score == 1.0` and both row fields `None`.
+- `default_penalties_reproduce_the_old_scores`: run the existing fixture set through a calculator from `ConfigScoreCalculator::new` only, with probe values set. Assert every score equals the value the existing tests assert.
+
+- [ ] **Step 2: Run them.** `cargo test -p nym-network-monitor-orchestrator materialiser::config_score`. Expected: FAIL.
+
+- [ ] **Step 3: Implement.** `ConfigScoreMaterialiser` holds the two penalties and builds the calculator with `.with_gateway_tls_penalties(..)`. `compute_config_scores` passes the candidate's probe values only when `gateway_enabled`, and copies the breakdown's two fields into the row.
+
+- [ ] **Step 4: Mark the supply point.** Above the two clap arguments in `run_orchestrator.rs` write this comment, and the same in the flag help text: `Default 0.0. The value and the date of each increase are announced by Nym and set in the deployment configuration, not in code.` SUPPLIED DURING BUILDING: the deployment values. The code default stays `0.0`.
+
+- [ ] **Step 5: Run the tests.** Expected: PASS, including the unchanged existing tests.
+
+- [ ] **Step 6: fmt, clippy, tests, commit**
+
+```bash
+cargo fmt -p nym-network-monitor-orchestrator
+cargo clippy -p nym-network-monitor-orchestrator --all-targets -- -D warnings
+cargo test -p nym-network-monitor-orchestrator
+git add nym-network-monitor-v3
+git commit -m "monitor orchestrator: apply ws and ML-KEM penalties to gateway config scores"
+```
+
+### Task 5: nym-api configuration and breakdown output
+
+**Files:**
+- Modify: `nym-api/src/support/config/mod.rs:101`, `:773`, `:795-800`, `:814`
+- Modify: `nym-api/src/node_status_api/cache/refresher.rs:70`, `:100-103`, `:440-449`
+- Modify: `nym-api/src/node_status_api/cache/config_score.rs`
+- Modify: `nym-api/nym-api-requests/src/models/node_status.rs:660-715`
+
+**Interfaces:**
+- Consumes: Task 1.
+- Produces: config fields `plain_ws_penalty: f64` and `no_mlkem_penalty: f64` on `PerformanceProviderDebug`, each `#[serde(default)]` (so `0.0`), validated to `[0.0, 1.0]`. `ConfigScoreV2::offers_plain_ws: Option<bool>` and `ConfigScoreV2::negotiates_mlkem: Option<bool>`, each `#[serde(default)]`, filled by `From<ConfigScoreBreakdown>`. `node_config_inputs` gains a third parameter `gateway_tls: Option<(bool, bool)>` (`offers_plain_ws`, `negotiates_mlkem`).
+
+Two facts about nym-api that the design does not state:
+
+- `GET /v1/status/config-score-details` (`nym-api/src/node_status_api/handlers/mod.rs:54`) returns the contract's scoring parameters and the version history. It has no per-node factors. The per-node breakdown is `ConfigScoreV2` inside the node annotations, and that is where the two factors go.
+- nym-api has no source of probe results. Its capability cache (`refresher.rs:119-180`) holds only balance and feegrant, which nym-api queries from the chain itself.
+
+- [ ] **Step 1: SUPPLIED DURING BUILDING: where nym-api gets the probe results.** This follows from the decision in Task 3, step 1 (for example nym-api reads the orchestrator's stored results, or runs the same prober). Until it is supplied, nym-api passes `gateway_tls: None` for every node. That is correct while both penalties are zero. Before either penalty rises above zero, nym-api must have the source, or its score and the orchestrator's score differ for the same node. Write this as a comment at the call site in `refresher.rs` and as a release note.
+
+- [ ] **Step 2: Check who reads `ConfigScoreV2` with bincode.**
+
+Run: `git grep -n "ConfigScoreV2\|NodeAnnotationV2\|AnnotationResponseV2" -- '*.rs' | grep -v '^nym-api/'`
+Expected: `tools/ts-rs-cli` and JSON consumers only. If a client fetches annotations with `output=bincode`, stop and report: a new field then needs a `ConfigScoreV3`.
+
+- [ ] **Step 3: Write the failing tests.** In `nym-api/nym-api-requests/src/models/node_status.rs`: `config_score_v2_without_tls_fields_deserialises` (JSON of a `ConfigScoreV2` without the two keys parses, both `None`) and `breakdown_tls_factors_reach_config_score_v2` (a `ConfigScoreBreakdown` with `Some(true)`, `Some(false)` converts with the same values). In `nym-api/src/node_status_api/cache/config_score.rs`: `gateway_tls_none_gives_inputs_none` and `gateway_tls_some_gives_inputs_some` on `node_config_inputs` with `mock_nym_node_description(1)`. In `nym-api/src/support/config/mod.rs`: `tls_penalties_default_to_zero_and_reject_out_of_range` (a debug section without the keys parses to `0.0`; `1.5` fails `validate()`).
+
+- [ ] **Step 4: Run them.** `cargo test -p nym-api-requests config_score_v2 breakdown_tls && cargo test -p nym-api gateway_tls tls_penalties`. Expected: compile errors.
+
+- [ ] **Step 5: Implement.** The refresher builds its calculator (`refresher.rs:444`) with `.with_gateway_tls_penalties(self.config.plain_ws_penalty, self.config.no_mlkem_penalty)`. Regenerate the TypeScript type: `cargo run -p ts-rs-cli` (see `tools/ts-rs-cli/src/main.rs:195`).
+
+- [ ] **Step 6: Run the tests, then fmt, clippy, commit**
+
+```bash
+cargo fmt -p nym-api -p nym-api-requests
+cargo clippy -p nym-api -p nym-api-requests --all-targets -- -D warnings
+cargo test -p nym-api -p nym-api-requests
+git add nym-api ts-packages
+git commit -m "nym-api: ws and ML-KEM config score penalties, zero by default, and their factors"
+```
+
+### Task 6: Ansible setting that binds `ws://` to localhost
+
+**Files:**
+- Modify: `ansible/nym-node/roles/nym/defaults/main.yml`, `roles/nym/tasks/config.yml:13-36`
+- Modify: `ansible/nym-node/roles/nginx/tasks/templates/wss-config.conf.j2:31`
+- Modify: `ansible/nym-node/playbooks/inventory/all`, `playbooks/group_vars/all.yml`
+
+**Interfaces:**
+- Consumes: `hostname`, `public_ip`, `wss_port`; the nym-node flag `--entry-bind-address` (`nym-node/src/cli/helpers.rs:449-456`).
+- Consumes also: `ip_cert_addresses`, `wss_covered_ips` (phase 2).
+- Produces: variable `ws_localhost_only` (default `false`); fact `ws_bind_address`, `127.0.0.1:9000` or `[::]:9000`; fact `ws_uncovered_addresses` (list).
+
+- [ ] **Step 1: Confirm the gate.** Tasks 9 and 10 must be released first: the monitor agents run the `wss://` session, and the `nym-node` version this role installs reads `X-Real-IP`. Check on a test gateway that an epoch of gateway liveness runs passes over `wss://` before you continue.
+
+- [ ] **Step 2: Point the proxy at IPv4 localhost.** In `wss-config.conf.j2:31`, `proxy_pass http://localhost:9000;` becomes `proxy_pass http://127.0.0.1:9000;`. This is unconditional: the default `[::]:9000` listener also accepts IPv4 on localhost.
+
+- [ ] **Step 3: Add the setting.** `ws_localhost_only: false` in the role defaults, with a comment that it cuts off clients that reach this gateway over `ws://`. In `config.yml`, before "Initialize nym node":
+
+1. `when: ws_localhost_only`: check that nginx serves a valid WSS certificate, from the host itself: `openssl s_client -connect 127.0.0.1:{{ wss_port }} -verify_return_error` plus `-servername {{ hostname }} -verify_hostname {{ hostname }}` with a hostname, or `-verify_ip {{ public_ip }}` without one; `stdin: ""`, `changed_when: false`, `failed_when: false`, register `wss_cert_check`.
+2. Without a hostname, when `ws_localhost_only` and the check of item 1 passed: `set_fact: ws_uncovered_addresses` to the announced addresses (`public_ip`, and `public_ipv6` when set) that are not in `wss_covered_ips`. With a hostname the list is empty: the hostname certificate covers the WSS path on every announced address. When the list is not empty, `fail`: `ws_localhost_only is set, but the WSS certificate does not cover {{ ws_uncovered_addresses | join(', ') }}. With ws:// on localhost no client or monitor can reach that address. Open tcp/80 on it and run the playbook again to get a certificate that covers it, remove it from the announced addresses, or set ws_localhost_only=false.` Read `wss_covered_ips` from the certificate nginx serves (the phase 2 fact, or the SANs of the served certificate when the nginx role did not run in this play).
+3. `set_fact: ws_bind_address`, `127.0.0.1:9000` when `ws_localhost_only` and `wss_cert_check.rc == 0`, else `[::]:9000`.
+4. `debug`, when `ws_localhost_only` and the check of item 1 failed: `ws_localhost_only is set, but nginx does not serve a valid WSS certificate on port {{ wss_port }} yet. The ws:// listener stays public. Run the playbook again after the certificate is issued.`
+
+Add `--entry-bind-address {{ ws_bind_address }}` to the `nym-node run` command. The UFW rule for port 9000 (`roles/nym/defaults/main.yml:34`) stays: nothing listens on the public address, and the setting must work the same on hosts where NTM owns the firewall.
+
+- [ ] **Step 4: Deploy with the setting on a gateway that has a certificate**
+
+Run: `ansible-playbook playbooks/deploy.yml -i tests/inventory.local -e ws_localhost_only=true --limit <host>`, then on the host `ss -ltnH 'sport = :9000'`, and from another machine `curl -s -m 5 -o /dev/null -w '%{http_code}' http://<ip>:9000/` and `tests/acceptance/phase2.sh` (or `phase1.sh` for a hostname host).
+Expected: `ss` shows `127.0.0.1:9000` only; curl prints `000`; the WSS checks pass; a client connects over `wss://`.
+
+- [ ] **Step 5: First deploy without a certificate.** Fresh host, `ws_localhost_only=true`.
+Expected: the step 3 message, `ss` shows `*:9000` or `[::]:9000`. A second run binds `127.0.0.1:9000`.
+
+- [ ] **Step 6: Turn it off again.** Deploy with `ws_localhost_only=false`. Expected: `[::]:9000`.
+
+- [ ] **Step 7: Uncovered address.** On the phase 2 fallback host (no hostname, IPv4-only certificate, `public_ipv6` set), deploy with `-e ws_localhost_only=true`.
+Expected: the play fails at the `fail` task, the message names the IPv6 address, and `ss -ltnH 'sport = :9000'` still shows the public listener. Then remove `public_ipv6` from the inventory and deploy again. Expected: the play passes and the listener is on `127.0.0.1:9000`. Add both cases to `tests/acceptance/phase4.sh` if the role has one by then, or record the output in the commit message.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add ansible/nym-node
+git commit -m "ansible: opt-in setting that binds the ws listener to localhost"
+```
+
+### Task 7: Docs and `scripts/nym-node-setup`
+
+**Files:**
+- Modify: `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:240`, `scripts/nym-node-setup/nym-node-install.sh:265-310`
+- Modify: `documentation/docs/content/operators/tokenomics/mixnet-rewards.mdx`, `documentation/docs/content/operators/nodes/nym-node/configuration/proxy-configuration.mdx`, `documentation/docs/content/operators/orchestration/ansible.mdx`
+
+- [ ] **Step 1: Scripts.** `proxy_pass http://127.0.0.1:9000;` in the WSS vhost. `nym-node-install.sh` reads `WS_LOCALHOST_ONLY` from the environment (default `false`) and passes `--entry-bind-address 127.0.0.1:9000` when it is `true`. `setup-nginx-proxy-wss.sh` makes the check of Task 6 for manual setups: with `WS_LOCALHOST_ONLY=true` and no `HOSTNAME`, it reads the IP SANs of the certificate it serves, compares them with the announced addresses (the public IPv4 address, and `PUBLIC_IPV6` when set), and when one is missing it prints the Task 6 message with that address, writes `WS_LOCALHOST_ONLY=false` to `env.sh` and exits non-zero. `nym-node-install.sh` reads the value from `env.sh`. Check with `bash -n` and `shellcheck`, then on the phase 2 fallback host: `WS_LOCALHOST_ONLY=true EMAIL=<email> PUBLIC_IPV6=<ipv6> bash setup-nginx-proxy-wss.sh`. Expected: a non-zero exit, the message with the IPv6 address, and a public listener after `nym-node-install.sh`.
+
+- [ ] **Step 2: Docs.** `mixnet-rewards.mdx` (explanation): the two new config score factors, that both penalties are zero until Nym announces otherwise, who gets which (copy the design's phase 4 item 7: Ubuntu 22.04, 24.04 and Debian 12 get the ML-KEM penalty until they upgrade; a hostless gateway on any distro avoids the `ws://` penalty with an IP certificate, and gets the ML-KEM penalty only while it runs a distro below OpenSSL 3.5), and where an operator sees the factors (the node annotation in nym-api and the monitor's stored breakdown). `proxy-configuration.mdx` (how-to): the manual change, `ws_bind_address = '127.0.0.1:9000'` in `config.toml` under `[gateway_tasks]` and `proxy_pass http://127.0.0.1:9000;`, with the warning that old clients that use `ws://` lose this gateway. `ansible.mdx`: `ws_localhost_only`. Do not state penalty values or dates. Build with `cd documentation/docs && pnpm build`.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add scripts/nym-node-setup documentation/docs
+git commit -m "Docs and setup scripts: config score TLS factors and the localhost ws setting"
+```
+
+### Task 8: `nym-node-cli.py` flag and the operator upgrade guide
+
+**Files:**
+- Modify: `scripts/nym-node-setup/nym-node-cli.py:1234-1290` (arguments), and where it exports `HTTPS_PORT` (`:1134-1141`)
+- Modify: `documentation/docs/content/operators/changelog.mdx`
+- Create: `documentation/docs/components/operators/snippets/wss-only-upgrade-manual.mdx`, `wss-only-upgrade-ansible.mdx`
+
+**Interfaces:**
+- Consumes: Tasks 6 and 7 (`ws_localhost_only`, `WS_LOCALHOST_ONLY`). Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`): a `##` section with a `Callout`, a **Changes** list that links each changed script and doc, `### Steps to ...` with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible") that render the two snippets, each snippet a `<Steps>` list with `###### Title [#anchor]` headings and a last step "Validate". Import the two snippets after `changelog.mdx:24`. The newest guide goes first, above the bridges section.
+- Produces: `nym-node-cli.py install --ws-localhost-only`, exported as `WS_LOCALHOST_ONLY=true` and saved to `env.sh`, the way `--https-port` is.
+
+`network-tunnel-manager.sh` keeps `9000` in `NETWORK_FIREWALL_TCP_PORTS` (`:564`) in this phase: the setting works through the bind address, and phase 5 removes the port. `quic_bridge_deployment.sh` needs no change.
+
+- [ ] **Step 1: Add the flag.** Before it exports `WS_LOCALHOST_ONLY=true`, the tool makes the check of Task 6: without `--hostname`, every address of `--public-ip` and `--public-ipv6` must be an IP SAN of the served WSS certificate (`openssl x509 -noout -ext subjectAltName` on the file `setup-nginx-proxy-wss.sh` installed). If one is not, it prints the Task 6 message with that address and exits non-zero before it changes the node. Put the comparison in a function `uncovered_addresses(announced, sans) -> list` and test it with `python3 -m unittest` in `scripts/nym-node-setup/tests/test_ws_localhost_only.py`: IPv4-only SANs with an announced IPv6 address give that address; equal sets give an empty list; a hostname setup gives an empty list. Check with `python3 -m py_compile scripts/nym-node-setup/nym-node-cli.py`, then `nym-node-cli.py install --ws-localhost-only` on a gateway that has a certificate, then `ss -ltnH 'sport = :9000'`.
+Expected: `127.0.0.1:9000`.
+
+- [ ] **Step 2: Write the changelog section** "WSS-Only Gateways and the Config Score". Callout: the config score now records two facts about a gateway: whether it still accepts `ws://` from the public internet, and whether it negotiates ML-KEM on HTTPS and WSS. Both penalties are zero for now, and Nym announces each change ahead of time. Operators can already stop public `ws://`. Doing so cuts off old clients that reach the gateway over `ws://`, so each operator chooses when. Do not state penalty values or dates. Changes list: `setup-nginx-proxy-wss.sh` (`proxy_pass` to `127.0.0.1:9000`), `nym-node-install.sh` (`WS_LOCALHOST_ONLY`), `nym-node-cli.py` (`--ws-localhost-only`), Ansible (`ws_localhost_only`), the rewards page, the proxy configuration page. Network Tunnel Manager: no change.
+
+- [ ] **Step 3: Write `wss-only-upgrade-manual.mdx`.** Steps:
+
+1. "Check that WSS works first": `openssl s_client -connect <HOSTNAME>:9001 </dev/null 2>/dev/null | grep 'Verify return code'` must print `Verify return code: 0 (ok)`. For a node with an IP certificate use `<IP>:9001 -verify_ip <IP>`. Stop here if it does not.
+2. "Rerun the nginx script" (download line, `HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh`), or by hand: `proxy_pass http://127.0.0.1:9000;` in the `9001` server block, `nginx -t && systemctl reload nginx`.
+3. "Bind the client port to localhost": `nym-node run --mode <MODE> -w --init-only --entry-bind-address 127.0.0.1:9000`, then `systemctl restart nym-node`. Or `nym-node-cli.py install --ws-localhost-only`.
+4. "Validate":
+
+```sh
+ss -lntup | grep -E ':9000|:9001'
+```
+
+Expect `nym-node` on `127.0.0.1:9000` and `nginx` on `tcp/9001`. From another machine: `curl -m 5 http://<HOSTNAME>:9000/` fails to connect, the step 1 command still prints `Verify return code: 0 (ok)`, and `openssl s_client -connect <HOSTNAME>:8443 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'` prints `Negotiated TLS1.3 group: X25519MLKEM768` on Ubuntu 26.04 or Debian 13 (use `:443` when the landing page is on `443`, that is `HTTPS_PORT=443` or a gateway without WireGuard). A handshake failure on that last command means the gateway will get the ML-KEM penalty once it is above zero.
+
+- [ ] **Step 4: Write `wss-only-upgrade-ansible.mdx`.** Steps: `git pull`; set `ws_localhost_only: true` in `group_vars` or per host; run `ansible-playbook deploy.yml -l <HOST>` (the `nym` and `nginx` roles both change, so do not limit the run with `-t nginx`); "Ports" (no new port to open; `tcp/9000` can be closed at the provider); "Validate" (`ansible all -m shell -a "ss -lntup | grep -E ':9000|:9001'"` and the commands of the manual tab, with `nginx_https_port` deciding `443` or `8443`). Closing paragraph: on a host without a valid certificate the role leaves the listener public and says so; run the playbook again after the certificate exists. On a host that announces an address the certificate does not cover, the play fails and names the address: open `tcp/80` on that address and run again, or stop announcing it. The manual tab states the same for the script and `nym-node-cli.py`.
+
+- [ ] **Step 5: Build and commit**
+
+Run: `cd documentation/docs && pnpm build`
+Expected: no MDX error.
+
+```bash
+git add scripts/nym-node-setup/nym-node-cli.py documentation/docs
+git commit -m "nym-node-cli flag for a localhost ws listener, and the wss-only upgrade guide"
+```
+
+### Task 9: nym-node takes the client address from a loopback proxy
+
+Do this task and Task 10 before Task 6.
+
+**Files:**
+- Modify: `gateway/src/node/client_handling/websocket/listener.rs` (new function and its tests)
+- Modify: `gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:124` (`peer_address`), `:165-180` (`perform_websocket_handshake`), tests from `:1027`
+- Modify: `gateway/src/node/client_handling/websocket/connection_handler/mod.rs:105-113`
+- Modify: `ansible/nym-node/roles/nginx/tasks/templates/wss-config.conf.j2:29`, `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:238`
+- Modify: `documentation/docs/content/operators/nodes/nym-node/configuration/proxy-configuration.mdx`
+
+**Interfaces:**
+- Produces:
+  - `pub(crate) const FORWARDED_ADDRESS_HEADER: &str = "x-real-ip";` in `listener.rs`. nym-node reads this header and no other. nginx sets it with `proxy_set_header X-Real-IP $remote_addr;`, which replaces any value the client sent.
+  - `pub(crate) fn forwarded_peer_address(tcp_peer: SocketAddr, header: Option<&str>) -> SocketAddr` in `listener.rs`. It returns `SocketAddr::new(ip, tcp_peer.port())` when `tcp_peer.ip().to_canonical().is_loopback()` and `header` parses as an `IpAddr`. In every other case it returns `tcp_peer`.
+  - `perform_websocket_handshake` uses `tokio_tungstenite::accept_hdr_async` with a callback that copies the header value out of the upgrade request, then sets `self.peer_address = forwarded_peer_address(self.peer_address, value)`.
+
+The listener accepts the TCP connection and passes the TCP peer to the handler, as today (`listener.rs:56-75`). The header exists only in the WebSocket upgrade request, so the handler applies the function there. nginx's HTTPS vhosts already send `X-Real-IP` (`nginx-site-ssl.conf.j2:13`); only the WSS vhost lacks it. `X-Forwarded-For $remote_addr` stays in the WSS vhost for other consumers, and nym-node does not read it.
+
+Any process on the gateway host can connect from a loopback address and set the header. That is accepted: the address feeds logs and the tracing span, and the monitor exemption is granted by identity (`fresh.rs:476-491`).
+
+- [ ] **Step 1: Write the failing unit tests** in `listener.rs`:
+
+| Test | `tcp_peer` | header | Expected |
+|---|---|---|---|
+| `forwarded_address_is_used_from_a_loopback_peer` | `127.0.0.1:40000` | `203.0.113.7` | `203.0.113.7:40000` |
+| `forwarded_ipv6_address_is_used` | `[::1]:40000` | `2001:db8::7` | `[2001:db8::7]:40000` |
+| `ipv4_mapped_loopback_counts_as_loopback` | `[::ffff:127.0.0.1]:40000` | `203.0.113.7` | `203.0.113.7:40000` |
+| `forwarded_address_is_ignored_from_a_public_peer` | `198.51.100.9:40000` | `203.0.113.7` | `198.51.100.9:40000` |
+| `missing_header_keeps_the_tcp_peer` | `127.0.0.1:40000` | none | `127.0.0.1:40000` |
+| `invalid_header_keeps_the_tcp_peer` | `127.0.0.1:40000` | `not-an-ip, 10.0.0.1` | `127.0.0.1:40000` |
+
+- [ ] **Step 2: Write the failing handler test** in `fresh.rs`, `handshake_takes_the_forwarded_address_from_loopback`: bind a `TcpListener` on `127.0.0.1:0`, build a `FreshHandler` on the accepted stream with the accepted peer address, connect a tungstenite client whose request carries `X-Real-IP: 203.0.113.7`, call `perform_websocket_handshake`, assert `peer_address.ip()` is `203.0.113.7`. A test host has no public peer, so the spoofing case is pinned by the unit test of step 1 and by step 6.
+
+- [ ] **Step 3: Run them.** `cargo test -p nym-gateway -- forwarded handshake_takes`. Expected: compile errors.
+
+- [ ] **Step 4: Implement.** Add the constant and the function. Change `perform_websocket_handshake`. In `connection_handler/mod.rs`, the `peer` field of the span is filled before the handshake; record the new value on the current span after the handshake returns.
+
+- [ ] **Step 5: nginx.** Add `proxy_set_header X-Real-IP $remote_addr;` next to the `X-Forwarded-For` line in `wss-config.conf.j2` and in the WSS block of `setup-nginx-proxy-wss.sh` (escaped as `\$remote_addr` there). In `proxy-configuration.mdx`, add the line to the manual WSS block with one sentence: nym-node reads `X-Real-IP`, and only from a connection that comes from a loopback address.
+
+- [ ] **Step 6: Check on a gateway.** With `RUST_LOG=nym_gateway=debug`: connect one client over `wss://` and one with `websocat -H 'X-Real-IP: 203.0.113.7' ws://<public-ip>:9000`.
+Expected: the first connection's span shows the client's real address, not `127.0.0.1`. The second shows the real TCP peer, not `203.0.113.7`.
+
+- [ ] **Step 7: fmt, clippy, tests, commit**
+
+```bash
+cargo fmt -p nym-gateway
+cargo clippy -p nym-gateway --all-targets -- -D warnings
+cargo test -p nym-gateway
+git add gateway ansible/nym-node/roles/nginx scripts/nym-node-setup/setup-nginx-proxy-wss.sh documentation/docs
+git commit -m "gateway: take the client address from X-Real-IP when the peer is a loopback proxy"
+```
+
+### Task 10: The monitor agent opens gateway sessions over `wss://`
+
+**Files:**
+- Modify: `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:226-236`, test literal at `:866`
+- Modify: `nym-network-monitor-v3/nym-network-monitor-orchestrator/src/storage/models.rs:765`
+- Modify: `nym-network-monitor-v3/nym-network-monitor-agent/src/agent/tested_node.rs:85-108`, `src/agent/gateway/mod.rs:728`
+- Modify: `nym-network-monitor-v3/nym-network-monitor-agent/src/mixnet/client_session/mod.rs:46-66`, `:109-135`
+- Modify: `nym-network-monitor-v3/nym-network-monitor-agent/Cargo.toml`
+
+**Interfaces:**
+- Consumes: the description columns of Task 2 (`hostname`, `clients_wss_port`, `wss_covered_ips`).
+- Produces:
+  - `pub struct GatewayWssTarget { pub port: u16, pub hostname: Option<String>, pub covered_ips: Vec<IpAddr> }` and `GatewayProbeTarget::wss: Option<GatewayWssTarget>` with `#[serde(default)]`. The orchestrator sets it when the description has a WSS port. An old agent ignores the field, and a new agent reads `None` from an old orchestrator.
+  - In the agent: `pub(crate) enum SessionTransport { PlainWs, Wss { server_name: ServerName<'static>, host: String } }` and `pub(crate) fn session_transport(address: IpAddr, clients_ws_port: u16, wss: Option<&GatewayWssTarget>) -> (SocketAddr, SessionTransport)` in `tested_node.rs`: the socket address to dial and the transport for the assigned address.
+  - `GatewaySessionTarget` gains `transport: SessionTransport`. `WsConn` becomes `WebSocketStream<MaybeTlsStream<TcpStream>>`.
+  - `fn agent_tls_config(roots: RootCertStore) -> Arc<ClientConfig>`: the unrestricted aws-lc-rs provider with `webpki-roots`. The liveness result must not depend on a key-exchange group policy; the ML-KEM probe of Task 3 measures that.
+
+Selection rule for the assigned address `ip`:
+
+1. `wss` is `None`: `ws://<ip>:<clients_ws_port>`, as today.
+2. `hostname` is set: dial `<ip>:<wss.port>`, TLS name and `Host` the hostname.
+3. No hostname and `ip` is in `covered_ips`: dial `<ip>:<wss.port>`, TLS name the IP address.
+4. No hostname and `ip` is not covered: `ws://<ip>:<clients_ws_port>`, as today.
+
+Connection rule for `Wss`: `TcpStream::connect` to the assigned socket address, with no resolver, as today. Then a `tokio_rustls` handshake on that stream with the server name of the rule, certificate validation on. Then `client_async` with the URL `wss://<host>:<port>`. A TLS or certificate failure fails the session. The agent does not fall back to `ws://` for a gateway that announces WSS: a broken WSS path is a failed measurement.
+
+For a gateway that announces WSS, the agent uses `wss://` only by the hostname path or at an address in `covered_ips`. Rule 4 is safe because Task 6 refuses `ws_localhost_only` while an announced address is uncovered, so an uncovered address always has a public `ws://` listener.
+
+Both phases of a run still use the one assigned address. Update the doc comments at `client_session/mod.rs:50-59` and `models.rs:230-235`: they state "no TLS, ever" and "no proxy", which no longer holds.
+
+- [ ] **Step 1: Write the failing selection tests** in `tested_node.rs`:
+
+| Test | Target | Assigned | Expected |
+|---|---|---|---|
+| `no_wss_announcement_uses_plain_ws` | `wss: None`, ws port 9000 | `1.2.3.4` | port 9000, `PlainWs` |
+| `hostname_gateway_uses_wss_with_the_hostname` | port 9001, hostname `gateway.example`, covered `[]` | `1.2.3.4` | port 9001, name `gateway.example` |
+| `hostless_covered_address_uses_wss_with_the_ip` | port 9001, covered `[1.2.3.4]` | `1.2.3.4` | port 9001, name IP `1.2.3.4` |
+| `uncovered_address_without_hostname_uses_plain_ws` | port 9001, covered `[1.2.3.4]` | `2001:db8::1` | port 9000, `PlainWs` |
+| `hostname_wins_over_a_covered_address` | hostname and covered `[1.2.3.4]` | `1.2.3.4` | name `gateway.example` |
+
+- [ ] **Step 2: Write the failing connection tests** in `client_session/mod.rs`. Helper `tls_ws_server(sans)`: an `rcgen` certificate, a `tokio_rustls::TlsAcceptor` built through `rustls::server::Acceptor` so the test reads the SNI, then `accept_async`; it returns the port, a `RootCertStore` that trusts the certificate, and the recorded SNI.
+
+- `wss_session_dials_the_ip_and_sends_the_hostname`: server with DNS SAN `gateway.test` on `127.0.0.1`; transport `Wss` with that name; assert the connection is made, and the recorded SNI is `gateway.test`. The name does not resolve, so a resolver lookup would fail the test.
+- `wss_session_validates_an_ip_certificate`: server with IP SAN `127.0.0.1`; name IP `127.0.0.1`; assert the connection is made.
+- `untrusted_certificate_fails_the_session`: the same server, an empty `RootCertStore`; assert an error that names the certificate, and that a plain `ws://` listener started beside it received no connection.
+- `wrong_name_fails_the_session`: server with DNS SAN `other.test`, name `gateway.test`; assert an error.
+
+- [ ] **Step 3: Run them.** `cargo test -p nym-network-monitor-agent -- tested_node client_session`. Expected: compile errors.
+
+- [ ] **Step 4: Implement** the request model, the orchestrator mapping at `storage/models.rs:765`, the selection, and the connection. Add to the agent manifest: `rustls` with `aws-lc-rs`, `tokio-rustls`, `webpki-roots` (workspace), and dev-dependency `rcgen = "0.13"`.
+
+- [ ] **Step 5: Check against real gateways** with the agent's `discover` and probe commands: one hostname gateway, one hostless gateway with an IP certificate, one gateway without WSS.
+Expected: the first two runs pass over `wss://` and the gateway's log shows the agent's own address (Task 9). The third passes over `ws://`.
+
+- [ ] **Step 6: fmt, clippy, tests, commit**
+
+```bash
+cargo fmt -p nym-network-monitor-agent -p nym-network-monitor-orchestrator -p nym-network-monitor-orchestrator-requests
+cargo clippy -p nym-network-monitor-agent -p nym-network-monitor-orchestrator -p nym-network-monitor-orchestrator-requests --all-targets -- -D warnings
+cargo test -p nym-network-monitor-agent -p nym-network-monitor-orchestrator -p nym-network-monitor-orchestrator-requests
+git add nym-network-monitor-v3
+git commit -m "network monitor agent: open gateway sessions over wss when the gateway announces it"
+```
+
+## Acceptance map
+
+| Design acceptance line | Covered by |
+|---|---|
+| A hostless gateway on Debian 13 or Ubuntu 26.04 with an IP certificate and port 9000 closed: neither penalty | Task 3, step 6 (first row); Task 1 `a_wss_only_mlkem_gateway_gets_no_tls_penalty` |
+| Ubuntu 24.04 gateway gets the ML-KEM penalty | Task 3, step 6 (second row); Task 3 `mlkem_fails_against_a_classical_server` |
+| A gateway that accepts public `ws://` gets the `ws://` penalty | Task 3 `open_plain_ws_is_reported`; Task 1 `plain_ws_applies_its_penalty` |
+| Both penalties at zero: scores unchanged | Task 1 `zero_penalties_leave_every_score_unchanged`; Task 4 `default_penalties_reproduce_the_old_scores` |
+| Breakdown shows both factors | Task 2 (`ConfigScore`), Task 5 (`ConfigScoreV2`) |
+| A gateway with `ws://` on localhost keeps its liveness results | Task 10, step 5; Task 6, step 1 |
+| A forwarded address from a public peer is ignored | Task 9, steps 1 and 6 |

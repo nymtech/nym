@@ -216,22 +216,20 @@
 </div>
 
 <h2>What node operators need to know</h2>
-<p>Nym will only use the software packages that come with your Linux distribution. It will not ship its own builds of nginx or encryption libraries. What your gateway can do therefore depends on which version of Linux it runs.</p>
+<p>Nym will not ship its own builds of nginx or encryption libraries. Your gateway uses the nginx and OpenSSL that come with your Linux distribution, so quantum-safe keys depend on which version of Linux it runs. Certificates for an IP address come from lego, a certificate tool that Nym's setup installs from its official releases, so they work on every supported Linux version.</p>
 
 <table>
   <thead>
     <tr><th>Your server runs</th><th>Quantum-safe keys</th><th>Stronger certificate</th><th>Certificate without a domain</th></tr>
   </thead>
   <tbody>
-    <tr><td>Ubuntu 22.04 or 24.04, Debian 12</td><td class="no">No</td><td class="part">Yes, if you have a domain</td><td class="no">No</td></tr>
-    <tr><td>Ubuntu 26.04</td><td class="yes">Yes</td><td class="part">Yes, if you have a domain</td><td class="no">Not yet</td></tr>
-    <tr><td>Debian 13</td><td class="yes">Yes</td><td class="part">Yes, if you have a domain</td><td class="part">With Debian backports enabled</td></tr>
-    <tr><td>Debian 13 with backports</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+    <tr><td>Ubuntu 22.04, 24.04 or 25.04, Debian 11 or 12</td><td class="no">No</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+    <tr><td>Ubuntu 26.04, Debian 13</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
   </tbody>
 </table>
 
 <div class="box warn">
-  <p><strong>Recommendation for operators:</strong> plan an upgrade to Debian 13 with backports. Ubuntu 26.04 also gives quantum-safe keys, but if your gateway has no domain name, Ubuntu 26.04 cannot yet get it a certificate, so it gets both scoring penalties from step 4. These encryption weaknesses affect everything on your server, not only Nym. The upgrade protects all of it.</p>
+  <p><strong>Recommendation for operators:</strong> plan an upgrade to Ubuntu 26.04 or Debian 13. Only these versions give quantum-safe keys, and from step 4 a gateway without them gets a lower configuration score. These encryption weaknesses affect everything on your server, not only Nym. The upgrade protects all of it.</p>
 </div>
 
 <ul>

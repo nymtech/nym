@@ -20,14 +20,14 @@ A second goal comes with it. Every gateway gets a publicly trusted certificate, 
 1. Gateways on Ubuntu 26.04 or Debian 13 negotiate ML-KEM key exchange with clients that support it, prefer it over classical groups whenever the client supports it, and also offer the larger `SecP384r1MLKEM1024` and pure `MLKEM1024` groups.
 2. All gateways serve an ECDSA P-384 leaf certificate in place of today's P-256 or RSA certificate.
 3. Clients that cannot negotiate ML-KEM continue to connect and negotiate the same groups they use today.
-4. Gateways without a hostname, on a distro that packages a capable ACME client, get a Let's Encrypt IP address certificate, and clients connect to them over `wss://<ip>`.
+4. Gateways without a hostname get a Let's Encrypt IP address certificate on every supported distro, and clients connect to them over `wss://<ip>`.
 5. Nym Rust clients negotiate ML-KEM with gateways that support it, and P-384 with gateways that do not.
 6. The config score rewards gateways that offer only `wss://` and that negotiate ML-KEM on their REST API and WSS routes.
 7. Plain `ws://` is deprecated and later removed.
 
 ## Non-goals
 
-- Building or shipping a custom nginx or OpenSSL. Gateways use the standard distro packages. Operators upgrade their OS to get PQ key exchange. These TLS issues affect everything on the instance, not only Nym, so the upgrade is the operator's responsibility. Nym encourages it in docs and in ansible output.
+- Building or shipping a custom nginx or OpenSSL. Gateways use the standard distro packages for both. Operators upgrade their OS to get PQ key exchange. These TLS issues affect everything on the instance, not only Nym, so the upgrade is the operator's responsibility. Nym encourages it in docs and in ansible output. This rule covers nginx and OpenSSL only: other tools, such as the ACME client, may come from official upstream sources (see Decisions).
 - Replacing nginx with Caddy, or moving TLS termination into nym-node. Either can be a separate project.
 - Elliptic-curve cryptography elsewhere in Nym. Many parts of the system use ECC, and all of them stay as they are in this work:
   - ed25519 node and client identity keys;
@@ -57,6 +57,24 @@ Distro package versions (Launchpad and packages.debian.org, read 2026-12-07):
 | Debian 12 | 3.0.22 | 1.22 | No, no backport |
 | Debian 13 | 3.5.10 | 1.26 | Yes |
 
+Operator distro mix (self-reported by 733 nodes, December 2026):
+
+- Ubuntu 24.04: 460 nodes (62.8%)
+- Ubuntu 22.04: 106 nodes (14.5%)
+- Ubuntu 26.04: 90 nodes (12.3%)
+- Ubuntu 25.04: 5 nodes (0.7%), OpenSSL 3.4, no ML-KEM in TLS
+- Debian 13: 37 nodes (5.0%)
+- Debian 12: 32 nodes (4.4%)
+- Debian 11: 2 nodes (0.3%), OpenSSL 1.1.1
+- No OS reported: 1 node (0.1%)
+
+What this means for the phases:
+
+- ML-KEM on the gateway (OpenSSL 3.5+): Ubuntu 26.04 and Debian 13. 127 nodes (17.3%).
+- No ML-KEM until the OS is upgraded: Ubuntu 24.04, 22.04 and 25.04, and Debian 12 and 11. 605 nodes (82.5%).
+- IP certificate possible: every distro in the list, all 733 nodes. The ACME client is a pinned lego release binary from upstream, so it does not depend on the distro's packages.
+- The phase 1 rule "below OpenSSL 3.5, leave `ssl_ecdh_curve` unset" must also cover OpenSSL 3.4 (Ubuntu 25.04) and 1.1.1 (Debian 11).
+
 - nginx delegates key exchange to OpenSSL. ML-KEM in TLS needs OpenSSL 3.5 or later.
 - The Nym SSL snippet sets no `ssl_ecdh_curve` today (`ansible/nym-node/roles/nginx/tasks/main.yml:18-34`), so nginx uses the OpenSSL default group list. On OpenSSL 3.5 that default is `?*X25519MLKEM768 / ?*X25519:?secp256r1 / ?X448:?secp384r1:?secp521r1 / ?ffdhe2048:?ffdhe3072` (`ssl/t1_lib.c`, openssl-3.5 branch). Gateways on Ubuntu 26.04 and Debian 13 therefore already negotiate `X25519MLKEM768` with clients that offer it.
 - OpenSSL 3.5 splits a group list into tuples with `/`. The server works through the tuples in order. Inside the first tuple that has a group the client supports, it takes a client key share if one matches, and otherwise sends a HelloRetryRequest for that tuple's group. A list without `/` is one tuple, so the server takes whatever share the client sent and never asks for ML-KEM. A `?` prefix makes OpenSSL ignore a group name it does not know. (https://docs.openssl.org/3.5/man3/SSL_CTX_set1_curves/)
@@ -75,7 +93,12 @@ Distro package versions (Launchpad and packages.debian.org, read 2026-12-07):
 - The certbot task runs `certbot certonly --nginx --keep-until-expiring` with `failed_when: false` (`ansible/nym-node/roles/nginx/tasks/main.yml:145-152`). It keeps an existing certificate and hides errors. Certbot 1.21 (Ubuntu 22.04) issues RSA keys by default. Certbot 2.0 and later issue ECDSA P-256.
 - The HTTP vhost on port 80 and the web root are keyed on `hostname` (`ansible/nym-node/roles/nginx/tasks/templates/nginx-site.conf.j2`). UFW allows port 80 (`ansible/nym-node/roles/nym/defaults/main.yml:29`).
 - Let's Encrypt allows 5 certificates per exact set of identifiers per 7 days, and 50 new orders per IPv6 /64 per 7 days. ARI renewals are exempt. (https://letsencrypt.org/docs/rate-limits/)
-- Operators who do not use ansible follow the operator docs and `scripts/nym-node-setup`.
+- Operators who do not use ansible follow the operator docs and the scripts in `scripts/nym-node-setup`: `setup-nginx-proxy-wss.sh`, `quic_bridge_deployment.sh`, `network-tunnel-manager.sh` (NTM opens ports) and `nym-node-cli.py`.
+- Since nym-bridge 0.4.0, WireGuard gateways run the bridge's TLS on 443 and nginx HTTPS on 8443. The port 80 server block proxies the landing page to `127.0.0.1:8080` in place of a redirect to HTTPS. `nginx_https_port` (ansible) or `HTTPS_PORT` (script) set to 443 keeps nginx on 443. (`documentation/docs/content/operators/changelog.mdx:38`)
+- Each operator-facing change ships an upgrade guide in the format of the bridges guide: a changelog section with a callout, a list of changed scripts and docs, and "Manual steps" and "Ansible" tabs (`documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`), each ending in a validate step with exact commands and expected output.
+- The network-monitor-v3 agent connects to gateways over `ws://<ip>` only today, so that no proxy sits in the measurement path (`nym-network-monitor-v3/nym-network-monitor-agent/src/mixnet/client_session/mod.rs:50-59`). A gateway that stops serving `ws://` to the public would fail these liveness probes. Phase 4 therefore moves the agent to `wss://` (decided 2026-12-07, see Decisions). The gateway grants the monitor session by the on-chain identity that the registration handshake proves, not by source IP (`gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:476-491`).
+- nym-node upgrades the client WebSocket with `tokio_tungstenite::accept_async` and keeps the TCP peer as the connection's `peer_address` (`gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:124,165-180`). Behind nginx that peer is `127.0.0.1`. The WSS vhost sends `X-Forwarded-For $remote_addr` and no `X-Real-IP` (`ansible/nym-node/roles/nginx/tasks/templates/wss-config.conf.j2:29`). The HTTPS vhost sends both.
+- Clients fetch skimmed node data from nym-api with bincode, so the existing skimmed models cannot gain fields (`nym-api/nym-api-requests/src/models/described/type_translation.rs:139-142`). New self-described fields need new model versions and routes.
 
 ## Client TLS dependencies
 
@@ -206,7 +229,7 @@ Phase dependencies. Phase 3 is independent and can start at once. The ansible pa
 ```mermaid
 flowchart LR
     P1["Phase 1<br/>gateway ML-KEM tuples<br/>P-384 certificate"]
-    P2a["Phase 2 (ansible)<br/>IP certificate via distro ACME client"]
+    P2a["Phase 2 (ansible)<br/>IP certificate via pinned lego binary"]
     P2b["Phase 2 (clients, monitor)<br/>wss://ip, then wss://hostname"]
     P3["Phase 3<br/>clients on aws-lc-rs<br/>X25519MLKEM768, then P-384"]
     OS["Operators upgrade distro<br/>Ubuntu 26.04 / Debian 13"]
@@ -216,7 +239,6 @@ flowchart LR
 
     P1 -- "P-384 key type" --> P2a
     OS -. "ML-KEM on gateway" .-> P1
-    OS -. "lego in trixie-backports" .-> P2a
     P2a --> COV
     P2b --> COV
     P1 --> P4
@@ -257,14 +279,13 @@ Acceptance:
 Scope: the nginx and nym roles in ansible, nym-node (self-described API), `common/topology`, the network monitoring services, the operator docs and `scripts/nym-node-setup`.
 
 1. The nginx role runs on gateways without a hostname. It adds an HTTP vhost on port 80 for the node's IP addresses, with its own web root, because today's vhost and web root are keyed on `hostname`. Port 80 must be reachable on every address in the certificate. The docs state this requirement.
-2. The role gets a Let's Encrypt `shortlived` certificate with the P-384 key type from phase 1. It uses only a distro-packaged ACME client that supports IP identifiers and ACME profiles (decided 2026-12-07):
-   - certbot 5.4 or later, with `--webroot`, `--preferred-profile shortlived` and `--ip-address`, on any distro that ships it. No stable release does so today: Ubuntu 26.04 and Debian 13 ship 4.0.0. Debian forky and Ubuntu releases after 26.04 ship 5.5.
-   - lego 4.35 from `trixie-backports` on Debian 13. Debian 13 stable ships lego 4.9.1, which supports neither.
-   - On any other host, the role skips the IP certificate and tells the operator to upgrade the distro. The node keeps working as it does today.
-3. The certificate's SANs are the public addresses the node announces (`--public-ips`, `ansible/nym-node/roles/nym/tasks/config.yml:23`). The role first requests one certificate for the IPv4 and IPv6 addresses. If that order fails, for example because the IPv6 challenge fails, it requests a certificate for the IPv4 address only. A shared IPv6 /64 can hit the 50-orders-per-week limit, which is another reason for the fallback.
+2. The role gets a Let's Encrypt `shortlived` certificate with the P-384 key type from phase 1. The ACME client for IP certificates is a pinned lego release binary from the official GitHub releases (https://github.com/go-acme/lego/releases), on every supported distro (decided 2026-12-07):
+   - Ansible and `setup-nginx-proxy-wss.sh` download the release tarball for the host's architecture, check its SHA-256 against the pinned value from the release's published checksums file, and install the binary into `/usr/local/bin`. The version and the checksums are variables. The release must be 4.35 or later, the first with IP identifiers and ACME profiles.
+   - A checksum mismatch stops the run before anything is installed, and the node keeps working as it does today.
+   - Hostname certificates stay on the distro certbot. There is no detection of a distro ACME client and no skip path: every gateway without a hostname can get an IP certificate. Distro ACME clients were not enough: Ubuntu 26.04 and Debian 13 ship certbot 4.0.0, and only Debian 13 backports ship a capable lego.
+3. The certificate's SANs are the public addresses the node announces (`--public-ips`, `ansible/nym-node/roles/nym/tasks/config.yml:23`). The role first requests one certificate for the IPv4 and IPv6 addresses. If that order fails, for example because the IPv6 challenge fails, it requests a certificate for the IPv4 address only. A shared IPv6 /64 can hit the 50-orders-per-week limit, which is another reason for the fallback. After an IPv4-only fallback the node still announces its IPv6 address, which clients can reach over `ws://` only. The role prints a warning that names the uncovered address, because phase 4 refuses to close public `ws://` while it exists.
 4. Renewal is safe for a 160-hour certificate:
-   - lego: a systemd timer from ansible runs `lego renew` with `--dynamic` (renew by a share of the lifetime, not a fixed 30 days) and ARI on, `--key-type ec384`, and `--renew-hook` to reload nginx. A plain `lego renew` renews on every run, because its default threshold is 30 days, and a daily timer would exceed 5 certificates per week.
-   - certbot 5.4+: a `--deploy-hook` reloads nginx. The builder confirms that certbot renews `shortlived` certificates early enough and uses ARI.
+   - A systemd timer from ansible runs `lego renew` with `--dynamic` (renew by a share of the lifetime, not a fixed 30 days) and ARI on, `--key-type ec384`, and `--renew-hook` to reload nginx. A plain `lego renew` renews on every run, because its default threshold is 30 days, and a daily timer would exceed 5 certificates per week.
 5. The HTTPS and WSS vhosts use the IP certificate when the node has no hostname. A node with a hostname keeps its hostname certificate.
 6. Once the certificate exists, the node announces its WSS port (`--announce-wss-port`), as hostname nodes do today. It also announces two new self-described fields:
    - the IP addresses its WSS certificate covers. ansible passes them to nym-node, and nym-node adds them to its self-described `mixnet_websockets` section.
@@ -275,8 +296,8 @@ Scope: the nginx and nym roles in ansible, nym-node (self-described API), `commo
 
 Acceptance:
 
-- A Debian 13 gateway with no hostname, using lego from `trixie-backports`, gets a trusted certificate, serves WSS on 9001, and announces WSS, its covered IPs and its HTTPS port.
-- On a host without a capable ACME client, the role skips the IP certificate, prints the upgrade message, and leaves the node as it was.
+- A gateway with no hostname on each supported distro (Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13) gets a trusted certificate, serves WSS on 9001, and announces WSS, its covered IPs and its HTTPS port.
+- A lego download whose SHA-256 does not match the pinned value is not installed, and the node is left as it was.
 - A client connects to that gateway over `wss://<ip>` with certificate validation on, for both IPv4 and IPv6 (`wss://[2001:db8::1]:9001`).
 - A client connects to a hostname gateway without an IP attempt.
 - When the IPv6 challenge fails, the gateway still gets an IPv4-only certificate and lists only the IPv4 address as covered.
@@ -309,7 +330,7 @@ Acceptance:
 
 ### Phase 4: config score rewards wss-only and ML-KEM gateways
 
-Scope: `common/nym-config-score`, the network-monitor-v3 orchestrator and agents (`nym-network-monitor-v3`), nym-api where it computes the config score, the ansible nym and nginx roles, nym-node config, the operator docs and `scripts/nym-node-setup`.
+Scope: `common/nym-config-score`, the network-monitor-v3 orchestrator and agents (`nym-network-monitor-v3`), nym-api where it computes the config score, the ansible nym and nginx roles, nym-node config, the gateway's client WebSocket handling (`gateway/src/node/client_handling/websocket`), the operator docs and `scripts/nym-node-setup`.
 
 Today `ConfigScoreCalculator` (`common/nym-config-score/src/lib.rs`) scores a node from its reported version, accepted terms, on-chain balance and feegrant status. It applies a soft penalty (`chain_interactions_penalty`) when the node cannot transact. This phase adds two more soft penalties for gateways, computed the same way.
 
@@ -319,13 +340,21 @@ Today `ConfigScoreCalculator` (`common/nym-config-score/src/lib.rs`) scores a no
 4. The two penalties apply only to nodes in a gateway role. Mixnodes do not serve clients over WebSocket.
 5. The ansible nym role gets an opt-in setting that stops serving `ws://` to the public once the node serves a valid WSS certificate. The setting binds nym-node's `ws_bind_address` to `127.0.0.1:9000` and points the nginx WSS proxy at `127.0.0.1:9000`. This works on every host, including the hosts where NTM owns the firewall and UFW rules have no effect. The default stays public until phase 5. Closing the port cuts off old clients that reach this gateway over `ws://` (old clients ignore a WSS port on a gateway without a hostname), so the operator decides when to do it. The operator docs describe the same change for manual setups.
 6. The penalties start at zero, so the monitor reports the new checks before they cost operators anything. Nym then raises them in announced steps. The `ws://` penalty stays at zero until enough clients run the phase 2 client release, because a gateway without a hostname that closes `ws://` earlier is unreachable for older clients.
-7. Who gets which penalty, as intended by the distro-only decision:
+7. Who gets which penalty:
    - Gateways on Ubuntu 22.04/24.04 or Debian 12 get the ML-KEM penalty until they upgrade.
-   - A gateway without a hostname on Ubuntu 26.04 gets **both** penalties: it cannot get an IP certificate, so it has no TLS and keeps `ws://`. This lasts until an Ubuntu release it can run ships certbot 5.4 or later (Ubuntu LTS: probably 28.04, April 2028). The operator can avoid both penalties sooner by moving to Debian 13 with backports or by getting a hostname. The operator docs state this.
+   - A gateway without a hostname can get an IP certificate on every supported distro (phase 2), so no gateway gets the `ws://` penalty by necessity. A hostless gateway on Ubuntu 26.04 or Debian 13 that takes the IP certificate and closes public `ws://` gets neither penalty. On an older distro it gets the ML-KEM penalty only.
+8. The network monitor keeps measuring a gateway that has closed public `ws://` (decided 2026-12-07):
+   - The network-monitor-v3 agent dials the gateway's assigned IP address itself, with no resolver, as today. It then runs TLS over that TCP stream. The SNI and the certificate name are the gateway's hostname, or the assigned IP address for a gateway without a hostname when that address is covered. Certificate validation is on. A gateway that announces no WSS is measured over `ws://` as today, until phase 5.
+   - nginx's WSS and HTTPS vhosts send the client address to nym-node in `X-Real-IP $remote_addr`. The WSS vhost gains this header; `X-Forwarded-For $remote_addr` stays. nym-node reads `X-Real-IP` and no other header.
+   - nym-node uses the forwarded address as the connection's peer address only when the TCP peer is a loopback address. From any other peer it ignores the header, so a client that reaches the public `ws://` port cannot spoof an address. The function lives in `gateway/src/node/client_handling/websocket/listener.rs`, and the connection handler applies it to its `peer_address` during the WebSocket upgrade. Unit tests cover a loopback peer, a public peer that sends the header, an IPv4-mapped loopback peer, and a missing or invalid header.
+   - This drops the agent's earlier property that no operator proxy sits in the measurement path (`nym-network-monitor-v3/nym-network-monitor-agent/src/mixnet/client_session/mod.rs:50-59`). nginx is now part of the measured path, as it is for every client. The gateway already identifies monitor sessions by on-chain identity, not by source IP (`gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:476-491`), so the monitor exemption does not depend on the forwarded address.
+   - For a gateway that announces WSS, the monitor uses `wss://` only by the hostname path or at an address in `wss_covered_ips`. An announced address that is not covered is measured over `ws://`, which is correct while that listener is public. Item 9 makes sure no such address exists once the listener is on localhost.
+9. Announced addresses match what clients and monitors can connect on (decided 2026-12-07). A gateway must not announce an address that is unreachable over every transport it announces. With `ws://` bound to localhost, every announced address must be covered by the WSS certificate: by the hostname certificate, or by `wss_covered_ips` for a gateway without a hostname. The ansible nym role refuses `ws_localhost_only` while an announced address is not in `wss_covered_ips`: the play fails with a message that names the uncovered address. `setup-nginx-proxy-wss.sh` and `nym-node-cli.py` make the same check for manual setups. The typical case is a hostless gateway whose IPv6 challenge failed, so its certificate covers IPv4 only while it still announces IPv6. Its operator fixes port 80 on IPv6 and runs again, or stops announcing the IPv6 address, or keeps `ws://` public.
 
 Acceptance:
 
-- A gateway on Debian 13 with backports, with an IP certificate and port 9000 closed to the public, gets neither penalty.
+- A hostless gateway on Debian 13 or Ubuntu 26.04, with an IP certificate and port 9000 closed to the public, gets neither penalty, and the network monitor still measures it as live, over `wss://`.
+- A client that connects to the public `ws://` port and sends `X-Real-IP` does not change the peer address nym-node records.
 - A gateway on Ubuntu 24.04 gets the ML-KEM penalty.
 - A gateway that still accepts `ws://` on its public port gets the `ws://` penalty.
 - With both penalties at zero, every node's config score is the same as before this phase.
@@ -337,7 +366,7 @@ Scope: `common/topology`, the client gateway selection, nym-node, the ansible ny
 
 1. Clients log a deprecation warning when they fall back to `ws://`. Until this phase, a client falls back to `ws://` only when it cannot open a TCP connection to the WSS port. A certificate validation failure makes the gateway unusable for that client, with no fallback, so an attacker who tampers with TLS cannot force a downgrade that way.
 2. Gateway selection prefers gateways that announce WSS.
-3. Once the network monitor shows that enough gateways announce WSS, clients stop using `ws://`. The ansible setting from phase 4 then binds `ws://` to localhost by default. nginx still reaches nym-node on localhost.
+3. Once the network monitor shows that enough gateways announce WSS, clients stop using `ws://`. The ansible setting from phase 4 then binds `ws://` to localhost by default. nginx still reaches nym-node on localhost. The phase 4 check still applies under the new default: a gateway that announces an address its WSS certificate does not cover fails the play with the message that names the address, until the operator covers it, stops announcing it, or sets the listener public on purpose.
 
 The coverage level and the dates for each step are decided when phase 2 is live.
 
@@ -345,36 +374,25 @@ The coverage level and the dates for each step are decided when phase 2 is live.
 
 ### Gateway operators
 
-A gateway gains features only from its distro. The ansible role detects what the host can do and turns on the matching features.
+A gateway gets ML-KEM only from its distro, because nginx and OpenSSL are distro packages. The IP certificate does not depend on the distro. The ansible role detects the OpenSSL version and turns on the matching features.
 
 ```mermaid
 flowchart TD
-    old["Ubuntu 22.04 / 24.04, Debian 12<br/>OpenSSL 3.0, certbot 1.x-2.x"]
-    u26["Ubuntu 26.04<br/>OpenSSL 3.5.5, certbot 4.0.0"]
-    d13["Debian 13<br/>OpenSSL 3.5.10, certbot 4.0.0"]
-    d13b["Debian 13 + trixie-backports<br/>lego 4.35"]
-    future["Later distro with certbot 5.4+<br/>(Debian 14, Ubuntu after 26.04)"]
+    old["Ubuntu 22.04 / 24.04 / 25.04, Debian 11 / 12<br/>OpenSSL below 3.5"]
+    new["Ubuntu 26.04, Debian 13<br/>OpenSSL 3.5"]
 
-    old -- "operator upgrades OS" --> u26
-    old -- "operator upgrades OS" --> d13
-    d13 -- "enable backports" --> d13b
-    u26 -- "operator upgrades OS" --> future
-    d13b -- "operator upgrades OS" --> future
+    old -- "operator upgrades OS" --> new
 
-    old --- fo["Today's key exchange<br/>P-384 certificate (hostname only)<br/>ws:// if no hostname"]
-    u26 --- fu["ML-KEM key exchange<br/>P-384 certificate (hostname only)<br/>ws:// if no hostname"]
-    d13 --- fu
-    d13b --- fd["ML-KEM key exchange<br/>P-384 certificate<br/>IP certificate, wss://ip"]
-    future --- fd
+    old --- fo["Today's key exchange<br/>P-384 certificate<br/>IP certificate (pinned lego), wss://ip"]
+    new --- fn["ML-KEM key exchange<br/>P-384 certificate<br/>IP certificate (pinned lego), wss://ip"]
 ```
 
 | Gateway OS | ML-KEM key exchange | P-384 certificate | IP certificate | Without a hostname, clients use |
 |---|---|---|---|---|
-| Ubuntu 22.04, 24.04, Debian 12 | No | Yes, if it has a hostname | No | `ws://` until phase 5, then the gateway drops out. Both phase 4 penalties apply |
-| Ubuntu 26.04 | Yes | Yes, if it has a hostname | No (certbot 4.0.0) | `ws://` until phase 5, then the gateway drops out. Both phase 4 penalties apply |
-| Debian 13 | Yes | Yes, if it has a hostname | Only with trixie-backports | `ws://` without backports |
-| Debian 13 + trixie-backports | Yes | Yes | Yes (lego 4.35) | `wss://<ip>` |
-| Distro with certbot 5.4+ | Yes | Yes | Yes (certbot) | `wss://<ip>` |
+| Ubuntu 22.04, 24.04, 25.04, Debian 11, 12 | No | Yes | Yes (pinned lego binary) | `wss://<ip>`. The ML-KEM penalty of phase 4 applies until the OS is upgraded |
+| Ubuntu 26.04, Debian 13 | Yes | Yes | Yes (pinned lego binary) | `wss://<ip>` |
+
+A gateway whose operator takes no certificate keeps `ws://` until phase 5 and then drops out of client selection.
 
 ### Client and gateway negotiation
 
@@ -450,8 +468,8 @@ flowchart TD
 - Whether nginx accepts the tuple list with spaces inside quotes, or needs it without spaces. The acceptance tests above must still pass.
 - How the role reads the key type of the existing certificate before it decides to re-issue.
 - The names and types of the two new self-described fields (covered IPs, HTTPS port) and how old nym-api and client versions ignore them.
-- The exact lego 4.35 flags for an IP identifier, the `shortlived` profile, a P-384 key, an http-01 webroot, `--dynamic`, ARI and `--renew-hook`. The flags above come from lego master. The lego changelog lists IP SAN support from 4.11 and profiles from 4.22. Nobody has tested them yet.
-- How the role detects a capable ACME client (package version check, or a feature probe).
+- The exact lego flags for an IP identifier, the `shortlived` profile, a P-384 key, an http-01 webroot, `--dynamic`, ARI and `--renew-hook`. The flags above come from lego master. The lego changelog lists IP SAN support from 4.11 and profiles from 4.22. Nobody has tested them yet.
+- Which lego release to pin (4.35 or later), its SHA-256 values, and the asset names in the release.
 - Test layout and how to run the acceptance checks against real distro images.
 - How the phase 4 probes run: which monitor component makes the TLS and WebSocket connections, how often, and from how many vantage points (supplied during building). The ML-KEM probe needs its own rustls `ClientConfig` whose key-exchange groups contain only `X25519MLKEM768`. It connects by hostname when the gateway has one, and by IP otherwise.
 - The penalty values and the dates of each increase (supplied during building).
@@ -460,11 +478,11 @@ flowchart TD
 
 All decided on 2026-12-07.
 
-- Distro packages only. No Nym-built nginx or OpenSSL, and no packages from outside the distro (snap, pip, vendor repos). Debian backports count as distro packages. Operators who need a newer package upgrade their distro.
+- nginx and OpenSSL are distro packages only. Nym builds and ships no specially linked nginx or OpenSSL, so ML-KEM needs Ubuntu 26.04 or Debian 13. Other tools may come from official upstream sources (revised 2026-12-07; the first version of this decision ruled out everything from outside the distro).
 - Client group order: `X25519MLKEM768`, then `SECP384R1`.
 - All new clients use aws-lc-rs. `ring` stays only in dependencies that cannot change. Phase 3 includes nym-vpn-client and nym-bridges.
 - Client connection order: TLS by IP, then TLS by hostname. Clients try an IP only when the gateway lists it as covered by its certificate.
-- Phase 2 IP certificates come from a distro ACME client only: certbot 5.4+ where a distro ships it, lego from `trixie-backports` on Debian 13. Other hosts wait for a distro upgrade.
+- Phase 2 IP certificates come from a pinned lego release binary from the official GitHub releases, verified against the release's published SHA-256 checksums and installed into `/usr/local/bin` by ansible and `setup-nginx-proxy-wss.sh`, on every supported distro. Hostname certificates stay on the distro certbot. Confirmed by the owner on 2026-12-07.
 - Until phase 5, a client falls back to `ws://` with a warning only when it cannot connect to the WSS port. A certificate validation failure makes the gateway unusable for that client. Phase 5 removes the fallback.
 - Gateways keep TLS 1.2 for old clients.
 - The phase 1 server group list on OpenSSL 3.5 is the OpenSSL default with `SecP384r1MLKEM1024` and `MLKEM1024` added to the first tuple, so old clients negotiate what they negotiate today and PQ-capable clients get ML-KEM.
@@ -472,8 +490,17 @@ All decided on 2026-12-07.
 - The validator RPC client (`tendermint-rpc`, rustls 0.21 and 0.22 on `ring`) is out of scope.
 - The network monitor flags gateways whose WSS certificate does not validate.
 - Phase 4: closing the public `ws://` port is an opt-in ansible setting until phase 5, so each operator chooses when to cut off old clients that reach the gateway over `ws://`. The setting binds the listener to localhost, so it does not depend on the firewall. The `ws://` penalty stays at zero until enough clients run the phase 2 client release.
-- Phase 4: gateways on Ubuntu 22.04/24.04 and Debian 12 get the ML-KEM penalty until they upgrade. A gateway on Ubuntu 26.04 without a hostname gets both penalties until a distro ACME client can issue its IP certificate, or until the operator moves to Debian 13 with backports or gets a hostname.
+- Phase 4: gateways on Ubuntu 22.04/24.04 and Debian 12 get the ML-KEM penalty until they upgrade. No gateway gets the `ws://` penalty by necessity, because every hostless gateway can get an IP certificate.
+- Phase 4: the network-monitor-v3 agent measures gateways over `wss://`, through nginx. It dials the assigned IP address and validates the certificate against the hostname, or against the covered IP address. nginx sends `X-Real-IP`, and nym-node uses it as the peer address only when the TCP peer is a loopback address. The agent's "no operator proxy in the measurement path" property is given up.
+- A gateway's announced addresses must match what clients and monitors can connect on (decided 2026-12-07). A gateway must not announce an address that is unreachable over every transport it announces. With `ws://` bound to localhost, every announced address must therefore be covered by the WSS certificate: by the hostname certificate for a gateway with a hostname, or by an entry in `wss_covered_ips` for a gateway without one. The tooling refuses `ws_localhost_only` while an announced address is not covered, and names that address. For `wss://` sessions the network monitor uses only the hostname path or an address in `wss_covered_ips`.
 - Phase 4: the penalty values, the dates they rise, and which monitor component runs the probes are supplied during building.
+
+## Resolved questions
+
+Both were open when the plans were first written. The owner resolved them on 2026-12-07.
+
+- **Phase 2 ACME source.** Resolved: the ACME client may come from official upstream sources. Only specially linked nginx or OpenSSL packages stay ruled out. Phase 2 installs a pinned, checksum-verified lego release binary on every supported distro, so every hostless gateway can get an IP certificate. See phase 2, item 2.
+- **Monitor liveness without public `ws://`.** Resolved: the network-monitor-v3 agent connects over `wss://` through nginx, and nym-node takes the client address from `X-Real-IP` when the TCP peer is a loopback address. See phase 4, item 8.
 
 ## Review changes
 
@@ -488,3 +515,14 @@ An independent review on 2026-12-07 led to these changes to the approved design:
 - A certificate validation failure no longer falls back to `ws://`.
 - Phases 2 and 4 include the operator docs and `scripts/nym-node-setup`.
 
+
+
+## Changes after planning
+
+Made on 2026-12-07, after the implementation plans and OpenSpec changes were first written:
+
+- The distro-only rule now covers nginx and OpenSSL only. Phase 2 uses a pinned lego release binary from upstream on every distro. The detection of a distro ACME client, the certbot 5.4 path and the "skip and upgrade the distro" path are removed.
+- IP certificates are possible on all 733 self-reported nodes' distros, not on at most 37.
+- Phase 4: a hostless Ubuntu 26.04 gateway no longer gets both penalties by necessity.
+- Phase 4 gains two work items: the monitor agent's `wss://` session, and the forwarded client address in nym-node with the `X-Real-IP` header in the WSS vhost. Both come before the setting that binds `ws://` to localhost.
+- Announced addresses must match what clients and monitors can connect on. The tooling refuses to bind `ws://` to localhost while an announced address is not covered by the WSS certificate. This settles the case of a hostless gateway with an IPv4-only certificate and an announced IPv6 address.

@@ -8,4 +8,5 @@
 | **No cookies / credentials** | The browser cookie jar is not shared with the WASM instance. `credentials: 'include'` has no effect. | Pass auth tokens via `Authorization` or other explicit headers. |
 | **No HTTP cache** | The browser HTTP cache is not consulted. Every call hits the network. | Cache responses at the application layer if needed. |
 | **No service-worker interception** | Requests don't pass through any `fetch` event handlers registered by service workers. | n/a |
+| **Abort does not cancel** | An aborted `signal` rejects the promise, but the request inside the tunnel runs to completion. | Do not abort a request that must not be sent, such as a payment, after you call `mixFetch`. |
 | **HTTPS only in practice** | The IPR sees plaintext HTTP in full. | Always target `https://` URLs. |

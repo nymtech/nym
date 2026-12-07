@@ -1,0 +1,28 @@
+## Run in Node.js [#node-js]
+
+The mix-* packages run in Node.js 22 or later with the same API as in the browser. Install them as usual: the `node` export condition of `mix-tunnel` selects a Node build, so the import lines do not change. The example below uses `mix-fetch`:
+
+```sh
+npm install @nymproject/mix-fetch
+```
+
+```js
+import { setupMixTunnel, mixFetch, disconnectMixTunnel } from '@nymproject/mix-fetch';
+
+await setupMixTunnel();
+const res = await mixFetch('https://api.ipify.org?format=json');
+console.log(await res.json()); // the exit gateway's IP address, not yours
+
+await disconnectMixTunnel();
+process.exit(0);
+```
+
+The Node build differs from the browser build in three ways:
+
+| | Browser | Node.js |
+|---|---|---|
+| Where the mixnet work runs | A Web Worker | The calling thread. Sphinx packet work and cover traffic share your event loop. |
+| Client storage | IndexedDB, kept between page loads | In memory. Each process starts with a new client identity and registers with a gateway again, so start-up is slower than in a browser that has stored keys. |
+| After `disconnectMixTunnel()` | The page keeps running | Timers stay pending for up to about 3 hours, so the process does not exit by itself. Call `process.exit()` when your script is done. A long-running service does not need to. |
+
+Node.js 22 has every host API the WASM uses (`WebSocket`, `fetch`, Web Crypto, timers) except IndexedDB and `CloseEvent`. The package supplies IndexedDB with [`fake-indexeddb`](https://www.npmjs.com/package/fake-indexeddb), and adds a global `CloseEvent` class if Node.js does not have one.

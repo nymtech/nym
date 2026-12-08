@@ -3,6 +3,7 @@
 # Pebble as the ACME server. See README.md.
 #
 # Usage: run.sh [DISTRO...]   (default: all five)
+# Exits non-zero when a check fails or a VM does not start.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -32,6 +33,12 @@ ssh_opts=(-i "$ssh_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/n
 
 all_distros=(debian-12 debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04)
 if [[ $# -gt 0 ]]; then distros=("$@"); else distros=("${all_distros[@]}"); fi
+# a kept VM holds the forwarded ports, so the next VM could not start
+if [[ "$keep_vm" == 1 && ${#distros[@]} -gt 1 ]]; then
+  echo "KEEP_VM=1 needs exactly one distro, got: ${distros[*]}" >&2
+  exit 2
+fi
+failures=0
 
 # OpenSSL 3.5 or later, so ML-KEM is expected
 expect_for() {
@@ -41,11 +48,14 @@ expect_for() {
   esac
 }
 
-# one PQ distro uses the WireGuard gateway port
-https_port_for() {
+# the node HTTPS site is on 8443 on every node
+https_port=8443
+
+# one distro runs as a WireGuard gateway, the others as entry gateways managed by ufw
+wireguard_for() {
   case "$1" in
-    ubuntu-26.04) echo 8443 ;;
-    *) echo 443 ;;
+    ubuntu-26.04) echo true ;;
+    *) echo false ;;
   esac
 }
 
@@ -116,8 +126,7 @@ EOF
     -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${ssh_port}-:22,hostfwd=tcp:127.0.0.1:${host_https_port}-:${guest_https_port},hostfwd=tcp:127.0.0.1:9001-:9001" \
     -daemonize -pidfile "$out/qemu.pid" || return 1
 
-  local i
-  for i in $(seq 1 120); do
+  for _ in $(seq 1 120); do
     vm_ssh true 2>/dev/null && break
     sleep 5
   done
@@ -136,13 +145,17 @@ run_distro() {
   local distro="$1"
   local vm="nymtls-${distro//./}"
   local out="$work/$distro"
-  local expect port inventory
+  local expect port="$https_port" inventory
   expect="$(expect_for "$distro")"
-  port="$(https_port_for "$distro")"
+  # a VM that an earlier KEEP_VM=1 run left up still holds the forwarded ports
+  [[ -f "$out/qemu.pid" ]] && stop_vm "$out"
   rm -rf "$out"
   mkdir -p "$out"
 
-  record() { printf '%s\t%s\t%s\t%s\n' "$distro" "$1" "$2" "$3" | tee -a "$work/results.tsv"; }
+  record() {
+    [[ "$2" == FAIL ]] && failures=$((failures + 1))
+    printf '%s\t%s\t%s\t%s\n' "$distro" "$1" "$2" "$3" | tee -a "$work/results.tsv"
+  }
   check() { # check NAME CONDITION_RESULT DETAIL
     if [[ "$2" == 0 ]]; then record "$1" PASS "$3"; else record "$1" FAIL "$3"; fi
   }
@@ -189,7 +202,7 @@ run_distro() {
   inventory="$out/inventory"
   cat > "$inventory" <<EOF
 [nym_nodes]
-$vm ansible_host=127.0.0.1 ansible_port=$ssh_port ansible_user=nymtest ansible_ssh_private_key_file=$ssh_key ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' hostname=$test_hostname email=ops@nymtls.test mode=entry-gateway wireguard_enabled=$([[ $port == 8443 ]] && echo true || echo false)
+$vm ansible_host=127.0.0.1 ansible_port=$ssh_port ansible_user=nymtest ansible_ssh_private_key_file=$ssh_key ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' hostname=$test_hostname email=ops@nymtls.test mode=entry-gateway wireguard_enabled=$(wireguard_for "$distro")
 EOF
 
   local failed info before after poll status p384 acc
@@ -201,7 +214,7 @@ EOF
   g versions | tee "$out/versions.txt" | sed "s/^/  /"
   served_p384 "$info"; p384=$?
   phase1_check 1-phase1; acc=$?
-  check 1-first-deploy "$([[ "$failed" == 0 && $p384 == 0 && $acc == 0 ]]; echo $?)" \
+  check 1-first-deploy "$([[ "$failed" == 0 && $p384 == 0 && $acc == 0 ]] && echo 0 || echo 1)" \
     "failed=$failed request=$(task 1-first-deploy 'Obtain or keep the certificate') $(one_line "$info") phase1=$acc"
 
   # 6. group negotiation and the upgrade message
@@ -209,10 +222,10 @@ EOF
   grep -q 'This host has no post-quantum key exchange' "$out/1-first-deploy.log" && message=0
   g has_pq_snippet && snippet=0
   if [[ "$expect" == pq ]]; then
-    check 6-groups "$([[ $acc == 0 && $message == 1 && $snippet == 0 ]]; echo $?)" \
+    check 6-groups "$([[ $acc == 0 && $message == 1 && $snippet == 0 ]] && echo 0 || echo 1)" \
       "phase1.sh pq=$acc message_printed=$((1 - message)) ssl_ecdh_curve=$((1 - snippet))"
   else
-    check 6-groups "$([[ $acc == 0 && $message == 0 && $snippet == 1 ]]; echo $?)" \
+    check 6-groups "$([[ $acc == 0 && $message == 0 && $snippet == 1 ]] && echo 0 || echo 1)" \
       "phase1.sh classical=$acc message_printed=$((1 - message)) ssl_ecdh_curve=$((1 - snippet))"
   fi
 
@@ -221,7 +234,7 @@ EOF
   failed="$(play 2a-second-run)"
   info="$(g cert_info "$port" 9001)"
   status="$(task 2a-second-run 'Obtain or keep the certificate')/$(task 2a-second-run 'Re-issue the certificate once with a P-384 key')"
-  check 2a-second-run "$([[ "$failed" == 0 && "$status" == ok/skipping && "$(field "$info" file 3)" == "$before" ]]; echo $?)" \
+  check 2a-second-run "$([[ "$failed" == 0 && "$status" == ok/skipping && "$(field "$info" file 3)" == "$before" ]] && echo 0 || echo 1)" \
     "failed=$failed request/reissue=$status not_yet_due=$(grep -c 'not yet due for renewal' "$out/2a-second-run.log")"
 
   # 3. forced renewal, as the distro timer runs it
@@ -230,7 +243,7 @@ EOF
   g renew > "$out/3-renew.log" 2>&1; renew_rc=$?
   info="$(g cert_info "$port" 9001)"
   served_p384 "$info"; p384=$?
-  check 3-renewal "$([[ $renew_rc == 0 && $p384 == 0 && "$(field "$info" file 3)" != "$before" ]]; echo $?)" \
+  check 3-renewal "$([[ $renew_rc == 0 && $p384 == 0 && "$(field "$info" file 3)" != "$before" ]] && echo 0 || echo 1)" \
     "renew_rc=$renew_rc $(one_line "$info")"
 
   # 2b. RSA certificate from the distro certbot, then the new role while TLS is probed
@@ -245,15 +258,30 @@ EOF
   served_p384 "$after"; p384=$?
   status="$(task 2b-reissue 'Obtain or keep the certificate')/$(task 2b-reissue 'Re-issue the certificate once with a P-384 key')"
   phase1_check 2b-phase1; acc=$?
-  check 2b-reissue "$([[ "$(field "$info" file 2)" == rsa && "$failed" == 0 && "$status" == skipping/changed && $p384 == 0 && $acc == 0 && "$(head -n1 <<<"$poll")" == *" down_during_certbot=0" ]]; echo $?)" \
+  check 2b-reissue "$([[ "$(field "$info" file 2)" == rsa && "$failed" == 0 && "$status" == skipping/changed && $p384 == 0 && $acc == 0 && "$(head -n1 <<<"$poll")" == *" down_during_certbot=0" ]] && echo 0 || echo 1)" \
     "before=$(field "$info" file 2) failed=$failed request/reissue=$status $(one_line "$after") $(head -n1 <<<"$poll") phase1=$acc"
 
   before="$(field "$after" file 3)"
   failed="$(play 2c-after-reissue)"
   info="$(g cert_info "$port" 9001)"
   status="$(task 2c-after-reissue 'Obtain or keep the certificate')/$(task 2c-after-reissue 'Re-issue the certificate once with a P-384 key')"
-  check 2c-no-second-reissue "$([[ "$failed" == 0 && "$status" == ok/skipping && "$(field "$info" file 3)" == "$before" ]]; echo $?)" \
+  check 2c-no-second-reissue "$([[ "$failed" == 0 && "$status" == ok/skipping && "$(field "$info" file 3)" == "$before" ]] && echo 0 || echo 1)" \
     "failed=$failed request/reissue=$status not_yet_due=$(grep -c 'not yet due for renewal' "$out/2c-after-reissue.log")"
+
+  # 8. a node from before the move to 8443: HTTPS on 443 and a port 80 redirect to 443
+  local ports_before ports location ufw ufw_ok=1
+  g make_443_site > "$out/8-make-443.log" 2>&1
+  ports_before="$(g nginx_ports)"
+  failed="$(play 8-move-to-8443)"
+  ports="$(g nginx_ports)"
+  location="$(g redirect_location)"
+  ufw="$(g ufw_allows "$port")"
+  phase1_check 8-phase1; acc=$?
+  # the role opens 8443 in ufw only on nodes that the Network Tunnel Manager does not manage
+  if [[ "$(wireguard_for "$distro")" == true ]]; then [[ "$ufw" != yes ]] && ufw_ok=0; else [[ "$ufw" != no ]] && ufw_ok=0; fi
+  check 8-move-to-8443 "$([[ "$ports_before" == *" 443 "* && "$failed" == 0 && "$ports" == *" 8443 "* && "$ports" != *" 443 "* \
+    && "$location" == "https://$test_hostname:8443/" && $ufw_ok == 0 && $acc == 0 ]] && echo 0 || echo 1)" \
+    "before=[$ports_before] failed=$failed after=[$ports] location=$location ufw=$ufw phase1=$acc"
 
   # 7. a re-issue that keeps the old key: one forced renewal, then the reported problem on
   # every run, until the cause is fixed and the marker deleted
@@ -302,7 +330,7 @@ EOF
   if [[ " $script_distros " == *" $distro "* ]]; then
     local rc message_ok=1 results ok
     g reset > "$out/5-reset.log" 2>&1
-    g run_script /tmp/setup-nginx-proxy-wss.sh HTTPS_PORT="$port" > "$out/5a-script-first.log" 2>&1; rc=$?
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/5a-script-first.log" 2>&1; rc=$?
     info="$(g cert_info "$port" 9001)"
     served_p384 "$info"; p384=$?
     phase1_check 5a-phase1; acc=$?
@@ -313,7 +341,7 @@ EOF
     ok=$(( rc != 0 || p384 != 0 || acc != 0 || message_ok != 0 ))
 
     before="$(field "$info" file 3)"
-    g run_script /tmp/setup-nginx-proxy-wss.sh HTTPS_PORT="$port" > "$out/5b-script-second.log" 2>&1; rc=$?
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/5b-script-second.log" 2>&1; rc=$?
     info="$(g cert_info "$port" 9001)"
     results+="; second: rc=$rc same_cert=$([[ "$(field "$info" file 3)" == "$before" ]] && echo yes || echo no)"
     [[ $rc == 0 && "$(field "$info" file 3)" == "$before" ]] || ok=1
@@ -327,7 +355,7 @@ EOF
     g make_rsa "$port" 9001 > "$out/5d-make-rsa.log" 2>&1
     info="$(g cert_info "$port" 9001)"
     g poll_start "$port" 9001
-    g run_script /tmp/setup-nginx-proxy-wss.sh HTTPS_PORT="$port" > "$out/5d-script-reissue.log" 2>&1; rc=$?
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/5d-script-reissue.log" 2>&1; rc=$?
     poll="$(g poll_stop)"
     echo "$poll" > "$out/5d-poll.txt"
     after="$(g cert_info "$port" 9001)"
@@ -341,10 +369,10 @@ EOF
     g make_rsa "$port" 9001 > "$out/7s-make-rsa.log" 2>&1
     g keep_key on
     before="$(g cert_info "$port" 9001)"
-    g run_script /tmp/setup-nginx-proxy-wss.sh HTTPS_PORT="$port" > "$out/7s-a-script.log" 2>&1; rc=$?
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/7s-a-script.log" 2>&1; rc=$?
     info="$(g cert_info "$port" 9001)"
     marker="$(g marker_exists && echo yes || echo no)"
-    g run_script /tmp/setup-nginx-proxy-wss.sh HTTPS_PORT="$port" > "$out/7s-b-script.log" 2>&1; rc_b=$?
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/7s-b-script.log" 2>&1; rc_b=$?
     info_b="$(g cert_info "$port" 9001)"
     marker_b="$(g marker_exists && echo yes || echo no)"
     ok7s="$(grep -q "$kept_msg" "$out/7s-a-script.log" && [[ $rc == 1 && "$(field "$info" file 2)" == rsa && "$(field "$info" "$port" 2)" == rsa && "$marker" == yes \
@@ -353,18 +381,29 @@ EOF
     r7s="first: rc=$rc key=$(field "$info" file 2) marker=$marker; second: rc=$rc_b same_cert=$([[ "$info_b" == "$info" ]] && echo yes || echo no) marker=$marker_b"
     g keep_key off
     g marker_remove
-    g run_script /tmp/setup-nginx-proxy-wss.sh HTTPS_PORT="$port" > "$out/7s-c-script.log" 2>&1; rc=$?
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/7s-c-script.log" 2>&1; rc=$?
     info="$(g cert_info "$port" 9001)"
     marker="$(g marker_exists && echo yes || echo no)"
     served_p384 "$info"; p384=$?
     [[ $rc == 0 && $p384 == 0 && "$marker" == no ]] || ok7s=1
     check 7s-script-kept-key "$ok7s" "$r7s; fixed: rc=$rc p384=$p384 marker=$marker"
 
+    # 8s. the move from 443 to 8443 with the script
+    g make_443_site > "$out/8s-make-443.log" 2>&1
+    ports_before="$(g nginx_ports)"
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/8s-script.log" 2>&1; rc=$?
+    ports="$(g nginx_ports)"
+    location="$(g redirect_location)"
+    phase1_check 8s-phase1; acc=$?
+    check 8s-script-move-to-8443 "$([[ "$ports_before" == *" 443 "* && $rc == 0 && "$ports" == *" 8443 "* && "$ports" != *" 443 "* \
+      && "$location" == "https://$test_hostname:8443/" && $acc == 0 ]] && echo 0 || echo 1)" \
+      "before=[$ports_before] rc=$rc after=[$ports] location=$location phase1=$acc"
+
     g make_rsa "$port" 9001 > "$out/5e-make-rsa.log" 2>&1
     before="$(g cert_info "$port" 9001)"
     echo "$before" > "$out/5e-before.txt"
     g pebble_stop
-    g run_script /tmp/setup-nginx-proxy-wss.sh HTTPS_PORT="$port" > "$out/5e-script-failure.log" 2>&1; rc=$?
+    g run_script /tmp/setup-nginx-proxy-wss.sh > "$out/5e-script-failure.log" 2>&1; rc=$?
     after="$(g cert_info "$port" 9001)"
     active="$(g nginx_active || true)"
     results+="; failure: rc=$rc same_cert=$([[ "$after" == "$before" ]] && echo yes || echo no) served=$(field "$after" "$port" 2) nginx=$active"
@@ -376,6 +415,7 @@ EOF
   else
     record 5-script SKIP "not one of SCRIPT_DISTROS"
     record 7s-script-kept-key SKIP "not one of SCRIPT_DISTROS"
+    record 8s-script-move-to-8443 SKIP "not one of SCRIPT_DISTROS"
   fi
 
   record versions INFO "$(one_line "$(cat "$out/versions.txt")")"
@@ -394,6 +434,7 @@ for tool in qemu-system-aarch64 qemu-img hdiutil uvx openssl curl; do
   command -v "$tool" >/dev/null || { echo "$tool not found" >&2; exit 1; }
 done
 mkdir -p "$work"
+: > "$work/results.tsv"
 [[ -f "$ssh_key" ]] || ssh-keygen -q -t ed25519 -N '' -C nymtls-vmtest -f "$ssh_key"
 [[ -d "$ANSIBLE_COLLECTIONS_PATH/ansible_collections/community/general" ]] ||
   "${ansible_galaxy[@]}" collection install -p "$ANSIBLE_COLLECTIONS_PATH" community.general
@@ -406,3 +447,7 @@ for distro in "${distros[@]}"; do
 done
 echo
 echo "results: $work/results.tsv"
+if [[ "$failures" -gt 0 ]]; then
+  echo "$failures check(s) failed" >&2
+  exit 1
+fi

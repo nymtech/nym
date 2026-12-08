@@ -6,9 +6,9 @@ nginx_site_template: "{{ (nginx_template_dir ~ '/nginx-site.conf.j2') if (nginx_
 nginx_site_ssl_template: "{{ (nginx_template_dir ~ '/nginx-site-ssl.conf.j2') if (nginx_template_dir ~ '/nginx-site-ssl.conf.j2') is file else 'nginx-site-ssl.conf.j2' }}"
 nginx_wss_template: "{{ (nginx_template_dir ~ '/wss-config.conf.j2') if (nginx_template_dir ~ '/wss-config.conf.j2') is file else 'wss-config.conf.j2' }}"
 
-# HTTPS port of the landing page and node API: 8443 on WireGuard gateways (443 goes to the
-# bridge), 443 elsewhere. Normally set in group_vars/all.yml
-nginx_https_port: "{{ 8443 if (mode | default('') != 'mixnode' and (wireguard_enabled | default(false) | bool)) else 443 }}"
+# HTTPS port of the landing page and node API on every node. Port 443 is left to nym-bridge
+# on WireGuard gateways, and port 80 redirects to this port
+nginx_https_port: 8443
 
 # OpenSSL version nginx uses, parsed from `nginx -V` output in nginx_v_output (set by
 # tasks/openssl.yml). "running with" is the library loaded at run time and wins over the

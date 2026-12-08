@@ -86,8 +86,7 @@ acme_config() {
 }
 
 wait_pebble() {
-  local i
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     timeout 2 bash -c '</dev/tcp/127.0.0.1/14000' 2>/dev/null && return 0
     sleep 1
   done
@@ -127,12 +126,12 @@ cert_info() {
 # script left it, and load it. A reload returns before the old nginx workers exit, so
 # wait until every given port serves the new certificate.
 make_rsa() {
-  local i port file served
+  local port file served
   certbot certonly --nginx --non-interactive --agree-tos -m "$TEST_EMAIL" \
     --cert-name "$TEST_HOSTNAME" --key-type rsa --force-renewal -d "$TEST_HOSTNAME"
   systemctl reload nginx
   file="$(describe_cert < "/etc/letsencrypt/live/${TEST_HOSTNAME}/cert.pem")"
-  for i in $(seq 1 50); do
+  for _ in $(seq 1 50); do
     served=0
     for port in "$@"; do
       [[ "$(timeout 10 openssl s_client -connect "127.0.0.1:${port}" -servername "$TEST_HOSTNAME" \
@@ -240,6 +239,31 @@ run_script() {
   shift
   cd /root
   env "$@" HOSTNAME="$TEST_HOSTNAME" EMAIL="$TEST_EMAIL" bash "$script"
+}
+
+# the HTTPS vhost and the port 80 redirect as the role and the script wrote them before the
+# move to 8443
+make_443_site() {
+  sed -i -E 's/listen (\[::\]:)?8443 ssl;/listen \1443 ssl;/' "/etc/nginx/sites-available/${TEST_HOSTNAME}-ssl"
+  sed -i -E 's#return 301 https://\$host:8443\$request_uri;#return 301 https://$host$request_uri;#' \
+    "/etc/nginx/sites-available/${TEST_HOSTNAME}"
+  nginx -t -q
+  systemctl restart nginx
+}
+
+# the TCP ports nginx listens on, as " 80 443 9001 "
+nginx_ports() {
+  echo " $(ss -ltnpH | awk '/"nginx"/ { n = split($4, a, ":"); print a[n] }' | sort -un | tr '\n' ' ')"
+}
+
+redirect_location() {
+  curl -sI -H "Host: ${TEST_HOSTNAME}" http://127.0.0.1/ | tr -d '\r' | sed -nE 's/^[Ll]ocation: //p'
+}
+
+# yes or no for an allow rule for PORT/tcp; no-ufw when ufw is not installed
+ufw_allows() {
+  command -v ufw >/dev/null || { echo no-ufw; return; }
+  if ufw show added | grep -q "allow ${1}/tcp\$"; then echo yes; else echo no; fi
 }
 
 has_pq_snippet() { grep -q '^ssl_ecdh_curve ' /etc/nginx/snippets/nym-ssl-options.conf; }

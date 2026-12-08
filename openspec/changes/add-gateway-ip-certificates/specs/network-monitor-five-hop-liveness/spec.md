@@ -6,7 +6,7 @@
 
 Each gateway of a route run SHALL be used through one client session of its own, opened with a client identity generated for that session and never with the agent's announced identity, so that the gateway grants it no monitor exemption. The session MUST register with the gateway and obtain bandwidth the way a client configured without tickets does. The active set MUST come from nym-api as a client learns it, with the client stack's default topology settings, and MUST NOT be taken from the orchestrator. It MUST be read once per route run, when the run starts, and every session of the run MUST use that one reading for every packet it sends, so that the sessions of a run name one epoch and draw from the same layers.
 
-The session SHALL reach its gateway exactly as a default client does. It MUST derive the gateway's websocket endpoint from the run's reading of the topology, through the client stack's own selection of a gateway's listeners with its default settings, and MUST NOT be given an address by the orchestrator. Under those defaults that is the listener order of the `client-gateway-transport` capability: for a gateway that announces a WSS port, `wss://` at an announced address, then `wss://` at the hostname when the gateway has one, otherwise the plain websocket port; for a gateway that announces no WSS port, the gateway's hostname when it announces one and otherwise its first announced address, on the plain websocket port, with the next of them as a fallback.
+The session SHALL reach its gateway exactly as a default client does. It MUST derive the gateway's websocket endpoint from the run's reading of the topology, through the client stack's own selection of a gateway's listeners with its default settings, and MUST NOT be given an address by the orchestrator. Under those defaults that is the ordered listener list of the `client-gateway-transport` capability with the default `address family` setting (`IPv4 only`): `wss://` at the announced IPv4 address, then `wss://` at the hostname when the gateway has one, then the same entries on the plain websocket port while gateways still serve `ws://`. A gateway that announces no WSS port has only the plain websocket entries.
 
 Because the client's default topology settings apply, a mixnode whose performance as nym-api reports it is below the client's default minimum is left out of the topology, as it is for clients. A session does not route through it, so that mixnode gets no test message from the session and, if no session of an epoch crosses it, no five-hop liveness for that epoch.
 
@@ -21,8 +21,8 @@ Working without the exemption is what lets the same test run as a plain client b
 - **THEN** each registers under an identity of its own, and neither is the agent's announced identity
 
 #### Scenario: A session reaches its gateway as a client does
-- **WHEN** a session's gateway announces a hostname and no WSS port
-- **THEN** the session connects to that hostname on the gateway's plain client websocket port, and tries the gateway's first announced address if that fails
+- **WHEN** a session's gateway announces an IPv4 address, a hostname and no WSS port
+- **THEN** the session connects to `ws://` at the IPv4 address on the gateway's plain client websocket port, and tries the hostname if that fails
 
 #### Scenario: A session uses wss where a client does
 - **WHEN** a session's gateway announces a WSS port

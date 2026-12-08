@@ -17,6 +17,7 @@ Ubuntu 25.04 ships OpenSSL 3.4 and Debian 11 ships OpenSSL 1.1.1. Both take the 
 - **P-384 certificate on every host.** The key type does not depend on the OpenSSL version. One forced renewal per host, under the host's own ACME account, stays far from the Let's Encrypt rate limits.
 - **Certbot failures are visible.** The role continues without a certificate, as today, so that WSS is not deployed without one, and reports the failure at the end of the play.
 - **TLS 1.2 stays.** ML-KEM groups apply only to TLS 1.3. Old clients must still connect.
+- **The node HTTPS site is on 8443 on every node** (decided 2026-12-08). nym-bridge holds 443 on WireGuard gateways. With one port on every node, nginx and the bridge never want the same port, so the 443 opt-out and the handover code (`BRIDGE_HOLDS_443`, the staged 443 vhosts, exit code 3, the role's "bridge holds 443" tasks, the `nym-node-cli.py` `rc == 3` branch, the `HTTPS_PORT=443` path of `quic_bridge_deployment.sh`) go. Cost: every node that serves HTTPS on 443 today moves, and each published `https://<hostname>/` link changes to `:8443`. Port 80 redirects to `https://$host:8443$request_uri`. Probes and the node-status-api scraper try 8443 first and keep 443 while nodes have not moved.
 
 ## Risks
 

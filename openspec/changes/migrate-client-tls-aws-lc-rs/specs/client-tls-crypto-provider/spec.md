@@ -28,15 +28,27 @@ Native Nym clients SHALL make gateway WSS connections and REST calls through `ny
 
 ### Requirement: The process-wide default provider is the unrestricted aws-lc-rs provider
 
-`install_default_crypto_provider()` SHALL install the aws-lc-rs default provider with its full group list as the process-wide default. Other rustls users in the process, such as the DNS resolver and sqlx, MUST keep that wide list. No Nym code MAY install `ring` as the process default.
+`install_default_crypto_provider()` SHALL install the aws-lc-rs default provider, with its full group list, as the process-wide default when no process-wide default is set, and SHALL leave an existing default in place. Other rustls users in the process, such as the DNS resolver and sqlx, MUST keep the wide list of the default they get. Nym connections MUST NOT depend on the process default: they use `nym_crypto_provider()` explicitly (requirement above). No Nym code MAY install `ring` as the process default.
 
 #### Scenario: DNS over HTTPS keeps the wide group list
 - **WHEN** the resolver connects to a DoH server that supports X25519 and not P-384
 - **THEN** the connection succeeds
 
+#### Scenario: An application installed ring first
+- **WHEN** an application installs `ring` as the process-wide default before it calls Nym code, and then makes a gateway WSS connection and a REST call through `nym-http-api-client`
+- **THEN** `install_default_crypto_provider()` leaves the `ring` default in place, and both ClientHellos still list exactly `X25519MLKEM768` and `secp384r1`
+
 #### Scenario: No ring installer remains
 - **WHEN** the repository is searched for `crypto::ring` provider installation in Nym code
 - **THEN** there is no match outside dependencies that Nym does not control
+
+### Requirement: A caller's reqwest builder gets the Nym TLS configuration
+
+When a caller passes a `reqwest::ClientBuilder` through `ClientBuilder::with_reqwest_builder`, `nym-http-api-client` SHALL replace the TLS setup of that builder with `rustls_http_client_config()`. TLS options set on that builder (root certificates, `danger_accept_invalid_certs`, a client identity, the minimum TLS version, SNI) have no effect, and the doc comment of `with_reqwest_builder`, the operator changelog entry and the Rust SDK note SHALL state this with that list of options.
+
+#### Scenario: A custom builder still offers the Nym groups
+- **WHEN** a client is built with `with_reqwest_builder(reqwest::ClientBuilder::new())` and makes a request
+- **THEN** its ClientHello lists exactly `X25519MLKEM768` and `secp384r1`
 
 ### Requirement: The tls-ring feature does not exist
 

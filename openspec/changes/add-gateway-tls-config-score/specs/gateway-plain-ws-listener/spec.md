@@ -16,11 +16,15 @@ The ansible nym role SHALL offer a setting `ws_localhost_only`. When it is true 
 
 ### Requirement: The listener stays public until a valid WSS certificate is served
 
-When `ws_localhost_only` is true and nginx does not serve a valid WSS certificate for the gateway's hostname, or for its public IP address when it has no hostname, the role and the scripts MUST leave the listener on its public bind address and SHALL print a message that says so and tells the operator to run again after the certificate is issued. A gateway MUST NOT lose its only client path through this setting.
+When `ws_localhost_only` is true and nginx does not serve a valid WSS certificate for the gateway's hostname, or for its public IP address when it has no hostname, the role and the scripts MUST leave the listener on its public bind address and SHALL print a message that says so and tells the operator to run again after the certificate is issued. A TLS handshake alone does not prove the path, so the role and `nym-node-install.sh` SHALL also send a WebSocket upgrade request through nginx on the WSS port and SHALL move the listener only when it returns status `101`. After the listener moves to `127.0.0.1:9000`, the role SHALL repeat the upgrade request; when it does not return `101`, the role SHALL set the listener back to its public bind address, restart `nym-node` and fail the host. A gateway MUST NOT lose its only client path through this setting.
 
 #### Scenario: First deploy before the certificate exists
 - **WHEN** the role runs with `ws_localhost_only: true` on a gateway that has no certificate yet
 - **THEN** the listener stays on `[::]:9000`, the message is printed, and the play succeeds
+
+#### Scenario: A failed upgrade after the move restores the public listener
+- **WHEN** the listener moves to `127.0.0.1:9000` and the WebSocket upgrade request through nginx then does not return status `101`
+- **THEN** the role sets the listener back to `[::]:9000`, restarts `nym-node`, and fails the host with a message that says so
 
 ### Requirement: Every announced address is reachable over a transport the gateway announces
 

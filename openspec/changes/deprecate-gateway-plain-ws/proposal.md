@@ -6,14 +6,16 @@ While a client accepts plain `ws://`, an attacker who blocks or tampers with a g
 
 ## What Changes
 
-- A client moves to the next listener of a gateway only when it cannot open a TCP connection. A TLS failure, a certificate validation failure or a failed WebSocket upgrade ends the attempt for that gateway. This rule ships with the client release of `add-gateway-ip-certificates`.
+- Two states only (decided 2026-12-08). During the transition a client goes to the next entry of its listener list after any error, and the `ws://` entries come after all `wss://` entries. Phase 5 removes the `ws://` entries. There is no stage in which a client uses `ws://` only after a TCP failure; the first version of this change had one and shipped it early, and both are removed.
 - A client logs a deprecation warning each time it connects over `ws://`.
 - Gateway selection prefers gateways that announce WSS: when any exists, the client chooses among those only.
-- **BREAKING**, at a date supplied during building: clients stop using `ws://`. `DEFAULT_ALLOW_PLAIN_WS` becomes `false`. The setting `allow_plain_ws` turns it back on for local and test networks. A stored registration whose only listener is `ws://` is refused with `GatewayClientError::PlainWsDisabled`.
-- **BREAKING** for operators, at the same date: `ws_localhost_only` defaults to `true` in ansible, `WS_LOCALHOST_ONLY` and `--ws-localhost-only` default to on in the scripts (`--public-ws` turns it off), and the firewall rules for `tcp/9000` are removed from the role, `nym-node-cli.py` and the Network Tunnel Manager.
+- **BREAKING**, when 80% or more of entry gateways pass the IP address certificate check of `add-gateway-tls-config-score` on every announced IP address for 4 weeks in a row, at a date that the changelog announces: clients stop using `ws://`, and a gateway that announces no WSS port cannot be an entry gateway. `DEFAULT_ALLOW_PLAIN_WS` becomes `false`. The setting `allow_plain_ws` turns it back on for local and test networks. A stored registration whose only listener is `ws://` is refused with `GatewayClientError::PlainWsDisabled`.
+- **BREAKING** for operators, at the same date: `ws_localhost_only` defaults to `true` in ansible, `WS_LOCALHOST_ONLY` and `--ws-localhost-only` default to on in the scripts (`--public-ws` turns it off), and the firewall rules for `tcp/9000` are removed from the role, `nym-node-cli.py` and the Network Tunnel Manager only on a gateway whose listener is on `127.0.0.1:9000`. A gateway that keeps a public listener (no certificate, or `--public-ws`, `ws_localhost_only: false`) keeps its `tcp/9000` rule.
 - The operator docs gain an upgrade guide with "Manual steps" and "Ansible" tabs.
 
-The WSS coverage level that starts the breaking steps and their dates are supplied during building.
+- When `ws://` and the authenticator are both removed from NymVPN, NymVPN requires a minimum network version. The check is built in the nym-vpn-client repository. There is no gate on NymVPN app versions.
+
+The coverage condition that starts the breaking steps is decided (above). At more than 50% coverage, NymVPN mixnet mode can rely on `wss://<ip>`. The dates of the breaking steps are not set; the changelog announces them.
 
 ## Non-goals
 
@@ -40,14 +42,14 @@ The announced-address rule of `add-gateway-tls-config-score` stays in force unde
 
 ### Modified Capabilities
 
-- `client-gateway-transport` (created by `add-gateway-ip-certificates`): the fallback rule between listeners, the deprecation warning, the selection preference, and the end of `ws://` use.
+- `client-gateway-transport` (created by `add-gateway-ip-certificates`): the two states of the listener list, the deprecation warning, the selection preference, and the end of `ws://` use.
 - `gateway-plain-ws-listener` (created by `add-gateway-tls-config-score`): the default changes from public to localhost.
 
 ## Impact
 
 - Code: `common/client-libs/gateway-client` (`websockets.rs`, `config.rs`, `error.rs`), `common/client-core` (`init/helpers.rs`, `init/types.rs`, `base_client`), `nym-client-core-config-types`, `ansible/nym-node/roles/nym`, `scripts/nym-node-setup` (`nym-node-install.sh`, `nym-node-cli.py`, `network-tunnel-manager.sh`).
 - APIs: a new client configuration field `allow_plain_ws` with a default, and a new error variant.
-- Clients: after the breaking step a client cannot use a gateway that has no WSS, unless `allow_plain_ws` is set.
+- Clients: after the breaking step a client cannot use a gateway that has no WSS, unless `allow_plain_ws` is set. NymVPN releases built before the phase 2 client have no `wss://` path and need the existing app update policy.
 - Operators: a gateway without a certificate keeps its public listener, and new clients stop choosing it. Every hostless gateway can get an IP certificate (`add-gateway-ip-certificates`), so a gateway drops out only when its operator takes no certificate.
 - Depends on: `add-gateway-ip-certificates`, `migrate-client-tls-aws-lc-rs`, `add-gateway-tls-config-score`.
 - Plan: [phase-5-ws-deprecation.md](../../../docs/design/web-pki-mlkem/plans/phase-5-ws-deprecation.md).

@@ -18,6 +18,8 @@ So after this change a new client negotiates `X25519MLKEM768` with about 17% of 
 - **`tls-ring` is removed, not deprecated.** While the feature exists, one crate that enables it switches the whole build back to `ring`.
 - **`tls-aws-lc-rs` stays as a no-op feature**, so that manifests that name it keep building.
 - **One extra round trip against OpenSSL 3.0 is accepted.** No X25519 share is sent, by design.
+- **The first process default wins.** `install_default_crypto_provider()` installs aws-lc-rs only when no process default is set, so an application that installed `ring` first keeps it. Nym connections use `nym_crypto_provider()` explicitly and do not depend on the default.
+- **TLS options on a caller's reqwest builder have no effect** (decided 2026-12-08). `tls_backend_preconfigured` replaces the TLS setup of a builder passed to the public `with_reqwest_builder`. The change documents this break and does not keep those options.
 
 ## Risks
 

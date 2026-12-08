@@ -8,7 +8,7 @@ The ansible nginx role and `scripts/nym-node-setup/setup-nginx-proxy-wss.sh` SHA
 
 `ssl_ecdh_curve "?*X25519MLKEM768:?SecP384r1MLKEM1024:?MLKEM1024 / ?*X25519:?secp256r1 / ?X448:?secp384r1:?secp521r1 / ?ffdhe2048:?ffdhe3072";`
 
-When that version is below 3.5, including OpenSSL 3.4 and 1.1.1, they MUST NOT write an `ssl_ecdh_curve` directive. In both cases `nginx -t` MUST pass after the change. The HTTPS vhost (port 443 or 8443) and the WSS vhost (port 9001) both include the snippet, so the rule applies to both.
+When that version is below 3.5, including OpenSSL 3.4 and 1.1.1, they MUST NOT write an `ssl_ecdh_curve` directive. In both cases `nginx -t` MUST pass after the change. The HTTPS vhost (port 8443) and the WSS vhost (port 9001) both include the snippet, so the rule applies to both.
 
 #### Scenario: A host on OpenSSL 3.5 negotiates each ML-KEM group
 - **WHEN** the role has run on Ubuntu 26.04 or Debian 13 and a client connects with `openssl s_client -groups <group>` for each of `X25519MLKEM768`, `SecP384r1MLKEM1024` and `MLKEM1024`
@@ -72,8 +72,20 @@ The SSL snippet SHALL keep TLS 1.2 and TLS 1.3 enabled.
 
 ### Requirement: Operators get an upgrade guide with a validation step
 
-The operator changelog SHALL carry an upgrade guide for this change with a "Manual steps" tab and an "Ansible" tab. Each tab MUST end in a validation step that gives exact commands and their expected output, and MUST state which port to use when the landing page is on 443 in place of 8443.
+The operator changelog SHALL carry an upgrade guide for this change with a "Manual steps" tab and an "Ansible" tab. Each tab MUST end in a validation step that gives exact commands and their expected output, and MUST use port 8443 for the HTTPS checks.
 
 #### Scenario: The guide tells the operator how to confirm ML-KEM
 - **WHEN** an operator on OpenSSL 3.5 follows either tab to the end
-- **THEN** the validation step has run `openssl s_client -connect <HOSTNAME>:8443 -groups X25519MLKEM768` (or port 443) and the operator has seen `Negotiated TLS1.3 group: X25519MLKEM768` and `NIST CURVE: P-384`
+- **THEN** the validation step has run `openssl s_client -connect <HOSTNAME>:8443 -groups X25519MLKEM768` and the operator has seen `Negotiated TLS1.3 group: X25519MLKEM768` and `NIST CURVE: P-384`
+
+### Requirement: The node HTTPS site is on port 8443 on every node
+
+The ansible nginx role and `scripts/nym-node-setup/setup-nginx-proxy-wss.sh` SHALL serve the node HTTPS site (landing page and node API) on port 8443 on every node, mixnodes and gateways, with or without WireGuard. They MUST NOT offer a setting that puts it on port 443, and MUST NOT contain code that hands port 443 between nginx and nym-bridge. A node that serves the HTTPS site on port 443 SHALL move it to port 8443 and allow `8443/tcp` in the host firewall that the tooling manages. The port 80 vhost SHALL serve `/.well-known/acme-challenge/` and SHALL redirect every other request to `https://$host:8443$request_uri`.
+
+#### Scenario: A node that served HTTPS on 443 moves to 8443
+- **WHEN** the role or the script runs on a node whose nginx served the HTTPS site on port 443
+- **THEN** nginx serves the HTTPS site on port 8443, no nginx vhost listens on port 443, and `curl -sI http://<host>/` returns `301` with `Location: https://<host>:8443/`
+
+#### Scenario: The bridge keeps 443 on a WireGuard gateway
+- **WHEN** the role or the script runs on a WireGuard gateway where nym-bridge listens on port 443
+- **THEN** nym-bridge still listens on port 443 and nginx serves the HTTPS site on port 8443

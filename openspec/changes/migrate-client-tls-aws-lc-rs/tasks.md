@@ -17,6 +17,13 @@ Detail, files, tests and commands for each task are in [phase-3-client-aws-lc-rs
 - [ ] 3.1 Task 5: Negotiation checks against real gateways
 - [ ] 3.2 Task 6: Build check on iOS, Android and Windows
 
-## 4. Other repositories
+## 4. Documentation
 
-- [ ] 4.1 Work through the "Other repositories" checklist of the plan for nym-vpn-client and nym-bridges
+- [ ] 4.1 Task 7: Operator explanation page for client TLS key exchange
+- [ ] 4.2 Task 8: Operator changelog entry
+- [ ] 4.3 Task 9: Rust SDK note on the TLS provider and build requirements
+- [ ] 4.4 Task 10: Build and check the docs site
+
+## 5. Other repositories
+
+- [ ] 5.1 Work through the "Other repositories" checklist of the plan for nym-vpn-client and nym-bridges

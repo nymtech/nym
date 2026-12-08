@@ -2,61 +2,75 @@
 
 ## ADDED Requirements
 
-### Requirement: A client that must use TLS builds wss listeners from an announced address, then the hostname
+### Requirement: A client builds one ordered list of listeners from the address family setting
 
-For a gateway that announces a WSS port, a client that sets `must_use_tls` SHALL build its `wss://` listeners with `RoutingNode::wss_entry_address_with_fallback(prefer_ipv6, no_hostname)`, which returns `(primary, fallback)`: `primary` is `wss://<ip>:<wss_port>` for one of the gateway's announced IP addresses, and `fallback` is `wss://<hostname>:<wss_port>` when the gateway has a hostname and the client does not set `no_hostname`. The client SHALL pick the first IPv6 address when it prefers IPv6 and the gateway announces one, otherwise the first announced address. An IP candidate MUST be formatted through a socket address, so that an IPv6 address has brackets. A gateway that announces no WSS port has no `wss://` listener. A gateway with a hostname that has no IP certificate yet costs the client one failed TLS handshake on `wss://<ip>` before it uses the hostname; this cost is accepted for the transition.
+A client SHALL hold a gateway's listeners as one ordered list of up to six URLs, in place of the two slots `primary` and `fallback`. This applies to the SDK, the native clients, the wasm client and NymVPN. A client setting, `address family`, SHALL select the announced addresses that the list uses, with three values: `IPv4 only` (the default), `IPv4 and IPv6`, and `IPv6 only`. The setting is client configuration only: no wire field and no announcement field changes. During the transition (while gateways still serve `ws://`) the list SHALL be:
 
-#### Scenario: A hostless gateway with a WSS port
-- **WHEN** a gateway announces address `1.2.3.4`, WSS port 9001 and no hostname
-- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is absent
+- `IPv4 only`: `wss://<IPv4>`, `wss://<hostname>`, `ws://<IPv4>`, `ws://<hostname>`.
+- `IPv4 and IPv6`: `wss://[<IPv6>]`, `wss://<IPv4>`, `wss://<hostname>`, `ws://[<IPv6>]`, `ws://<IPv4>`, `ws://<hostname>`.
+- `IPv6 only`: `wss://[<IPv6>]`, `wss://<hostname>`, `ws://[<IPv6>]`, `ws://<hostname>`.
 
-#### Scenario: An IPv6 candidate has brackets
-- **WHEN** a gateway announces `1.2.3.4` and `2001:db8::1` and WSS port 9001, has no hostname, and the client prefers IPv6
-- **THEN** `primary` is `wss://[2001:db8::1]:9001`
+`<IPv4>` and `<IPv6>` are the first announced address of that family. `wss://` entries use the announced WSS port and `ws://` entries the announced plain websocket port. An IP entry MUST be formatted through a socket address, so that an IPv6 address has brackets. An entry MUST be left out when the gateway does not announce it: no address of that family, no WSS port (no `wss://` entries), or no hostname. A client that sets `no_hostname` MUST have no hostname entries. A client that sets `must_use_tls` MUST have no `ws://` entries. A wasm client on an HTTPS page MUST have no `ws://` entries. The `ws://` entries are removed by `deprecate-gateway-plain-ws`. A gateway with a hostname that has no valid IP address certificate costs the client one failed TLS handshake on `wss://<ip>` before it uses the hostname; this lasts until the gateway has an IP address certificate, and the config score penalty of `add-gateway-tls-config-score` moves operators there.
 
-#### Scenario: A hostname gateway gets an IP attempt first
-- **WHEN** a gateway announces address `1.2.3.4`, hostname `gateway.example` and WSS port 9001
-- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `wss://gateway.example:9001`
+#### Scenario: The default setting on a gateway with two addresses and a hostname
+- **WHEN** a gateway announces `1.2.3.4`, `2001:db8::1`, hostname `gateway.example`, WSS port 9001 and websocket port 9000, and the client uses the default `IPv4 only`
+- **THEN** the list is `wss://1.2.3.4:9001`, `wss://gateway.example:9001`, `ws://1.2.3.4:9000`, `ws://gateway.example:9000`
 
-### Requirement: A gateway has two listeners, tried in order
+#### Scenario: IPv4 and IPv6 puts IPv6 first
+- **WHEN** the same gateway is used with `IPv4 and IPv6`
+- **THEN** the list is `wss://[2001:db8::1]:9001`, `wss://1.2.3.4:9001`, `wss://gateway.example:9001`, `ws://[2001:db8::1]:9000`, `ws://1.2.3.4:9000`, `ws://gateway.example:9000`
 
-The client SHALL hold a gateway's listeners as `GatewayListeners { primary, fallback }`, built from `RoutingNode::ws_entry_address_with_fallback(prefer_ipv6, no_hostname)`, or from `RoutingNode::wss_entry_address_with_fallback(prefer_ipv6, no_hostname)` when the client sets `must_use_tls`. When the gateway announces a WSS port, `primary` SHALL be `wss://<announced ip>:<wss_port>`, and `fallback` SHALL be `wss://<hostname>:<wss_port>` when the gateway has a hostname and the client does not set `no_hostname`, otherwise `ws://<announced ip>:<ws_port>`, or no `fallback` when the client sets `must_use_tls`. When the gateway announces no WSS port, `primary` and `fallback` SHALL be the addresses the client used before this change. When connecting, the client SHALL try `primary`, then `fallback`, and SHALL use the first that connects.
+#### Scenario: IPv6 only has no IPv4 entry
+- **WHEN** the same gateway is used with `IPv6 only`
+- **THEN** the list is `wss://[2001:db8::1]:9001`, `wss://gateway.example:9001`, `ws://[2001:db8::1]:9000`, `ws://gateway.example:9000`
 
-#### Scenario: A WSS port and a hostname
-- **WHEN** a gateway has hostname `gateway.example`, announced address `1.2.3.4` and WSS port 9001
-- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `wss://gateway.example:9001`, with no `ws://` listener
+#### Scenario: A gateway with two addresses and no hostname, for each setting
+- **WHEN** a gateway announces `1.2.3.4` and `2001:db8::1`, WSS port 9001 and no hostname
+- **THEN** the `wss://` part of the list is `wss://1.2.3.4:9001` with `IPv4 only`, `wss://[2001:db8::1]:9001` then `wss://1.2.3.4:9001` with `IPv4 and IPv6`, and `wss://[2001:db8::1]:9001` with `IPv6 only`
 
-#### Scenario: A WSS port and no hostname
-- **WHEN** a gateway has announced address `1.2.3.4`, WSS port 9001 and no hostname, or the client sets `no_hostname`
-- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `ws://1.2.3.4:9000`
+#### Scenario: A client without hostnames
+- **WHEN** a client that sets `no_hostname` uses the default setting with a gateway that announces `1.2.3.4`, a hostname and WSS port 9001
+- **THEN** the list is `wss://1.2.3.4:9001`, `ws://1.2.3.4:9000`
 
 #### Scenario: A gateway without a WSS port
-- **WHEN** a gateway announces address `1.2.3.4` and no WSS port
-- **THEN** `primary` and `fallback` are the `ws://` addresses the client used before this change
+- **WHEN** a gateway announces `1.2.3.4`, websocket port 9000 and no WSS port, and the client uses the default setting
+- **THEN** the list has no `wss://` entry and starts with `ws://1.2.3.4:9000`
 
-#### Scenario: The fallback is reached
-- **WHEN** the primary listener refuses the TCP connection and the fallback accepts
-- **THEN** the client connects through the fallback
+#### Scenario: A gateway with only one address family
+- **WHEN** a gateway announces only `1.2.3.4` and WSS port 9001, and the client uses `IPv4 and IPv6`
+- **THEN** the list has no IPv6 entry and starts with `wss://1.2.3.4:9001`
 
-### Requirement: A TLS-only client uses wss listeners only
+### Requirement: The client tries the entries in order and moves on after any error
 
-When the client must use TLS (`must_use_tls`), it SHALL take `primary` and `fallback` from `RoutingNode::wss_entry_address_with_fallback`: `primary` is `wss://<announced ip>:<wss_port>` and `fallback` is `wss://<hostname>:<wss_port>` when there is a hostname, with no `ws://` listener. When the client also sets `no_hostname`, it SHALL use the IP listener only. It SHALL reject a gateway that announces no WSS port.
+When connecting, the client SHALL try the entries of the list in order and SHALL use the first that connects. Any error on an entry, a TCP error or a TLS error, MUST move the client to the next entry. Each entry MUST have its own connect timeout, which covers the TCP connect, the TLS handshake and the WebSocket upgrade, and a timeout MUST count as an error. The wasm client MUST connect through the same list.
 
-#### Scenario: A WSS port and a hostname
-- **WHEN** a gateway has hostname `gateway.example`, announced address `1.2.3.4` and WSS port 9001, and the client sets `must_use_tls`
-- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `wss://gateway.example:9001`
+#### Scenario: A refused entry moves to the next
+- **WHEN** the first entry refuses the TCP connection and the second accepts
+- **THEN** the client connects through the second entry
 
-#### Scenario: A WSS port and no hostname
-- **WHEN** a gateway has announced address `1.2.3.4`, WSS port 9001 and no hostname, and the client sets `must_use_tls`
-- **THEN** `primary` is `wss://1.2.3.4:9001` and there is no `fallback`
+#### Scenario: A certificate failure on the IP address moves to the hostname
+- **WHEN** a gateway with a hostname has no IP address certificate, so the TLS handshake on `wss://<ip>` fails
+- **THEN** the client connects through `wss://<hostname>`
 
-#### Scenario: Without hostnames, a WSS port and a hostname
-- **WHEN** a gateway has hostname `gateway.example`, announced address `1.2.3.4` and WSS port 9001, and the client sets `must_use_tls` and `no_hostname`
-- **THEN** `primary` is `wss://1.2.3.4:9001` and there is no `fallback`
+#### Scenario: A certificate failure moves to ws for a client without hostnames
+- **WHEN** a client that sets `no_hostname` gets a certificate failure on `wss://<ip>` during the transition
+- **THEN** the client connects through `ws://<ip>`
 
-#### Scenario: Without hostnames, no WSS port
-- **WHEN** a gateway has hostname `gateway.example` and announces no WSS port, and the client sets `must_use_tls` and `no_hostname`
-- **THEN** the client rejects the gateway
+#### Scenario: An entry that accepts no connection times out
+- **WHEN** the first entry drops the TCP SYN packets and the second entry works
+- **THEN** the client gives up on the first entry at its connect timeout and connects through the second
+
+### Requirement: Stored listener lists stay readable by older binaries
+
+The native gateway store, the wasm store and the init output SHALL keep the first two entries of the list in the existing `gateway_listener` and `fallback_listener` fields, and SHALL store entries 3 to 6 in a new nullable column or field, so that an older binary still reads a valid pair. `fallback_listener` MUST hold one URL. When the client reads a stored list, it MUST apply the current `address family` setting and the current phase rule.
+
+#### Scenario: A row from before this change
+- **WHEN** a client reads a stored gateway written before this change
+- **THEN** it reads a list of two entries
+
+#### Scenario: An older binary reads a row from this change
+- **WHEN** an older binary reads a stored gateway with six entries
+- **THEN** it reads a valid pair from `gateway_listener` and `fallback_listener` and ignores the new column
 
 ### Requirement: A client validates the certificate on a wss connection to an IP address
 

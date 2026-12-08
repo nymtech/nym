@@ -9,11 +9,13 @@ Every native Nym client builds rustls with the `ring` provider today, because `n
 - `nym_http_api_client::tls` gains `nym_crypto_provider()`: the aws-lc-rs default provider with its key-exchange groups replaced by `X25519MLKEM768`, then `SECP384R1`.
 - `rustls_client_config()` uses that provider. This covers gateway WSS.
 - The reqwest builder in `nym-http-api-client` receives the same configuration through `tls_backend_preconfigured` (`rustls_http_client_config()`, with ALPN `h2` and `http/1.1`). This covers REST.
-- The process-wide default provider becomes the unrestricted aws-lc-rs provider.
+- The process-wide default provider becomes the unrestricted aws-lc-rs provider when no default is set. An existing process default stays in place.
+- **BREAKING** for callers of `with_reqwest_builder`: the client replaces the TLS setup of the caller's builder, so TLS options set on it (root certificates, `danger_accept_invalid_certs`, client identity, minimum TLS version, SNI) have no effect. The doc comment, the operator changelog entry and the Rust SDK note state this.
 - **BREAKING** for builds: the `tls-ring` feature and its defaults are removed from every manifest. `tls-aws-lc-rs` stays as a feature name with no effect.
 - `smoldvpn` and `nym-gateway-probe` install aws-lc-rs in place of `ring`. `nym-node` and `nym-api` drop `tls-ring`.
 - A script checks every host the client reaches for `secp384r1` or `X25519MLKEM768` support.
 - CI and the mobile and Windows builds gain what aws-lc-sys needs (bindgen, cmake, NASM on Windows).
+- Documentation: an operator explanation page, an operator changelog entry and a Rust SDK note (plan Tasks 7 to 10).
 
 ## Non-goals
 

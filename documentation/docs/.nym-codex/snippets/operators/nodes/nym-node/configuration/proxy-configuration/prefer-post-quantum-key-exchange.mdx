@@ -1,0 +1,36 @@
+#### Prefer post-quantum key exchange [#prefer-post-quantum-key-exchange]
+
+- Check the OpenSSL version that nginx uses:
+```sh
+nginx -V 2>&1 | grep OpenSSL
+```
+
+- If the output names two versions, `built with OpenSSL` and `running with OpenSSL`, the `running with` version counts.
+
+- On OpenSSL 3.5 or later, add this line inside the `server` block of `/etc/nginx/sites-available/<HOSTNAME>-ssl`, below `ssl_certificate_key`. Add the same line to the WSS `server` block when you create it:
+```nginx
+ssl_ecdh_curve "?*X25519MLKEM768:?SecP384r1MLKEM1024:?MLKEM1024 / ?*X25519:?secp256r1 / ?X448:?secp384r1:?secp521r1 / ?ffdhe2048:?ffdhe3072";
+```
+
+- The first group of names holds the ML-KEM groups. A client that supports one of them gets ML-KEM key exchange. The rest is the OpenSSL 3.5 default list, so other clients negotiate what they negotiate today.
+
+- The line is valid only on OpenSSL 3.5 or later. On an older version, `nginx -t` fails with `SSL_CTX_set1_curves_list(...) failed`. Do not add the line there.
+
+- Background: [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls).
+
+- Test the configuration and reload nginx:
+```sh
+nginx -t && systemctl reload nginx
+```
+
+- The distribution packages have these versions:
+
+| OS | OpenSSL | nginx | ML-KEM key exchange |
+|---|---|---|---|
+| Ubuntu 22.04 | 3.0.2 | 1.18 | No |
+| Ubuntu 24.04 | 3.0.13 | 1.24 | No |
+| Ubuntu 26.04 | 3.5.5 | 1.28 | Yes |
+| Debian 12 | 3.0.22 | 1.22 | No, and no backport |
+| Debian 13 | 3.5.10 | 1.26 | Yes |
+
+- On Ubuntu 22.04, Ubuntu 24.04 or Debian 12, you get ML-KEM key exchange when you upgrade the server to Ubuntu 26.04 or Debian 13. Then add the line.

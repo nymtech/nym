@@ -1,0 +1,18 @@
+---
+# Read the OpenSSL version from the nginx binary itself, not from a package: on some
+# hosts the binary comes from nginx-core, not nginx (see playbooks/mitigate_nginx2root.yml).
+- name: Read nginx build information
+  command: nginx -V
+  register: nginx_v
+  changed_when: false
+  check_mode: false
+
+# nginx -V prints to stderr
+- name: Keep nginx -V output
+  set_fact:
+    nginx_v_output: "{{ nginx_v.stderr }}"
+
+- name: Set the OpenSSL version nginx runs with
+  set_fact:
+    nginx_openssl_version: "{{ nginx_openssl_version_expr }}"
+    nginx_openssl_pq: "{{ nginx_openssl_version_expr is version('3.5', '>=') }}"

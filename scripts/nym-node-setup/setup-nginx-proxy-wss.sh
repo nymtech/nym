@@ -57,6 +57,15 @@ if [[ -z "${PUBLIC_IP:-}" ]]; then
 fi
 : "${PUBLIC_IP:?PUBLIC_IP not set and not detected}"
 
+# lego compares addresses as strings with the certificate, which holds the canonical form.
+# Another notation of the same IPv6 address makes each timer run order a new certificate
+if [[ -n "${PUBLIC_IPV6}" ]]; then
+  if ! PUBLIC_IPV6="$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_address(sys.argv[1]))' "${PUBLIC_IPV6}")"; then
+    echo "PUBLIC_IPV6 is not an IP address" >&2
+    exit 1
+  fi
+fi
+
 export DEBIAN_FRONTEND=noninteractive
 
 # not configurable: an HTTPS_PORT in env.sh from an earlier version is ignored
@@ -485,21 +494,30 @@ fi
 ###############################################################################
 # step 6: IP address certificate (lego) and its renewal timer
 ###############################################################################
-# a run requests a certificate only when none exists or the one that exists does not cover
-# every address (an address changed or was added, or an earlier run fell back to IPv4 only);
-# renewal is the timer's job
+# a run requests a certificate only when none exists, when the one that exists has expired,
+# or when it does not hold exactly the intended addresses (an address changed, was added or
+# removed, or an earlier run fell back to IPv4 only); renewal is the timer's job. lego runs
+# under the lock of lego-renew.service, so a timer run and this script do not both write
+# LEGO_PATH
 LEGO_RC=0
+LEGO_LOCK="/run/lock/lego.lock"
 LEGO_ARGS=(--path "${LEGO_PATH}" --server "${LEGO_SERVER}" --email "${EMAIL}" --accept-tos
   --key-type EC384 --http --http.webroot "${IP_WEBROOT}" --cert.name nym-ip --profile shortlived)
 
+# an expired certificate covers no address
 covers() {
-  openssl x509 -in "${IP_CERT}" -noout -checkip "$1" 2>/dev/null | grep -F ' does match certificate' >/dev/null
+  openssl x509 -in "${IP_CERT}" -noout -checkend 0 >/dev/null 2>&1 \
+    && openssl x509 -in "${IP_CERT}" -noout -checkip "$1" 2>/dev/null | grep -F ' does match certificate' >/dev/null
 }
 
+# lego renews for the union of -d and the addresses in the certificate, so a certificate with
+# a removed address needs a new order
 covers_all() {
-  local address
+  local address count
   [[ -s "${IP_CERT}" ]] || return 1
   for address in "${IP_ADDRESSES[@]}"; do covers "${address}" || return 1; done
+  count="$(openssl x509 -in "${IP_CERT}" -noout -ext subjectAltName 2>/dev/null | grep -o 'IP Address:' | wc -l)"
+  [[ "${count}" -eq "${#IP_ADDRESSES[@]}" ]]
 }
 
 lego_order() {
@@ -507,12 +525,12 @@ lego_order() {
   # ignores -d; --force-cert-domains makes it order a certificate for the -d addresses
   local args=("${LEGO_ARGS[@]}" --no-random-sleep --force-cert-domains) address
   for address in "$@"; do args+=(-d "${address}"); done
-  "${LEGO_BIN}" run "${args[@]}"
+  flock "${LEGO_LOCK}" "${LEGO_BIN}" run "${args[@]}"
 }
 
 if ! covers_all; then
   COVERED_IPV4=false
-  [[ -s "${IP_CERT}" ]] && covers "${PUBLIC_IP}" && COVERED_IPV4=true
+  covers "${PUBLIC_IP}" && COVERED_IPV4=true
   echo "Requesting Let's Encrypt certificate for ${IP_ADDRESSES[*]}"
   ORDER_RC=0
   lego_order "${IP_ADDRESSES[@]}" || ORDER_RC=$?
@@ -542,7 +560,9 @@ fi
 
 if [[ ${#COVERED_IPS[@]} -gt 0 ]]; then
   # lego renews only when the certificate is due: at about half of its lifetime for a
-  # short-lived certificate, or earlier when the CA asks for it through ARI
+  # short-lived certificate, or earlier when the CA asks for it through ARI. While the play or
+  # this script holds the lock, the run ends without error. The reload after each run also
+  # repeats a reload that failed after an earlier renewal
   cat > /etc/systemd/system/lego-renew.service <<EOF
 [Unit]
 Description=Renew the IP address certificate with lego
@@ -551,7 +571,8 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=${LEGO_BIN} run ${LEGO_ARGS[*]}$(printf ' -d %s' "${COVERED_IPS[@]}") --deploy-hook "systemctl reload nginx"
+ExecStart=flock -n -E 0 ${LEGO_LOCK} ${LEGO_BIN} run ${LEGO_ARGS[*]}$(printf ' -d %s' "${COVERED_IPS[@]}")
+ExecStartPost=systemctl reload nginx
 EOF
   cat > /etc/systemd/system/lego-renew.timer <<'EOF'
 [Unit]
@@ -570,17 +591,34 @@ EOF
 fi
 
 # clients take wss://<announced address>, so a certificate must cover every announced
-# address; the node then does not announce WSS and the script fails at the end. As in the
-# role, this holds whenever the certificate exists (also when it covers none of the
-# current addresses), and not on a mixnode, which announces no WSS
+# address. As in the role, this holds whenever the certificate exists (also when it covers
+# none of the current addresses), and not on a mixnode, which announces no WSS. The node
+# config counts too: it can hold an address from an earlier run that this run does not have
+NYM_CONFIG="${HOME}/.nym/nym-nodes/default-nym-node/config/config.toml"
+CONFIG_IPS=()
+CONFIG_WSS_PORT=0
+if [[ -s "${NYM_CONFIG}" ]]; then
+  while read -r address; do
+    [[ -n "${address}" ]] && CONFIG_IPS+=("${address}")
+  done < <(sed -n '/^public_ips *= *\[/,/\]/p' "${NYM_CONFIG}" | grep -oE "['\"][0-9A-Fa-f.:]+['\"]" | tr -d "'\"")
+  CONFIG_WSS_PORT="$(sed -nE 's/^announce_wss_port *= *([0-9]+).*/\1/p' "${NYM_CONFIG}" | head -n1)"
+  CONFIG_WSS_PORT="${CONFIG_WSS_PORT:-0}"
+fi
+
 COVERAGE_RC=0
 UNCOVERED_IPS=()
-for address in "${IP_ADDRESSES[@]}"; do
-  [[ " ${COVERED_IPS[*]} " == *" ${address} "* ]] || UNCOVERED_IPS+=("${address}")
+for address in "${IP_ADDRESSES[@]}" "${CONFIG_IPS[@]}"; do
+  [[ " ${COVERED_IPS[*]} ${UNCOVERED_IPS[*]} " == *" ${address} "* ]] || UNCOVERED_IPS+=("${address}")
 done
 if [[ -s "${IP_CERT}" && "${MODE:-}" != "mixnode" && ${#UNCOVERED_IPS[@]} -gt 0 ]]; then
   COVERAGE_RC=1
   echo "The IP address certificate does not cover ${UNCOVERED_IPS[*]}. Open tcp/80 on that address and run again, or stop announcing it." >&2
+  # a WSS port from an earlier run stays in the config, so the config must hold only covered
+  # addresses. nym-node is not restarted: the restart is behind the coverage check
+  if [[ ${#COVERED_IPS[@]} -gt 0 && "${CONFIG_WSS_PORT}" -gt 0 && -x "${NYM_NODE}" ]]; then
+    echo "Writing the covered addresses ${COVERED_IPS[*]} back to the node config" >&2
+    "${NYM_NODE}" run ${MODE:+--mode "${MODE}"} -w --init-only --public-ips "$(IFS=,; echo "${COVERED_IPS[*]}")"
+  fi
 fi
 
 ###############################################################################
@@ -603,14 +641,25 @@ fi
 ###############################################################################
 # step 8: announce WSS
 ###############################################################################
+# the restart decision comes from the running node, not from the config file: a failed
+# init can save the config before it fails, so a checksum pair can miss a change
+NODE_API="http://127.0.0.1:8080"
+running_announcement_matches() {
+  local websockets host
+  websockets="$(curl -fsS --max-time 5 "${NODE_API}/api/v1/gateway/client-interfaces/mixnet-websockets" 2>/dev/null)" || return 1
+  host="$(curl -fsS --max-time 5 "${NODE_API}/api/v1/host-information" 2>/dev/null)" || return 1
+  python3 -c 'import ipaddress, json, sys
+announced = {ipaddress.ip_address(a) for a in json.loads(sys.argv[2])["data"]["ip_address"]}
+intended = {ipaddress.ip_address(a) for a in sys.argv[3:]}
+sys.exit(0 if json.loads(sys.argv[1]).get("wss_port") == 9001 and announced == intended else 1)' \
+    "${websockets}" "${host}" "${IP_ADDRESSES[@]}"
+}
+
 if [[ ${#COVERED_IPS[@]} -gt 0 && "${COVERAGE_RC}" -eq 0 && "${MODE:-}" != "mixnode" && -x "${NYM_NODE}" ]]; then
-  echo "Announcing --announce-wss-port 9001"
-  # restart nym-node only when the announcement changed its config, as the role does
-  NYM_CONFIG="${HOME}/.nym/nym-nodes/default-nym-node/config/config.toml"
-  config_sha256() { sha256sum "${NYM_CONFIG}" 2>/dev/null | cut -d' ' -f1 || true; }
-  CONFIG_BEFORE="$(config_sha256)"
-  "${NYM_NODE}" run ${MODE:+--mode "${MODE}"} -w --init-only --announce-wss-port 9001
-  if [[ "$(config_sha256)" != "${CONFIG_BEFORE}" ]] && systemctl is-active --quiet nym-node 2>/dev/null; then
+  echo "Announcing ${IP_ADDRESSES[*]} and --announce-wss-port 9001"
+  "${NYM_NODE}" run ${MODE:+--mode "${MODE}"} -w --init-only \
+    --public-ips "$(IFS=,; echo "${IP_ADDRESSES[*]}")" --announce-wss-port 9001
+  if systemctl is-active --quiet nym-node 2>/dev/null && ! running_announcement_matches; then
     systemctl restart nym-node
   fi
 fi
@@ -646,6 +695,6 @@ if [[ "${LEGO_RC}" -ne 0 ]]; then
   exit "${LEGO_RC}"
 fi
 if [[ "${COVERAGE_RC}" -ne 0 ]]; then
-  echo "The IP address certificate does not cover ${UNCOVERED_IPS[*]}; WSS is not announced." >&2
+  echo "The IP address certificate does not cover ${UNCOVERED_IPS[*]}; this run did not announce WSS." >&2
   exit "${COVERAGE_RC}"
 fi

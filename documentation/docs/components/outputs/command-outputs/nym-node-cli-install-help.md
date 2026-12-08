@@ -6,6 +6,7 @@ usage: nym-node-cli install [-h] [-V] [-d BRANCH] [-v]
                             [--email EMAIL] [--moniker MONIKER]
                             [--description DESCRIPTION]
                             [--public-ip PUBLIC_IP]
+                            [--public-ipv6 PUBLIC_IPV6]
                             [--host-ssh-port HOST_SSH_PORT]
                             [--nym-node-binary NYM_NODE_BINARY]
                             [--uplink-dev UPLINK_DEV]
@@ -31,6 +32,10 @@ options:
                         Short public description of the node
   --public-ip PUBLIC_IP
                         External IPv4 address (autodetected if omitted)
+  --public-ipv6 PUBLIC_IPV6
+                        Public IPv6 address to announce and to put in the IP
+                        address certificate (set it only when port 80 is
+                        reachable on it)
   --host-ssh-port HOST_SSH_PORT
                         Host SSH port to allow in the firewall (default: 22)
   --nym-node-binary NYM_NODE_BINARY

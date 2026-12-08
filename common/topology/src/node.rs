@@ -81,6 +81,36 @@ impl RoutingNode {
         Some(format!("wss://{hostname}:{wss_port}"))
     }
 
+    // a gateway that announces a wss port serves a certificate for every address it announces
+    fn ws_entry_address_tls_ip(&self, prefer_ipv6: bool) -> Option<String> {
+        let entry = self.entry.as_ref()?;
+        let wss_port = entry.clients_wss_port?;
+
+        let ipv6 = prefer_ipv6
+            .then(|| entry.ip_addresses.iter().find(|ip| ip.is_ipv6()))
+            .flatten();
+        let ip = ipv6.or(entry.ip_addresses.first())?;
+        Some(format!("wss://{}", SocketAddr::new(*ip, wss_port)))
+    }
+
+    /// The `wss://` listeners of this gateway: an announced IP address first, then the
+    /// hostname unless `no_hostname` is set.
+    pub fn wss_entry_address_with_fallback(
+        &self,
+        prefer_ipv6: bool,
+        no_hostname: bool,
+    ) -> (Option<String>, Option<String>) {
+        let hostname_address = if no_hostname {
+            None
+        } else {
+            self.ws_entry_address_tls()
+        };
+        match self.ws_entry_address_tls_ip(prefer_ipv6) {
+            Some(ip_address) => (Some(ip_address), hostname_address),
+            None => (hostname_address, None),
+        }
+    }
+
     pub fn ws_entry_address_no_tls(&self, prefer_ipv6: bool) -> Option<String> {
         let entry = self.entry.as_ref()?;
 
@@ -133,9 +163,13 @@ impl RoutingNode {
             .into_iter()
             .map(|ip| format!("ws://{}", SocketAddr::new(*ip, entry.clients_ws_port)));
 
-        // wss requires the hostname, so prefer it whenever we're allowed to use one
-        if !no_hostname && let Some(wss_address) = self.ws_entry_address_tls() {
-            return (Some(wss_address), ip_ws_addresses.next());
+        if let (Some(wss_address), wss_fallback) =
+            self.wss_entry_address_with_fallback(prefer_ipv6, no_hostname)
+        {
+            return (
+                Some(wss_address),
+                wss_fallback.or_else(|| ip_ws_addresses.next()),
+            );
         }
 
         // Put hostname first if we want it
@@ -235,13 +269,64 @@ mod tests {
         }
     }
 
+    fn dual_stack_gateway(wss_port: Option<u16>) -> RoutingNode {
+        let mut node = gateway(None, wss_port);
+        if let Some(entry) = node.entry.as_mut() {
+            entry.ip_addresses = vec!["1.2.3.4".parse().unwrap(), "2001:db8::1".parse().unwrap()];
+        }
+        node
+    }
+
     #[test]
-    fn ws_entry_address_with_fallback_prefers_wss_with_ip_fallback() {
+    fn hostless_gateway_with_wss_port_uses_wss_ip_with_ws_ip_fallback() {
+        let node = gateway(None, Some(9001));
+        assert_eq!(
+            node.ws_entry_address_with_fallback(false, false),
+            (
+                Some("wss://1.2.3.4:9001".to_string()),
+                Some("ws://1.2.3.4:9000".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn hostname_gateway_with_wss_port_uses_wss_ip_with_wss_hostname_fallback() {
         let node = gateway(Some("gateway.example"), Some(9001));
         assert_eq!(
             node.ws_entry_address_with_fallback(false, false),
             (
-                Some("wss://gateway.example:9001".to_string()),
+                Some("wss://1.2.3.4:9001".to_string()),
+                Some("wss://gateway.example:9001".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn no_hostname_uses_wss_ip_with_ws_ip_fallback() {
+        let node = gateway(Some("gateway.example"), Some(9001));
+        assert_eq!(
+            node.ws_entry_address_with_fallback(false, true),
+            (
+                Some("wss://1.2.3.4:9001".to_string()),
+                Some("ws://1.2.3.4:9000".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn wss_ip_follows_ipv6_preference_with_brackets() {
+        let node = dual_stack_gateway(Some(9001));
+        assert_eq!(
+            node.ws_entry_address_with_fallback(true, false),
+            (
+                Some("wss://[2001:db8::1]:9001".to_string()),
+                Some("ws://[2001:db8::1]:9000".to_string())
+            )
+        );
+        assert_eq!(
+            node.ws_entry_address_with_fallback(false, false),
+            (
+                Some("wss://1.2.3.4:9001".to_string()),
                 Some("ws://1.2.3.4:9000".to_string())
             )
         );
@@ -260,11 +345,14 @@ mod tests {
     }
 
     #[test]
-    fn ws_entry_address_with_fallback_without_hostname_uses_ws_ip() {
-        let node = gateway(None, Some(9001));
+    fn without_wss_port_or_hostname_uses_ws_ips() {
+        let node = dual_stack_gateway(None);
         assert_eq!(
             node.ws_entry_address_with_fallback(false, false),
-            (Some("ws://1.2.3.4:9000".to_string()), None)
+            (
+                Some("ws://1.2.3.4:9000".to_string()),
+                Some("ws://[2001:db8::1]:9000".to_string())
+            )
         );
     }
 
@@ -285,11 +373,32 @@ mod tests {
     }
 
     #[test]
-    fn ws_entry_address_with_fallback_no_hostname_skips_wss() {
+    fn tls_only_uses_wss_ip_with_wss_hostname_fallback() {
         let node = gateway(Some("gateway.example"), Some(9001));
         assert_eq!(
-            node.ws_entry_address_with_fallback(false, true),
-            (Some("ws://1.2.3.4:9000".to_string()), None)
+            node.wss_entry_address_with_fallback(false, false),
+            (
+                Some("wss://1.2.3.4:9001".to_string()),
+                Some("wss://gateway.example:9001".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn tls_only_with_no_hostname_uses_only_wss_ip() {
+        let node = gateway(Some("gateway.example"), Some(9001));
+        assert_eq!(
+            node.wss_entry_address_with_fallback(false, true),
+            (Some("wss://1.2.3.4:9001".to_string()), None)
+        );
+    }
+
+    #[test]
+    fn tls_only_without_wss_port_has_no_listener() {
+        let node = gateway(Some("gateway.example"), None);
+        assert_eq!(
+            node.wss_entry_address_with_fallback(false, false),
+            (None, None)
         );
     }
 }

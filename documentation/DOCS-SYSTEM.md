@@ -112,7 +112,7 @@ The server applies no similarity floor, because no threshold separates on-topic 
 | Test | What it checks |
 |---|---|
 | `scripts/check-mcp-server.sh <deployment>` | HTTP checks against a deployment: transport, retrieval, a `get_section` round trip, code search, index coverage, the live network tools, and error shapes |
-| `lib/retrieval/index-coverage.test.ts` | Each root in `ROOTS` has a coverage probe in `mcp-probes/retrieval.json` |
+| `lib/retrieval/index-coverage.test.ts` | Each root in `ROOTS` has a coverage probe in `mcp-probes/retrieval.json`, and each root in `TS_ROOTS` one in `mcp-probes/retrieval-ts.json` |
 | `mcp-checks` in [`nymtech/retrieval-indexer`](https://github.com/nymtech/retrieval-indexer) | Every producer's probe files against nym.com each day, with a tracking issue and an alert. It blocks nothing |
 | [`agent-scenarios.md`](agent-scenarios.md) | A sandboxed agent with only the MCP server as a source answers set questions. A person reads the answer and the transcript. It tests retrieval and scope honesty, which a script cannot judge |
 
@@ -137,7 +137,7 @@ Each OpenSpec requirement in `openspec/specs/` is a record (`lib/snippets/opensp
 | `ci-docs-linkcheck` | A push to the docs | A broken link to a local page or file (lychee, `scheme = ["file"]`). It does not check external links |
 | `ci-docs-typedoc-fresh` | A change to the TypeScript SDK sources | A committed TypeDoc reference that differs from a fresh build |
 | `ci-docs-autodoc` | By hand only (`workflow_dispatch`) | It does not check the docs. It writes the `--help` output of each binary and commits it |
-| `cd-retrieval-store` | A push to develop, a published `nym-binaries-v*` release, or a dispatch from develop | An index build or a store write that fails, or a retrieval probe that fails against production after the write. A push writes the nym docs shard. A release writes the nym code shard. A dispatch writes the shards that it names |
+| `cd-retrieval-store` | A push to develop, a published `nym-binaries-v*` release, or a dispatch from develop | An index build or a store write that fails, or a retrieval probe that fails against production after the write. A push writes the nym docs shard and the nym-ts code shard. A release writes the nym code shard. A dispatch writes the shards that it names |
 
 Some facts have a generator, so they need no checker:
 - tsify generates the TypeScript types that cross the wasm boundary.

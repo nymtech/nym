@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 
 /**
- * Builds public/code-index.json: a separate retrieval index over selected source
+ * Builds public/code-index.json or public/code-ts-index.json: a separate retrieval index over selected source
  * crates/packages, embedded with Voyage's code-tuned model (voyage-code-3). Kept
  * apart from the docs index because vectors from different models are not
  * comparable, and exposed to agents via the MCP `search_code` tool.
  *
  * Scope is `documentation/indexed-sources.mjs`, the canonical list of source
- * trees the docs are indexed against.
+ * trees the docs are indexed against. RETRIEVAL_CODE_SHARD picks the shard in
+ * its CODE_SHARDS: `code` (the default) indexes ROOTS into
+ * public/code-index.json, and `code-ts` indexes TS_ROOTS into
+ * public/code-ts-index.json, with chunk ids that start with `nym-ts/`.
  *
  * By default it walks this checkout and links at develop. The store write walks
  * a release instead: RETRIEVAL_SOURCE_DIR is that release's checkout, and
@@ -16,6 +19,7 @@
  *
  * Run from documentation/docs/:
  *   VOYAGE_API_KEY=xxx node ../scripts/next-scripts/generate-code-index.mjs
+ *   RETRIEVAL_CODE_SHARD=code-ts VOYAGE_API_KEY=xxx node ../scripts/next-scripts/generate-code-index.mjs
  */
 
 import fs from "fs";
@@ -32,7 +36,7 @@ import {
   collectSourceFiles,
   MAX_FILE_BYTES,
 } from "../../docs/lib/retrieval/indexer.mts";
-import { ROOTS } from "../../indexed-sources.mjs";
+import { CODE_SHARDS } from "../../indexed-sources.mjs";
 import { resolveEmbedKey } from "../../docs/lib/retrieval/embed-key.mts";
 import { PUBLIC_DIR } from "../../docs/lib/retrieval/pages-source.mjs";
 
@@ -41,8 +45,13 @@ const REPO = process.env.RETRIEVAL_SOURCE_DIR
   ? path.resolve(process.env.RETRIEVAL_SOURCE_DIR)
   : path.resolve(__dirname, "../../.."); // repo root
 const REF = process.env.RETRIEVAL_SOURCE_REF || "develop";
+const SHARD_NAME = process.env.RETRIEVAL_CODE_SHARD || "code";
+if (!Object.hasOwn(CODE_SHARDS, SHARD_NAME)) {
+  throw new Error(`RETRIEVAL_CODE_SHARD must be one of ${Object.keys(CODE_SHARDS).join(", ")}, not "${SHARD_NAME}"`);
+}
+const { repo, prefixIds, roots: ROOTS, indexFile } = CODE_SHARDS[SHARD_NAME];
 // The same directory as the docs index (DOCS_PUBLIC_DIR), where write-store.mts reads both.
-const OUTPUT_FILE = path.join(PUBLIC_DIR, "code-index.json");
+const OUTPUT_FILE = path.join(PUBLIC_DIR, indexFile);
 // Under node_modules/.cache so Vercel (and CI via actions/cache) persist it
 // between deploys; otherwise every deploy re-embeds the whole code corpus.
 const CACHE_FILE = path.resolve(
@@ -51,7 +60,8 @@ const CACHE_FILE = path.resolve(
 );
 const CODE_MODEL = "voyage-code-3";
 const SHARD = {
-  source: "nym-code",
+  repo: prefixIds ? repo : undefined,
+  source: `${repo}-code`,
   github: `https://github.com/nymtech/nym/blob/${REF}`,
 };
 
@@ -63,7 +73,7 @@ assertNoSilentDrops(dropped);
 const accepted = Object.entries(dropped).map(([ext, f]) => `.${ext} ${f.length}`);
 if (accepted.length) console.log(`Not chunked, accepted: ${accepted.join(", ")}`);
 console.log(
-  `Scanning ${ROOTS.length} roots (documentation/indexed-sources.mjs) at ${REF} -> ${files.length} source files ...`,
+  `Scanning ${ROOTS.length} roots of ${SHARD_NAME} (documentation/indexed-sources.mjs) at ${REF} -> ${files.length} source files ...`,
 );
 if (oversized.length) {
   console.log(

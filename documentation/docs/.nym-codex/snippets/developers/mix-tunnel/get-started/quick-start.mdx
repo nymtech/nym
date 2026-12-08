@@ -3,13 +3,14 @@
 ```ts
 import { setupMixTunnel, getTunnelState, disconnectMixTunnel } from '@nymproject/mix-tunnel';
 
-// Brings the tunnel up. Call once per page; a second call rejects.
+// Brings the tunnel up. Call once per page (per process in Node.js); a second call rejects.
 await setupMixTunnel();
 
 // { state: 'ready' } once the IPR handshake completes.
 console.log(await getTunnelState());
 
 // Tear down before page unload. The WASM is unusable after this until reload.
+// (In Node.js, see "Run in Node.js" below.)
 window.addEventListener('beforeunload', () => { disconnectMixTunnel(); });
 ```
 

@@ -24,7 +24,8 @@ cd-retrieval-store.yml                   cd-retrieval-store.yml
   (Voyage, input_type "document")          (Voyage, input_type "document")
      │ writer role                              │ writer role
      │ nym/docs from develop,                   │ nym-vpn-client/code,
-     │ nym/code at the release tag              │ nym-vpn-client/docs,
+     │ nym/code at the release tag,             │ nym-vpn-client/docs,
+     │ nym-ts/code from develop                 │
      │                                          │ links at the release tag
      ▼                                          ▼
 ┌──────────────────────────────────────────────────────────────┐
@@ -153,7 +154,7 @@ The package's chunker owns the rules for fences, repeated heading anchors, the 2
 ### Code: the source tree
 
 ```text
-documentation/indexed-sources.mjs  ROOTS
+documentation/indexed-sources.mjs  ROOTS, TS_ROOTS
   ▼
 collectSourceFiles: skips build output, dependencies and files over the size cap
 chunkCodeFile:      tree-sitter for Rust, TypeScript, JavaScript, Go and Python
@@ -162,10 +163,13 @@ chunkCodeFile:      tree-sitter for Rust, TypeScript, JavaScript, Go and Python
 assertNoSilentDrops, assertRootsYieldChunks: the run fails on an unknown
                     language or on a root that gives no chunks
   ▼
-generate-code-index.mjs ─► public/code-index.json ─► write-store.mts ─► nym/code
+generate-code-index.mjs ─► public/code-index.json    ─► write-store.mts code    ─► nym/code
+  RETRIEVAL_CODE_SHARD=code-ts ─► public/code-ts-index.json ─► write-store.mts code-ts ─► nym-ts/code
 ```
 
-`ROOTS` covers the crates that the docs make claims about: the SDKs and wasm packages, Sphinx, the core clients, the exit services, the gateway protocol, credentials and `nym-node`. `search_code` cannot cite a path outside `ROOTS`, and the prose cannot be checked against it. So add a root because the docs describe it, not because it exists. Each root needs a `path` probe in `mcp-probes/retrieval.json` (see "Testing").
+The code ships on two cycles, so there are two root lists and two shards. `ROOTS` is the code of the binaries releases: the Rust crates, the clients and `nym-node`. Its shard `nym/code` follows the newest `nym-binaries-v*` release. `TS_ROOTS` is the code of the npm packages: `sdk/typescript/packages`, `sdk/typescript/examples` and `wasm/smolmix`. releaserd publishes these packages from develop on their own cycle, so their shard `nym-ts/code` follows develop's head. Its chunk ids start with `nym-ts/`, so they cannot collide with the unprefixed ids of `nym/code`. A root is in one list only, and `index-coverage.test.ts` checks this. `CODE_SHARDS` in `indexed-sources.mjs` names each code shard's repo, roots, index file and probe file, and the generator, `write-store.mts` and the test read it.
+
+The two lists cover the crates and packages that the docs make claims about: the SDKs and wasm packages, Sphinx, the core clients, the exit services, the gateway protocol, credentials and `nym-node`. `search_code` cannot cite a path outside them, and the prose cannot be checked against it. So add a root because the docs describe it, not because it exists. Each root needs a `path` probe in its probe file: `mcp-probes/retrieval.json` for `ROOTS`, `mcp-probes/retrieval-ts.json` for `TS_ROOTS` (see "Testing").
 
 ## Embedding
 
@@ -208,21 +212,22 @@ Two kinds of text leave the Nym side: each changed chunk of the public docs and 
 | Role | Used by | Can do |
 |---|---|---|
 | owner | the `store-migrate` workflow of `nymtech/retrieval-indexer`, which a person runs | Create the extension and the tables, and apply migrations |
-| writer | producer CI: nym docs on pushes to develop and nym code on each published `nym-binaries-v*` release, nym-vpn-client on each published `nym-vpn-v*` release | Read and change rows in `chunks` and `shards` |
+| writer | producer CI: nym docs and nym-ts code on pushes to develop and nym code on each published `nym-binaries-v*` release, nym-vpn-client on each published `nym-vpn-v*` release | Read and change rows in `chunks` and `shards` |
 | reader | `/api/mcp` on Vercel, production and preview | Read `chunks` and `shards` only |
 
-nym writes its docs shard from develop, because Vercel builds nym.com/docs from develop. A run from another branch would put unmerged content in the public index. nym writes its code shard, and nym-vpn-client both its shards, from the newest published release, with links at the tag, because users run releases and a tag link does not move. Its workflow runs on a published release and by dispatch with a tag, and writes only when the tag is the newest release.
+nym writes its docs shard from develop, because Vercel builds nym.com/docs from develop. A run from another branch would put unmerged content in the public index. nym writes its TypeScript code shard (`nym-ts/code`) from develop too, because releaserd publishes the npm packages from develop. nym writes its other code shard (`nym/code`), and nym-vpn-client both its shards, from the newest published release, with links at the tag, because users run releases and a tag link does not move. Its workflow runs on a published release and by dispatch with a tag, and writes only when the tag is the newest release.
 
 One writer role serves all producers. A role for each producer could not be limited to its own shard without row-level security. The store holds only public content, so the reader credential discloses nothing that is not already public. The writer credential can change what agents read, so only the producer repositories' CI holds it.
 
 ### The nym write
 
-`cd-retrieval-store.yml` has one job for each shard. Both run only when the repository variable `RETRIEVAL_STORE_ENABLED` is `1`.
+`cd-retrieval-store.yml` has one job for each shard. They run only when the repository variable `RETRIEVAL_STORE_ENABLED` is `1`.
 
 | Job | Runs on | Writes |
 |---|---|---|
-| `docs` | each push to develop, or a dispatch from develop with `shard` `both` or `docs` | `nym/docs` from develop's head |
-| `code` | each published `nym-binaries-v*` release that is not a pre-release, or a dispatch from develop with `shard` `both` or `code` | `nym/code` from the newest release, with links at its tag |
+| `docs` | each push to develop, or a dispatch from develop with `shard` `all` or `docs` | `nym/docs` from develop's head |
+| `code` | each published `nym-binaries-v*` release that is not a pre-release, or a dispatch from develop with `shard` `all` or `code` | `nym/code` from the newest release, with links at its tag |
+| `code-ts` | each push to develop, or a dispatch from develop with `shard` `all` or `code-ts` | `nym-ts/code` from develop's head, with links at develop |
 
 The `docs` job:
 
@@ -248,7 +253,21 @@ A release event runs the workflow file as it is at the tagged commit. A release 
 gh workflow run cd-retrieval-store.yml -R nymtech/nym --ref develop -f shard=code
 ```
 
-A new root in `indexed-sources.mjs` has chunks only from the first release that holds it. Until that release, its `path` probe and its coverage check fail.
+A new root in `ROOTS` has chunks only from the first release that holds it. Until that release, its `path` probe and its coverage check fail. A new root in `TS_ROOTS` has chunks from the first push to develop that holds it.
+
+The `code-ts` job does the steps of the `docs` job, with these changes: `generate-code-index.mjs` runs with `RETRIEVAL_CODE_SHARD=code-ts`, `write-store.mts code-ts` writes the shard, and `mcp-probes/retrieval-ts.json` runs after the write. Its cache keys start with `nym-embed-tscode-`, and it restores no other job's cache. The cache only grows, so with a fallback to the `code` cache each push would save all the Rust vectors again. A prefix that starts with `nym-embed-code-` would also let the `code` job restore a cache with none of its Rust vectors.
+
+### Moving a root between the lists
+
+A root that moves from `ROOTS` to `TS_ROOTS` is in two shards until `nym/code` is written again: the `code-ts` job writes it to `nym-ts/code` on the merge, and `nym/code` keeps it from the last release. In that time `search_code` returns each of its files twice, once at the tag and once at develop, and the coverage check of `nym/code` fails, because chunks sit under a root that `retrieval.json` no longer declares. The `path` probes do not see it, because they accept a link at any ref. So after the merge, write `nym/code` again from develop:
+
+```sh
+gh workflow run cd-retrieval-store.yml -R nymtech/nym --ref develop -f shard=code
+```
+
+Add `-f allow_shrink=true` if the moved roots hold more than 20% of the rows of `nym/code`.
+
+A release event runs this file as it is at the tagged commit. So a release cut from a branch with an older `ROOTS`, one that still lists the TypeScript roots, writes them back into `nym/code`. Then `search_code` returns each TypeScript file twice, and the coverage check of `nym/code` fails because chunks sit under roots that `retrieval.json` does not declare. To repair it, dispatch the `code` job from develop as in "Moving a root between the lists".
 
 Each secret is set only on the step that uses it, so it is not in the environment of `pnpm i` or of the third-party actions. Each job has its own `concurrency` group, which queues a second run of that shard behind the first. A develop push cannot replace a pending release write.
 
@@ -273,15 +292,15 @@ All paths are under `documentation/`.
 
 | File | What it does | Test |
 |---|---|---|
-| `indexed-sources.mjs` | `ROOTS`: the source trees that the code index reads | `docs/lib/retrieval/index-coverage.test.ts`: each root has a `path` probe, each probe is under a root, and the probe file's `store.roots` equals `ROOTS` |
+| `indexed-sources.mjs` | `ROOTS` and `TS_ROOTS`: the source trees that the two code shards read | `docs/lib/retrieval/index-coverage.test.ts`: for each list and its probe file, each root has a `path` probe, each probe is under a root, and `store.roots` equals the list; and no path is in both lists |
 | `scripts/next-scripts/generate-index.mjs` | Writes `public/docs-index.json`: walks the pages, chunks them, embeds the changed chunks | `docs/lib/retrieval/coverage.test.ts` |
-| `scripts/next-scripts/generate-code-index.mjs` | Writes `public/code-index.json` from `ROOTS` with the tree-sitter chunker. It walks `RETRIEVAL_SOURCE_DIR` and links at `RETRIEVAL_SOURCE_REF` when they are set, and this checkout at develop when they are not | `index-coverage.test.ts`; the run fails on a root with no chunks or an unknown language |
+| `scripts/next-scripts/generate-code-index.mjs` | Writes `public/code-index.json` from `ROOTS`, or `public/code-ts-index.json` from `TS_ROOTS` with `RETRIEVAL_CODE_SHARD=code-ts`, with the tree-sitter chunker. It walks `RETRIEVAL_SOURCE_DIR` and links at `RETRIEVAL_SOURCE_REF` when they are set, and this checkout at develop when they are not | `index-coverage.test.ts`; the run fails on a root with no chunks or an unknown language |
 | `docs/lib/retrieval/pages-source.mjs` | The page walk: reads the content tree in `_meta.js` order, inlines the snippets, strips MDX, makes root links absolute, gives one record for each page | `pages-source.test.ts`, `coverage.test.ts` |
 | `docs/lib/retrieval/projections.mjs` | Turns component-rendered content (the threat-model actors, vectors and scenarios) into text | `projections.test.ts` |
 | `docs/lib/retrieval/ts-data.mjs` | Loads a TypeScript data module (`lib/privacy-model/*.ts`) from a plain Node script | `projections.test.ts` |
 | `docs/lib/retrieval/embed-key.mts` | The nym rule for the Voyage key: a run with `REQUIRE_EMBEDDINGS` or on Vercel fails without it; elsewhere the generators warn and write no vectors | |
 | `docs/lib/retrieval/indexer.mts` | Re-exports the package for the scripts outside `documentation/docs` | |
-| `docs/lib/retrieval/write-store.mts` | Writes one shard, `docs` or `code`, from its index file, with `RETRIEVAL_SOURCE_REV` (or `GITHUB_SHA`) as its source revision | `write-store.test.ts` |
+| `docs/lib/retrieval/write-store.mts` | Writes one shard, `docs`, `code` or `code-ts`, from its index file, with `RETRIEVAL_SOURCE_REV` (or `GITHUB_SHA`) as its source revision | `write-store.test.ts` |
 | `../.github/workflows/cd-retrieval-store.yml` | The nym producer (see "The nym write") | Its post-write check |
 
 ### Request side
@@ -302,7 +321,8 @@ All paths are under `documentation/`.
 |---|---|
 | `mcp-probes/server.json` | Probes for the tool list, config validation, the live tools and the error cases |
 | `mcp-probes/retrieval.json` | Probes for what the store serves: docs retrieval, a `get_section` round trip, code search, and a `path` probe for each root. Its `store` block declares what nym writes: the docs shard tracks the develop head, the code shard the newest release, and `roots` lists `ROOTS`. The `mcp-checks` workflow of `nymtech/retrieval-indexer` reads it each day to check that each nym shard is built from the commit it tracks and that each root holds chunks |
-| `scripts/check-mcp-server.sh` | Runs both probe files against a deployment with `retrieval-mcp-check` from the package |
+| `mcp-probes/retrieval-ts.json` | The same for `nym-ts/code`: a probe that its links point at develop, and a `path` probe for each root in `TS_ROOTS`. Its `store` block tracks the develop head. `mcp-checks` checks it only after the file is listed in that workflow |
+| `scripts/check-mcp-server.sh` | Runs the three probe files against a deployment with `retrieval-mcp-check` from the package |
 | `scripts/next-scripts/check-retrieval-scores.mjs` | Prints the scores of on-topic and off-topic queries against a local `docs-index.json` |
 | `docs/lib/snippets/benchmark.mts` | hit@k and MRR of a labelled query set |
 
@@ -415,13 +435,13 @@ It exits non-zero on a failure. Run it after a change to retrieval, the tool reg
 read -rs BYPASS && export BYPASS
 ```
 
-The **index coverage** probes check that `search_code` can cite each root in `ROOTS`. They match the returned file path, not the search term, because the prose names all the roots. A failure usually means the store has not been written since a `ROOTS` change. `index-coverage.test.ts` fails at PR time when a root has no probe. Prefer a symbol that only one crate defines to a description of what the crate does: a description competes with each crate that does something similar.
+The **index coverage** probes check that `search_code` can cite each root in `ROOTS` and `TS_ROOTS`. They match the returned file path, not the search term, because the prose names all the roots. A failure usually means the store has not been written since a change to `ROOTS` or `TS_ROOTS`. `index-coverage.test.ts` fails at PR time when a root has no probe. Prefer a symbol that only one crate defines to a description of what the crate does: a description competes with each crate that does something similar.
 
 Three places run the probe files, and none blocks another repository:
 
 | Where | When | What |
 |---|---|---|
-| `cd-retrieval-store.yml` in nym | After each write | `retrieval.json` against production |
+| `cd-retrieval-store.yml` in nym | After each write | `retrieval.json` (after `docs` and `code`) or `retrieval-ts.json` (after `code-ts`) against production |
 | `cd-retrieval-store.yml` in nym-vpn-client | After each release write | Its `.github/indexer/mcp-probes.json` |
 | `mcp-checks` in `nymtech/retrieval-indexer` | Each day, and by dispatch | The probe files of each producer against nym.com. A failure opens a tracking issue and a pass closes it. A Zulip direct message goes out when the checks start to fail, and on each passing run |
 

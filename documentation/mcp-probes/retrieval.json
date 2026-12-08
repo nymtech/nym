@@ -16,10 +16,7 @@
       "smolmix",
       "smoldvpn",
       "sdk/rust",
-      "sdk/typescript/packages",
-      "sdk/typescript/examples",
       "sdk/ffi",
-      "wasm/smolmix",
       "wasm/client",
       "wasm/zknym-lib",
       "common/nymsphinx",
@@ -55,6 +52,16 @@
         "topK": 5
       },
       "match": "socks5|SOCKS5"
+    },
+    {
+      "group": "Retrieval",
+      "label": "finds the Node.js examples of the mix-* packages",
+      "tool": "search_docs",
+      "args": {
+        "query": "Node.js examples for mix-fetch, mix-dns and mix-websocket",
+        "topK": 5
+      },
+      "match": "examples/mix-fetch/node"
     },
     {
       "group": "Retrieval",
@@ -199,32 +206,6 @@
     },
     {
       "group": "Index coverage",
-      "label": "sdk/typescript/packages: the mix-fetch and mix-tunnel packages",
-      "tool": "search_code",
-      "args": {
-        "query": "createMixFetch createTunnel getMixTunnel",
-        "topK": 8
-      },
-      "path": {
-        "repo": "nymtech/nym",
-        "path": "sdk/typescript/packages"
-      }
-    },
-    {
-      "group": "Index coverage",
-      "label": "sdk/typescript/examples: the browser examples",
-      "tool": "search_code",
-      "args": {
-        "query": "createChatEntry appendOutput createISOTimeStamp",
-        "topK": 8
-      },
-      "path": {
-        "repo": "nymtech/nym",
-        "path": "sdk/typescript/examples"
-      }
-    },
-    {
-      "group": "Index coverage",
       "label": "sdk/ffi: the Go and C++ bindings",
       "tool": "search_code",
       "args": {
@@ -234,19 +215,6 @@
       "path": {
         "repo": "nymtech/nym",
         "path": "sdk/ffi"
-      }
-    },
-    {
-      "group": "Index coverage",
-      "label": "wasm/smolmix: the wasm tunnel device",
-      "tool": "search_code",
-      "args": {
-        "query": "WasmDevice parse_outbound_tcp WasmTxToken",
-        "topK": 8
-      },
-      "path": {
-        "repo": "nymtech/nym",
-        "path": "wasm/smolmix"
       }
     },
     {

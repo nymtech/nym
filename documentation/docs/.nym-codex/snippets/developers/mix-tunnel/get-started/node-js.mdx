@@ -26,3 +26,5 @@ The Node build differs from the browser build in three ways:
 | After `disconnectMixTunnel()` | The page keeps running | Timers stay pending for up to about 3 hours, so the process does not exit by itself. Call `process.exit()` when your script is done. A long-running service does not need to. |
 
 Node.js 22 has every host API the WASM uses (`WebSocket`, `fetch`, Web Crypto, timers) except IndexedDB and `CloseEvent`. The package supplies IndexedDB with [`fake-indexeddb`](https://www.npmjs.com/package/fake-indexeddb), and adds a global `CloseEvent` class if Node.js does not have one.
+
+Runnable Node.js examples: [mix-fetch](https://github.com/nymtech/nym/tree/develop/sdk/typescript/examples/mix-fetch/node), [mix-dns](https://github.com/nymtech/nym/tree/develop/sdk/typescript/examples/mix-dns/node), and [mix-websocket](https://github.com/nymtech/nym/tree/develop/sdk/typescript/examples/mix-websocket/node).

@@ -4,7 +4,8 @@
 # Usage: phase2.sh IPV4 [IPV6] HTTPS_PORT
 #   IPV4, IPV6  public addresses of the gateway; each must be covered by the certificate,
 #               and the gateway must announce no other address
-#   HTTPS_PORT  nginx HTTPS port, 443 or 8443; port 9001 is always checked as well
+#   HTTPS_PORT  nginx HTTPS port, 8443 (443 on a node that has not moved); port 9001 is
+#               always checked as well
 #
 # Optional environment:
 #   GATEWAY_HOSTNAME  the gateway's hostname: also check that nginx serves the hostname
@@ -36,11 +37,23 @@ endpoint() {
   fi
 }
 
-# s_client output for one connection; extra arguments go to s_client
+# s_client output for one connection; extra arguments go to s_client. s_client prints
+# "Verify return code: 0 (ok)" also when the handshake fails before a certificate arrives,
+# so a failed connection adds a marker that verified() rejects
 connect() {
   local address="$1" port="$2"
   shift 2
-  openssl s_client -connect "$(endpoint "$address" "$port")" "${ca_args[@]}" "$@" </dev/null 2>&1 || true
+  openssl s_client -connect "$(endpoint "$address" "$port")" "${ca_args[@]}" "$@" </dev/null 2>&1 || echo "s_client failed"
+}
+
+# the s_client output with the verification result, or the reason the connection failed
+verified() {
+  local output="$1"
+  if grep -qF -e "s_client failed" -e "no peer certificate available" <<<"$output"; then
+    echo "connection failed"
+  else
+    grep -F "Verify return code:" <<<"$output" || echo "no verification result"
+  fi
 }
 
 check() {
@@ -56,7 +69,7 @@ check() {
 for address in "${addresses[@]}"; do
   for port in "$https_port" 9001; do
     check "${address} ${port} certificate verifies for the address without SNI" \
-      "$(connect "$address" "$port" -noservername -verify_return_error -verify_ip "$address")" \
+      "$(verified "$(connect "$address" "$port" -noservername -verify_return_error -verify_ip "$address")")" \
       "Verify return code: 0 (ok)"
 
     check "${address} ${port} P-384 certificate" \
@@ -65,7 +78,7 @@ for address in "${addresses[@]}"; do
 
     if [[ -n "${GATEWAY_HOSTNAME:-}" ]]; then
       check "${address} ${port} hostname certificate with SNI" \
-        "$(connect "$address" "$port" -servername "$GATEWAY_HOSTNAME" -verify_return_error -verify_hostname "$GATEWAY_HOSTNAME")" \
+        "$(verified "$(connect "$address" "$port" -servername "$GATEWAY_HOSTNAME" -verify_return_error -verify_hostname "$GATEWAY_HOSTNAME")")" \
         "Verify return code: 0 (ok)"
     fi
   done
@@ -77,8 +90,8 @@ for address in "${addresses[@]}"; do
 
   websockets="$(curl -fsS "http://$(endpoint "$address" 8080)/api/v1/gateway/client-interfaces/mixnet-websockets" || true)"
   check "${address} announces wss_port 9001" \
-    "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("wss_port"))' "$websockets" 2>&1 || true)" \
-    "9001"
+    "$(python3 -c 'import json,sys; print("wss_port ok" if json.loads(sys.argv[1]).get("wss_port") == 9001 else "wss_port wrong")' "$websockets" 2>&1 || true)" \
+    "wss_port ok"
 done
 
 # every address the node announces must be one of the addresses checked above, so the

@@ -4,11 +4,11 @@ Detail, files, tests and commands for each task are in [phase-2-ip-certificates.
 
 ## 1. Ansible
 
-- [ ] 1.1 Task 1: Install the pinned lego release binary
+- [x] 1.1 Task 1: Install the pinned lego release binary
 - [x] 1.2 Task 2: Run the nginx role without a hostname, with a port 80 vhost for the IP addresses
-- [ ] 1.3 Task 3: IP certificate with lego, SAN fallback and renewal
-- [ ] 1.4 Task 4: lego in `setup-nginx-proxy-wss.sh`, and how to move the pin
-- [ ] 1.5 Task 5: Announce WSS once the certificate covers every announced address (changed on 2026-12-08: the WSS port only, and a certificate that leaves out an announced address fails the run)
+- [x] 1.3 Task 3: IP certificate with lego, SAN fallback and renewal
+- [x] 1.4 Task 4: lego in `setup-nginx-proxy-wss.sh`, and how to move the pin
+- [x] 1.5 Task 5: Announce WSS once the certificate covers every announced address (changed on 2026-12-08: the WSS port only, and a certificate that leaves out an announced address fails the run)
 
 ## 2. nym-node and nym-api
 
@@ -23,7 +23,7 @@ Tasks 6, 7 and 8 (the nym-node fields `wss_covered_ips` and `https_port`, the ny
 
 ## 4. Manual setup and operator guide
 
-- [ ] 4.1 Task 13: Manual-setup scripts for hostless gateways, and the operator upgrade guide
+- [x] 4.1 Task 13: Manual-setup scripts for hostless gateways, and the operator upgrade guide
 
 ## 5. Acceptance
 

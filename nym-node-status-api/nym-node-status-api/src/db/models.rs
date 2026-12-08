@@ -510,18 +510,30 @@ pub(crate) struct ScraperNodeInfo {
 
 impl ScraperNodeInfo {
     pub(crate) fn contact_addresses(&self) -> Vec<String> {
+        // an IPv6 address needs brackets in a URL
+        let url_host = |host: &String| {
+            if host.parse::<std::net::Ipv6Addr>().is_ok() {
+                format!("[{host}]")
+            } else {
+                host.clone()
+            }
+        };
+
         let mut urls = Vec::new();
-        for host in &self.hosts {
+        for host in self.hosts.iter().map(url_host) {
+            // the scraper reads no announced HTTPS port, so it tries 443, then 8443
+            // (8443 on WireGuard gateways, where the bridge holds 443)
             urls.append(&mut vec![
                 format!("http://{}:{}", host, DEFAULT_NYM_NODE_HTTP_PORT),
                 format!("http://{}:8000", host),
                 format!("https://{}", host),
+                format!("https://{}:8443", host),
                 format!("http://{}", host),
             ]);
 
             if let Some(custom_http_api_port) = self.http_api_port {
                 urls = Vec::new();
-                for host in &self.hosts {
+                for host in self.hosts.iter().map(url_host) {
                     urls.append(&mut vec![format!(
                         "http://{}:{}",
                         host, custom_http_api_port

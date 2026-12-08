@@ -21,7 +21,7 @@
 
 ## Review Focus
 
-1. A caller that passes its own `reqwest::ClientBuilder` through `ClientBuilder::with_reqwest_builder` (`common/http-api-client/src/lib.rs:811`), or a `client_defaults!` record, with TLS options such as `danger_accept_invalid_certs` or `add_root_certificate`. `tls_backend_preconfigured` replaces reqwest's TLS setup, so those options stop working. Test in Task 2 (`custom_builder_still_gets_the_nym_groups`) and the audit in Task 2, step 1.
+1. A caller that passes its own `reqwest::ClientBuilder` through `ClientBuilder::with_reqwest_builder` (`common/http-api-client/src/lib.rs:812`), or a `client_defaults!` record, with TLS options such as `danger_accept_invalid_certs` or `add_root_certificate`. `tls_backend_preconfigured` replaces reqwest's TLS setup, so those options stop working. Test in Task 2 (`custom_builder_still_gets_the_nym_groups`) and the audit in Task 2, step 1.
 2. HTTP/2. A preconfigured rustls config carries its own ALPN list; reqwest does not add one. Without `h2` in it, every REST call drops to HTTP/1.1. Test in Task 1 (`http_config_offers_h2_and_http11`).
 3. WebSocket over a config that offers `h2`. A server that picks `h2` breaks the WebSocket upgrade. Test in Task 1 (`wss_config_has_no_alpn`).
 4. A process where another crate installed `ring` as the default before Nym code ran (an embedding application). The Nym provider must not read the process default. Test in Task 1 (`nym_provider_ignores_the_process_default`).
@@ -152,7 +152,7 @@ Run: `grep -n "BuiltRustls" -A14 ~/.cargo/registry/src/*/reqwest-0.13.4/src/asyn
 Expected: the `TlsBackend::BuiltRustls(conn)` arm uses `conn` as given and sets `alpn_protocols` only on the `h3` copy. That confirms the config must carry `h2` and `http/1.1` itself (Task 1).
 
 Run: `git grep -n "client_defaults!\|client_cfg!\|with_reqwest_builder" -- '*.rs' | grep -v '^common/http-api-client'`
-Expected: a list of call sites. Read each one. If any sets `danger_accept_invalid_certs`, `add_root_certificate`, `tls_sni`, `min_tls_version` or `identity`, stop and report it: that option stops working after step 4. (`common/http-api-client-macro/tests/macro_tests.rs:28` is a compile-only test and does not count.)
+Expected: a list of call sites. Read each one. If any sets `danger_accept_invalid_certs`, `add_root_certificate`, `tls_sni`, `min_tls_version` or `identity`, stop and report it: that option stops working after step 4. Callers outside this repository are covered by the documentation of step 4, not by this audit. (`common/http-api-client-macro/tests/macro_tests.rs:28` is a compile-only test and does not count.)
 
 - [ ] **Step 2: Write the failing tests** in `common/http-api-client/tests/client_hello.rs`:
 
@@ -165,7 +165,7 @@ async fn rest_client_offers_exactly_the_nym_groups() {
     let url = format!("https://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let server = tokio::spawn(offered_groups(listener));
     let client = nym_http_api_client::ClientBuilder::new(url).unwrap().build().unwrap();
-    let _ = client.get_json::<serde_json::Value, _, _>(&["x"], &[("a", "b")]).await; // fails: no handshake
+    let _ = client.get_json::<_, serde_json::Value, _, _>(&["x"], &[("a", "b")]).await; // fails: no handshake
     assert_eq!(server.await.unwrap(), NYM_GROUPS);
 }
 
@@ -175,7 +175,7 @@ async fn custom_builder_still_gets_the_nym_groups() {
 }
 ```
 
-`get_json` is the trait method at `common/http-api-client/src/lib.rs:1813`; import its trait. The URL host is an IP address, so the client makes no DNS lookup.
+`get_json` is the trait method at `common/http-api-client/src/lib.rs:1813`, with the four generic parameters `<P, T, K, V>`; import its trait. The URL host is an IP address, so the client makes no DNS lookup.
 
 In `common/client-libs/gateway-client/src/client/tests.rs`, `wss_connection_offers_exactly_the_nym_groups`: the same listener helper (copy the 20-line function; the two crates share no test utilities), a `GatewayClient` from `authenticated_client` with `primary` set to `wss://127.0.0.1:<port>`, call `establish_connection()`, ignore its error, assert the recorded groups equal `[X25519MLKEM768, secp384r1]`.
 
@@ -184,7 +184,7 @@ In `common/client-libs/gateway-client/src/client/tests.rs`, `wss_connection_offe
 Run: `cargo test -p nym-http-api-client --test client_hello && cargo test -p nym-gateway-client wss_connection_offers`
 Expected: the two REST tests FAIL (the list is the full aws-lc-rs default list, which includes `X25519`). The WSS test passes already after Task 1.
 
-- [ ] **Step 4: Implement.** At `lib.rs:864`, after `tls::install_default_crypto_provider()`, call `builder.tls_backend_preconfigured(tls::rustls_http_client_config())` before `.build()`. Keep the install call: hickory and other rustls users in the process still read the default. Update the two comments (`lib.rs:864`, `registry.rs:23`) that say reqwest builds its config from the process default.
+- [ ] **Step 4: Implement.** At `lib.rs:864`, after `tls::install_default_crypto_provider()`, call `builder.tls_backend_preconfigured(tls::rustls_http_client_config())` before `.build()`. Keep the install call: hickory and other rustls users in the process still read the default. Update the two comments (`lib.rs:864`, `registry.rs:23`) that say reqwest builds its config from the process default. Extend the doc comment of `with_reqwest_builder` (`lib.rs:810-812`): the client replaces the TLS setup of the given builder with the Nym TLS configuration, so TLS options set on that builder have no effect. Name them: root certificates (`add_root_certificate`, `tls_built_in_root_certs`), `danger_accept_invalid_certs`, `danger_accept_invalid_hostnames`, a client identity (`identity`), the minimum and maximum TLS version (`min_tls_version`, `max_tls_version`) and SNI (`tls_sni`). Other builder options (timeouts, proxies, headers, redirects) keep their effect. `with_reqwest_builder` is public in a published crate (`common/http-api-client/Cargo.toml` has `publish = true`), so the audit of step 1 sees only this repository; the doc comment, the changelog entry (Task 8) and the SDK note (Task 9) tell callers outside it. The options are not kept (decided 2026-12-08), so there is no test with a custom root certificate.
 
 - [ ] **Step 5: Run the tests.** Same command. Expected: PASS.
 
@@ -206,12 +206,14 @@ git commit -m "http-api-client: pass the Nym TLS configuration to reqwest"
 **Interfaces:**
 - Produces: `scripts/check-tls-groups.sh HOST:PORT...`, exit code 0 when every host accepts a ClientHello that offers only the Nym groups.
 
-- [ ] **Step 1: Write the script.** For each argument run `openssl s_client -connect HOST:PORT -servername HOST -tls1_3 -groups X25519MLKEM768:secp384r1 </dev/null 2>&1` (needs a local OpenSSL 3.5 or later) and print `HOST:PORT <group>` from the `Negotiated TLS1.3 group:` line, or `HOST:PORT FAIL`. Exit 1 if any host failed.
+- [ ] **Step 1: Write the script.** For each argument run `openssl s_client -connect HOST:PORT -servername HOST -tls1_3 -groups X25519MLKEM768:secp384r1 </dev/null 2>&1` (needs a local OpenSSL 3.5 or later) and print `HOST:PORT <group>` from the `Negotiated TLS1.3 group:` line. When the TLS 1.3 attempt fails, run `openssl s_client -connect HOST:PORT -servername HOST -tls1_2 -groups secp384r1 </dev/null 2>&1` and print `HOST:PORT TLS1.2 secp384r1` when it connects: the client keeps TLS 1.2 (`common/http-api-client/src/tls.rs:24-25` uses `with_safe_default_protocol_versions()`, and Task 1 keeps the `tls12` feature), so such a host is compatible. Print `HOST:PORT FAIL` only when both attempts fail. For an IPv6 host the argument is `[ADDR]:PORT`: pass it to `-connect` as given and leave out `-servername`, because an IP address takes no SNI. Exit 1 if any host failed.
 
 - [ ] **Step 2: Build the host list.**
 
-Run: `git grep -hoE "https://[a-zA-Z0-9._-]+" -- envs/ common/network-defaults/ common/http-api-client/ | sort -u`
-Expected: the nym-api, validator, front and third-party URLs the client can reach. Add ten gateways from the live network, five with a hostname on 443 and five on 8443, taken from the Nym docs MCP tool `list_gateways` (see `AGENTS.md`).
+Run: `git grep -hoE "https://[a-zA-Z0-9._-]+(:[0-9]+)?" -- envs/ common/network-defaults/ common/http-api-client/ | sed -E 's#^https://##; /:[0-9]+$/!s/$/:443/' | sort -u > hosts.txt`
+Expected: `hosts.txt` holds one `HOST:PORT` line for each nym-api, validator, front and third-party URL the client can reach, in the input format of the script. A URL with an explicit port keeps it (for example `mainnet-stats.nymte.ch:8090` from `envs/mainnet.env:27`), and a URL without one gets `:443`.
+
+Then add the gateways. Clients connect to the announced WSS port, and a gateway can announce a WSS port without a hostname, so take every gateway from the nym-api node list (`/v2/unstable/nym-nodes/skimmed/entry-gateways`, or the Nym docs MCP tool `list_gateways`, see `AGENTS.md`) that announces a WSS port, and append to `hosts.txt`: `<first announced IP address>:<wss_port>` (an IPv6 address in brackets, `[ADDR]:<wss_port>`), which is the first listener of a client with the default address family setting, and `<hostname>:<wss_port>` when the gateway has a hostname. Then append, for each node, `<host>:8443` and, while nodes have not moved to `8443`, `<host>:443` for the node HTTPS site. Run `sort -u` on the file again. Do not use a sample: the check covers every gateway that announces a WSS port.
 
 - [ ] **Step 3: Run it**
 
@@ -289,7 +291,7 @@ git commit -m "Remove the tls-ring feature and install aws-lc-rs as the rustls d
 **Interfaces:**
 - Consumes: a phase 1 gateway on OpenSSL 3.5 (Debian 13 or Ubuntu 26.04) and a gateway on OpenSSL 3.0 (Ubuntu 24.04).
 
-- [ ] **Step 1: ML-KEM.** On the OpenSSL 3.5 gateway run `tcpdump -i any -w /tmp/pq.pcap 'tcp port 9001 or tcp port 443 or tcp port 8443'`. Start `nym-client run` against it and let it fetch the gateway's REST API once. Then: `tshark -r /tmp/pq.pcap -Y 'tls.handshake.type == 1 || tls.handshake.type == 2' -T fields -e tcp.dstport -e tls.handshake.type -e tls.handshake.extensions_supported_group -e tls.handshake.extensions_key_share_selected_group`.
+- [ ] **Step 1: ML-KEM.** On the OpenSSL 3.5 gateway run `tcpdump -i any -w /tmp/pq.pcap 'tcp port 9001 or tcp port 8443 or tcp port 443'` (the node HTTPS site is on `8443`; `443` covers a node that has not moved yet). Start `nym-client run` against it and let it fetch the gateway's REST API once. Then: `tshark -r /tmp/pq.pcap -Y 'tls.handshake.type == 1 || tls.handshake.type == 2' -T fields -e tcp.dstport -e tls.handshake.type -e tls.handshake.extensions_supported_group -e tls.handshake.extensions_key_share_selected_group`.
 Expected: every ClientHello lists groups `0x11ec,0x0018` only (X25519MLKEM768, secp384r1). Every ServerHello selects `0x11ec`. No HelloRetryRequest.
 
 - [ ] **Step 2: P-384.** Repeat on the OpenSSL 3.0 gateway.
@@ -341,7 +343,7 @@ title: "Client TLS Key Exchange on Gateways"
 description: "Which TLS key exchange Nym clients negotiate with a gateway, by client version and by the gateway's OpenSSL version, and what changes in nym-node and nym-api."
 schemaType: "TechArticle"
 section: "Operators"
-lastUpdated: "<SUPPLIED DURING BUILDING: date the page is written, YYYY-MM-DD>"
+lastUpdated: "<the date on which the page is written, as YYYY-MM-DD>"
 diataxis: explanation
 ---
 
@@ -350,11 +352,11 @@ import { Callout } from 'nextra/components';
 # Client TLS Key Exchange on Gateways
 ```
 
-- [ ] **Step 2: Write the lead paragraph and the Callout.** Lead: from release `<SUPPLIED DURING BUILDING: release name that ships phase 3, for example the form v2026.23-jakarta>`, Nym clients, `nym-node` and `nym-api` use aws-lc-rs as their TLS library in place of `ring`, and clients offer two key-exchange groups to gateways: `X25519MLKEM768`, then `secp384r1`. Callout (default type): operators do not need to change anything for this release. No port, nginx setting, certificate or script changes.
+- [ ] **Step 2: Write the lead paragraph and the Callout.** Lead: from a later client release that the changelog names, Nym clients, `nym-node` and `nym-api` use aws-lc-rs as their TLS library in place of `ring`, and clients offer two key-exchange groups to gateways: `X25519MLKEM768`, then `secp384r1`. Callout (default type): operators do not need to change anything for this release. No port, nginx setting, certificate or script changes.
 
 - [ ] **Step 3: Write `## What changes [#what-changes]`.** State these facts, one short sentence each:
 
-- Updated clients offer exactly `X25519MLKEM768` and `secp384r1` on gateway WSS (`9001`) and on HTTPS calls to the gateway API (`443` or `8443`). They no longer offer `X25519`.
+- Updated clients offer exactly `X25519MLKEM768` and `secp384r1` on gateway WSS (`9001`) and on HTTPS calls to the gateway API (`8443`). They no longer offer `X25519`.
 - `X25519MLKEM768` is a hybrid group: X25519 together with ML-KEM-768. It protects recorded traffic against a later attacker with a quantum computer.
 - nginx terminates TLS on the gateway and proxies to `nym-node` over localhost, so the gateway's OpenSSL version decides which group is negotiated. `nym-node` takes no part in that handshake.
 - Clients released before this change keep working with no change on the gateway.
@@ -430,12 +432,12 @@ import { Callout } from 'nextra/components';
 
 **Changes**
 
-- Nym clients: offer the key-exchange groups `X25519MLKEM768`, then `secp384r1`, on gateway WSS (`9001`) and HTTPS (`443` or `8443`). See [what each client negotiates](/operators/nodes/nym-node/configuration/client-tls-key-exchange#negotiation)
+- Nym clients: offer the key-exchange groups `X25519MLKEM768`, then `secp384r1`, on gateway WSS (`9001`) and HTTPS (`8443`). See [what each client negotiates](/operators/nodes/nym-node/configuration/client-tls-key-exchange#negotiation)
 - Gateways on Ubuntu 26.04 or Debian 13 (OpenSSL 3.5 or later): updated clients negotiate `X25519MLKEM768`
 - Gateways on Ubuntu 22.04, 24.04 or Debian 12: updated clients negotiate `secp384r1` after one extra round trip, so the first connection is slightly slower. [Why upgrade the gateway OS](/operators/nodes/nym-node/configuration/client-tls-key-exchange#why-upgrade-the-os)
 - `nym-node` and `nym-api`: built on aws-lc-rs, the `ring` TLS provider is removed. Outgoing HTTPS offers the same two groups. A server behind a TLS-inspecting proxy that supports neither group can no longer reach `nym-api`. [Details](/operators/nodes/nym-node/configuration/client-tls-key-exchange#nym-node-and-nym-api)
 - Scope: transport encryption only. Identity keys, Sphinx headers and Nyx signatures do not change. [Scope](/operators/nodes/nym-node/configuration/client-tls-key-exchange#scope)
-- Rust SDK: the `tls-ring` feature is removed and the build needs extra tools on some targets. See [TLS provider and build requirements](/developers/rust/importing#tls-provider)
+- Rust SDK: the `tls-ring` feature is removed and the build needs extra tools on some targets. TLS options on a `reqwest::ClientBuilder` passed to `with_reqwest_builder` (root certificates, `danger_accept_invalid_certs`, client identity, minimum TLS version, SNI) have no effect. See [TLS provider and build requirements](/developers/rust/importing#tls-provider)
 ```
 
 Compare the file with `bridge-port-443.mdx` in the same directory, which imports `Callout` in the same way. If Task 5 measured a different group or a different number of round trips, correct the two gateway lines to the measured result and report the difference.
@@ -454,7 +456,7 @@ import ClientTlsChanges from 'components/operators/snippets/client-tls-changes.m
 <ClientTlsChanges />
 ```
 
-- [ ] **Step 4: Link the entry from the release section.** When the release section for `<SUPPLIED DURING BUILDING: release name that ships phase 3>` exists in `changelog.mdx`, add one line to its "Operator & Developer Updates" list: `- [Client TLS: aws-lc-rs and ML-KEM key exchange](/operators/changelog#client-tls-aws-lc-rs-and-ml-kem-key-exchange): what changes for gateways, no operator action needed`. Copy the anchor from the built page (Task 10), not from this line. If the release section does not exist yet, record this step as open in the pull request description and do not write a release section by hand. Do not edit the root `CHANGELOG.md`; the release process writes it.
+- [ ] **Step 4: Link the entry from the release section.** When the release section for the release that ships this change exists in `changelog.mdx` (the release process names it), add one line to its "Operator & Developer Updates" list: `- [Client TLS: aws-lc-rs and ML-KEM key exchange](/operators/changelog#client-tls-aws-lc-rs-and-ml-kem-key-exchange): what changes for gateways, no operator action needed`. Copy the anchor from the built page (Task 10), not from this line. If the release section does not exist yet, record this step as open in the pull request description and do not write a release section by hand. Do not edit the root `CHANGELOG.md`; the release process writes it.
 
 - [ ] **Step 5: Check and commit**
 
@@ -483,13 +485,14 @@ Expected: cargo stops before it compiles and prints an error that names `nym-sdk
 
 - [ ] **Step 2: Write `tls-provider.mdx`.** Heading: `## TLS provider and build requirements [#tls-provider]`. Content, in this order:
 
-1. From `nym-sdk` version `<SUPPLIED DURING BUILDING: first nym-sdk version without tls-ring>`, the SDK uses aws-lc-rs as the rustls crypto provider for every TLS connection it makes to gateways and Nym APIs. The `tls-ring` feature is removed.
+1. From the `nym-sdk` version that the changelog names, the SDK uses aws-lc-rs as the rustls crypto provider for every TLS connection it makes to gateways and Nym APIs. The `tls-ring` feature is removed.
 2. What to change: remove `"tls-ring"` from the `features` list of `nym-sdk` and of any Nym crate you depend on directly. A manifest that still names it fails with the error from step 1, shown in a `text` code block. `tls-aws-lc-rs` still resolves and has no effect, so you can leave it or remove it.
 3. What the client offers: the key-exchange groups `X25519MLKEM768`, then `secp384r1`, and no other group. A host that supports neither group fails the TLS handshake. This applies to connections made through the SDK's HTTP client and gateway client, not to other rustls users in your process.
 4. An application that installs its own process-wide rustls provider: Nym connections still use the Nym provider with the two groups. The SDK installs the aws-lc-rs default provider only if no provider is installed.
-5. Build requirements, as a table with the columns "Target" and "Needs". Fill each row from the Task 6 record only: a C compiler and cmake where Task 6 needed them; bindgen (`bindgen-cli`) on targets where aws-lc-sys has no pregenerated bindings, with `AWS_LC_SYS_EXTERNAL_BINDGEN=1` if Task 6, step 1 needed it; NASM on `PATH` for Windows (`x86_64-pc-windows-msvc`). A row that Task 6 did not test is left out, not guessed.
-6. wasm: browser builds use the browser's TLS and are not affected.
-7. `ring` can still appear in `Cargo.lock`. It comes from the validator RPC client (`tendermint-rpc`) and from the WireGuard implementation, not from gateway or API connections.
+5. A `reqwest::ClientBuilder` passed to `with_reqwest_builder`: the SDK replaces its TLS setup with the Nym TLS configuration. TLS options set on that builder have no effect: root certificates (`add_root_certificate`, `tls_built_in_root_certs`), `danger_accept_invalid_certs`, `danger_accept_invalid_hostnames`, a client identity (`identity`), `min_tls_version` and `max_tls_version`, and `tls_sni`. Other options, such as timeouts, proxies and headers, keep their effect. There is no migration path that keeps those TLS options.
+6. Build requirements, as a table with the columns "Target" and "Needs". Fill each row from the Task 6 record only: a C compiler and cmake where Task 6 needed them; bindgen (`bindgen-cli`) on targets where aws-lc-sys has no pregenerated bindings, with `AWS_LC_SYS_EXTERNAL_BINDGEN=1` if Task 6, step 1 needed it; NASM on `PATH` for Windows (`x86_64-pc-windows-msvc`). A row that Task 6 did not test is left out, not guessed.
+7. wasm: browser builds use the browser's TLS and are not affected.
+8. `ring` can still appear in `Cargo.lock`. It comes from the validator RPC client (`tendermint-rpc`) and from the WireGuard implementation, not from gateway or API connections.
 
 - [ ] **Step 3: Import the snippet in `importing.mdx`.** After line 10:
 
@@ -583,7 +586,7 @@ Operators still need to know what changes and what they will observe. Tasks 7 to
 
 The changelog entry states one fact that can affect an operator: a node on a host whose outgoing HTTPS goes through a TLS-inspecting proxy that supports neither `X25519MLKEM768` nor `secp384r1` can no longer reach nym-api.
 
-Values supplied during building: the release name that ships phase 3, the first `nym-sdk` version without `tls-ring`, and the `lastUpdated` date of the new page. Each place is marked "SUPPLIED DURING BUILDING". Task 10, step 1 fails while one is left.
+Values that the plan does not hold (changed on 2026-12-08): the release that ships phase 3 and the first `nym-sdk` version without `tls-ring` are named as "a later client release that the changelog names" and "the `nym-sdk` version that the changelog names"; the `lastUpdated` date of the new page is the date on which it is written. No place carries the marker `SUPPLIED DURING BUILDING`. Task 10, step 1 still runs the marker check, and it fails if one comes back.
 
 ## Acceptance map
 

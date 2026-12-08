@@ -18,6 +18,7 @@
 - `ssl_protocols TLSv1.2 TLSv1.3;` stays.
 - Re-issue command flags: `--cert-name <name> --key-type ecdsa --elliptic-curve secp384r1 --force-renewal`.
 - The WSS and HTTPS vhosts deploy only when a certificate exists (today's behaviour, `roles/nginx/tasks/main.yml:163-209`). No new path removes a working vhost.
+- The node HTTPS site (landing page and node API) is on port `8443` on every node (decided 2026-12-08). It never conflicts with `nym-bridge`, which holds `443` on WireGuard gateways. `nginx_https_port` is `8443` with no condition, and `setup-nginx-proxy-wss.sh` uses `8443` with no `HTTPS_PORT` choice. There is no `443` opt-out and no `443` handover. A node that serves HTTPS on `443` today moves to `8443`: the role and the script allow `8443/tcp` in UFW, move the HTTPS vhost to `8443` and remove the `443` vhost. The port 80 vhost keeps the `^~ /.well-known/acme-challenge/` location for certbot and lego and redirects everything else to `https://$host:8443$request_uri`. Monitors and the node-status-api scraper try `8443` first and keep `443` for nodes that have not moved yet. #7501 at `7040dccbf2` still has the `443` opt-out and the handover; Task 3, step 10 and Task 4, step 1 remove them.
 - All paths below are relative to `ansible/nym-node/` unless they start with `scripts/` or `documentation/`.
 - British English, no emojis, no decorative separators in comments or messages.
 - Commit messages are plain. No trailers. Never push.
@@ -84,7 +85,7 @@ Expected: FAIL, `nginx_openssl_version_expr` is undefined.
 Run: `ansible-playbook tests/openssl_version.yml`
 Expected: `failed=0`, five assertions pass.
 
-- [ ] **Step 5: Write `roles/nginx/tasks/openssl.yml`.** Three tasks: run `nginx -V` (`changed_when: false`, `check_mode: false`; the output is on stderr), `set_fact` `nginx_v_output` from `stderr`, then `set_fact` `nginx_openssl_version: "{{ nginx_openssl_version_expr }}"` and `nginx_openssl_pq: "{{ nginx_openssl_version is version('3.5', '>=') }}"`. This reads the binary itself, so it works where the binary is in `nginx-core` (see `playbooks/mitigate_nginx2root.yml:420`).
+- [ ] **Step 5: Write `roles/nginx/tasks/openssl.yml`.** Three tasks: run `nginx -V` (`changed_when: false`, `check_mode: false`; the output is on stderr), `set_fact` `nginx_v_output` from `stderr`, then one `set_fact` with `nginx_openssl_version: "{{ nginx_openssl_version_expr }}"` and `nginx_openssl_pq: "{{ nginx_openssl_version_expr is version('3.5', '>=') }}"`. A `set_fact` task does not see a key that the same task sets, so `nginx_openssl_pq` reads the expression, not `nginx_openssl_version` (as built in #7501, `roles/nginx/tasks/openssl.yml:15-18`). This reads the binary itself, so it works where the binary is in `nginx-core` (see `playbooks/mitigate_nginx2root.yml:420`).
 
 - [ ] **Step 6: Syntax check and commit**
 
@@ -137,7 +138,7 @@ Expected: `syntax is ok` and `test is successful`. If nginx rejects it, repeat w
 
 - [ ] **Step 3: Run it against the unchanged Debian 13 host**
 
-Run: `tests/acceptance/phase1.sh <debian13-host> 443 pq`
+Run: `tests/acceptance/phase1.sh <debian13-host> 8443 pq`
 Expected: FAIL at `-groups SecP384r1MLKEM1024` (the OpenSSL default list does not contain it).
 
 - [ ] **Step 4: Add to `roles/nginx/defaults/main.yml`:** `nginx_pq_groups` with the form verified in step 1.
@@ -186,9 +187,11 @@ git commit -m "nginx role: prefer ML-KEM groups on OpenSSL 3.5 and report hosts 
 4. `debug` with `certbot_result.stderr`, `when: certbot_result.rc != 0`, message prefix `certbot failed; the role continues with the certificate that exists, if any:`.
 5. The existing re-check `stat` into `le_cert_after`.
 
+In `main.yml`, the task that removes the HTTPS and WSS symlinks before certbot runs gets `when: not le_cert.stat.exists`, and with a certificate the role renders the TLS vhosts before the restart (`import_tasks: tls-vhosts.yml`, `when: le_cert.stat.exists`). A forced re-issue then runs while the old certificate still serves HTTPS and WSS, and the HTTP-stage `nginx -t` checks the TLS vhosts with the new SSL snippet. #7501 builds this in `roles/nginx/tasks/main.yml:122-136` and `tls-vhosts.yml`.
+
 Tasks 2 and 3 register the same name; a skipped task also registers, so set `certbot_result` with a `set_fact` after each command, guarded by `when: <command result> is not skipped`.
 
-- [ ] **Step 3: Add `post_tasks` to `playbooks/deploy.yml`:** one `fail` task, `when: certbot_result is defined and certbot_result.rc | default(0) != 0`, message `certbot failed on {{ inventory_hostname }}: {{ certbot_result.stderr }}`. It runs after the `tunnel` and `quic` roles, so a certificate error does not leave the host half configured.
+- [ ] **Step 3: Add `post_tasks` to `playbooks/deploy.yml`:** one `fail` task, `when: certbot_result is defined and certbot_result.rc | default(0) != 0`, message `certbot failed on {{ inventory_hostname }}: {{ certbot_result.stderr }}`, `tags: always`. With `-t nginx` Ansible runs only tasks with that tag or with `always`, so an untagged task would not run and a certbot failure would end the play as a success. It runs after the `tunnel` and `quic` roles, so a certificate error does not leave the host half configured.
 
 - [ ] **Step 4: Syntax check**
 
@@ -204,7 +207,7 @@ Expected: all checks pass, including `NIST CURVE: P-384` on the hosts that start
 Expected: the `tunnel` and `quic` roles run for it, `/etc/nginx/sites-enabled/` has the HTTP vhost only, and the recap shows `failed=1` for that host with the certbot error text.
 
 - [ ] **Step 7: Failure with an existing certificate.** On the Debian 12 host, restore an RSA certificate (`certbot certonly --nginx --key-type rsa --force-renewal -d <host>`), block outbound 443 to the ACME server (`iptables -I OUTPUT -p tcp -d acme-v02.api.letsencrypt.org --dport 443 -j REJECT`), and run the playbook.
-Expected: `failed=1` with the certbot error, and `tests/acceptance/phase1.sh <host> 443 classical` fails only on the P-384 line: both TLS vhosts still serve the RSA certificate. Remove the iptables rule.
+Expected: `failed=1` with the certbot error, and `tests/acceptance/phase1.sh <host> 8443 classical` fails only on the P-384 line: both TLS vhosts still serve the RSA certificate. Remove the iptables rule.
 
 - [ ] **Step 8: Second run.** Run the playbook again on a host that now has a P-384 certificate.
 Expected: the re-issue task is skipped and certbot prints `Certificate not yet due for renewal`.
@@ -212,11 +215,15 @@ Expected: the re-issue task is skipped and certbot prints `Certificate not yet d
 - [ ] **Step 9: Renewal keeps P-384.** On one host run `certbot renew --cert-name <host> --force-renewal`, then the acceptance script.
 Expected: `NIST CURVE: P-384`.
 
-- [ ] **Step 10: Commit**
+- [ ] **Step 10: HTTPS on 8443 on every node.** Set `nginx_https_port: 8443` with no condition in `roles/nginx/defaults/main.yml:9-11` and `playbooks/group_vars/all.yml:31-34`, and remove the comment that offers `443`. Remove the tasks "Check whether the bridge holds port 443" and "Release port 443 from the bridge" (`roles/nginx/tasks/main.yml:56-75` at `7040dccbf2`). In `nginx-site.conf.j2:15-31`, replace the `nginx_https_port == 443` branch and the landing page branch with one `location /` that returns `301 https://$host:8443$request_uri`, after the `^~ /.well-known/acme-challenge/` location. Remove the `443` vhost of a node that had one: delete `/etc/nginx/sites-enabled/<hostname>-ssl` before the new vhost is rendered only when it listens on `443`, so a node with a certificate keeps HTTPS across the move. Add `{ port: 8443, proto: tcp }` to the UFW rules in `roles/nym/defaults/main.yml` and keep `443` there only where the bridge needs it. `roles/quic/tasks/main.yml:32` passes no `HTTPS_PORT` of `443` to the bridge script. Update the expected port in `tests/vm/run.sh`, `tests/vm/guest.sh`, `tests/vm/README.md` and `tests/acceptance/phase1.sh:6` to `8443`.
+
+Check on a node that serves HTTPS on `443` today (a mixnode or a gateway without WireGuard): run the playbook, then `ss -ltnpH 'sport = :8443'` shows `nginx`, `ss -ltnpH 'sport = :443'` shows no `nginx`, `curl -sI http://<host>/` returns `301` with `Location: https://<host>:8443/`, and `tests/acceptance/phase1.sh <host> 8443 pq` (or `classical`) passes. On a WireGuard gateway the bridge still holds `443`. A second run reports no change.
+
+- [ ] **Step 11: Commit**
 
 ```bash
-git add ansible/nym-node/roles/nginx ansible/nym-node/playbooks/deploy.yml
-git commit -m "nginx role: issue P-384 certificates, re-issue other key types once, fail on certbot errors"
+git add ansible/nym-node/roles ansible/nym-node/playbooks ansible/nym-node/tests
+git commit -m "nginx role: issue P-384 certificates, re-issue other key types once, fail on certbot errors, HTTPS on 8443"
 ```
 
 ### Task 4: `scripts/nym-node-setup` and the operator docs
@@ -231,6 +238,8 @@ git commit -m "nginx role: issue P-384 certificates, re-issue other key types on
 - Consumes: the verified `ssl_ecdh_curve` form from Task 2, step 1.
 
 - [ ] **Step 1: Change the script.** Before the snippet heredoc, read the version: take `running with OpenSSL X` from `nginx -V 2>&1` when present, else `built with OpenSSL X`. Compare with `dpkg --compare-versions "$ver" ge 3.5`. Append the `ssl_ecdh_curve` line to the snippet only when true; otherwise print the same upgrade message as the role. Add `--key-type ecdsa --elliptic-curve secp384r1` to the certbot command. Before it, when `/etc/letsencrypt/live/${HOSTNAME}/cert.pem` exists and `openssl x509 -noout -text` on it has no `NIST CURVE: P-384`, replace `--keep-until-expiring` with `--cert-name "${HOSTNAME}" --force-renewal`. Replace `|| true` on the certbot command with a branch that prints `certbot failed (exit code N); continuing with the certificate that exists, if any` to stderr and sets a flag; the script exits with that code at the very end.
+
+In the same step, apply the HTTPS port rule of the Global Constraints to the scripts (decided 2026-12-08). `setup-nginx-proxy-wss.sh`: `HTTPS_PORT` is `8443`, with no `WIREGUARD` or `env.sh` condition and no override (`:13-18`, `:28-29`, `:40-48` at `7040dccbf2`); remove `BRIDGE_HOLDS_443`, the staged `443` vhosts and the exit code `3` (`:244-280`, `:359-385`); the port 80 server block redirects to `https://$host:8443$request_uri` after the challenge location; a `443` vhost from an earlier run is removed when the `8443` vhost is enabled. `nym-node-cli.py`: allow `8443/tcp` in the UFW list (`:841-850`), remove the `rc == 3` branch and the handover check (`:1114-1118`, `:1194-1204`), and remove `--https-port` (`:1140-1150`, `:1259-1261`). `quic_bridge_deployment.sh`: remove the `HTTPS_PORT=443` path that hands `443` back to nginx (`:391-411`, `:438-465`); the bridge keeps `443`.
 
 - [ ] **Step 2: Check the script**
 
@@ -267,7 +276,7 @@ git commit -m "Node setup script and operator docs: ML-KEM groups and P-384 cert
 - Produces: the anchors `/operators/changelog#post-quantum-tls-upgrade-guide` and `/operators/changelog#steps-to-upgrade-gateway-tls`, which Task 6 links to.
 - Format: the bridges guide (`documentation/docs/content/operators/changelog.mdx:38-65`, `documentation/docs/components/operators/snippets/bridge-upgrade-manual.mdx`, `bridge-upgrade-ansible.mdx`). A `##` section with a `Callout` and a **Changes** list that links each changed script and doc, then `### Steps to ...` with a `Tabs` block of two `MyTab`s ("Manual steps", "Ansible"). Each tab renders one snippet. Each snippet is a `<Steps>` list with `#### Title [#anchor]` headings and a last step "Validate".
 
-Manual operators run `setup-nginx-proxy-wss.sh` directly or through `nym-node-cli.py`, which downloads it (`scripts/nym-node-setup/nym-node-cli.py:674`). `nym-node-cli.py`, `quic_bridge_deployment.sh` and `network-tunnel-manager.sh` need no change in this phase: no port and no flag changes. Confirm that `quic_bridge_deployment.sh` still detects the nginx port after the snippet change: on a WireGuard gateway run `HTTPS_PORT=443 ./quic_bridge_deployment.sh` after Task 4. Expected: it hands 443 back to nginx as before (`nginx_wants_443`, `quic_bridge_deployment.sh:402`).
+Manual operators run `setup-nginx-proxy-wss.sh` directly or through `nym-node-cli.py`, which downloads it (`scripts/nym-node-setup/nym-node-cli.py:674`). Task 4, step 1 changes `nym-node-cli.py` and `quic_bridge_deployment.sh` for the `8443` rule. `network-tunnel-manager.sh` needs no change: `NETWORK_FIREWALL_TCP_PORTS` (`:564`) already has `443` and `8443`. Confirm on a WireGuard gateway after Task 4 that `./quic_bridge_deployment.sh` leaves the bridge on `443` and nginx on `8443` (`ss -ltnpH 'sport = :443'` shows `nym-bridge`).
 
 Rules for the three snippets and the section. Use only the placeholders `<HOSTNAME>`, `<EMAIL>` and `<PORT>`, which `documentation/docs/lib/archetypes/placeholders.json` already knows. Write every other angle bracket inside backticks or a code fence, because MDX reads a bare `<WORD>` as a component. Copy command output from the Task 2 and Task 3 test hosts. Do not write expected output from memory. One paragraph per line.
 
@@ -277,25 +286,29 @@ Rules for the three snippets and the section. Use only the placeholders `<HOSTNA
 import { Callout } from 'nextra/components';
 
 <Callout>
-**Gateways now prefer post-quantum key exchange and serve an ECDSA P-384 certificate.** On HTTPS (`443` or `8443`) and WSS (`9001`), nginx prefers ML-KEM key exchange when it runs with OpenSSL 3.5 or later. Ubuntu 26.04 and Debian 13 have it. On older releases your gateway keeps the key exchange it has today and gets the P-384 certificate only. No port changes.
+**Gateways now prefer post-quantum key exchange and serve an ECDSA P-384 certificate.** On HTTPS (`8443`) and WSS (`9001`), nginx prefers ML-KEM key exchange when it runs with OpenSSL 3.5 or later. Ubuntu 26.04 and Debian 13 have it. On older releases your gateway keeps the key exchange it has today and gets the P-384 certificate only.
+
+**The landing page and node API move to port `8443` on every node.** A node that served them on `443` moves to `8443`, and port `80` redirects to `https://<HOSTNAME>:8443/`. On WireGuard gateways `nym-bridge` keeps `443`. Open `tcp/8443` in the firewall or security group of your provider.
 
 **Read [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls), then follow the [steps below](#steps-to-upgrade-gateway-tls).**
 </Callout>
 
 **Changes**
 
-- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): sets `ssl_ecdh_curve` with the ML-KEM groups on OpenSSL 3.5 or later, requests a P-384 certificate, re-issues an RSA or P-256 certificate once, and exits with certbot's exit code when certbot fails
-- [Ansible](/operators/orchestration/ansible): the `nginx` role does the same, prints a message for each host without ML-KEM, and fails the play for a host where certbot failed
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): sets `ssl_ecdh_curve` with the ML-KEM groups on OpenSSL 3.5 or later, requests a P-384 certificate, re-issues an RSA or P-256 certificate once, serves HTTPS on `8443` on every node, and exits with certbot's exit code when certbot fails
+- [Ansible](/operators/orchestration/ansible): the `nginx` role does the same (`nginx_https_port` is `8443`), prints a message for each host without ML-KEM, and fails the play for a host where certbot failed
 - [WSS & Reverse Proxy](/operators/nodes/nym-node/configuration/proxy-configuration): the manual nginx and certbot steps with the new settings
 - [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls): what changes on your server, what each distro gets, and what comes next
-- `nym-node-cli.py`, `quic_bridge_deployment.sh` and Network Tunnel Manager: no change
+- `nym-node-cli.py`: opens `8443/tcp`; the `--https-port` option is removed
+- `quic_bridge_deployment.sh`: the bridge keeps `443`; the `HTTPS_PORT=443` path is removed
+- Network Tunnel Manager: no change, it already opens `8443`
 ````
 
 - [ ] **Step 2: Write `pq-tls-upgrade-manual.mdx`.** First line after the `Steps` import: `For gateways that run nginx with a hostname. Mixnodes need no change. Run everything as root.` (with `root` in backticks). Steps, with anchors prefixed `pq-tls-upgrade-manual-`:
 
 1. "Check your OpenSSL" `[#pq-tls-upgrade-manual-check-your-openssl]`: `nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'`. `OpenSSL 3.5` or later: the gateway gets ML-KEM and the P-384 certificate. Lower: it gets the P-384 certificate only; upgrade the server to Ubuntu 26.04 or Debian 13 for ML-KEM, then run these steps again. Two lines of output mean nginx was built with one version and runs with another: the second line counts.
 2. "Rerun the nginx script" `[#pq-tls-upgrade-manual-rerun-the-nginx-script]`: the `curl` download line of the bridges guide, then `HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh`. Bullets:
-   - The script keeps your HTTPS port. It reads `HTTPS_PORT` from `env.sh`. Without a saved value it uses `8443` on WireGuard gateways and `443` on other nodes. Put `HTTPS_PORT=443` or `HTTPS_PORT=8443` in front of `bash` to set it yourself.
+   - The script serves HTTPS on `8443` on every node. A node that served HTTPS on `443` moves to `8443`, and port `80` redirects to `https://<HOSTNAME>:8443/`. Open `tcp/8443` at your provider before you run the script.
    - On OpenSSL below 3.5 the script prints the upgrade message of Task 2, step 6. Quote the message in a code fence.
    - A certificate with an RSA or P-256 key is re-issued once with a P-384 key. Later runs and renewals keep P-384.
    - When certbot fails, the script prints `certbot failed (exit code N); continuing with the certificate that exists, if any`, keeps the current certificate and vhosts, and exits with that code. Fix the cause (DNS record, port `80`, rate limit) and run the script again.
@@ -304,11 +317,11 @@ import { Callout } from 'nextra/components';
 
 ````mdx
 #### Validate [#pq-tls-upgrade-manual-validate]
-- Find your HTTPS port. The ports are the same as before the upgrade:
+- Check the ports:
 ```sh
 ss -lntp | grep nginx
 ```
-- Expect `nginx` on `tcp/80`, `9001` and your HTTPS port: `8443` on WireGuard gateways, `443` on other nodes or with `HTTPS_PORT=443`. Use that port as `<PORT>` below
+- Expect `nginx` on `tcp/80`, `9001` and `8443`. Use `8443` as `<PORT>` below
 - Run the checks from a machine with OpenSSL 3.5 or later (`openssl version`). A gateway on Ubuntu 26.04 or Debian 13 can check itself:
 ```sh
 openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
@@ -325,7 +338,7 @@ Negotiated TLS1.3 group: X25519MLKEM768
 - `certbot certificates` shows `Key Type: ECDSA` for your hostname
 ````
 
-Before you commit, run the three commands against a PQ test host and a classical test host on both `443` and `8443`, and replace the two expected-output blocks with the real output if it differs in spacing.
+Before you commit, run the three commands against a PQ test host and a classical test host on `8443`, and replace the two expected-output blocks with the real output if it differs in spacing.
 
 - [ ] **Step 3: Write `pq-tls-upgrade-ansible.mdx`.** First line: `For gateways with a hostname. Other nodes keep their setup.` Steps, with anchors prefixed `pq-tls-upgrade-ansible-`:
 
@@ -335,7 +348,7 @@ Before you commit, run the three commands against a PQ test host and a classical
    - For a host whose certificate had an RSA or P-256 key, the certbot task reports `changed` once. A second run reports `Certificate not yet due for renewal`.
    - For a host where certbot failed, the other roles still run, and the play ends with `failed=1` for that host and the line `certbot failed on <INVENTORY_HOST>: ` followed by certbot's error. The host keeps its current certificate and vhosts.
    - Custom templates in `playbooks/templates/` must not set `ssl_ecdh_curve`: `nginx -t` then reports a duplicate directive and the role stops before the restart.
-3. "Ports" `[#pq-tls-upgrade-ansible-ports]`: no new port. `nginx_https_port` still decides the HTTPS port: `8443` on WireGuard gateways by default, `443` on other nodes or with `nginx_https_port: 443`.
+3. "Ports" `[#pq-tls-upgrade-ansible-ports]`: the HTTPS site moves to `8443` on every node, with no `443` option. Open `tcp/8443` at your provider before the run. On WireGuard gateways the bridge keeps `443`.
 4. "Validate" `[#pq-tls-upgrade-ansible-validate]`. Pinned copy:
 
 ````mdx
@@ -343,7 +356,7 @@ Before you commit, run the three commands against a PQ test host and a classical
 ```sh
 ansible all -m shell -a "nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'; ss -lntp | grep nginx"
 ```
-- Expect `OpenSSL 3.5` or later on the hosts that get ML-KEM, and `nginx` on `tcp/80`, `9001` and the HTTPS port: `8443`, or `443` with `nginx_https_port: 443` and on nodes without WireGuard. Use that port as `<PORT>` below
+- Expect `OpenSSL 3.5` or later on the hosts that get ML-KEM, and `nginx` on `tcp/80`, `9001` and `8443`. Use `8443` as `<PORT>` below
 - From your own machine, with OpenSSL 3.5 or later (`openssl version`), for each gateway:
 ```sh
 openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
@@ -390,7 +403,7 @@ The page lists the newest entry first. Insert this section after `<VarInfo />` a
 
 Set `lastUpdated` in the frontmatter to the date of the edit. Leave `diataxis: reference` as it is.
 
-- [ ] **Step 5: Link the guide from the release section.** The release that ships this change gets its own `## v...` section from the release process. Its version is SUPPLIED DURING BUILDING: do not invent it and do not add a release section yourself. When that section exists, add one bullet under "Operator & Developer Updates": `[Post-Quantum TLS Upgrade Guide](/operators/changelog#post-quantum-tls-upgrade-guide): gateways prefer ML-KEM key exchange on OpenSSL 3.5 or later and serve a P-384 certificate`. If the section does not exist when this task runs, write the bullet text into the pull request description for the person who writes the release section.
+- [ ] **Step 5: Link the guide from the release section.** The release that ships this change gets its own `## v...` section from the release process. Its version is the release that the changelog names: the release process sets it. Do not invent it and do not add a release section yourself. When that section exists, add one bullet under "Operator & Developer Updates": `[Post-Quantum TLS Upgrade Guide](/operators/changelog#post-quantum-tls-upgrade-guide): gateways prefer ML-KEM key exchange on OpenSSL 3.5 or later and serve a P-384 certificate`. If the section does not exist when this task runs, write the bullet text into the pull request description for the person who writes the release section.
 
 - [ ] **Step 6: Build and commit**
 
@@ -433,7 +446,7 @@ sidebarTitle: "Post-Quantum TLS"
 description: "What changes on a Nym gateway with ML-KEM key exchange and P-384 certificates, why Nym makes the change, what each Linux distribution gets, and what comes next."
 schemaType: "TechArticle"
 section: "Operators"
-lastUpdated: "SUPPLIED DURING BUILDING: the date you write the page, as YYYY-MM-DD"
+lastUpdated: "2026-12-07"
 diataxis: explanation
 ---
 ```
@@ -447,11 +460,12 @@ diataxis: explanation
 - A client that supports one of the ML-KEM groups gets it. A client that does not negotiates what it negotiates today. TLS 1.2 stays enabled; ML-KEM applies to TLS 1.3 only.
 - Certificate: certbot requests an ECDSA P-384 key. A certificate with an RSA key (certbot 1.21 on Ubuntu 22.04) or a P-256 key (certbot 2.0 and later) is re-issued once. Renewals keep P-384. Each gateway re-issues once under its own ACME account.
 - On OpenSSL below 3.5 nothing changes in the key exchange, and the tooling prints the upgrade message. Quote the message of Task 2, step 6 in a code fence.
-- What stays the same: the ports (`80`, `443` or `8443`, `9001`), the hostname, the renewal schedule, the bridge, QUIC and WireGuard.
+- Ports: the landing page and node API move to `8443` on every node, so they never conflict with `nym-bridge` on `443`. Port `80` redirects to `8443`. `80` and `9001` stay.
+- What stays the same: the hostname, the renewal schedule, the bridge, QUIC and WireGuard.
 
 `## Why [#why]`
 - Harvest-now-decrypt-later: someone who records the TLS traffic between clients and your gateway today could decrypt it later, once the key exchange can be broken. ML-KEM key exchange protects recorded traffic against that.
-- The scope is one hop: the TLS connection between a client and nginx on your gateway, for WSS on `9001` and the REST API and landing page on `443` or `8443`. nginx proxies to nym-node on localhost.
+- The scope is one hop: the TLS connection between a client and nginx on your gateway, for WSS on `9001` and the REST API and landing page on `8443`. nginx proxies to nym-node on localhost.
 - The P-384 certificate moves the gateway away from 256-bit curves and RSA. State this as the design does, without the claims the design marks as unverified.
 - A `Callout` titled "Out of scope" with this list, taken from the design's non-goals: ed25519 node and client identity keys; x25519 in Sphinx packet headers and in the client-gateway shared-key handshake; secp256k1 signatures on the Nyx blockchain; the nym-bridge TLS listener and the QUIC transport; post-quantum signatures and certificates (ML-DSA). One sentence after the list: these stay as they are, and this change does not make them post-quantum.
 - Nym ships no nginx or OpenSSL build of its own. Both come from your distribution, so ML-KEM arrives with the OS upgrade, and that upgrade covers everything else on the server that uses TLS.
@@ -482,12 +496,12 @@ diataxis: explanation
 `## What comes next [#what-comes-next]`. No dates and no values other than the marked placeholders:
 - IP address certificates for gateways without a hostname, so that they can serve `wss://`.
 - Nym clients that negotiate `X25519MLKEM768` first and P-384 second. Until that client release, native Nym clients negotiate X25519 with every gateway.
-- Config score: Nym plans two penalties for gateways, one for a gateway that still accepts plain `ws://` from the public internet and one for a gateway that does not negotiate ML-KEM. Both start at zero, so the network monitor reports the checks before they cost you anything. A gateway on Ubuntu 22.04, 24.04 or Debian 12 gets the ML-KEM penalty until its OS is upgraded.
-- This exact paragraph: `Penalty values and dates: **SUPPLIED DURING BUILDING: the two penalty values and the date of each increase.** Nym announces each increase in the [changelog](/operators/changelog) before it applies.`
-- Plain `ws://` is deprecated and later removed. This exact sentence: `Dates: **SUPPLIED DURING BUILDING: the dates of the ws:// deprecation steps.**`
+- Config score: the network monitor checks the TLS configuration of each gateway, and the result feeds the config score. The main check: each announced IP address serves a valid, unexpired IP address certificate (an address that does not answer counts as no valid certificate, and so does a gateway with no WSS port). Smaller checks: the gateway offers `X25519MLKEM768`, and its certificate key is P-384 or stronger. A further penalty applies to a gateway that still accepts plain `ws://` from the public internet. A gateway on Ubuntu 22.04, 24.04 or Debian 12 gets the ML-KEM penalty until its OS is upgraded.
+- This exact paragraph: `Penalty values: the main penalty is a warning only at first, then 10% of the config score four weeks later, then 25% eight weeks later. The ML-KEM penalty and the key type penalty are each one quarter of the main penalty: a warning only, then 2.5%, then 6.25%. These are starting values. The [changelog](/operators/changelog) announces each step before it applies.` The values come from the design (phase 4) and the phase 4 plan (decided 2026-12-08); if they change there, change them here.
+- Plain `ws://` is deprecated and later removed. This exact sentence: `Plain ws:// is removed when 80% or more of entry gateways pass the IP address certificate check for four weeks in a row. The date is not set; the changelog announces it.`
 - Closing sentence: to get ML-KEM before the penalties rise, plan the OS upgrade to Ubuntu 26.04 or Debian 13.
 
-- [ ] **Step 4: Resolve the placeholders that have a value now.** Set `lastUpdated`. For the penalty and `ws://` placeholders, ask the owner. If the owner gives values, write them. If the values are not decided when this phase ships, replace each bold placeholder with the sentence `Nym has not set these yet.` and keep the sentence about the changelog announcement. Do not write a date, a value or a release version that the owner did not give.
+- [ ] **Step 4: Check the values.** The page holds no marker: `lastUpdated` is `2026-12-07`, the penalty values are the starting values of the design, and the `ws://` removal has a condition and no date (decided 2026-12-08). Before you publish, check the penalty values against the phase 4 plan and the coverage condition against the phase 5 plan. Do not write a date or a release version that neither plan holds.
 
 - [ ] **Step 5: Link the page from the two how-to pages.** In `proxy-configuration.mdx`, next to the `ssl_ecdh_curve` statement that Task 4 added, and in `ansible.mdx`, next to the description of the upgrade message, add: `Background: [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls).`
 
@@ -527,7 +541,7 @@ Expected: `0 Errors`. `lychee.toml` excludes `components/`, so it does not check
 - [ ] **Step 4: Placeholders and style**
 
 Run: `grep -rn "SUPPLIED DURING BUILDING" documentation/docs/content/operators documentation/docs/components/operators/snippets`
-Expected: no output. A hit means Task 6, step 4 is not finished.
+Expected: no output. A hit is a value that is still open: Task 6, step 4 is not finished.
 
 Run: `grep -nE "—| -- " documentation/docs/components/operators/snippets/pq-tls-*.mdx documentation/docs/content/operators/nodes/nym-node/configuration/post-quantum-tls.mdx`
 Expected: no output.
@@ -547,7 +561,7 @@ Skip the commit when the checks needed no fix.
 
 | Design acceptance line | Covered by |
 |---|---|
-| `nginx -t` passes and each ML-KEM group connects on 443/8443 and 9001 | Task 2, step 7 |
+| `nginx -t` passes and each ML-KEM group connects on 8443 and 9001 | Task 2, step 7 |
 | X25519 share first gets a HelloRetryRequest and ends on `X25519MLKEM768` | Task 2, step 2 (second row) and step 7 |
 | Chrome and Firefox negotiate `X25519MLKEM768` | Task 2, step 8 |
 | Unmodified `ring` client connects on old and new distros | Task 2, step 8, and the `X25519:secp256r1:secp384r1` row |

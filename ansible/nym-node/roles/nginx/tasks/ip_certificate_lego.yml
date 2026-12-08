@@ -1,7 +1,9 @@
 ---
-# The play requests an IP address certificate only when none exists, or when the one that
-# exists does not cover every address (an address changed or was added, or an earlier run
-# fell back to IPv4 only). Renewal is the timer's job, so a rerun of the play places no order.
+# The play requests an IP address certificate only when none exists, when the one that exists
+# has expired, or when it does not hold exactly the intended addresses (an address changed, was
+# added or removed, or an earlier run fell back to IPv4 only). Renewal is the timer's job, so a
+# rerun of the play places no order. lego runs under the lock of lego-renew.service, so a timer
+# run and the play do not both write /var/lib/lego.
 # lego errors do not stop the role: the post_tasks of deploy.yml fail the host at the end of
 # the play.
 
@@ -19,10 +21,36 @@
   check_mode: false
   when: lego_cert.stat.exists
 
+- name: Check whether the IP address certificate has expired
+  command: "openssl x509 -in {{ nginx_ip_site.fullchain }} -noout -checkend 0"
+  register: nginx_lego_checkend
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: lego_cert.stat.exists
+
+# lego renews for the union of -d and the addresses in the certificate, so a removed address
+# needs a new order
+- name: Read the addresses in the IP address certificate
+  command: "openssl x509 -in {{ nginx_ip_site.fullchain }} -noout -ext subjectAltName"
+  register: nginx_lego_san
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: lego_cert.stat.exists
+
+- name: Read the IP address certificate state
+  set_fact:
+    nginx_lego_valid: "{{ lego_cert.stat.exists and nginx_lego_checkend.rc | default(1) == 0 }}"
+    nginx_lego_ip_count: "{{ nginx_lego_san.stdout | default('') | regex_findall('IP Address:') | length }}"
+
 - name: Decide whether to request an IP address certificate
   set_fact:
-    lego_covers_ipv4: "{{ lego_cert.stat.exists and ' does match certificate' in (lego_cert_checkip.results[0].stdout | default('')) }}"
-    lego_needs_order: "{{ not lego_cert.stat.exists or (lego_cert_checkip.results | rejectattr('stdout', 'search', ' does match certificate') | list | length > 0) }}"
+    lego_covers_ipv4: "{{ nginx_lego_valid and ' does match certificate' in (lego_cert_checkip.results[0].stdout | default('')) }}"
+    lego_needs_order: >-
+      {{ not nginx_lego_valid
+         or (lego_cert_checkip.results | rejectattr('stdout', 'search', ' does match certificate') | list | length > 0)
+         or (nginx_lego_ip_count | int != ip_cert_addresses | length) }}
     # lego run renews an existing certificate for the addresses in that certificate and
     # ignores -d; --force-cert-domains makes it order a certificate for the -d addresses
     lego_order_args: >-
@@ -32,7 +60,7 @@
       --cert.name nym-ip --profile shortlived --no-random-sleep --force-cert-domains
 
 - name: Request the IP address certificate for all addresses
-  command: "{{ lego_bin }} run {{ lego_order_args }} {% for address in ip_cert_addresses %}-d {{ address }} {% endfor %}"
+  command: "flock {{ lego_lock }} {{ lego_bin }} run {{ lego_order_args }} {% for address in ip_cert_addresses %}-d {{ address }} {% endfor %}"
   register: lego_request
   failed_when: false
   changed_when: lego_request.rc == 0
@@ -43,7 +71,7 @@
 # that already covers the IPv4 address stays: a new IPv4-only order would only spend the
 # duplicate certificate limit.
 - name: Request the IP address certificate for the IPv4 address only
-  command: "{{ lego_bin }} run {{ lego_order_args }} -d {{ public_ip }}"
+  command: "flock {{ lego_lock }} {{ lego_bin }} run {{ lego_order_args }} -d {{ public_ip }}"
   register: lego_request_ipv4
   failed_when: false
   changed_when: lego_request_ipv4.rc == 0
@@ -63,7 +91,9 @@
 
 - name: Report a failed request for all addresses
   debug:
-    msg: "lego could not add {{ ip_cert_addresses[1:] | join(', ') }}; the certificate for {{ public_ip }} stays: {{ (lego_request.stdout_lines | select('search', ' ERROR ') | list + lego_request.stderr_lines | default([])) | join(' ') }}"
+    msg: >-
+      lego could not add {{ ip_cert_addresses[1:] | join(', ') }}; the certificate for {{ public_ip }} stays:
+      {{ (lego_request.stdout_lines | select('search', ' ERROR ') | list + lego_request.stderr_lines | default([])) | join(' ') }}
   when:
     - lego_request is not skipped
     - lego_request.rc != 0

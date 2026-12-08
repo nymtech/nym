@@ -4,7 +4,7 @@ sidebarTitle: "IP Address Certificates"
 description: "Why every Nym gateway can have a trusted TLS certificate for its IP addresses, how the certificate is issued and renewed, what the gateway announces, and what changes for clients."
 schemaType: "TechArticle"
 section: "Operators"
-lastUpdated: "SUPPLIED DURING BUILDING: the date you write the page, as YYYY-MM-DD"
+lastUpdated: "2026-12-07"
 diataxis: explanation
 ---
 
@@ -22,15 +22,15 @@ The certificate uses the Let's Encrypt `shortlived` profile: it is valid for 160
 
 Every gateway gets the IP certificate, also a gateway with a hostname. A gateway with a hostname keeps its hostname certificate from certbot as well. nginx serves the IP certificate to a client that connects to an IP address, and the hostname certificate to a client that connects to the hostname. A Nym client that connects to an IP address sends no server name, so the IP certificate is on nginx's default server for each port.
 
-With the certificate, the gateway serves `wss://<PUBLIC_IP>:9001` and HTTPS on `443` or `8443`. Every supported distribution can do this: Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13.
+With the certificate, the gateway serves `wss://<PUBLIC_IP>:9001` and HTTPS on `8443`. Every supported distribution can do this: Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13.
 
 ## How lego is installed [#lego]
 
 The ACME client for IP certificates is `lego`. The setup script and Ansible download one pinned release from the official GitHub releases (https://github.com/go-acme/lego/releases), for `amd64` or `arm64`.
 
-They check the SHA-256 of the download against the pinned value. The pinned value comes from the checksums file that the release publishes. Only then do they install the binary as `/usr/local/bin/lego`. A checksum mismatch or another CPU architecture stops the run before lego is installed and before the nginx configuration changes. nginx keeps serving its current configuration.
+They check the SHA-256 of the download against the pinned value. The pinned value comes from the checksums file that the release publishes. Only then do they install the binary as `/usr/local/bin/lego`. A checksum mismatch or another CPU architecture stops the run before anything is installed and before the nginx configuration changes. nginx keeps serving its current configuration.
 
-The pinned version is **SUPPLIED DURING BUILDING: the lego release pinned in `lego_version`**. nginx, OpenSSL and certbot stay distribution packages. The host needs outgoing HTTPS to `github.com` for the download.
+The pinned version is `5.9.0`. nginx, OpenSSL and certbot stay distribution packages. The host needs outgoing HTTPS to `github.com` for the download.
 
 The Ansible variables are `lego_version` and `lego_sha256`. The [Ansible page](/operators/orchestration/ansible#move-the-lego-pin) shows how to move the pin.
 
@@ -42,66 +42,65 @@ Let's Encrypt proves control of each address with an http-01 challenge. It conne
 Port `80` must accept inbound connections from any source, at issue and at every renewal, so it stays open. Open it in the firewall or security group of your provider, for IPv4 and for IPv6.
 </Callout>
 
-nginx serves the challenge from `/var/www/nym-ip`, and still serves the landing page on port `80`. If port `80` closes, renewal fails and the certificate expires within about six days.
+nginx serves the challenge from `/var/www/nym-ip` on port `80`. Every other request on port `80` redirects to HTTPS on `8443` once the certificate exists. If port `80` closes, renewal fails and the certificate expires within about six days.
 
 ## IPv4 and IPv6 [#ipv4-and-ipv6]
 
 The tooling requests one certificate for the IPv4 address and, when `public_ipv6` (Ansible) or `PUBLIC_IPV6` (script) is set, the IPv6 address. If that request fails, for example because port `80` is closed on IPv6, it requests a certificate for the IPv4 address only. If that request fails too, the run fails.
 
-A later run requests a new certificate for all addresses while one of them is not covered. If that request fails and the certificate that exists covers the IPv4 address, the run keeps that certificate.
+A later run requests a new certificate for all addresses while one of them is not covered, while the certificate holds an address that the node no longer has, or after the certificate has expired. If that request fails and the certificate that exists still covers the IPv4 address, the run keeps that certificate.
 
-An IPv4-only certificate does not cover the IPv6 address that the node announces. The run then fails with an error that names that address, and the node does not announce its WSS port.
+An IPv4-only certificate does not cover the IPv6 address that the node announces. The tooling then writes the covered addresses back to the node configuration, fails with an error that names the IPv6 address, and does not announce the WSS port in that run. A WSS port from an earlier run stays in the node configuration. The node is not restarted, so it keeps announcing its current addresses until its next restart.
 
 The rule: a gateway that announces its WSS port must have a certificate that covers every IP address it announces. A node can announce its addresses and have no certificate, or announce its addresses and have a certificate for all of them. A certificate for only some of them is an error. There are two ways to resolve an address that the certificate does not cover:
 
 - Open port `80` on it and run the setup again.
 - Stop announcing it.
 
-The network monitor will check every announced address of a gateway that announces its WSS port, and will penalise an address that fails the `wss://` handshake.
+The network monitor will check the TLS configuration of each gateway: that it offers `X25519MLKEM768`, the certificate key type, a valid and unexpired IP address certificate on each announced address, and the hostname certificate when the gateway announces a hostname. An announced address that does not serve a valid IP address certificate gets a penalty.
 
 ## Renewal [#renewal]
 
-A systemd timer, `lego-renew.timer`, runs four times a day. Each run renews only when the certificate is near the end of its life, then reloads nginx. Most runs do nothing. No operator action is needed.
+A systemd timer, `lego-renew.timer`, runs four times a day. Each run renews only when the certificate is due, then reloads nginx. Most runs place no order. A run that starts while the setup holds the lego lock (`/run/lock/lego.lock`) ends without doing anything. No operator action is needed.
 
-For the 160-hour certificate, `lego` renews when about half of its lifetime is left, about three days after issue. It renews earlier when Let's Encrypt asks for it through ACME Renewal Information. The setup run itself requests a certificate only when none exists, or when the certificate does not cover all of the node's addresses.
+For the 160-hour certificate, `lego` renews when about half of its lifetime is left, about three days after issue. It renews earlier when Let's Encrypt asks for it through ACME Renewal Information. The setup run itself requests a certificate only when none exists, when it has expired, or when it does not hold exactly the node's addresses.
 
 The [Validate step](/operators/changelog#ip-certificate-manual-validate) of the upgrade guide shows the commands that print the timer and the expiry date.
 
 ## What the gateway announces [#announced-fields]
 
-The node announces no new fields. Once the certificate exists and covers every announced address, the tooling announces the WSS port with `--announce-wss-port 9001`. Clients then use the IP addresses and the WSS port that the gateway already announces. The same rule applies to a gateway with a hostname: the tooling does not announce the WSS port at the first setup, before the certificate exists. A WSS port that an earlier setup announced stays in the node configuration. No bond change is needed.
+The node announces no new fields. Once the certificate exists and covers every announced address, the tooling announces the WSS port with `--announce-wss-port 9001`. Clients then use the IP addresses and the WSS port that the gateway already announces. A gateway with a hostname announces the WSS port too, under the same rule: the tooling does not announce it at the first setup, before the certificate exists. A WSS port that an earlier setup announced stays in the node configuration. No bond change is needed.
 
-Monitors try HTTPS on port `443`, then on `8443`.
+Monitors try HTTPS on port `8443`, then on `443` for a node that has not moved yet.
 
 ## What clients do [#clients]
 
-A client from release **SUPPLIED DURING BUILDING: the client release that connects over wss to IP addresses** keeps two addresses for a gateway and tries them in order:
+A client from a later client release that the changelog names builds an ordered list of addresses for each gateway and tries them in order. With the default setting (IPv4 only):
 
-| Gateway | First | Then |
-|---|---|---|
-| Announces a WSS port and has a hostname | `wss://<PUBLIC_IP>:9001` | `wss://<HOSTNAME>:9001` |
-| Announces a WSS port and has no hostname | `wss://<PUBLIC_IP>:9001` | `ws://<PUBLIC_IP>:9000` |
-| Announces no WSS port | as before: `ws://<PUBLIC_IP>:9000` | none |
+| Gateway | Order |
+|---|---|
+| Announces a WSS port and has a hostname | `wss://<PUBLIC_IP>:9001`, `wss://<HOSTNAME>:9001`, `ws://<PUBLIC_IP>:9000`, `ws://<HOSTNAME>:9000` |
+| Announces a WSS port and has no hostname | `wss://<PUBLIC_IP>:9001`, `ws://<PUBLIC_IP>:9000` |
+| Announces no WSS port | `ws://<PUBLIC_IP>:9000`, `ws://<HOSTNAME>:9000` if it has a hostname |
 
-For `wss://<PUBLIC_IP>`, the client takes one of the addresses that the gateway announces. It prefers IPv4 or IPv6 in the same way as for `ws://`. An IPv6 address has brackets: `wss://[<PUBLIC_IPV6>]:9001`.
+A client setting can put the IPv6 address first or use IPv6 only. An IPv6 address has brackets: `wss://[<PUBLIC_IPV6>]:9001`. A client that does not use hostnames leaves out the hostname entries.
 
-A gateway with a hostname and a WSS port gets no `ws://` connection from these clients. A gateway without a hostname still gets `ws://` when `wss://` fails.
+Any error, a certificate that does not validate included, moves the client to the next entry. The client validates the certificate against the IP address. A gateway with a hostname that has no IP certificate yet costs the client one failed TLS handshake before it uses the hostname. Run the upgrade to remove that delay. NymVPN uses the IP address only, so a gateway without a valid IP address certificate gets `ws://` from NymVPN until `ws://` is removed.
 
-The client validates the certificate against the IP address. If a connection fails for any reason, a certificate that does not validate included, the client tries the second address. A gateway with a hostname that has no IP certificate yet costs the client one failed TLS handshake before it uses the hostname. Run the upgrade to remove that delay.
-
-Older clients ignore the WSS port of a gateway without a hostname and connect over `ws://`, so port `9000` stays open for now.
+Older clients without `must_use_tls` ignore the WSS port of a gateway without a hostname and connect over `ws://`, so port `9000` stays open for now. Older clients with `must_use_tls` stop with `UnsupportedWssProtocol` on a gateway without a hostname that announces a WSS port. The changelog names the minimum client versions.
 
 ## What comes next [#what-comes-next]
 
 Two later changes have no date yet.
 
-First, the config score gains two penalties for gateways. One is for a gateway that still accepts `ws://` from the public internet. The other is for a gateway that does not negotiate ML-KEM key exchange, which needs Ubuntu 26.04 or Debian 13. Both start at zero and change no score. Nym announces the values and the dates in the [changelog](/operators/changelog) before they rise. An opt-in setting will bind `ws://` to localhost.
+First, the network monitor checks the TLS configuration of each gateway, and the config score gains penalties. The main penalty is for an announced IP address without a valid IP address certificate. An address that does not answer counts the same, and so does a gateway without a WSS port. The main penalty starts as a warning only. After 4 weeks it takes 10% off the config score, and after 8 weeks 25%. Smaller penalties apply to a gateway that does not offer ML-KEM key exchange, which needs Ubuntu 26.04 or Debian 13, and to a certificate key type below P-384. A gateway that still accepts `ws://` from the public internet will also get a penalty. These are starting values, and the [changelog](/operators/changelog) announces each step before it applies. An opt-in setting will bind `ws://` to localhost.
 
-Second, `ws://` is retired. Clients stop using it, and a gateway without a certificate then drops out of client selection. Nym announces those dates in the changelog too.
+Second, `ws://` is retired when 80% or more of entry gateways serve a valid IP address certificate on each announced address for 4 weeks in a row. Clients then stop using it, and a gateway without a WSS port can no longer be an entry gateway. The date is not set; the changelog announces it.
 
 | Gateway OS | ML-KEM key exchange | P-384 certificate | IP certificate | Without a hostname, clients use |
 |---|---|---|---|---|
-| Ubuntu 22.04, 24.04, 25.04, Debian 11, 12 | No | Yes | Yes (pinned lego binary) | `wss://<PUBLIC_IP>`. The ML-KEM penalty applies until the OS is upgraded |
+| Ubuntu 22.04, 24.04, Debian 12 | No | Yes | Yes (pinned lego binary) | `wss://<PUBLIC_IP>`. The ML-KEM penalty applies until the OS is upgraded |
+| Ubuntu 25.04, Debian 11 | No | Expected, not tested | Expected, not tested | `wss://<PUBLIC_IP>`. The ML-KEM penalty applies until the OS is upgraded |
 | Ubuntu 26.04, Debian 13 | Yes | Yes | Yes (pinned lego binary) | `wss://<PUBLIC_IP>` |
 
 ## Next steps

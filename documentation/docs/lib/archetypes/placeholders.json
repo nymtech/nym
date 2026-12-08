@@ -633,10 +633,5 @@
     "name": "<ARCH>",
     "description": "The CPU architecture name of a release download: `amd64` on `x86_64`, `arm64` on `aarch64`",
     "example": "amd64"
-  },
-  {
-    "name": "<HTTPS_PORT>",
-    "description": "The HTTPS port of the node's landing page and API: `8443` on a WireGuard gateway, `443` otherwise",
-    "example": "8443"
   }
 ]

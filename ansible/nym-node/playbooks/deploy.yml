@@ -7,6 +7,28 @@
     ansible.builtin.apt:
       lock_timeout: 300
 
+  # lego compares addresses as strings with the certificate, which holds the canonical form.
+  # Another notation of the same IPv6 address makes each timer run order a new certificate
+  pre_tasks:
+    - name: Write the public IPv6 address in canonical form
+      command:
+        argv:
+          - "{{ ansible_facts.python.executable | default('python3') }}"
+          - -c
+          - "import ipaddress, sys; print(ipaddress.ip_address(sys.argv[1]))"
+          - "{{ public_ipv6 }}"
+      register: public_ipv6_canonical
+      changed_when: false
+      check_mode: false
+      when: public_ipv6 | default('') | length > 0
+      tags: always
+
+    - name: Set the public IPv6 address
+      set_fact:
+        public_ipv6: "{{ public_ipv6_canonical.stdout }}"
+      when: public_ipv6 | default('') | length > 0
+      tags: always
+
   roles:
     - base
     - nym

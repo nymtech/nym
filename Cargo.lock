@@ -9473,6 +9473,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -13255,9 +13256,9 @@ dependencies = [
 
 [[package]]
 name = "sphinx-packet"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6983973a69a03392bfef988bfc832e01fcba4e7cba8d8f372117231d356591ca"
+checksum = "642a1314520754645f16c79bf05ef758a43930b3226addca8e2f0f82c215a113"
 dependencies = [
  "aes 0.9.3",
  "arrayref",

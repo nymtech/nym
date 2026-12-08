@@ -58,6 +58,16 @@
     },
     {
       "group": "Retrieval",
+      "label": "finds the Node.js examples of the mix-* packages",
+      "tool": "search_docs",
+      "args": {
+        "query": "Node.js examples for mix-fetch, mix-dns and mix-websocket",
+        "topK": 5
+      },
+      "match": "examples/mix-fetch/node"
+    },
+    {
+      "group": "Retrieval",
       "label": "an off-topic query still returns hits (the server applies no floor)",
       "tool": "search_docs",
       "args": {
@@ -222,6 +232,20 @@
         "repo": "nymtech/nym",
         "path": "sdk/typescript/examples"
       }
+    },
+    {
+      "group": "Index coverage",
+      "label": "sdk/typescript/examples: the Node.js examples (advisory until a nym-binaries release holds them)",
+      "tool": "search_code",
+      "args": {
+        "query": "mixFetch Node.js bypass check net.client.socket diagnostics channel echo IP address",
+        "topK": 8
+      },
+      "path": {
+        "repo": "nymtech/nym",
+        "path": "sdk/typescript/examples/mix-fetch/node"
+      },
+      "advisory": true
     },
     {
       "group": "Index coverage",

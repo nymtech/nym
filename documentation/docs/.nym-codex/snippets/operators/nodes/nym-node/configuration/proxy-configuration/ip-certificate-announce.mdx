@@ -1,0 +1,24 @@
+### Announce the WSS port [#ip-certificate-announce]
+
+- Check that the certificate covers every IP address that the node announces, and that it has not expired. Compare the `ip_address` list with the Subject Alternative Name of the certificate:
+
+```sh
+curl -s http://127.0.0.1:8080/api/v1/host-information
+openssl x509 -in /var/lib/lego/certificates/nym-ip.crt -noout -ext subjectAltName -enddate
+```
+
+- Do not go on while an announced address is missing from the certificate. Open `tcp/80` on that address and request the certificate again, or stop announcing the address with `--public-ips`. Clients connect to `wss://` on an announced address, and the network monitor will penalise an address that does not serve a valid certificate.
+- Announce the WSS port:
+
+```sh
+nym-node run --mode <MODE> -w --init-only --announce-wss-port 9001
+systemctl restart nym-node
+```
+
+- Check what the node announces:
+
+```sh
+curl -s http://127.0.0.1:8080/api/v1/gateway/client-interfaces/mixnet-websockets
+```
+
+- The output has `"wss_port":9001`.

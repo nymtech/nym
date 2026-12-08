@@ -25,6 +25,13 @@ import RestartNginx from '@snippets/nym/operators/nodes/nym-node/configuration/p
 import AnnounceTheWssPortAndHostname from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/announce-the-wss-port-and-hostname.mdx'
 import TestWssSetup from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/test-wss-setup.mdx'
 import GetACertificateWithoutADomainName from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/get-a-certificate-without-a-domain-name.mdx'
+import IpCertificateInstallLego from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/ip-certificate-install-lego.mdx'
+import IpCertificateServeTheChallenge from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/ip-certificate-serve-the-challenge.mdx'
+import IpCertificateRequestTheCertificate from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/ip-certificate-request-the-certificate.mdx'
+import IpCertificateServeTheCertificate from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/ip-certificate-serve-the-certificate.mdx'
+import IpCertificateServeWss from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/ip-certificate-serve-wss.mdx'
+import IpCertificateRenew from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/ip-certificate-renew.mdx'
+import IpCertificateAnnounce from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/ip-certificate-announce.mdx'
 import Troubleshooting from '@snippets/nym/operators/nodes/nym-node/configuration/proxy-configuration/troubleshooting.mdx'
 
 # Reverse Proxy & Web Secure Socket
@@ -58,5 +65,14 @@ import Troubleshooting from '@snippets/nym/operators/nodes/nym-node/configuratio
 <AnnounceTheWssPortAndHostname />
 </Steps>
 <GetACertificateWithoutADomainName />
+<Steps>
+<IpCertificateInstallLego />
+<IpCertificateServeTheChallenge />
+<IpCertificateRequestTheCertificate />
+<IpCertificateServeTheCertificate />
+<IpCertificateServeWss />
+<IpCertificateRenew />
+<IpCertificateAnnounce />
+</Steps>
 <TestWssSetup />
 <Troubleshooting />

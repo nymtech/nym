@@ -1,19 +1,30 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use super::SurbBatch;
 use super::store::{ReplySurbStore, ReplySurbStoreConfig};
+use super::supply::{ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
+use super::{ReplySurbStatus, SurbBatch};
+use nym_crypto::asymmetric::x25519;
 use nym_mixnet_contract_common::EpochId;
+use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::preparer::LpReplySurb;
-use nym_sphinx::{HEADER_SIZE, SphinxHeader};
-use std::time::Instant;
+use nym_sphinx::{HEADER_SIZE, IDENTIFIER_LENGTH, SphinxHeader, SurbReplyRecovery};
+use nym_test_utils::helpers::{dummy_ed25519_keypair, u64_seeded_rng};
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-/// The epoch every test store starts out knowing.
+/// The epoch every test store and supply starts out knowing.
 pub(super) const KNOWN_EPOCH: EpochId = 5;
 pub(super) const LOW_THRESHOLD: usize = 66;
 pub(super) const PER_TAG_CAP: usize = 264;
+
+pub(super) const BATCH_SIZE: usize = 6;
+pub(super) const CEILING: usize = 44 * BATCH_SIZE;
+pub(super) const OPENER: usize = 3 * BATCH_SIZE;
+pub(super) const TOP_UP_SIZE: usize = 11 * BATCH_SIZE;
+pub(super) const TOP_UP_MAX_DELAY: Duration = Duration::from_secs(5 * 60);
+pub(super) const SILENCE_PUSH_FIRST_WAIT: Duration = Duration::from_secs(10);
 
 /// A store with no byte cap to speak of.
 pub(super) fn store(now: Instant) -> ReplySurbStore {
@@ -54,4 +65,65 @@ fn surb() -> LpReplySurb {
         payload_key_seed: Zeroizing::new([0u8; 16]),
         first_hop_id: 1,
     }
+}
+
+/// Alice's supply with the design's values, starting in `KNOWN_EPOCH`.
+pub(super) fn supply(now: Instant) -> ReplySurbSupply {
+    ReplySurbSupply::new(supply_config(), KNOWN_EPOCH, now)
+}
+
+/// A supply whose silence pushes never fall due within a test.
+pub(super) fn supply_without_pushes(now: Instant) -> ReplySurbSupply {
+    let config = ReplySurbSupplyConfig {
+        silence_push_first_wait: Duration::from_secs(24 * 60 * 60),
+        ..supply_config()
+    };
+    ReplySurbSupply::new(config, KNOWN_EPOCH, now)
+}
+
+fn supply_config() -> ReplySurbSupplyConfig {
+    ReplySurbSupplyConfig {
+        batch_size: BATCH_SIZE,
+        ceiling: CEILING,
+        issue_rate_cap: CEILING,
+        opener: OPENER,
+        top_up_size: TOP_UP_SIZE,
+        top_up_max_delay: TOP_UP_MAX_DELAY,
+        silence_push_first_wait: SILENCE_PUSH_FIRST_WAIT,
+        silence_push_max_wait: Duration::from_secs(60),
+        silence_push_run: 5,
+        idle_timeout: Duration::from_secs(60 * 60),
+    }
+}
+
+/// The handle of a supply's only conversation, taken from its opener.
+pub(super) fn conversation(now: Instant) -> SharedConversation {
+    let mut supply = supply(now);
+    supply.record_data_sent(recipient(1), now);
+    supply.issue_batches(now).remove(0).conversation
+}
+
+pub(super) fn recipient(seed: u64) -> Recipient {
+    let identity = dummy_ed25519_keypair(seed);
+    let encryption = x25519::KeyPair::new(&mut u64_seeded_rng(seed));
+    Recipient::new(
+        *identity.public_key(),
+        *encryption.public_key(),
+        *identity.public_key(),
+    )
+}
+
+pub(super) fn status(available: u16, wanted: u16, batch_number: u32) -> ReplySurbStatus {
+    ReplySurbStatus {
+        available,
+        wanted,
+        batch_number,
+    }
+}
+
+/// Recovery material for a one-hop SURB whose identifier is `identifier` repeated.
+pub(super) fn recovery(identifier: u8) -> SurbReplyRecovery {
+    let mut bytes = vec![identifier; IDENTIFIER_LENGTH];
+    bytes.extend([0u8; 16]);
+    SurbReplyRecovery::from_bytes(&bytes).unwrap()
 }

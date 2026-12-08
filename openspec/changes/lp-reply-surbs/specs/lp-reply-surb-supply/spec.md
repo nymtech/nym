@@ -20,7 +20,7 @@ A shared count would let two recipients working together link her tags, by holdi
 
 ### Requirement: Alice keeps recovery material for every SURB she issues until it is used or expires
 
-For every SURB she issues, Alice SHALL keep its recovery material, found by the SURB's identifier, together with the conversation and the batch it belongs to. It is kept in memory only. An entry MUST be deleted when a reply using it has been recovered, and MUST be dropped, and the SURB no longer counted, at the end of the SURB's epoch plus the overlap plus one minute. The minute is for replies still in transit when Bob stops using the old epoch's SURBs.
+For every SURB she issues, Alice SHALL keep its recovery material, found by the SURB's identifier, together with the conversation it belongs to and the epoch it was built in. It is kept in memory only. An entry MUST be taken out when a reply carrying its identifier arrives, so that a SURB's reply is recovered at most once, and MUST be dropped, and the SURB no longer counted, at the end of the SURB's epoch plus the overlap plus one minute. The minute is for replies still in transit when Bob stops using the old epoch's SURBs.
 
 A reply whose identifier has no entry (expired, already used, or never issued) MUST be dropped.
 
@@ -42,7 +42,7 @@ Alice SHALL keep her own count per conversation of the SURBs Bob holds or is abo
 
 She MUST apply every status as it arrives and MUST NOT try to decide which of two statuses is newer. Setting the count changes the count only: the recovery entries of SURBs a status no longer accounts for stay until they expire, since the status is a number and does not say which SURBs it covers. When an epoch's overlap ends, the count MUST be capped at the unredeemed SURBs of the epochs still alive.
 
-Issuing and applying a status MUST each run wholly under one lock per conversation, and a status MUST be applied against the record of issued batches as it stands under that lock, so that neither can undo the other.
+Batches MUST be numbered consecutively per conversation and each MUST hold the batch size, so that the SURBs in batches above a status's `batch_number` follow from her next batch number and no record of batches is kept. Issuing and applying a status MUST each run wholly under one lock per conversation, and a status MUST be applied against her next batch number as it stands under that lock, so that neither can undo the other.
 
 Trusting the status is what keeps an honest conversation supplied under loss: at 22% loss in each direction Alice has to issue 1.64 SURBs for every reply she receives, and any fixed allowance for write-offs runs out.
 
@@ -72,7 +72,7 @@ Trusting the status is what keeps an honest conversation supplied under loss: at
 
 ### Requirement: Alice issues to a level
 
-Alice SHALL keep a level per conversation: the stock she aims to keep at Bob. The level starts at the opener's size, restarts at the top-up size when her topology moves to a new epoch, is raised to the status's `available` plus `wanted` whenever that is higher, up to the ceiling, and MUST NOT go down within an epoch. Whenever her count is at least one batch below the level she SHALL issue whole batches to close the gap.
+Alice SHALL keep a level per conversation: the stock she aims to keep at Bob. The level starts at the opener's size, restarts at the top-up size when her topology moves to a new epoch, is raised to the status's `available` plus `wanted` whenever a status asks for more (its `wanted` is above zero) and that is higher, up to the ceiling, and MUST NOT go down within an epoch. A status that asks for nothing MUST leave the level alone, whatever it reports as `available`: what the silence pushes put at Bob beyond the level is not a stock to keep there. Whenever her count is at least one batch below the level she SHALL issue whole batches to close the gap.
 
 A replacement batch for every batch's worth of replies and the repair after a loss both follow from that one rule.
 
@@ -83,6 +83,10 @@ A replacement batch for every batch's worth of replies and the repair after a lo
 #### Scenario: A status that asks for more raises the level
 - **WHEN** a status reports `available` 10 and `wanted` 120 while the level is 66
 - **THEN** the level becomes 130 and she issues batches up to it
+
+#### Scenario: A status that asks for nothing leaves the level alone
+- **WHEN** a status reports `available` 96 and `wanted` 0 while the level is 66, Bob holding the SURBs of a run of silence pushes
+- **THEN** the level stays 66
 
 #### Scenario: The level does not fall within an epoch
 - **WHEN** the level is 264 and later statuses report `wanted` 0
@@ -108,7 +112,9 @@ The ceiling bounds what a Bob who reports truthfully holds. It does not bound on
 
 ### Requirement: At most one ceiling's worth is issued to a conversation per second
 
-What the level rule issues to one conversation SHALL be at most one ceiling's worth of SURBs (264 by default) in any second. Batches beyond that MUST wait and be issued later: they are delayed, never dropped. The epoch top-up and the silence pushes are not counted against the cap.
+What the level rule issues to one conversation SHALL be at most one ceiling's worth of SURBs (264 by default) in each one-second window; a new window starts at the first tick a second or more after the previous one started. Batches beyond that MUST wait and be issued later: they are delayed, never dropped. The opener is issued through the level rule and counts against the cap; the epoch top-up and the silence pushes are not counted against it.
+
+Across the boundary between two windows up to two ceilings' worth can go out within one second; the long-run rate, which is what bounds a lying Bob, is the same.
 
 The cap is what bounds a Bob who lies in his status: he controls the batch number as well as the amount, so without it every reply packet of his could draw a full ceiling.
 
@@ -117,24 +123,24 @@ The cap is what bounds a Bob who lies in his status: he controls the batch numbe
 - **THEN** the batches that close the gap are issued at once
 
 #### Scenario: Repeated claims of an empty stock are held to the cap
-- **WHEN** ten statuses within one second each report `available` 0 and the latest batch number
-- **THEN** no more than 264 SURBs are issued to that conversation in that second
+- **WHEN** ten statuses within one window each report `available` 0 and the latest batch number
+- **THEN** no more than 264 SURBs are issued to that conversation in that window
 
 #### Scenario: What the cap holds back is issued later
-- **WHEN** the gap to the level is larger than the cap allows in this second
-- **THEN** the remaining batches are issued in the following seconds without a new status being needed
+- **WHEN** the gap to the level is larger than the cap allows in this window
+- **THEN** the remaining batches are issued in the following windows without a new status being needed
 
 ### Requirement: A conversation starts with an opener
 
-When a conversation becomes active (Alice's first message to a recipient, or her first after an idle timeout or a close), she SHALL send an opener with it: 3 batches, 18 SURBs, by default. The code that opens the conversation MUST be able to ask for a larger opener.
+When a conversation becomes active (Alice's first message to a recipient, or her first after an idle timeout or a close), she SHALL raise its level to at least the opener, 3 batches (18 SURBs) by default, and the level rule then issues what her count lacks up to the level: the whole opener for a new conversation, less or nothing when her count already covers the level, and more than the opener when the level is already above it, as it is once an epoch change has restarted it at the top-up size. The opener is one of her supply values; the code that opens a conversation does not set it.
 
 #### Scenario: The first message brings an opener
 - **WHEN** Alice sends her first message with reply SURBs to a recipient
 - **THEN** 3 batches are sent to that recipient with it
 
-#### Scenario: A larger opener is asked for
-- **WHEN** the opening code asks for an opener of 10 batches
-- **THEN** 10 batches are sent
+#### Scenario: Reopening sends only what the count lacks
+- **WHEN** Alice writes again to a recipient whose conversation she closed while her count still covers her level
+- **THEN** no batch is sent with the message and the level is at least the opener
 
 ### Requirement: Each active conversation gets a top-up once per epoch
 
@@ -158,17 +164,21 @@ The top-up is outside the ceiling because a stock that ramped to the ceiling in 
 
 A Bob with no SURBs cannot send a status, so Alice SHALL push SURBs without one in two cases.
 
-While she has sent data in a conversation that no reply has followed, she MUST wait 10 s and push one opener, then push a single batch after waits that double up to 60 s, until a reply arrives.
+While she has sent data in a conversation that no reply has followed, she MUST wait 10 s from the first such data, which later data does not restart, and push a single batch, then push a single batch after waits that double up to 60 s, until a reply arrives.
 
 When replies were arriving and then stop, she MUST send a run of single-batch pushes (5 by default: after 10, 20, 40, 60 and 60 s) and then stop.
 
 Any reply resets both. A conversation with no recent replies and no unanswered data sends nothing extra. Silence pushes MUST go out whatever her count says and are outside the ceiling and the issue-rate cap, because after a restart at Bob her count says he is full. An inactive or closed conversation is not pushed to.
 
-The first push of the first case is an opener so that the attempt survives loss and Bob can answer at once. A repeat only has to let Bob speak: one batch is enough for him to reply with a current status, which she refills from.
+Every push is a single batch: a push only has to let Bob speak, and one batch is enough for him to reply with a current status, which she refills from.
 
-#### Scenario: Unanswered data brings an opener after 10 s
+#### Scenario: Unanswered data brings a push after 10 s
 - **WHEN** Alice sends data and no reply arrives for 10 s
-- **THEN** she pushes 3 batches
+- **THEN** she pushes one batch
+
+#### Scenario: Later data does not delay the push
+- **WHEN** Alice sends data every 5 s and no reply arrives
+- **THEN** she pushes one batch 10 s after the first of them
 
 #### Scenario: Repeats are single batches at doubling waits
 - **WHEN** still no reply arrives
@@ -188,9 +198,9 @@ The first push of the first case is an opener so that the attempt survives loss 
 
 ### Requirement: A conversation is supplied only while it is active
 
-A conversation is active while application data was sent to its recipient, or a reply from it was delivered, within the idle timeout. The default idle timeout is one epoch. An application MUST be able to set it, as one value for all of a client's conversations, in the client's config when the client is built. After the timeout Alice SHALL issue nothing to that conversation: no replacements, no top-ups and no silence pushes. Outstanding SURBs expire on their own and the sender tag is kept.
+A conversation is active while application data was sent to its recipient, or a reply packet from it was recovered, within the idle timeout; a packet counts whether or not its message completes. The default idle timeout is one epoch. An application MUST be able to set it, as one value for all of a client's conversations, in the client's config when the client is built. After the timeout Alice SHALL issue nothing to that conversation: no replacements, no top-ups and no silence pushes. Outstanding SURBs expire on their own and the sender tag is kept.
 
-An idle conversation becomes active again with her next message to the recipient, which starts with an opener, or with a reply from Bob while he still holds a live SURB.
+An idle conversation becomes active again with her next message to the recipient, which is supplied up to her level again, at least an opener, or with a reply from Bob while he still holds a live SURB.
 
 Bob's replies count as activity so that a stream where only Bob sends is not cut off by the timeout.
 
@@ -198,9 +208,9 @@ Bob's replies count as activity so that a stream where only Bob sends is not cut
 - **WHEN** neither side has sent in a conversation for the idle timeout
 - **THEN** no batch of any kind is sent to it, including at the next epoch change
 
-#### Scenario: Her next message starts again with an opener
-- **WHEN** Alice writes to the recipient of an idle conversation
-- **THEN** the message carries the same sender tag and an opener is sent with it
+#### Scenario: Her next message is supplied up to her level again
+- **WHEN** Alice writes to the recipient of a conversation idle across an epoch change, so that the end of the overlap has brought her count to zero
+- **THEN** the message carries the same sender tag and batches up to her level, which the epoch change restarted at the top-up size, are sent with it
 
 #### Scenario: A stream from Bob keeps the conversation active
 - **WHEN** only Bob has sent for longer than the idle timeout, with no pause that long
@@ -208,7 +218,7 @@ Bob's replies count as activity so that a stream where only Bob sends is not cut
 
 ### Requirement: An explicit close ends supply at once and drops later replies
 
-An application MUST be able to close a conversation. From the close on Alice SHALL issue nothing to that recipient, and a reply that arrives on one of his remaining SURBs MUST be dropped when its identifier is looked up: its recovery entry is deleted, it is not unsealed, it is not delivered, and it does not reopen the conversation. Only her next message to that recipient opens the conversation again, with an opener and the same sender tag.
+An application MUST be able to close a conversation. From the close on Alice SHALL issue nothing to that recipient, and a reply that arrives on one of his remaining SURBs MUST be dropped when its identifier is looked up: its recovery entry is deleted, it is not unsealed, it is not delivered, and it does not reopen the conversation. Only her next message to that recipient opens the conversation again, with the same sender tag and its level raised to at least the opener.
 
 Because Bob's own replies count as activity, the close is the only thing that ends the supply of a Bob who keeps replying.
 
@@ -222,11 +232,11 @@ Because Bob's own replies count as activity, the close is the only thing that en
 
 #### Scenario: Writing again reopens it
 - **WHEN** Alice sends a message to the recipient of a closed conversation
-- **THEN** an opener is sent with it and his replies are delivered again
+- **THEN** supply resumes from a level of at least the opener and his replies are delivered again
 
 ### Requirement: A reply is recognised by its identifier and handled within its conversation
 
-Alice SHALL process an arriving packet with her sphinx key as for any packet. An all-zero identifier marks a forward packet, which takes the existing path. A non-zero identifier MUST be looked up in the recovery store. An unknown one drops the packet. One that belongs to a closed conversation is handled as the close requirement says. Otherwise she MUST recover the plaintext with the recovery material, delete the entry, read the status from the front of the plaintext and apply it to the conversation the entry names, and only then reassemble the fragment.
+Alice SHALL process an arriving packet with her sphinx key as for any packet. An all-zero identifier marks a forward packet, which takes the existing path. A non-zero identifier's entry MUST be taken out of the recovery store. An unknown one drops the packet. One that belongs to a closed conversation is handled as the close requirement says. Otherwise she MUST recover the plaintext with the recovery material, read the status from the front of the plaintext and apply it to the conversation the entry names, and only then reassemble the fragment.
 
 Reassembly MUST be per conversation: fragments that arrived through different conversations never combine, and there is a separate reassembly for forward traffic. A completed reply SHALL be delivered to the application together with the recipient who sent it.
 
@@ -286,7 +296,7 @@ The defaults MUST be computed and not written as numbers: the ceiling from LP's 
 | Issue-rate cap | one ceiling's worth per conversation per second |
 | Opener | 3 batches |
 | Epoch top-up | 66 SURBs (11 batches), after a uniform delay of 0 to 5 minutes |
-| Silence push, unanswered data | an opener after 10 s, then one batch at waits doubling to 60 s |
+| Silence push, unanswered data | one batch after 10 s, then one at waits doubling to 60 s |
 | Silence push, replies stopped | 5 single batches after 10, 20, 40, 60 and 60 s |
 | Idle timeout | one epoch |
 

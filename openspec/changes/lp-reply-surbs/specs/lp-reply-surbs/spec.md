@@ -92,9 +92,9 @@ A received message that is none of the three types MUST be dropped.
 
 ### Requirement: Applications use LP's own calls, and the classic-shaped calls stay mapped onto them
 
-A client is either classic or LP for its lifetime. On LP an application SHALL be able to send plain data to a recipient, send data in the conversation with a recipient while asking for an opener larger than the default, send data to a sender tag, and close the conversation with a recipient. What it receives SHALL be data together with who it is from: a sender tag for data from an Alice, the recipient who replied for a reply, and nothing for plain data.
+A client is either classic or LP for its lifetime. On LP an application SHALL be able to send plain data to a recipient, send data in the conversation with a recipient, send data to a sender tag, and close the conversation with a recipient. What it receives SHALL be data together with who it is from: a sender tag for data from an Alice, the recipient who replied for a reply, and nothing for plain data.
 
-The SDK SHALL offer these as methods and types of their own on its client, which fail on a classic client. Its classic-shaped calls MUST keep working on an LP client: a regular message is plain data; an anonymous message is data in the conversation with its recipient, whose `reply_surbs` is the opener request (when the message opens the conversation the opener is the larger of the default and `reply_surbs`, rounded up to whole batches; on later messages it is ignored); a reply message is data to a sender tag; a premade packet is refused. A message received through the classic-shaped calls carries the sender tag for data from an Alice and no sender for a reply or plain data.
+The SDK SHALL offer these as methods and types of their own on its client, which fail on a classic client. Its classic-shaped calls MUST keep working on an LP client: a regular message is plain data; an anonymous message is data in the conversation with its recipient, and its `reply_surbs` is ignored, since the opener is not set by the caller; a reply message is data to a sender tag; a premade packet is refused. A message received through the classic-shaped calls carries the sender tag for data from an Alice and no sender for a reply or plain data.
 
 Which recipient replied is reported only through LP's own received type, because the classic received type has a sender tag and nothing else and goes away with the classic path.
 
@@ -110,17 +110,9 @@ Which recipient replied is reported only through LP's own received type, because
 - **WHEN** Alice's application reads that reply through the SDK's classic-shaped calls
 - **THEN** it receives the data with no sender tag
 
-#### Scenario: A small reply_surbs opens with the default opener
-- **WHEN** an anonymous message with `reply_surbs` 10 opens a conversation on LP
-- **THEN** the opener is 3 batches
-
-#### Scenario: A large reply_surbs asks for a larger opener
+#### Scenario: reply_surbs does not change the opener
 - **WHEN** an anonymous message with `reply_surbs` 60 opens a conversation on LP
-- **THEN** the opener is 10 batches
-
-#### Scenario: reply_surbs is ignored once the conversation is open
-- **WHEN** a later anonymous message to the same recipient carries `reply_surbs` 60
-- **THEN** no opener is sent with it
+- **THEN** the opener is the default 3 batches
 
 #### Scenario: An LP call on a classic client fails
 - **WHEN** an application calls one of LP's own methods on a classic client

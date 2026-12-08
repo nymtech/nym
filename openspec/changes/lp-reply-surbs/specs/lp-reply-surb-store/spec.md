@@ -158,7 +158,7 @@ A restarted provider does not need its old SURBs to recover: a client's next req
 - **THEN** its store holds nothing for that tag
 
 #### Scenario: A client is served again after its provider restarts
-- **WHEN** a client sends a request to a provider that has just restarted, and pushes an opener when no reply follows
+- **WHEN** a client sends a request to a provider that has just restarted, and pushes a batch when no reply follows
 - **THEN** the provider answers the waiting request with the pushed SURBs, and its status reports only what it holds now
 
 ### Requirement: Bob's values are set where his byte caps are set

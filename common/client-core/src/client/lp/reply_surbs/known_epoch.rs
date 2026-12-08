@@ -3,7 +3,10 @@
 
 use crate::client::lp::constants::REPLY_SURB_EPOCH_OVERLAP;
 use nym_mixnet_contract_common::EpochId;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long a reply built with an old-epoch SURB can still be in transit once the overlap ends.
+const REPLY_TRANSIT_MARGIN: Duration = Duration::from_secs(60);
 
 /// The newest epoch the caller's topology has shown, and when it first showed it.
 pub(super) struct KnownEpoch {
@@ -39,6 +42,16 @@ impl KnownEpoch {
     /// overlap after the known epoch was first seen, the known epoch after that.
     pub(super) fn first_live(&self, now: Instant) -> EpochId {
         if now < self.since + REPLY_SURB_EPOCH_OVERLAP {
+            self.id.saturating_sub(1)
+        } else {
+            self.id
+        }
+    }
+
+    /// The oldest epoch whose replies can still arrive: the one before the known epoch until one
+    /// overlap and the transit margin after the known epoch was first seen, the known epoch after.
+    pub(super) fn first_recoverable(&self, now: Instant) -> EpochId {
+        if now < self.since + REPLY_SURB_EPOCH_OVERLAP + REPLY_TRANSIT_MARGIN {
             self.id.saturating_sub(1)
         } else {
             self.id

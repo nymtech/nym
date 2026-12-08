@@ -20,12 +20,12 @@ clap = { workspace = true, features = ["derive"] }
 quinn.workspace = true
 rustls = { workspace = true, default-features = false, features = [
 	"std",
-	"ring",
+	"aws_lc_rs",
 	"logging",
 ] }
 tokio = { workspace = true, features = ["full"] }
 tokio-rustls = { workspace = true, default-features = false, features = [
-	"ring",
+	"aws_lc_rs",
 	"tls12",
 	"logging",
 ] }

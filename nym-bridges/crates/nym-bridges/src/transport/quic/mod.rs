@@ -339,7 +339,7 @@ async fn connect_one(
 /// All other properties are default.
 fn create_quic_config(options: &InnerClientOptions) -> Result<quinn::ClientConfig, TransportError> {
     let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-        .unwrap_or(&Arc::new(rustls::crypto::ring::default_provider()))
+        .unwrap_or(&Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .clone();
 
     let alt_names = options.host.clone().map(|h| vec![h]);

@@ -358,7 +358,7 @@ impl ServerConfigSource {
 
         let crypto_provider = rustls::crypto::CryptoProvider::get_default()
             .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
 
         // Build the default (current disguise host) first so it never depends on a lookup.
         let (default_cert, default_key_der) =
@@ -448,7 +448,7 @@ mod test {
 
         // ensure that the crypto provider is initialized
         let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-            .unwrap_or(&Arc::new(rustls::crypto::ring::default_provider()))
+            .unwrap_or(&Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .clone();
 
         let verifier = IdentityBasedVerifier::builder(&verif_key)
@@ -535,7 +535,7 @@ mod test {
 
         // ensure that the crypto provider is initialized
         let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-            .unwrap_or(&Arc::new(rustls::crypto::ring::default_provider()))
+            .unwrap_or(&Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .clone();
 
         let verifier = IdentityBasedVerifier::builder(&verif_key)
@@ -676,7 +676,7 @@ mod test {
     #[test]
     fn sni_cert_resolver_accepts_every_generation_a_client_might_hold() {
         // Needed once per test binary; `into_server_config` assumes it's already installed.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let signing_key: SigningKey = SigningKey::generate(&mut rand::rng());
         let verif_key = signing_key.verifying_key();
@@ -686,7 +686,7 @@ mod test {
 
         let crypto_provider = rustls::crypto::CryptoProvider::get_default()
             .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
 
         for sni in [
             crate::disguise::LEGACY_SHARED_HOST.to_string(),
@@ -714,7 +714,7 @@ mod test {
     /// A client with an unrecognized or missing SNI still connects via the default cert.
     #[test]
     fn sni_cert_resolver_falls_back_to_the_current_disguise_host_for_unknown_sni() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let signing_key: SigningKey = SigningKey::generate(&mut rand::rng());
         let verif_key = signing_key.verifying_key();
@@ -723,7 +723,7 @@ mod test {
 
         let crypto_provider = rustls::crypto::CryptoProvider::get_default()
             .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
 
         let server_config = ServerConfigSource::from_identity(signing_key.to_bytes())
             .into_server_config()

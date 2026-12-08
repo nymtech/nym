@@ -181,7 +181,7 @@ pub async fn transport_conn(
     }
 
     let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-        .unwrap_or(&Arc::new(rustls::crypto::ring::default_provider()))
+        .unwrap_or(&Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .clone();
 
     let alt_names = inner_options.host.clone().map(|h| vec![h]);
@@ -260,7 +260,7 @@ mod test {
 
     #[test]
     fn create_listener_offers_http1_1_only() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let server_cfg = ServerConfig::default().generate_config(&mut rand::rng());
         let acceptor = create_listener(&server_cfg).unwrap();
         assert_eq!(acceptor.config().alpn_protocols, vec![b"http/1.1".to_vec()]);

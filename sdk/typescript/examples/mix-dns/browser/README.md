@@ -1,7 +1,7 @@
 # mixDNS Usage Example
 
 Shows how to resolve hostnames over the Nym mixnet using
-`@nymproject/mix-dns`. Resolution travels the IPR's DNS path (UDP, no TCP/TLS).
+`@nymproject/mix-dns`. Each lookup is a DNS-over-HTTPS request through the mixnet and the IPR exit.
 
 ```ts
 import { setupMixTunnel, mixDNS } from '@nymproject/mix-dns';

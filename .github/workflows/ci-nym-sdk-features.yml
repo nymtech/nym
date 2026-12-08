@@ -102,8 +102,9 @@ jobs:
           fi
           echo "ok: sqlx is not in the ephemeral nym-sdk dependency tree"
 
-      # nym-sdk without `credentials` must not link ring. `credentials` is left out
-      # because its tendermint-rpc HTTP client brings ring through reqwest 0.11 and rustls 0.21.
+      # Every nym-sdk feature except `credentials` must build without ring.
+      # `credentials` is excluded because it needs tendermint-rpc, whose HTTP client
+      # always uses ring (via reqwest 0.11 and rustls 0.21), and we can't change that here.
       - name: Assert ring is absent from nym-sdk without credentials
         run: |
           features=fs-storage,socks5,ipr,stream,tcp-proxy,client-pool,cli

@@ -4,7 +4,7 @@ sidebarTitle: "Post-Quantum TLS"
 description: "What changes on a Nym gateway with ML-KEM key exchange and P-384 certificates, why Nym makes the change, what each Linux distribution gets, and what comes next."
 schemaType: "TechArticle"
 section: "Operators"
-lastUpdated: "SUPPLIED DURING BUILDING: the date you write the page, as YYYY-MM-DD"
+lastUpdated: "2026-12-07"
 diataxis: explanation
 ---
 
@@ -34,13 +34,15 @@ On OpenSSL below 3.5, the key exchange does not change, and the tooling prints t
 This host has no post-quantum key exchange. nginx runs with OpenSSL 3.0.13, and ML-KEM in TLS needs OpenSSL 3.5 or later. Upgrade the host to Ubuntu 26.04 or Debian 13.
 ```
 
-The message shows the OpenSSL version of your host. These stay the same: the ports (`80`, `443` or `8443`, `9001`), the hostname, the renewal schedule, the bridge, QUIC and WireGuard.
+The message shows the OpenSSL version of your host.
+
+The landing page and node API move to HTTPS on port `8443` on every node, and port `80` redirects to `https://<HOSTNAME>:8443/`. A node that served them on `443` moves, so `443` stays free for `nym-bridge` on WireGuard gateways. Open `tcp/8443` at your provider. These stay the same: WSS on `9001`, the hostname, the renewal schedule, the bridge, QUIC and WireGuard.
 
 ## Why [#why]
 
 Someone who records the TLS traffic between clients and your gateway today could decrypt it later, once the key exchange can be broken. This is called harvest-now-decrypt-later. ML-KEM key exchange protects recorded traffic against it.
 
-The change covers one hop: the TLS connection between a client and nginx on your gateway. That is WSS on `9001`, and the REST API and landing page on `443` or `8443`. nginx proxies to nym-node on localhost.
+The change covers one hop: the TLS connection between a client and nginx on your gateway. That is WSS on `9001`, and the REST API and landing page on `8443`. nginx proxies to nym-node on localhost.
 
 The P-384 certificate moves the gateway away from 256-bit elliptic curves and RSA. Recent statements put classical 256-bit curves in doubt, among them an NSA advisory that tells organisations to inventory elliptic curves other than P-384 and P-521.
 
@@ -94,10 +96,10 @@ Gateways without a hostname get IP address certificates, so that they can serve 
 
 Nym clients will negotiate `X25519MLKEM768` first and P-384 second. Until that client release, native Nym clients built with the default `tls-ring` feature negotiate X25519 with every gateway.
 
-Nym plans two config score penalties for gateways. One is for a gateway that still accepts plain `ws://` from the public internet. The other is for a gateway that does not negotiate ML-KEM. Both start at zero, so the network monitor reports the checks before they cost you anything. A gateway on Ubuntu 22.04, 24.04 or Debian 12 gets the ML-KEM penalty until its OS is upgraded.
+The network monitor will check the TLS configuration of each gateway, and the result feeds the config score. The main penalty is for an announced IP address without a valid IP address certificate. An address that does not answer counts the same, and so does a gateway without a WSS port. The main penalty starts as a warning only. After 4 weeks it takes 10% off the config score, and after 8 weeks 25%. Two smaller penalties, each a fraction of the main one, apply to a gateway that does not offer `X25519MLKEM768` and to a certificate key type below P-384. A gateway on Ubuntu 22.04, 24.04 or Debian 12 gets the ML-KEM penalty until you upgrade its OS. A gateway that still accepts plain `ws://` from the public internet also gets a penalty.
 
-Penalty values and dates: **SUPPLIED DURING BUILDING: the two penalty values and the date of each increase.** Nym announces each increase in the [changelog](/operators/changelog) before it applies.
+These values are starting values. The [changelog](/operators/changelog) announces each step before it applies.
 
-Plain `ws://` is deprecated and later removed. Dates: **SUPPLIED DURING BUILDING: the dates of the ws:// deprecation steps.**
+Plain `ws://` is deprecated and later removed. Removal starts when 80% or more of entry gateways serve a valid IP address certificate on each announced address for 4 weeks in a row. The date is not set; the changelog announces it.
 
 To get ML-KEM before the penalties rise, plan the OS upgrade to Ubuntu 26.04 or Debian 13.

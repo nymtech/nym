@@ -20,12 +20,22 @@
   check_mode: false
   when: nginx_ip_cert.stat.exists
 
+# an expired certificate covers no address
+- name: Check whether the IP address certificate has expired
+  command: "openssl x509 -in {{ nginx_ip_site.fullchain }} -noout -checkend 0"
+  register: nginx_ip_cert_checkend
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: nginx_ip_cert.stat.exists
+
 # the addresses keep the notation of ip_cert_addresses, which the node also announces
 - name: Set the covered addresses
   set_fact:
     nginx_ip_cert_present: "{{ nginx_ip_cert.stat.exists }}"
     ip_cert_covered: >-
-      {{ nginx_ip_cert_checks.results | default([])
+      {{ [] if nginx_ip_cert_checkend.rc | default(1) != 0 else
+         nginx_ip_cert_checks.results | default([])
          | rejectattr('skipped', 'defined')
          | selectattr('stdout', 'search', ' does match certificate')
          | map(attribute='item') | list }}

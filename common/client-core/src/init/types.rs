@@ -46,13 +46,14 @@ impl SelectedGateway {
         let prefer_ipv6 = false;
 
         let (gateway_listener, fallback_listener) = if must_use_tls {
-            // WSS main, no fallback
-            let primary =
-                node.ws_entry_address_tls()
-                    .ok_or(ClientCoreError::UnsupportedWssProtocol {
-                        gateway: node.identity_key.to_base58_string(),
-                    })?;
-            (primary, None)
+            let (maybe_primary, fallback) =
+                node.wss_entry_address_with_fallback(prefer_ipv6, no_hostname);
+            (
+                maybe_primary.ok_or(ClientCoreError::UnsupportedWssProtocol {
+                    gateway: node.identity_key.to_base58_string(),
+                })?,
+                fallback,
+            )
         } else {
             let (maybe_primary, fallback) =
                 node.ws_entry_address_with_fallback(prefer_ipv6, no_hostname);
@@ -416,6 +417,41 @@ mod tests {
 
     fn gateway_id(seed: u64) -> ed25519::PublicKey {
         *dummy_ed25519_keypair(seed).public_key()
+    }
+
+    #[test]
+    fn must_use_tls_selects_wss_ip_with_wss_hostname_fallback() {
+        let ip: std::net::IpAddr = "1.2.3.4".parse().unwrap();
+        let node = RoutingNode {
+            node_id: 1,
+            mix_host: std::net::SocketAddr::new(ip, 1789),
+            entry: Some(nym_topology::EntryDetails {
+                ip_addresses: vec![ip],
+                clients_ws_port: 9000,
+                hostname: Some("gateway.example".to_string()),
+                clients_wss_port: Some(9001),
+            }),
+            identity_key: gateway_id(1),
+            sphinx_key: *nym_crypto::asymmetric::x25519::KeyPair::new(&mut deterministic_rng())
+                .public_key(),
+            supported_roles: nym_topology::SupportedRoles {
+                mixnode: false,
+                mixnet_entry: true,
+                mixnet_exit: false,
+            },
+        };
+
+        let SelectedGateway::Remote {
+            gateway_listeners, ..
+        } = SelectedGateway::from_topology_node(node, true, false).unwrap()
+        else {
+            panic!("expected a remote gateway")
+        };
+        assert_eq!(gateway_listeners.primary.as_str(), "wss://1.2.3.4:9001/");
+        assert_eq!(
+            gateway_listeners.fallback.map(|url| url.to_string()),
+            Some("wss://gateway.example:9001/".to_string())
+        );
     }
 
     fn remote_registration(

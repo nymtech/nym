@@ -1,7 +1,9 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Reply SURBs on LP, shared by a client's and a service provider's pipelines.
+//! Reply SURBs on LP. The store and holding queues of the side that replies are shared by a
+//! client's and a service provider's pipelines; the supply of the side that builds SURBs is a
+//! client's only.
 
 use nym_mixnet_contract_common::{EpochId, KeyRotationId};
 use nym_sphinx::preparer::LpReplySurb;
@@ -9,7 +11,9 @@ use nym_sphinx::preparer::LpReplySurb;
 pub mod byte_size;
 pub mod holding_queue;
 mod known_epoch;
+pub mod recovery;
 pub mod store;
+pub mod supply;
 #[cfg(test)]
 mod test_helpers;
 

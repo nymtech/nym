@@ -96,7 +96,7 @@ pub enum RecipientFormattingError {
 pub type RecipientBytes = [u8; Recipient::LEN];
 
 // TODO: this should a different home... somewhere, but where?
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Recipient {
     client_identity: ClientIdentity,
 

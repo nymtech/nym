@@ -1,0 +1,299 @@
+// Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
+// SPDX-License-Identifier: Apache-2.0
+
+use super::known_epoch::KnownEpoch;
+use nym_mixnet_contract_common::EpochId;
+use nym_sphinx::addressing::clients::Recipient;
+use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+pub use conversation::SharedConversation;
+
+mod conversation;
+
+/// Alice's supply values, the same for every conversation.
+#[derive(Clone, Copy)]
+pub struct ReplySurbSupplyConfig {
+    /// SURBs in every batch.
+    pub batch_size: usize,
+
+    /// The highest a status can raise a conversation's level to.
+    pub ceiling: usize,
+
+    /// The most SURBs the level rule issues to one conversation in a second.
+    pub issue_rate_cap: usize,
+
+    /// The level a conversation is raised to at least when it becomes active, in SURBs.
+    pub opener: usize,
+
+    /// The SURBs each conversation is sent once per epoch, whatever its count says; also the level
+    /// it restarts at.
+    pub top_up_size: usize,
+
+    /// The top-up goes out after a delay drawn uniformly between zero and this.
+    pub top_up_max_delay: Duration,
+
+    /// How long Bob's silence lasts before the first push.
+    pub silence_push_first_wait: Duration,
+
+    /// The wait between pushes doubles up to this.
+    pub silence_push_max_wait: Duration,
+
+    /// The pushes made once replies have stopped, before giving up.
+    pub silence_push_run: usize,
+
+    /// How long a conversation stays supplied after either side last used it.
+    pub idle_timeout: Duration,
+}
+
+/// A batch the tick has ordered, with what its batch job needs to build and send it.
+pub struct BatchOrder {
+    /// The conversation the batch is for, which names its recipient and the sender tag the batch
+    /// travels with.
+    pub conversation: SharedConversation,
+
+    pub batch_number: u32,
+
+    /// SURBs to build.
+    pub size: usize,
+}
+
+/// The SURBs Alice supplies to the recipients she writes to, one conversation per recipient.
+pub struct ReplySurbSupply {
+    config: ReplySurbSupplyConfig,
+
+    known_epoch: KnownEpoch,
+
+    /// Whether an epoch change is still to be followed by the cap on the counts.
+    count_cap_pending: bool,
+
+    conversations: HashMap<Recipient, SharedConversation>,
+}
+
+impl ReplySurbSupply {
+    pub fn new(config: ReplySurbSupplyConfig, epoch: EpochId, now: Instant) -> Self {
+        ReplySurbSupply {
+            config,
+            known_epoch: KnownEpoch::new(epoch, now),
+            count_cap_pending: false,
+            conversations: HashMap::new(),
+        }
+    }
+
+    /// Records that Alice sent data to `recipient`, starting the conversation on the first call,
+    /// and returns the sender tag the data goes out with.
+    pub fn record_data_sent(&mut self, recipient: Recipient, now: Instant) -> AnonymousSenderTag {
+        self.conversations
+            .entry(recipient)
+            .or_insert_with(|| {
+                SharedConversation::new(recipient, self.config, self.known_epoch.id(), now)
+            })
+            .record_data_sent(now)
+    }
+
+    /// Closes the conversation with `recipient`: nothing more is issued to it, and replies on the
+    /// SURBs Bob still holds are dropped, until Alice next sends data to it.
+    pub fn close_conversation(&self, recipient: Recipient) {
+        if let Some(conversation) = self.conversations.get(&recipient) {
+            conversation.close();
+        }
+    }
+
+    /// The oldest epoch whose replies can still arrive; recovery entries of older epochs are
+    /// expired.
+    pub fn first_recoverable_epoch(&self, now: Instant) -> EpochId {
+        self.known_epoch.first_recoverable(now)
+    }
+
+    /// Records the epoch the caller's topology shows. A newer epoch restarts every conversation's
+    /// level and schedules its top-up; once the previous epoch's replies can no longer arrive,
+    /// every count is capped at what the current epoch can back.
+    pub fn update_known_epoch(&mut self, epoch: EpochId, now: Instant) {
+        if self.known_epoch.advance(epoch, now) {
+            self.start_epoch(epoch, now);
+        }
+        if self.is_count_cap_due(now) {
+            self.cap_counts_at_unredeemed();
+        }
+    }
+
+    /// Orders the batches every conversation is due on this tick.
+    pub fn issue_batches(&self, now: Instant) -> Vec<BatchOrder> {
+        self.conversations
+            .values()
+            .flat_map(|conversation| conversation.issue_batches(now))
+            .collect()
+    }
+
+    fn start_epoch(&mut self, epoch: EpochId, now: Instant) {
+        self.count_cap_pending = true;
+        for conversation in self.conversations.values() {
+            conversation.start_epoch(epoch, now);
+        }
+    }
+
+    fn is_count_cap_due(&self, now: Instant) -> bool {
+        self.count_cap_pending && self.known_epoch.first_recoverable(now) == self.known_epoch.id()
+    }
+
+    fn cap_counts_at_unredeemed(&mut self) {
+        for conversation in self.conversations.values() {
+            conversation.cap_count_at_unredeemed();
+        }
+        self.count_cap_pending = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::lp::constants::REPLY_SURB_EPOCH_OVERLAP;
+    use crate::client::lp::reply_surbs::test_helpers::{
+        BATCH_SIZE, CEILING, KNOWN_EPOCH, OPENER, SILENCE_PUSH_FIRST_WAIT, TOP_UP_MAX_DELAY,
+        TOP_UP_SIZE, recipient, status, supply, supply_without_pushes,
+    };
+
+    #[test]
+    fn a_bob_claiming_an_empty_stock_gets_one_ceiling_a_window_and_the_rest_later() {
+        let start = Instant::now();
+        let mut supply = supply(start);
+        supply.record_data_sent(recipient(1), start);
+        let opener = supply.issue_batches(start);
+        let conversation = opener[0].conversation.clone();
+
+        // every reply claims nothing held, more than the ceiling wanted, and the latest batch
+        let mut issued = opener.len();
+        for _ in 0..10 {
+            let latest = issued as u32 - 1;
+            conversation.record_reply(status(0, 300, latest), KNOWN_EPOCH, start);
+            issued += supply.issue_batches(start).len();
+        }
+        assert_eq!(CEILING / BATCH_SIZE, issued);
+
+        // the next window issues again without a new status, and only up to the ceiling
+        let next_window = start + Duration::from_secs(1);
+        assert_eq!(
+            CEILING / BATCH_SIZE,
+            supply.issue_batches(next_window).len()
+        );
+        assert!(
+            supply
+                .issue_batches(next_window + Duration::from_secs(1))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_count_is_capped_at_the_new_epochs_unredeemed_surbs_once_the_overlap_ends() {
+        let start = Instant::now();
+        let mut supply = supply_without_pushes(start);
+        supply.record_data_sent(recipient(1), start);
+        let opener = supply.issue_batches(start);
+        let conversation = opener[0].conversation.clone();
+        // ramp to the ceiling, all in the old epoch
+        let latest = opener.last().unwrap().batch_number;
+        let wanted = (CEILING - OPENER) as u16;
+        conversation.record_reply(status(OPENER as u16, wanted, latest), KNOWN_EPOCH, start);
+        supply.issue_batches(start);
+
+        let epoch_change = start + Duration::from_secs(60);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change);
+        let top_up = supply.issue_batches(epoch_change + TOP_UP_MAX_DELAY);
+
+        // a batch's worth of replies on SURBs of each epoch: Bob holds 200 over both piles and asks
+        // for more
+        let reply = epoch_change + Duration::from_secs(6 * 60);
+        let latest = top_up.last().unwrap().batch_number;
+        for surb_epoch in [KNOWN_EPOCH, KNOWN_EPOCH + 1] {
+            for _ in 0..BATCH_SIZE {
+                conversation.record_reply(status(200, 100, latest), surb_epoch, reply);
+            }
+        }
+        let refill = supply.issue_batches(reply).len();
+        // only the replies on new-epoch SURBs redeemed any of the new epoch's
+        let new_epoch_unredeemed = TOP_UP_SIZE + refill * BATCH_SIZE - BATCH_SIZE;
+
+        // within the overlap and its minute the old SURBs still count
+        let overlap_end = epoch_change + REPLY_SURB_EPOCH_OVERLAP + Duration::from_secs(60);
+        let just_before = overlap_end - Duration::from_secs(1);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, just_before);
+        assert!(supply.issue_batches(just_before).is_empty());
+
+        // after it the count is what the new epoch backs, and the level rule refills the rest
+        supply.update_known_epoch(KNOWN_EPOCH + 1, overlap_end);
+        assert_eq!(
+            (CEILING - new_epoch_unredeemed) / BATCH_SIZE,
+            supply.issue_batches(overlap_end).len()
+        );
+    }
+
+    #[test]
+    fn an_epoch_change_tops_up_an_active_conversation_at_a_full_count_but_not_an_idle_one() {
+        let start = Instant::now();
+        let mut supply = supply_without_pushes(start);
+        // used once, then idle past the timeout
+        supply.record_data_sent(recipient(2), start);
+        supply.issue_batches(start);
+
+        let later = start + Duration::from_secs(2 * 60 * 60);
+        let active_tag = supply.record_data_sent(recipient(1), later);
+        let opener = supply.issue_batches(later);
+        let conversation = opener[0].conversation.clone();
+        let latest = opener.last().unwrap().batch_number;
+        let wanted = (CEILING - OPENER) as u16;
+        conversation.record_reply(status(OPENER as u16, wanted, latest), KNOWN_EPOCH, later);
+        supply.issue_batches(later);
+
+        let epoch_change = later + Duration::from_secs(60);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change);
+        let top_up = supply.issue_batches(epoch_change + TOP_UP_MAX_DELAY);
+        assert_eq!(TOP_UP_SIZE / BATCH_SIZE, top_up.len());
+        assert!(
+            top_up
+                .iter()
+                .all(|order| order.conversation.sender_tag() == active_tag)
+        );
+
+        // the level restarted at the top-up size: a status reporting nothing held refills only that
+        // far
+        let reply = epoch_change + Duration::from_secs(6 * 60);
+        let latest = top_up.last().unwrap().batch_number;
+        conversation.record_reply(status(0, 0, latest), KNOWN_EPOCH + 1, reply);
+        assert_eq!(TOP_UP_SIZE / BATCH_SIZE, supply.issue_batches(reply).len());
+    }
+
+    #[test]
+    fn a_close_drops_what_is_pending_and_reopening_supplies_only_what_the_count_lacks() {
+        let start = Instant::now();
+        let mut supply = supply(start);
+        let bob = recipient(1);
+        supply.record_data_sent(bob, start);
+        assert_eq!(OPENER / BATCH_SIZE, supply.issue_batches(start).len());
+
+        // reopening while the count still covers the opener issues nothing
+        supply.close_conversation(bob);
+        let reopened = start + Duration::from_secs(2);
+        supply.record_data_sent(bob, reopened);
+        assert!(supply.issue_batches(reopened).is_empty());
+
+        // an epoch top-up and a silence push pending at a close are never sent
+        let epoch_change = reopened + Duration::from_secs(1);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change);
+        supply.close_conversation(bob);
+        let past_both = epoch_change + TOP_UP_MAX_DELAY + Duration::from_secs(60);
+        assert!(supply.issue_batches(past_both).is_empty());
+
+        // writing again refills only up to the level the epoch change restarted
+        supply.record_data_sent(bob, past_both);
+        assert_eq!(
+            (TOP_UP_SIZE - OPENER) / BATCH_SIZE,
+            supply.issue_batches(past_both).len()
+        );
+
+        // and the silence pushes count from that message: one batch after the first wait, though
+        // the count is at the level
+        let first_push = past_both + SILENCE_PUSH_FIRST_WAIT;
+        assert_eq!(1, supply.issue_batches(first_push).len());
+    }
+}

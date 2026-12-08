@@ -22,7 +22,7 @@ pub use sphinx_packet::{
         key::{PayloadKey, PayloadKeySeed, derive_payload_key},
     },
     route::{Destination, DestinationAddressBytes, Node, NodeAddressBytes, SURBIdentifier},
-    surb::{SURB, SURBMaterial},
+    surb::{SURB, SURBMaterial, SurbReplyRecovery},
     version::*,
 };
 

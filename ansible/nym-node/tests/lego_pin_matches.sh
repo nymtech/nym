@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that the ansible nginx role and setup-nginx-proxy-wss.sh pin the same lego
-# release and checksums.
+# release and checksums, and that each value is a version or a SHA-256 (not a plan marker).
 # Run from anywhere: ansible/nym-node/tests/lego_pin_matches.sh
 set -euo pipefail
 
@@ -22,9 +22,12 @@ script_value() {
 
 status=0
 compare() {
-  local what="$1" role="$2" script_default="$3"
+  local what="$1" role="$2" script_default="$3" pattern="$4"
   if [[ -z "$role" || -z "$script_default" ]]; then
     echo "FAIL ${what}: role '${role}', script '${script_default}' (missing)" >&2
+    status=1
+  elif [[ ! "$role" =~ $pattern ]]; then
+    echo "FAIL ${what}: '${role}' does not match ${pattern}" >&2
     status=1
   elif [[ "$role" != "$script_default" ]]; then
     echo "FAIL ${what}: role '${role}', script '${script_default}'" >&2
@@ -34,7 +37,9 @@ compare() {
   fi
 }
 
-compare "version" "$(role_value lego_version)" "$(script_value LEGO_VERSION)"
-compare "amd64 SHA-256" "$(role_value '[[:space:]]+amd64')" "$(script_value LEGO_SHA256_AMD64)"
-compare "arm64 SHA-256" "$(role_value '[[:space:]]+arm64')" "$(script_value LEGO_SHA256_ARM64)"
+version='^[0-9]+\.[0-9]+\.[0-9]+$'
+sha256='^[0-9a-f]{64}$'
+compare "version" "$(role_value lego_version)" "$(script_value LEGO_VERSION)" "$version"
+compare "amd64 SHA-256" "$(role_value '[[:space:]]+amd64')" "$(script_value LEGO_SHA256_AMD64)" "$sha256"
+compare "arm64 SHA-256" "$(role_value '[[:space:]]+arm64')" "$(script_value LEGO_SHA256_ARM64)" "$sha256"
 exit "$status"

@@ -262,11 +262,37 @@ if [[ -n "$ENV_PATH" ]]; then
 fi
 
 # helpers: ensure optional env vars exist (avoid -u issues)
-HOSTNAME="${HOSTNAME:-}"
+# bash sets HOSTNAME to the machine name when the environment has none; only a HOSTNAME
+# from the environment or env.sh (exported) is the node's DNS name
+if [[ "$(declare -p HOSTNAME 2>/dev/null)" != "declare -x "* ]]; then
+  HOSTNAME=""
+fi
 LOCATION="${LOCATION:-}"
 EMAIL="${EMAIL:-}"
 MONIKER="${MONIKER:-}"
 DESCRIPTION="${DESCRIPTION:-}"
+
+# landing page: the hostname web root, or the IP web root of setup-nginx-proxy-wss.sh
+LANDING_PAGE_DIR="/var/www/${HOSTNAME:-nym-ip}"
+
+# WSS flags for a gateway: announced only when the IP address certificate of
+# setup-nginx-proxy-wss.sh covers every announced address. Clients take
+# wss://<announced address>, so a certificate that leaves out an announced address is an
+# error, and WSS is not announced. On a first install there is no certificate yet;
+# setup-nginx-proxy-wss.sh announces WSS once it has one.
+IP_CERT="/var/lib/lego/certificates/nym-ip.crt"
+WSS_FLAGS=()
+if [[ -s "${IP_CERT}" ]]; then
+  uncovered=()
+  for address in ${PUBLIC_IP:+"${PUBLIC_IP}"} ${PUBLIC_IPV6:+"${PUBLIC_IPV6}"}; do
+    openssl x509 -in "${IP_CERT}" -noout -checkip "${address}" 2>/dev/null | grep -F ' does match certificate' >/dev/null || uncovered+=("${address}")
+  done
+  if [[ ${#uncovered[@]} -eq 0 ]]; then
+    WSS_FLAGS=(--announce-wss-port 9001)
+  else
+    echo "The IP address certificate does not cover ${uncovered[*]}; WSS is not announced. Open tcp/80 on that address and run setup-nginx-proxy-wss.sh again, or stop announcing it." >&2
+  fi
+fi
 
 # initialize node config
 case "${MODE}" in
@@ -274,7 +300,7 @@ case "${MODE}" in
     echo -e "\n* * * Initialising nym-node in mode: mixnode * * *"
     "${NYM_NODE}" run \
       --mode mixnode \
-      ${PUBLIC_IP:+--public-ips "$PUBLIC_IP"} \
+      ${PUBLIC_IP:+--public-ips "${PUBLIC_IP}${PUBLIC_IPV6:+,${PUBLIC_IPV6}}"} \
       ${HOSTNAME:+--hostname "$HOSTNAME"} \
       ${LOCATION:+--location "$LOCATION"} \
       -w \
@@ -284,29 +310,30 @@ case "${MODE}" in
     echo -e "\n* * * Initialising nym-node in mode: entry-gateway * * *"
     "${NYM_NODE}" run \
       --mode entry-gateway \
-      ${PUBLIC_IP:+--public-ips "$PUBLIC_IP"} \
+      ${PUBLIC_IP:+--public-ips "${PUBLIC_IP}${PUBLIC_IPV6:+,${PUBLIC_IPV6}}"} \
       ${HOSTNAME:+--hostname "$HOSTNAME"} \
       ${LOCATION:+--location "$LOCATION"} \
       --wireguard-enabled "${WIREGUARD}" \
-      ${HOSTNAME:+--landing-page-assets-path "/var/www/${HOSTNAME}"} \
-      ${HOSTNAME:+${EMAIL:+--announce-wss-port 9001}} \
+      --landing-page-assets-path "${LANDING_PAGE_DIR}" \
+      "${WSS_FLAGS[@]}" \
       -w \
       --init-only
     ;;
   exit-gateway)
     echo -e "\n* * * Initialising nym-node in mode: exit-gateway * * *"
-    if [[ -z "${HOSTNAME:-}" || -z "${LOCATION:-}" ]]; then
-      echo "ERROR: HOSTNAME and LOCATION must be exported for exit-gateway."
+    # a hostname is optional: every gateway gets an IP address certificate
+    if [[ -z "${LOCATION:-}" ]]; then
+      echo "ERROR: LOCATION must be exported for exit-gateway."
       exit 1
     fi
     "${NYM_NODE}" run \
       --mode exit-gateway \
-      ${PUBLIC_IP:+--public-ips "$PUBLIC_IP"} \
-      --hostname "$HOSTNAME" \
+      ${PUBLIC_IP:+--public-ips "${PUBLIC_IP}${PUBLIC_IPV6:+,${PUBLIC_IPV6}}"} \
+      ${HOSTNAME:+--hostname "$HOSTNAME"} \
       --location "$LOCATION" \
       --wireguard-enabled "${WIREGUARD:-false}" \
-      --announce-wss-port 9001 \
-      --landing-page-assets-path "/var/www/${HOSTNAME}" \
+      "${WSS_FLAGS[@]}" \
+      --landing-page-assets-path "${LANDING_PAGE_DIR}" \
       -w \
       --init-only
     ;;

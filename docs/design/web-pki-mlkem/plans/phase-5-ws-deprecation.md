@@ -54,35 +54,40 @@
 
 ### Task 1: Fall back only when TCP cannot connect
 
+> Changed on 2026-12-07, during the phase 2 build: phase 2 keeps two listener slots, `GatewayListeners { primary, fallback }`. There is no `tls_fallback`. Behind `wss://<ip>`, `fallback` is `wss://<hostname>` for a gateway with a hostname and `ws://<ip>` for a gateway without one. This task and its tests use the two slots.
+>
+> Changed on 2026-12-08: there is no `wss_covered_ips` field. `wss://<ip>` uses one of the gateway's announced addresses whenever it announces `wss_port`, and every announced address must be covered by the certificate.
+
 **Files:**
 - Modify: `common/client-libs/gateway-client/src/client/websockets.rs:23-166`
 - Modify: `common/client-libs/gateway-client/Cargo.toml` (`[dev-dependencies]`: `tokio-rustls = { workspace = true }`, `rcgen = "0.13"`)
 - Test: `common/client-libs/gateway-client/src/client/tests.rs`
 
 **Interfaces:**
-- Consumes: `GatewayListeners { primary, tls_fallback, fallback }` (phase 2).
+- Consumes: `GatewayListeners { primary, fallback }` (phase 2).
 - Produces, private to `websockets.rs`:
   - `enum ConnectFailure { NoTcp(GatewayClientError), AfterTcp(GatewayClientError) }`
   - `async fn connect_async_inner(...) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), ConnectFailure>`
-- `connect_async_with_fallback` keeps its signature. It walks `primary`, `tls_fallback`, `fallback`; on `NoTcp` it logs and tries the next; on `AfterTcp` it returns that error at once; after the last listener it returns the last error.
+- `connect_async_with_fallback` keeps its signature. It tries `primary`, then `fallback`. On `NoTcp` from `primary` it logs and tries `fallback`; on `AfterTcp` it returns that error at once; when `fallback` also fails it returns that error.
 
 Both code paths must open the TCP connection themselves. Today the path without the hickory resolver calls `tokio_tungstenite::connect_async_tls_with_config`, which hides the stage (`websockets.rs:114-120`). Replace it with: resolve with `tokio::net::lookup_host`, connect a `TcpStream`, then `client_async_tls_with_config`, as the hickory path does at `:88-93`. Keep the `connection_fd_callback` call on the socket before `connect` in both paths.
 
 - [ ] **Step 1: Write the failing tests** in `tests.rs`. Helpers: `closed_port() -> u16`; `counting_fake_gateway() -> (Url, Arc<AtomicUsize>)` (the existing `spawn_fake_gateway` plus a counter of accepted TCP connections); `garbage_server() -> u16` (accepts, writes `b"HTTP/1.1 400 Bad Request\r\n\r\n"`, closes); `self_signed_tls_server() -> u16` (`tokio_rustls::TlsAcceptor` with an `rcgen` certificate for `127.0.0.1` that no root store trusts).
 
-| Test | primary | tls_fallback | fallback | Assert |
-|---|---|---|---|---|
-| `refused_tcp_falls_back_to_ws` | `wss://127.0.0.1:<closed>` | none | counting gateway | `Ok`, counter 1 |
-| `refused_tcp_tries_the_tls_fallback_first` | `wss://127.0.0.1:<closed>` | `ws://` counting gateway A | counting gateway B | `Ok`, A 1, B 0 |
-| `tls_garbage_does_not_fall_back` | `wss://127.0.0.1:<garbage>` | none | counting gateway | `Err(NetworkConnectionFailed { .. })`, counter 0 |
-| `untrusted_certificate_does_not_fall_back` | `wss://127.0.0.1:<self-signed>` | none | counting gateway | `Err(NetworkConnectionFailed { source, .. })` where `source` is `tungstenite::Error::Tls(_)`, counter 0 |
-| `tls_failure_on_ip_does_not_try_the_hostname` | `wss://127.0.0.1:<garbage>` | counting gateway | none | `Err`, counter 0 |
-| `rejected_upgrade_does_not_fall_back` | `ws://127.0.0.1:<garbage>` | none | counting gateway | `Err`, counter 0 |
-| `unresolvable_host_falls_back` | `wss://gateway.invalid:9001` | none | counting gateway | `Ok`, counter 1 |
+| Test | primary | fallback | Assert |
+|---|---|---|---|
+| `refused_tcp_falls_back_to_ws` | `wss://127.0.0.1:<closed>` | counting gateway (`ws://`) | `Ok`, counter 1 |
+| `refused_tcp_falls_back_to_the_hostname` | `wss://127.0.0.1:<closed>` | `wss://localhost:<self-signed>` with the test certificate trusted for `localhost` | `Ok`, one TLS connection to the fallback |
+| `tls_garbage_does_not_fall_back` | `wss://127.0.0.1:<garbage>` | counting gateway | `Err(NetworkConnectionFailed { .. })`, counter 0 |
+| `untrusted_certificate_does_not_fall_back` | `wss://127.0.0.1:<self-signed>` | counting gateway | `Err(NetworkConnectionFailed { source, .. })` where `source` is `tungstenite::Error::Tls(_)`, counter 0 |
+| `rejected_upgrade_does_not_fall_back` | `ws://127.0.0.1:<garbage>` | counting gateway | `Err`, counter 0 |
+| `unresolvable_host_falls_back` | `wss://gateway.invalid:9001` | counting gateway | `Ok`, counter 1 |
 
-Run each case with `use_hickory_dns` false, and the first, third and fourth also with it true. Replace the phase 2 test `connection_falls_through_to_the_third_candidate` only if it now fails; its closed ports are `NoTcp`, so it should still pass.
+`untrusted_certificate_does_not_fall_back` also covers the step from `wss://<ip>` to `wss://<hostname>`: with two slots, a certificate failure on the announced IP must not reach the hostname listener either. If trusting a test certificate in `refused_tcp_falls_back_to_the_hostname` needs a hook the client does not have, use a counting TLS server that records the accepted TCP connection and assert the counter instead of `Ok`.
 
-- [ ] **Step 2: Run them.** `cargo test -p nym-gateway-client -- fall_back falls_back tls_fallback hostname`. Expected: the three "does not" cases FAIL (the counter is 1), the others pass.
+Run each case with `use_hickory_dns` false, and the first, third and fourth also with it true. Keep the phase 2 test in which a refused primary falls back to the second listener; its closed port is `NoTcp`, so it should still pass.
+
+- [ ] **Step 2: Run them.** `cargo test -p nym-gateway-client -- fall_back falls_back hostname`. Expected: the three "does not" cases FAIL (the counter is 1), the others pass.
 
 - [ ] **Step 3: Implement** the enum, the restructured `connect_async_inner` and the loop.
 
@@ -126,7 +131,7 @@ git commit -m "gateway-client: warn when a connection uses ws://"
 - Modify: `common/client-core/src/init/helpers.rs:316-343` (`filter_by_tls`), tests in the same file from `:426`
 
 **Interfaces:**
-- Consumes: `ConnectableGateway::is_wss` (phase 2: true when the gateway has a `wss://` candidate).
+- Consumes: `ConnectableGateway::is_wss` (phase 2: true when `wss_entry_address_with_fallback` returns a `primary`).
 - Produces: `filter_by_tls` rule. With `must_use_tls`: as today. Without it: when at least one gateway `is_wss()`, return only those; otherwise return all. `choose_gateway_by_latency` and `uniformly_random_gateway` both call it and need no other change. `get_specified_gateway` is not filtered: a gateway the user names is used as named.
 
 - [ ] **Step 1: Write the failing tests** with a test type `struct G { id: u8, wss: bool }` implementing `ConnectableGateway`:
@@ -173,7 +178,7 @@ git commit -m "client-core: prefer gateways that announce WSS"
 - `plain_ws_can_be_enabled_explicitly`: `primary` `ws://` fake gateway, `.with_plain_ws(true)`; assert `Ok`.
 
 `client-core/src/init/types.rs`:
-- `no_plain_ws_drops_the_ws_fallback`: hostless covered gateway, `from_topology_node(node, false, false, false)`; assert `fallback == None` and `primary` is `wss://1.2.3.4:9001/`.
+- `no_plain_ws_drops_the_ws_fallback`: hostless gateway that announces `wss_port`, `from_topology_node(node, false, false, false)`; assert `fallback == None` and `primary` is `wss://1.2.3.4:9001/`.
 - `no_plain_ws_rejects_a_ws_only_gateway`: assert `Err(ClientCoreError::UnsupportedWssProtocol { .. })`.
 
 `client-core/config-types/src/lib.rs`: `gateway_connection_without_allow_plain_ws_uses_the_default` (a TOML section with only `gateway_response_timeout` parses, and the field equals `DEFAULT_ALLOW_PLAIN_WS`).
@@ -211,7 +216,7 @@ git commit -m "clients: stop using ws:// by default"
 
 - [ ] **Step 1: Confirm the gate.** This task needs the same supplied date as Task 4, and phase 4, Tasks 9 and 10 live: the monitor agents measure gateways over `wss://`, and the released `nym-node` reads `X-Real-IP`. Do not start without both.
 
-- [ ] **Step 2: Ansible.** `ws_localhost_only: true` in the role defaults. The phase 4 logic is unchanged: the listener moves to `127.0.0.1:9000` only when nginx serves a valid WSS certificate, so a gateway without a certificate keeps its public listener and the role prints the phase 4 message. The phase 4 check for uncovered addresses also stays: under the new default, a hostless gateway that announces an address outside `wss_covered_ips` fails the play with the message that names the address. Its operator covers the address, stops announcing it, or sets `ws_localhost_only: false`. Remove the `{ port: 9000, proto: tcp }` UFW rule and add a task in `roles/nym/tasks/firewall.yml` that deletes an existing `9000/tcp` allow rule when `ws_bind_address` is `127.0.0.1:9000`. Document `ws_localhost_only: false` in `group_vars/all.yml` as the way to keep the old behaviour.
+- [ ] **Step 2: Ansible.** `ws_localhost_only: true` in the role defaults. The phase 4 logic is unchanged: the listener moves to `127.0.0.1:9000` only when nginx serves a valid WSS certificate, so a gateway without a certificate keeps its public listener and the role prints the phase 4 message. The phase 2 and phase 4 checks for uncovered addresses also stay: every announced address must be covered by the certificate, and a gateway that announces an address outside `ip_cert_covered` fails the play with the message that names the address. Its operator covers the address or stops announcing it. Remove the `{ port: 9000, proto: tcp }` UFW rule and add a task in `roles/nym/tasks/firewall.yml` that deletes an existing `9000/tcp` allow rule when `ws_bind_address` is `127.0.0.1:9000`. Document `ws_localhost_only: false` in `group_vars/all.yml` as the way to keep the old behaviour.
 
 - [ ] **Step 3: Scripts.** `nym-node-install.sh`: `WS_LOCALHOST_ONLY` defaults to `true` when a certificate exists. `nym-node-cli.py`: `--ws-localhost-only` defaults to on, add `--public-ws` to turn it off, and drop `"9000/tcp"` from the UFW list at `:845` unless `--public-ws`. `network-tunnel-manager.sh:564`: remove `9000` from `NETWORK_FIREWALL_TCP_PORTS`, and in `configure_network_firewall` delete an existing accept rule for `tcp/9000`. `setup-nginx-proxy-wss.sh` and `quic_bridge_deployment.sh` need no change in this phase; confirm with `git grep -n 9000 scripts/nym-node-setup/quic_bridge_deployment.sh` (expected: no listener or firewall use).
 
@@ -282,7 +287,7 @@ Part 2, the line `**Changes**` and this list. Each item starts with a link, as i
   - `nym-node-install.sh` (`https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-install.sh`): binds the client port to `127.0.0.1:9000` when a certificate exists.
   - `nym-node-cli.py` (same directory): `--ws-localhost-only` is on by default, new `--public-ws` turns it off, `9000/tcp` leaves the UFW list.
   - Network Tunnel Manager (`network-tunnel-manager.sh`): no longer opens `tcp/9000`, and deletes an existing accept rule for it.
-  - Ansible (`/operators/orchestration/ansible`): `ws_localhost_only` defaults to `true`; the play fails and names the address when an announced address is not covered by the WSS certificate.
+  - Ansible (`/operators/orchestration/ansible`): `ws_localhost_only` defaults to `true`; the play fails and names the address when an announced address is not covered by the certificate.
   - Port reference (`/operators/nodes/preliminary-steps/vps-setup#nym-node-port-reference`): `9000` is a localhost port on gateways.
   - `ws://` retirement (`/operators/nodes/nym-node/configuration/ws-removal`): what clients do in each step, and the timeline.
 
@@ -296,7 +301,7 @@ curl -s http://127.0.0.1:8080/api/v1/host-information | jq '.data | {ip_address,
 curl -s http://127.0.0.1:8080/api/v1/gateway/client-interfaces/mixnet-websockets | jq
 ```
 
-A gateway with a hostname: the hostname certificate covers its addresses. A gateway without a hostname: every address in `ip_address` must be in `wss_covered_ips`. If one is missing, the reader adds it to the certificate (phase 2 guide), stops announcing it, or keeps `ws://` public with `--public-ws`. State that the tooling refuses to continue and names the address.
+Every announced address must be covered by the certificate: every address in `ip_address` must be an IP address SAN of the IP certificate (the Validate step of the phase 2 guide prints them). This holds with a hostname too, because clients try `wss://<ip>` first. If one is missing, the reader adds it to the certificate (phase 2 guide) or stops announcing it. State that the tooling refuses to continue and names the address.
 3. `#### Bind the client port to localhost [#ws-removal-manual-bind-the-client-port-to-localhost]`. Rerun `nym-node-cli.py install`, or set `ws_bind_address = '127.0.0.1:9000'` under `[gateway_tasks]` in `config.toml`. Then `systemctl restart nym-node`.
 4. `#### Point nginx at localhost [#ws-removal-manual-point-nginx-at-localhost]`. Only for nginx set up by hand: `proxy_pass http://127.0.0.1:9000;` in the `9001` server block, then `nginx -t && systemctl reload nginx`.
 5. `#### Close port 9000 [#ws-removal-manual-close-port-9000]`. Download NTM as the bridges guide does, run `./network-tunnel-manager.sh configure_network_firewall`, and close `tcp/9000` in the provider's firewall or security group.
@@ -349,7 +354,7 @@ Closing paragraph after `</Steps>`: `--public-ws` keeps the public listener, and
 - [ ] **Step 5: Write `ws-removal-upgrade-ansible.mdx`.** Intro line: "For gateways. Other nodes keep their setup." Steps:
 
 1. `#### Update the playbooks [#ws-removal-ansible-update-the-playbooks]`: `git pull` in the clone of the nym repository.
-2. `#### Check the announced addresses [#ws-removal-ansible-check-the-announced-addresses]`: the rule of the manual step 2. The play fails for a host that announces an uncovered address and prints the address. The operator adds `public_ipv6` so the certificate covers it, removes the address from the inventory, or sets `ws_localhost_only: false` for that host.
+2. `#### Check the announced addresses [#ws-removal-ansible-check-the-announced-addresses]`: the rule of the manual step 2. The play fails for a host that announces an uncovered address and prints the address. The operator opens `tcp/80` on the address and runs again so the certificate covers it, or removes the address from the inventory.
 3. `#### Run the playbook [#ws-removal-ansible-run-the-playbook]`: from `ansible/nym-node/playbooks`, `ansible-playbook deploy.yml`. The `nym` role changes the bind address, so `-t nginx` alone is not enough. `-l` limits the run. A host without a certificate keeps its public listener, and the role prints the phase 4 message.
 4. `#### Close port 9000 at your provider [#ws-removal-ansible-close-port-9000-at-your-provider]`.
 5. `#### Validate [#ws-removal-ansible-validate]`:
@@ -424,10 +429,10 @@ import WsRemovalTimeline from 'components/operators/snippets/ws-removal-timeline
 This is an explanation page: no `<Steps>`, no procedure. Each procedure is a link to the changelog guide. Sections, with the statements each one makes:
 
   - `## Scope [#scope]`. The change is about the transport encryption of the connection between a client and its entry gateway. Mixnet packets keep their own encryption, with or without TLS on that connection. The change stops a party on the network path from reading or changing the WebSocket session.
-  - `## What clients do [#what-clients-do]`. One subsection for each step of the timeline. Step 1: a client tries `wss://` on a covered IP, then `wss://` on the hostname. It moves to the next address only when it cannot open a TCP connection (DNS failure, refused, unreachable, timed out). A TLS failure, a certificate that does not validate, or a failed WebSocket upgrade ends the attempt for that gateway. The client does not try `ws://` after such a failure, so a party that tampers with TLS cannot force a downgrade. Step 2: the client logs a deprecation warning each time it uses `ws://`. Gateway selection returns only gateways that announce WSS when at least one exists. A gateway that the user names is used as named. Step 3: the client skips `ws://` listeners. A gateway whose only listener is `ws://` is refused with an error that tells the user to choose a gateway that announces `wss://`.
+  - `## What clients do [#what-clients-do]`. One subsection for each step of the timeline. Step 1: a client tries `wss://` on an announced IP, then `wss://` on the hostname. It moves to the next address only when it cannot open a TCP connection (DNS failure, refused, unreachable, timed out). A TLS failure, a certificate that does not validate, or a failed WebSocket upgrade ends the attempt for that gateway. The client does not try `ws://` after such a failure, so a party that tampers with TLS cannot force a downgrade. Step 2: the client logs a deprecation warning each time it uses `ws://`. Gateway selection returns only gateways that announce WSS when at least one exists. A gateway that the user names is used as named. Step 3: the client skips `ws://` listeners. A gateway whose only listener is `ws://` is refused with an error that tells the user to choose a gateway that announces `wss://`.
   - `## What changes on a gateway [#what-changes-on-a-gateway]`. `ws_localhost_only` defaults to `true` in Ansible, and the setup scripts do the same when a certificate exists. `nym-node` listens for clients on `127.0.0.1:9000`. Port `9000` is no longer public, and the tooling removes its firewall rule. nginx listens on `9001` and forwards to `127.0.0.1:9000`, so `wss://` works as before. `ws_localhost_only: false` or `--public-ws` keeps the public listener. Link `/operators/changelog#ws-removal-guide` for the steps.
   - `## Gateways without a WSS certificate [#gateways-without-a-wss-certificate]`. The tooling leaves the listener public and prints a message. From step 3, clients skip the gateway, so it receives no client connections from current clients. Every gateway can get a certificate: with a hostname, or for its IP address (link the phase 2 guide).
-  - `## Announced addresses [#announced-addresses]`. With `ws://` on localhost, every announced address must be covered by the WSS certificate: by the hostname certificate, or by an entry in `wss_covered_ips`. If one is not covered, the Ansible play fails and names the address, and `nym-node-cli.py install` exits with the same message. The three ways out: cover the address, stop announcing it, or keep the listener public on purpose. Give the usual case: an IPv4-only certificate and an announced IPv6 address.
+  - `## Announced addresses [#announced-addresses]`. Every announced address must be covered by the certificate. A gateway announces its addresses and has no certificate, or has a certificate for all of them; a certificate for only some of them is the operator's error, and the network monitor penalises it. If one is not covered, the Ansible play and `setup-nginx-proxy-wss.sh` fail and name the address, and `nym-node-cli.py install` exits with the same message. The two ways out: cover the address, or stop announcing it. Give the usual case: an IPv4-only certificate and an announced IPv6 address.
   - `## Timeline [#timeline]`. `<WsRemovalTimeline />`, then one sentence: Nym announces each date in the changelog (link `/operators/changelog`).
 
 - [ ] **Step 4: Check the page against the design.** Read the design's flowchart next to the "What clients do" section. Each edge of the flowchart has a sentence, and no sentence says more than the design.
@@ -589,6 +594,6 @@ The design gives phase 5 no acceptance list. These checks stand in for one.
 | Selection prefers gateways that announce WSS | Task 3 tests |
 | Clients stop using `ws://` | Task 4 tests and step 6 |
 | The ansible setting binds `ws://` to localhost by default; nginx still reaches nym-node | Task 5, step 4 |
-| An announced address outside the WSS certificate fails the play | Task 5, step 4; explained to operators in Task 7 and in Task 6, steps 4 and 5 |
+| An announced address outside the certificate fails the play | Task 5, step 4; explained to operators in Task 7 and in Task 6, steps 4 and 5 |
 | Operator docs (the design's phase 5 scope) | Tasks 6 to 9, verified by Task 10 |
 | The coverage level and the dates are decided later | Placeholder table in Global Constraints; Task 10, step 5 |

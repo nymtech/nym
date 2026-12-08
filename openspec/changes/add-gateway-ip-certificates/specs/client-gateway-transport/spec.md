@@ -2,53 +2,61 @@
 
 ## ADDED Requirements
 
-### Requirement: A client builds wss candidates from covered addresses, then the hostname
+### Requirement: A client that must use TLS builds wss listeners from an announced address, then the hostname
 
-For a gateway that announces a WSS port, the client SHALL build its `wss://` candidates (`RoutingNode::wss_entry_addresses`) in this order: first one covered IP address, then `wss://<hostname>:<wss_port>` when the gateway has a hostname. An IP address is usable only when it is in `wss_covered_ips` AND in the gateway's announced addresses. Among the usable addresses the client SHALL apply the same IPv4 or IPv6 preference rule it applies to `ws://` addresses. An IP candidate MUST be formatted through a socket address, so that an IPv6 address has brackets. A gateway that announces no WSS port has no `wss://` candidate.
+For a gateway that announces a WSS port, a client that sets `must_use_tls` SHALL build its `wss://` listeners with `RoutingNode::wss_entry_address_with_fallback(prefer_ipv6, no_hostname)`, which returns `(primary, fallback)`: `primary` is `wss://<ip>:<wss_port>` for one of the gateway's announced IP addresses, and `fallback` is `wss://<hostname>:<wss_port>` when the gateway has a hostname and the client does not set `no_hostname`. The client SHALL pick the first IPv6 address when it prefers IPv6 and the gateway announces one, otherwise the first announced address. An IP candidate MUST be formatted through a socket address, so that an IPv6 address has brackets. A gateway that announces no WSS port has no `wss://` listener. A gateway with a hostname that has no IP certificate yet costs the client one failed TLS handshake on `wss://<ip>` before it uses the hostname; this cost is accepted for the transition.
 
-#### Scenario: A hostless covered gateway
-- **WHEN** a gateway announces address `1.2.3.4`, covered address `1.2.3.4`, WSS port 9001 and no hostname
-- **THEN** the candidates are `["wss://1.2.3.4:9001"]`
+#### Scenario: A hostless gateway with a WSS port
+- **WHEN** a gateway announces address `1.2.3.4`, WSS port 9001 and no hostname
+- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is absent
 
 #### Scenario: An IPv6 candidate has brackets
-- **WHEN** a gateway covers `1.2.3.4` and `2001:db8::1` and the client prefers IPv6
-- **THEN** the candidates are `["wss://[2001:db8::1]:9001"]`
+- **WHEN** a gateway announces `1.2.3.4` and `2001:db8::1` and WSS port 9001, has no hostname, and the client prefers IPv6
+- **THEN** `primary` is `wss://[2001:db8::1]:9001`
 
-#### Scenario: A hostname gateway gets no IP attempt
-- **WHEN** a gateway has hostname `gateway.example`, WSS port 9001 and an empty `wss_covered_ips`
-- **THEN** the candidates are `["wss://gateway.example:9001"]`
+#### Scenario: A hostname gateway gets an IP attempt first
+- **WHEN** a gateway announces address `1.2.3.4`, hostname `gateway.example` and WSS port 9001
+- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `wss://gateway.example:9001`
 
-#### Scenario: A covered address the node does not announce is ignored
-- **WHEN** a gateway announces address `1.2.3.4` and covered address `5.6.7.8`, and has no hostname
-- **THEN** there is no `wss://` candidate
+### Requirement: A gateway has two listeners, tried in order
 
-#### Scenario: An IPv4-only certificate overrides the IPv6 preference
-- **WHEN** a gateway announces `1.2.3.4` and `2001:db8::1`, covers only `1.2.3.4`, and the client prefers IPv6
-- **THEN** the candidates are `["wss://1.2.3.4:9001"]`
+The client SHALL hold a gateway's listeners as `GatewayListeners { primary, fallback }`, built from `RoutingNode::ws_entry_address_with_fallback(prefer_ipv6, no_hostname)`, or from `RoutingNode::wss_entry_address_with_fallback(prefer_ipv6, no_hostname)` when the client sets `must_use_tls`. When the gateway announces a WSS port, `primary` SHALL be `wss://<announced ip>:<wss_port>`, and `fallback` SHALL be `wss://<hostname>:<wss_port>` when the gateway has a hostname and the client does not set `no_hostname`, otherwise `ws://<announced ip>:<ws_port>`, or no `fallback` when the client sets `must_use_tls`. When the gateway announces no WSS port, `primary` and `fallback` SHALL be the addresses the client used before this change. When connecting, the client SHALL try `primary`, then `fallback`, and SHALL use the first that connects.
 
-### Requirement: A gateway has up to three listeners, tried in order
+#### Scenario: A WSS port and a hostname
+- **WHEN** a gateway has hostname `gateway.example`, announced address `1.2.3.4` and WSS port 9001
+- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `wss://gateway.example:9001`, with no `ws://` listener
 
-The client SHALL hold a gateway's listeners as `GatewayListeners { primary, tls_fallback, fallback }` (`RoutingNode::entry_listeners`). When the gateway has `wss://` candidates, `primary` SHALL be the first, `tls_fallback` the second when there is one, and `fallback` the plain `ws://` address. When it has none, `primary` and `fallback` SHALL be the `ws://` addresses the client uses today. When connecting, the client SHALL try `primary`, then `tls_fallback`, then `fallback`, and SHALL use the first that connects.
-
-#### Scenario: A covered address and a hostname
-- **WHEN** a gateway has hostname `gateway.example`, covered address `1.2.3.4` and WSS port 9001
-- **THEN** `primary` is `wss://1.2.3.4:9001`, `tls_fallback` is `wss://gateway.example:9001` and `fallback` is `ws://1.2.3.4:9000`
+#### Scenario: A WSS port and no hostname
+- **WHEN** a gateway has announced address `1.2.3.4`, WSS port 9001 and no hostname, or the client sets `no_hostname`
+- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `ws://1.2.3.4:9000`
 
 #### Scenario: A gateway without a WSS port
-- **WHEN** a gateway announces no WSS port
-- **THEN** `primary` is a `ws://` address and `tls_fallback` is absent
+- **WHEN** a gateway announces address `1.2.3.4` and no WSS port
+- **THEN** `primary` and `fallback` are the `ws://` addresses the client used before this change
 
-#### Scenario: The third listener is reached
-- **WHEN** the first two listeners refuse the TCP connection and the third accepts
-- **THEN** the client connects through the third listener
+#### Scenario: The fallback is reached
+- **WHEN** the primary listener refuses the TCP connection and the fallback accepts
+- **THEN** the client connects through the fallback
 
-### Requirement: Stored gateway registrations survive the new listener slot
+### Requirement: A TLS-only client uses wss listeners only
 
-The client's gateway store SHALL persist `tls_fallback` in a new nullable column, added by a migration. A registration stored before this change MUST load with `tls_fallback` absent and its other listeners unchanged.
+When the client must use TLS (`must_use_tls`), it SHALL take `primary` and `fallback` from `RoutingNode::wss_entry_address_with_fallback`: `primary` is `wss://<announced ip>:<wss_port>` and `fallback` is `wss://<hostname>:<wss_port>` when there is a hostname, with no `ws://` listener. When the client also sets `no_hostname`, it SHALL use the IP listener only. It SHALL reject a gateway that announces no WSS port.
 
-#### Scenario: An old client database loads
-- **WHEN** a client built after this change opens a gateway store written before it
-- **THEN** every stored gateway loads, with no `tls_fallback`
+#### Scenario: A WSS port and a hostname
+- **WHEN** a gateway has hostname `gateway.example`, announced address `1.2.3.4` and WSS port 9001, and the client sets `must_use_tls`
+- **THEN** `primary` is `wss://1.2.3.4:9001` and `fallback` is `wss://gateway.example:9001`
+
+#### Scenario: A WSS port and no hostname
+- **WHEN** a gateway has announced address `1.2.3.4`, WSS port 9001 and no hostname, and the client sets `must_use_tls`
+- **THEN** `primary` is `wss://1.2.3.4:9001` and there is no `fallback`
+
+#### Scenario: Without hostnames, a WSS port and a hostname
+- **WHEN** a gateway has hostname `gateway.example`, announced address `1.2.3.4` and WSS port 9001, and the client sets `must_use_tls` and `no_hostname`
+- **THEN** `primary` is `wss://1.2.3.4:9001` and there is no `fallback`
+
+#### Scenario: Without hostnames, no WSS port
+- **WHEN** a gateway has hostname `gateway.example` and announces no WSS port, and the client sets `must_use_tls` and `no_hostname`
+- **THEN** the client rejects the gateway
 
 ### Requirement: A client validates the certificate on a wss connection to an IP address
 

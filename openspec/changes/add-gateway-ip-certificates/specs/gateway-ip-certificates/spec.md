@@ -30,7 +30,7 @@ They MUST NOT detect or require a distro-packaged ACME client for IP certificate
 
 ### Requirement: The IP certificate is a Let's Encrypt shortlived P-384 certificate for the announced public addresses
 
-On a gateway without a hostname the role and the script SHALL request a certificate from Let's Encrypt with the `shortlived` profile, an ECDSA P-384 key and the http-01 challenge through a web root. The subject alternative names SHALL be the public IP addresses the node announces: its IPv4 address and, when `public_ipv6` (ansible) or `PUBLIC_IPV6` (script) is set, that IPv6 address. They SHALL first request one certificate for all of those addresses. If that order fails, they SHALL request a certificate for the IPv4 address only, and SHALL then print a warning that names each announced address the certificate does not cover and states that clients reach that address over `ws://` only. A gateway with a hostname MUST keep its hostname certificate and MUST NOT get an IP certificate.
+On every gateway, with or without a hostname, the role and the script SHALL request a certificate from Let's Encrypt with the `shortlived` profile, an ECDSA P-384 key and the http-01 challenge through a web root. The subject alternative names SHALL be the public IP addresses the node announces: its IPv4 address and, when `public_ipv6` (ansible) or `PUBLIC_IPV6` (script) is set, that IPv6 address. They SHALL first request one certificate for all of those addresses. If that order fails, they SHALL request a certificate for the IPv4 address only. A gateway with a hostname MUST also keep its certbot hostname certificate. A failed IP certificate request MUST fail the run, and there MUST be no setting that skips the IP certificate.
 
 #### Scenario: A hostless gateway gets a trusted certificate on every supported distro
 - **WHEN** the role runs on Ubuntu 22.04, 24.04 or 26.04, or on Debian 12 or 13, with no hostname and port 80 reachable
@@ -38,15 +38,19 @@ On a gateway without a hostname the role and the script SHALL request a certific
 
 #### Scenario: A failed IPv6 challenge falls back to IPv4 only
 - **WHEN** the order for the IPv4 and IPv6 addresses fails because the IPv6 challenge fails
-- **THEN** the gateway gets a certificate for the IPv4 address only, announces only that address in `wss_covered_ips`, and the run prints a warning that names the IPv6 address
+- **THEN** the gateway gets a certificate for the IPv4 address only, the node does not announce its WSS port, and the run fails with an error that names the IPv6 address
 
-#### Scenario: A hostname gateway is not changed
+#### Scenario: A hostname gateway gets both certificates
 - **WHEN** the role runs on a gateway with a hostname
-- **THEN** it keeps the hostname certificate and requests no IP certificate
+- **THEN** it keeps the certbot hostname certificate and also gets an IP certificate
+
+#### Scenario: A failed IP certificate request fails the run
+- **WHEN** the IPv4-only request also fails
+- **THEN** the run fails for that host
 
 ### Requirement: The port 80 vhost serves the http-01 challenge for the IP addresses
 
-On a gateway without a hostname the role and the script SHALL add a default HTTP server on port 80 for the node's IP addresses with its own web root (`/var/www/nym-ip`). In every port 80 server block they write, for a hostname or for IP addresses, `location ^~ /.well-known/acme-challenge/` MUST be present and MUST take precedence over the location that proxies the landing page to `127.0.0.1:8080`.
+On every gateway the role and the script SHALL add a default HTTP server on port 80 for the node's IP addresses with its own web root (`/var/www/nym-ip`). In every port 80 server block they write, for a hostname or for IP addresses, `location ^~ /.well-known/acme-challenge/` MUST be present and MUST take precedence over the location that proxies the landing page to `127.0.0.1:8080`.
 
 #### Scenario: The challenge path is served by nginx on a WireGuard gateway
 - **WHEN** a file `probe` exists in the challenge directory of a gateway that serves HTTPS on 8443 and proxies port 80 to nym-node
@@ -66,15 +70,35 @@ The role and the script SHALL install a systemd timer that runs `lego renew` wit
 
 ### Requirement: The vhosts use the IP certificate and the node announces only after it exists
 
-On a gateway without a hostname the HTTPS vhost and the WSS vhost SHALL use the IP certificate and SHALL be the default servers of their ports. The node SHALL announce its WSS port, its `wss_covered_ips` and its `https_port` only after the certificate exists. `wss_covered_ips` MUST list exactly the addresses in the issued certificate. `https_port` MUST equal the port nginx serves HTTPS on (443 or 8443, from `nginx_https_port` or `HTTPS_PORT`). The role MUST NOT pass the new flags to a nym-node version that does not know them.
+On every gateway the HTTPS vhost and the WSS vhost with the IP certificate SHALL be the default servers of their ports, because rustls sends no SNI for an IP address. On a gateway with a hostname, a second HTTPS vhost and a second WSS vhost SHALL serve the hostname certificate under `server_name <hostname>`. The node SHALL announce its WSS port (`--announce-wss-port`) only after the certificate exists and covers every address the node announces. The node announces no new self-described field: clients and monitors read the announced IP addresses, hostname and WSS port that nym-node and nym-api already serve.
 
 #### Scenario: The announcement matches what nginx serves
 - **WHEN** the role has finished on a hostless WireGuard gateway with HTTPS on 8443
-- **THEN** `/api/v1/gateway/client-interfaces/mixnet-websockets` returns `wss_port` 9001, `wss_covered_ips` with the certificate's addresses and `https_port` 8443
+- **THEN** `/api/v1/gateway/client-interfaces/mixnet-websockets` returns `wss_port` 9001, and every address in the `ip_address` list of `/api/v1/host-information` is in the certificate's subject alternative names
+
+#### Scenario: nginx picks the certificate by SNI
+- **WHEN** a gateway with hostname `gateway.example` has both certificates
+- **THEN** `openssl s_client -connect <IP>:9001 -servername gateway.example` gets the hostname certificate, and the same command without `-servername` gets the IP certificate, on 9001 and on the HTTPS port
 
 #### Scenario: No certificate, no announcement
 - **WHEN** certificate issuance fails on a hostless gateway
-- **THEN** the node announces no WSS port and no covered addresses, and clients keep the `ws://` path
+- **THEN** the node announces no WSS port, and clients keep the `ws://` path
+
+### Requirement: The certificate covers every announced address of a node that announces WSS
+
+A node SHALL either announce its IP addresses and have no IP certificate, or announce its IP addresses and have an IP certificate that covers all of them. A certificate that covers only some of the announced addresses is an operator error. When the tooling can check the coverage and the certificate leaves out an announced address, it MUST NOT announce the WSS port and MUST fail the run with an error that names each uncovered address and tells the operator to open `tcp/80` on it and run again, or to stop announcing it. The ansible nginx role records the error in the fact `ip_cert_uncovered_error`, and the post tasks of `deploy.yml` fail the host at the end of the play, so the roles after nginx still run. `setup-nginx-proxy-wss.sh` prints the error to stderr and exits with 1 at the end, before the handover exit code 3. The tooling keeps the list of covered addresses (`ip_cert_covered` in ansible, `COVERED_IPS` in the script) for the `-d` arguments of the lego renewal. The network monitor penalises a gateway whose announced address fails a validated `wss://` handshake (`add-gateway-tls-config-score`).
+
+#### Scenario: An IPv4-only certificate fails the ansible play
+- **WHEN** the role runs on a gateway that announces `1.2.3.4` and `2001:db8::1` and the certificate covers only `1.2.3.4`
+- **THEN** the role does not announce the WSS port, the roles after nginx run, and the play fails for that host with an error that names `2001:db8::1`
+
+#### Scenario: An IPv4-only certificate fails the script
+- **WHEN** `setup-nginx-proxy-wss.sh` runs on the same gateway
+- **THEN** it prints an error that names `2001:db8::1` to stderr, does not announce the WSS port, and exits with 1, also when it would otherwise exit with the handover code 3
+
+#### Scenario: Full coverage announces WSS
+- **WHEN** the certificate covers every announced address
+- **THEN** the tooling announces `--announce-wss-port 9001` and the run succeeds
 
 ### Requirement: Operators get an upgrade guide with a validation step
 
@@ -82,4 +106,4 @@ The operator changelog SHALL carry an upgrade guide for this change with a "Manu
 
 #### Scenario: The guide tells the operator how to confirm the certificate
 - **WHEN** an operator follows either tab to the end
-- **THEN** the validation step has checked the listening ports with `ss -lntup`, the lego version, the renewal timer, the certificate with `openssl s_client -verify_ip`, and the announced fields with a request to the node's `mixnet-websockets` endpoint
+- **THEN** the validation step has checked the listening ports with `ss -lntup`, the lego version, the renewal timer, the certificate with `openssl s_client -verify_ip`, the announced WSS port with a request to the node's `mixnet-websockets` endpoint, and the announced addresses with a request to its `host-information` endpoint

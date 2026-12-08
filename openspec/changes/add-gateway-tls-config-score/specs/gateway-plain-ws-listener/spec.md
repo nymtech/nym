@@ -24,12 +24,12 @@ When `ws_localhost_only` is true and nginx does not serve a valid WSS certificat
 
 ### Requirement: Every announced address is reachable over a transport the gateway announces
 
-A gateway MUST NOT announce an address that is unreachable over every client transport it announces. When the plain client WebSocket listener is bound to localhost, every address the gateway announces MUST be covered by its WSS certificate: by the hostname certificate for a gateway with a hostname, or by an entry in `wss_covered_ips` for a gateway without one.
+A gateway MUST NOT announce an address that is unreachable over every client transport it announces. When the plain client WebSocket listener is bound to localhost, every address the gateway announces MUST be covered by its WSS certificate. A gateway that announces a wss port must already have an IP certificate that covers every announced address, or no IP certificate (capability `gateway-ip-certificates`), and clients try `wss://` at an announced address first.
 
-The ansible nym role SHALL refuse `ws_localhost_only` on a gateway without a hostname while any announced address (`public_ip`, and `public_ipv6` when set) is not in `wss_covered_ips`: the play MUST fail for that host with a message that names each uncovered address, and the listener MUST stay on its public bind address. `setup-nginx-proxy-wss.sh` (with `WS_LOCALHOST_ONLY=true`) and `nym-node-cli.py` (with `--ws-localhost-only`) SHALL make the same check, print the same message, exit with a non-zero status and leave the listener public.
+The ansible nym role SHALL refuse `ws_localhost_only` while the IP certificate does not cover every announced address (`public_ip`, and `public_ipv6` when set), as the role's `ip_cert_covered` fact records it: the play MUST fail for that host with a message that names each uncovered address, and the listener MUST stay on its public bind address. `setup-nginx-proxy-wss.sh` (with `WS_LOCALHOST_ONLY=true`) and `nym-node-cli.py` (with `--ws-localhost-only`) SHALL make the same check, print the same message, exit with a non-zero status and leave the listener public.
 
 #### Scenario: An IPv4-only certificate with an announced IPv6 address is refused
-- **WHEN** the role runs with `ws_localhost_only: true` on a hostless gateway that announces `1.2.3.4` and `2001:db8::1` and whose certificate covers only `1.2.3.4`
+- **WHEN** the role runs with `ws_localhost_only: true` on a gateway that announces `1.2.3.4` and `2001:db8::1` and whose certificate covers only `1.2.3.4`
 - **THEN** the play fails for that host, the message names `2001:db8::1`, and the client listener is still public
 
 #### Scenario: The same gateway passes after it stops announcing the uncovered address
@@ -37,15 +37,11 @@ The ansible nym role SHALL refuse `ws_localhost_only` on a gateway without a hos
 - **THEN** the play passes and the client listener is on `127.0.0.1:9000`
 
 #### Scenario: The same gateway passes after the certificate covers both addresses
-- **WHEN** the operator opens `tcp/80` on the IPv6 address, the role gets a certificate for both addresses, and `wss_covered_ips` lists both
+- **WHEN** the operator opens `tcp/80` on the IPv6 address and the role gets a certificate that covers both addresses
 - **THEN** the play passes and the client listener is on `127.0.0.1:9000`
 
-#### Scenario: A hostname gateway is not refused
-- **WHEN** the role runs with `ws_localhost_only: true` on a gateway with a hostname and a valid hostname certificate, and an empty `wss_covered_ips`
-- **THEN** the play passes, because the hostname certificate covers the WSS path on every announced address
-
 #### Scenario: The manual tools refuse the same case
-- **WHEN** an operator runs `nym-node-cli.py install --ws-localhost-only --public-ip 1.2.3.4 --public-ipv6 2001:db8::1` on a hostless gateway whose certificate covers only `1.2.3.4`
+- **WHEN** an operator runs `nym-node-cli.py install --ws-localhost-only --public-ip 1.2.3.4 --public-ipv6 2001:db8::1` on a gateway whose certificate covers only `1.2.3.4`
 - **THEN** the tool exits with a non-zero status, names `2001:db8::1`, and does not change the node's bind address
 
 ### Requirement: Default exposure of the plain ws listener

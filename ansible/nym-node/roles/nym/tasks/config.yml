@@ -8,19 +8,22 @@
 
 - name: Set public IP address
   set_fact:
-    public_ip: "{{ ipv4.stdout | default(ansible_default_ipv4.address) }}"
+    public_ip: "{{ ipv4.stdout | default(ansible_default_ipv4.address, true) }}"
 
 - name: Initialize nym node
   # --hostname is passed whenever one is set. --landing-page-assets-path follows
-  # the nginx role (every gateway with a hostname, or a mixnode with nginx_enabled=true)
+  # the nginx role (every gateway, or a mixnode with nginx_enabled=true), and points at
+  # the hostname web root, or at the IP web root on a node without a hostname
   # --wireguard-enabled is always passed and forced false on mixnodes, so -w also
-  # corrects existing configs. --announce-wss-port is gateway-only. WSS is announced
-  # when nginx runs, or set announce_wss=true for an external WSS proxy
+  # corrects existing configs. --announce-wss-port is gateway-only. Here it is passed only
+  # with announce_wss=true, for an operator who runs their own WSS proxy. Otherwise the
+  # nginx role announces WSS (announce_tls.yml) once the IP address certificate exists and
+  # covers every announced address
   command:
     cmd: >
       {{ nym_install_dir }}/nym-node run
       --mode {{ mode }}
-      --public-ips {{ public_ip }}
+      --public-ips {{ public_ip }}{{ (',' ~ public_ipv6) if (public_ipv6 | default('') | length > 0) else '' }}
       --http-bind-address {{ http_bind_address }}
       --mixnet-bind-address {{ mixnet_bind_address }}
       --location {{ location }}
@@ -30,10 +33,10 @@
 
       {% if hostname | default('') | length > 0 %}--hostname {{ hostname }}{% endif %}
       --wireguard-enabled {{ (mode != 'mixnode' and (wireguard_enabled | default(false) | bool)) | ternary('true','false') }}
-      {% if (nginx_enabled | default(mode != 'mixnode') | bool) and (hostname | default('') | length > 0) %}--landing-page-assets-path {{ landing_page_assets_base_dir }}/{{ hostname }}/{% endif %}
+      {% if nginx_enabled | default(mode != 'mixnode') | bool %}--landing-page-assets-path {{ landing_page_assets_base_dir }}/{{ hostname if (hostname | default('') | length > 0) else 'nym-ip' }}/{% endif %}
       {% if nym_write_flag %}-w{% endif %}
       {% if nym_init_only_flag %}--init-only{% endif %}
-      {% if mode != 'mixnode' and (announce_wss | default((nginx_enabled | default(mode != 'mixnode') | bool) and (hostname | default('') | length > 0)) | bool) %}--announce-wss-port {{ wss_port }}{% endif %}
+      {% if mode != 'mixnode' and (announce_wss | default(false) | bool) %}--announce-wss-port {{ wss_port }}{% endif %}
 
 
 - name: Update nym description

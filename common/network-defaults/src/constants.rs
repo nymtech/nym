@@ -30,6 +30,10 @@ pub mod deprecated {
 
     // NYM-NODE
     pub const DEFAULT_NYM_NODE_HTTP_PORT: u16 = 8080;
+
+    /// The port of the HTTPS site nginx serves in front of the node HTTP API. It is not 443, so
+    /// that it never conflicts with nym-bridge on 443.
+    pub const DEFAULT_NYM_NODE_HTTPS_PROXY_PORT: u16 = 8443;
 }
 
 pub mod nyx {

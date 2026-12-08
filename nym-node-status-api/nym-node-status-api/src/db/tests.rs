@@ -554,7 +554,8 @@ fn test_scraper_node_info_contact_addresses_https_ports_and_ipv6() {
     assert!(addresses.contains(&"http://[2001:db8::1]:8080".to_string()));
     assert!(addresses.contains(&"https://[2001:db8::1]:8443".to_string()));
     let position = |url: &str| addresses.iter().position(|address| address == url);
-    assert!(position("https://1.1.1.1") < position("https://1.1.1.1:8443"));
+    assert!(position("https://1.1.1.1:8443") < position("https://1.1.1.1"));
+    assert!(position("https://[2001:db8::1]:8443") < position("https://[2001:db8::1]"));
 
     let custom_port = ScraperNodeInfo {
         http_api_port: Some(9999),

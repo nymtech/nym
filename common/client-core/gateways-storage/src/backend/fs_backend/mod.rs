@@ -221,10 +221,7 @@ mod tests {
         gateway_seed: u64,
         generation_id: Option<GenerationId>,
     ) -> GatewayRegistration {
-        let listeners = GatewayListeners {
-            primary: "ws://127.0.0.1:9000".parse().unwrap(),
-            fallback: None,
-        };
+        let listeners = GatewayListeners::single("ws://127.0.0.1:9000".parse().unwrap());
         GatewayDetails::Remote(RemoteGatewayDetails {
             gateway_id: *dummy_ed25519_keypair(gateway_seed).public_key(),
             shared_key: shared_key(1),
@@ -290,5 +287,92 @@ mod tests {
 
         assert!(!store.has_gateway_details(&gateway_id).await.unwrap());
         assert!(store.active_gateway().await.unwrap().registration.is_none());
+    }
+
+    #[tokio::test]
+    async fn six_listeners_round_trip_through_sqlite() {
+        let store = in_memory_store().await;
+        let listeners = [
+            "wss://[2001:db8::1]:9001/",
+            "wss://1.2.3.4:9001/",
+            "wss://gateway.example:9001/",
+            "ws://[2001:db8::1]:9000/",
+            "ws://1.2.3.4:9000/",
+            "ws://gateway.example:9000/",
+        ];
+        let registration: GatewayRegistration = GatewayDetails::Remote(RemoteGatewayDetails {
+            gateway_id: *dummy_ed25519_keypair(1).public_key(),
+            shared_key: shared_key(1),
+            published_data: GatewayPublishedData::new(
+                GatewayListeners::new(listeners.iter().map(|url| url.parse().unwrap()).collect())
+                    .unwrap(),
+            ),
+            generation_id: None,
+        })
+        .into();
+        store.store_gateway_details(&registration).await.unwrap();
+
+        let gateway_id = registration.gateway_id().to_base58_string();
+        let GatewayDetails::Remote(loaded) = store
+            .load_gateway_details(&gateway_id)
+            .await
+            .unwrap()
+            .details
+        else {
+            panic!("expected a remote gateway")
+        };
+        let loaded: Vec<&str> = loaded
+            .published_data
+            .listeners
+            .entries()
+            .map(url::Url::as_str)
+            .collect();
+        assert_eq!(loaded, listeners);
+
+        // the columns an older client reads hold the first two entries
+        let (gateway_listener, fallback_listener): (String, Option<String>) = sqlx::query_as(
+            "SELECT gateway_listener, fallback_listener FROM remote_gateway_details WHERE gateway_id_bs58 = ?",
+        )
+        .bind(&gateway_id)
+        .fetch_one(&store.manager.connection_pool)
+        .await
+        .unwrap();
+        assert_eq!(gateway_listener, listeners[0]);
+        assert_eq!(fallback_listener.as_deref(), Some(listeners[1]));
+    }
+
+    #[tokio::test]
+    async fn a_row_written_without_additional_listeners_loads_as_its_pair() {
+        let store = in_memory_store().await;
+        let registration = remote_registration(1, None);
+        store.store_gateway_details(&registration).await.unwrap();
+        let gateway_id = registration.gateway_id().to_base58_string();
+
+        // what an older client writes: no value in the new column
+        sqlx::query(
+            "UPDATE remote_gateway_details SET gateway_listener = ?, fallback_listener = ?, additional_listeners = NULL WHERE gateway_id_bs58 = ?",
+        )
+        .bind("wss://1.2.3.4:9001")
+        .bind("ws://1.2.3.4:9000")
+        .bind(&gateway_id)
+        .execute(&store.manager.connection_pool)
+        .await
+        .unwrap();
+
+        let GatewayDetails::Remote(loaded) = store
+            .load_gateway_details(&gateway_id)
+            .await
+            .unwrap()
+            .details
+        else {
+            panic!("expected a remote gateway")
+        };
+        let loaded: Vec<&str> = loaded
+            .published_data
+            .listeners
+            .entries()
+            .map(url::Url::as_str)
+            .collect();
+        assert_eq!(loaded, ["wss://1.2.3.4:9001/", "ws://1.2.3.4:9000/"]);
     }
 }

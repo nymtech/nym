@@ -304,6 +304,13 @@ pub struct GatewayConnectionWasm {
     /// How long we're willing to wait for a response to a message sent to the gateway,
     /// before giving up on it.
     pub gateway_response_timeout_ms: u32,
+
+    /// Time limit for one gateway listener, from the start of the connection to the open event.
+    /// After it the client tries the next listener.
+    pub listener_connect_timeout_ms: u32,
+
+    /// Time limit for an IPv6 listener when the client also dials IPv4.
+    pub ipv6_listener_connect_timeout_ms: u32,
 }
 
 impl Default for GatewayConnectionWasm {
@@ -318,6 +325,14 @@ impl From<GatewayConnectionWasm> for ConfigGatewayConnection {
             gateway_response_timeout: Duration::from_millis(
                 gateway_connection.gateway_response_timeout_ms as u64,
             ),
+            listener_connect_timeout: Duration::from_millis(
+                gateway_connection.listener_connect_timeout_ms as u64,
+            ),
+            ipv6_listener_connect_timeout: Duration::from_millis(
+                gateway_connection.ipv6_listener_connect_timeout_ms as u64,
+            ),
+            // the wasm configuration does not expose the address family yet
+            ..Default::default()
         }
     }
 }
@@ -327,6 +342,11 @@ impl From<ConfigGatewayConnection> for GatewayConnectionWasm {
         GatewayConnectionWasm {
             gateway_response_timeout_ms: gateway_connection.gateway_response_timeout.as_millis()
                 as u32,
+            listener_connect_timeout_ms: gateway_connection.listener_connect_timeout.as_millis()
+                as u32,
+            ipv6_listener_connect_timeout_ms: gateway_connection
+                .ipv6_listener_connect_timeout
+                .as_millis() as u32,
         }
     }
 }

@@ -51,4 +51,10 @@ pub enum BadGateway {
         #[source]
         source: url::ParseError,
     },
+
+    #[error("the stored listeners are not a valid list: {source}")]
+    InvalidListenerList {
+        #[source]
+        source: nym_gateway_client::client::GatewayListenersError,
+    },
 }

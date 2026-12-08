@@ -1,5 +1,5 @@
 #[cfg(not(target_arch = "wasm32"))]
-use crate::client::GatewayListeners;
+use crate::client::{config::Connection, GatewayListeners};
 use crate::error::GatewayClientError;
 
 use nym_http_api_client::HickoryDnsResolver;
@@ -130,37 +130,32 @@ async fn connect_async_inner(
     }
 }
 
+/// Tries each listener in order, each with its own time limit. Any error, in TCP, TLS or the
+/// WebSocket upgrade, or a timeout moves to the next listener.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn connect_async_with_fallback(
-    endpoints: &GatewayListeners,
-    use_hickory_dns_resolver: bool,
+pub(crate) async fn connect_to_listeners(
+    listeners: &GatewayListeners,
+    connection: &Connection,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), GatewayClientError> {
-    match connect_async_inner(
-        endpoints.primary.as_ref(),
-        use_hickory_dns_resolver,
-        #[cfg(unix)]
-        connection_fd_callback.clone(),
-    )
-    .await
-    {
-        Ok(inner) => Ok(inner),
-        Err(e) => {
-            if let Some(fallback) = &endpoints.fallback {
-                tracing::warn!(
-                    "Main endpoint failed {} : {e}, trying fallback : {fallback}",
-                    endpoints.primary
-                );
-                connect_async_inner(
-                    fallback.as_ref(),
-                    use_hickory_dns_resolver,
-                    #[cfg(unix)]
-                    connection_fd_callback,
-                )
-                .await
-            } else {
-                Err(e)
-            }
-        }
+    let mut failures = Vec::new();
+    for listener in listeners.entries() {
+        let limit = listeners.connect_timeout(listener, connection);
+        let attempt = connect_async_inner(
+            listener.as_str(),
+            connection.use_hickory_dns,
+            #[cfg(unix)]
+            connection_fd_callback.clone(),
+        );
+        let failure = match tokio::time::timeout(limit, attempt).await {
+            Ok(Ok(connected)) => return Ok(connected),
+            Ok(Err(err)) => err.to_string(),
+            Err(_) => format!("timed out after {limit:?}"),
+        };
+        tracing::warn!("could not connect to gateway listener {listener}: {failure}");
+        failures.push(format!("{listener}: {failure}"));
     }
+    Err(GatewayClientError::NoListenerConnected {
+        failures: failures.join("; "),
+    })
 }

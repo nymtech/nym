@@ -6,7 +6,7 @@ use crate::init::types::RegistrationResult;
 use futures::{SinkExt, StreamExt};
 use nym_crypto::asymmetric::ed25519;
 use nym_gateway_client::client::{GatewayListeners, InitGatewayClient};
-use nym_topology::node::RoutingNode;
+use nym_topology::node::{ListenerOptions, RoutingNode};
 use nym_validator_client::UserAgent;
 use nym_validator_client::client::{IdentityKeyRef, NymApiClientExt};
 use nym_validator_client::nym_nodes::SkimmedNodesWithMetadata;
@@ -47,7 +47,6 @@ const CONCURRENT_GATEWAYS_MEASURED: usize = 20;
 const MEASUREMENTS: usize = 3;
 const DEFAULT_NYM_API_RETRIES: usize = 3;
 
-#[cfg(not(target_arch = "wasm32"))]
 const CONN_TIMEOUT: Duration = Duration::from_millis(1500);
 const PING_TIMEOUT: Duration = Duration::from_millis(1000);
 
@@ -55,8 +54,8 @@ const PING_TIMEOUT: Duration = Duration::from_millis(1000);
 pub trait ConnectableGateway {
     fn node_id(&self) -> NodeId;
     fn identity(&self) -> ed25519::PublicKey;
-    fn clients_address(&self, prefer_ipv6: bool) -> Option<String>;
-    fn is_wss(&self) -> bool;
+    /// The listeners in the order the client dials them.
+    fn clients_addresses(&self, options: ListenerOptions) -> Vec<String>;
 }
 
 impl ConnectableGateway for RoutingNode {
@@ -68,15 +67,8 @@ impl ConnectableGateway for RoutingNode {
         self.identity_key
     }
 
-    fn clients_address(&self, prefer_ipv6: bool) -> Option<String> {
-        self.ws_entry_address(prefer_ipv6)
-    }
-
-    fn is_wss(&self) -> bool {
-        self.entry
-            .as_ref()
-            .map(|e| e.clients_wss_port.is_some())
-            .unwrap_or_default()
+    fn clients_addresses(&self, options: ListenerOptions) -> Vec<String> {
+        self.entry_listeners(options)
     }
 }
 
@@ -201,24 +193,56 @@ async fn connect(endpoint: &str) -> Result<WsConn, ClientCoreError> {
 
 #[cfg(target_arch = "wasm32")]
 async fn connect(endpoint: &str) -> Result<WsConn, ClientCoreError> {
-    JSWebsocket::new(endpoint).map_err(|_| ClientCoreError::GatewayJsConnectionFailure)
+    let mut stream =
+        JSWebsocket::new(endpoint).map_err(|_| ClientCoreError::GatewayJsConnectionFailure)?;
+    let failure = match wasmtimer::tokio::timeout(CONN_TIMEOUT, stream.wait_until_open()).await {
+        Ok(Ok(())) => return Ok(stream),
+        Ok(Err(_)) => ClientCoreError::GatewayJsConnectionFailure,
+        Err(_elapsed) => ClientCoreError::GatewayConnectionTimeout,
+    };
+    // dropping the socket does not close it, so a late open would leave it orphaned
+    if let Err(err) = stream.close(None, None).await {
+        debug!("could not close the websocket to {endpoint}: {err}");
+    }
+    Err(failure)
 }
 
-async fn measure_latency<G>(gateway: &G) -> Result<GatewayWithLatency<'_, G>, ClientCoreError>
+/// Connects to the first listener of the list that answers.
+async fn connect_to_first_listener<G>(
+    gateway: &G,
+    options: ListenerOptions,
+) -> Result<WsConn, ClientCoreError>
 where
     G: ConnectableGateway,
 {
-    let Some(addr) = gateway.clients_address(false) else {
-        return Err(ClientCoreError::UnsupportedEntry {
-            id: gateway.node_id(),
-            identity: gateway.identity().to_string(),
-        });
+    let mut last_error = ClientCoreError::UnsupportedEntry {
+        id: gateway.node_id(),
+        identity: gateway.identity().to_string(),
     };
-    trace!(
-        "establishing connection to {} ({addr})...",
-        gateway.identity(),
-    );
-    let mut stream = connect(&addr).await?;
+    for addr in gateway.clients_addresses(options) {
+        trace!(
+            "establishing connection to {} ({addr})...",
+            gateway.identity(),
+        );
+        match connect(&addr).await {
+            Ok(stream) => return Ok(stream),
+            Err(err) => {
+                debug!("could not connect to {addr}: {err}");
+                last_error = err;
+            }
+        }
+    }
+    Err(last_error)
+}
+
+async fn measure_latency<G>(
+    gateway: &G,
+    options: ListenerOptions,
+) -> Result<GatewayWithLatency<'_, G>, ClientCoreError>
+where
+    G: ConnectableGateway,
+{
+    let mut stream = connect_to_first_listener(gateway, options).await?;
 
     let mut results = Vec::new();
     for _ in 0..MEASUREMENTS {
@@ -275,8 +299,9 @@ pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
     rng: &mut R,
     gateways: &[G],
     must_use_tls: bool,
+    options: ListenerOptions,
 ) -> Result<G, ClientCoreError> {
-    let gateways = filter_by_tls(gateways, must_use_tls)?;
+    let gateways = filter_by_listeners(gateways, must_use_tls, options)?;
 
     info!(
         "choosing gateway by latency, pinging {} gateways ...",
@@ -288,7 +313,7 @@ pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
         .for_each_concurrent(CONCURRENT_GATEWAYS_MEASURED, |gateway| async {
             let id = gateway.identity();
             trace!("measuring latency to {id}...");
-            match measure_latency(gateway).await {
+            match measure_latency(gateway, options).await {
                 Ok(with_latency) => {
                     debug!("{id}: {:?}", with_latency.latency);
                     gateways_with_latency.lock().await.push(with_latency);
@@ -314,29 +339,31 @@ pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
     Ok(chosen.gateway.clone())
 }
 
-fn filter_by_tls<G: ConnectableGateway>(
+/// The gateways for which the listener rules leave at least one listener. With `must_use_tls` the
+/// rules leave out `ws://`, so a gateway without a WSS port has none.
+fn filter_by_listeners<G: ConnectableGateway>(
     gateways: &[G],
     must_use_tls: bool,
+    options: ListenerOptions,
 ) -> Result<Vec<&G>, ClientCoreError> {
-    if must_use_tls {
-        let filtered = gateways.iter().filter(|g| g.is_wss()).collect::<Vec<_>>();
+    let filtered = gateways
+        .iter()
+        .filter(|gateway| !gateway.clients_addresses(options).is_empty())
+        .collect::<Vec<_>>();
 
-        if filtered.is_empty() {
-            return Err(ClientCoreError::NoWssGateways);
-        }
-
-        Ok(filtered)
-    } else {
-        Ok(gateways.iter().collect())
+    if filtered.is_empty() && must_use_tls {
+        return Err(ClientCoreError::NoWssGateways);
     }
+    Ok(filtered)
 }
 
 pub(super) fn uniformly_random_gateway<R: Rng>(
     rng: &mut R,
     gateways: &[RoutingNode],
     must_use_tls: bool,
+    options: ListenerOptions,
 ) -> Result<RoutingNode, ClientCoreError> {
-    filter_by_tls(gateways, must_use_tls)?
+    filter_by_listeners(gateways, must_use_tls, options)?
         .choose(rng)
         .ok_or(ClientCoreError::NoGatewaysOnNetwork)
         .map(|&r| r.clone())

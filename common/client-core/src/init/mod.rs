@@ -16,12 +16,13 @@ use crate::init::helpers::{
 };
 use crate::init::types::{
     GatewaySelectionSpecification, GatewaySetup, InitialisationResult, SelectedGateway,
+    listener_options,
 };
 use nym_client_core_gateways_storage::{GatewayDetails, GatewayRegistration};
 use nym_client_core_gateways_storage::{GatewayPublishedData, GatewaysDetailsStore, GenerationId};
 use nym_crypto::rng::os_rng;
 use nym_gateway_client::client::InitGatewayClient;
-use nym_topology::node::RoutingNode;
+use nym_topology::node::{AddressFamily, RoutingNode};
 use rand::CryptoRng;
 use serde::Serialize;
 #[cfg(unix)]
@@ -74,25 +75,32 @@ where
         GatewaySelectionSpecification::UniformRemote {
             must_use_tls,
             no_hostname,
+            address_family,
         } => {
-            let gateway = uniformly_random_gateway(&mut rng, &available_gateways, must_use_tls)?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?
+            let options = listener_options(must_use_tls, no_hostname, address_family);
+            let gateway =
+                uniformly_random_gateway(&mut rng, &available_gateways, must_use_tls, options)?;
+            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?
         }
         GatewaySelectionSpecification::RemoteByLatency {
             must_use_tls,
             no_hostname,
+            address_family,
         } => {
+            let options = listener_options(must_use_tls, no_hostname, address_family);
             let gateway =
-                choose_gateway_by_latency(&mut rng, &available_gateways, must_use_tls).await?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?
+                choose_gateway_by_latency(&mut rng, &available_gateways, must_use_tls, options)
+                    .await?;
+            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?
         }
         GatewaySelectionSpecification::Specified {
             must_use_tls,
             no_hostname,
+            address_family,
             identity,
         } => {
             let gateway = get_specified_gateway(&identity, &available_gateways, must_use_tls)?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?
+            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?
         }
         GatewaySelectionSpecification::Custom {
             gateway_identity,
@@ -230,6 +238,7 @@ pub async fn refresh_gateway_published_data<D>(
     available_gateways: Vec<RoutingNode>,
     must_use_tls: bool,
     no_hostname: bool,
+    address_family: AddressFamily,
 ) -> Result<(), ClientCoreError>
 where
     D: GatewaysDetailsStore,
@@ -238,7 +247,8 @@ where
     tracing::trace!("Updating gateway details : {gateway_id}");
 
     let gateway = get_specified_gateway(&gateway_id, &available_gateways, must_use_tls)?;
-    let selected_gateway = SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?;
+    let selected_gateway =
+        SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?;
 
     let new_gateway_listeners = match selected_gateway {
         SelectedGateway::Remote {

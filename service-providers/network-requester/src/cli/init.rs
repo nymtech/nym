@@ -32,10 +32,13 @@ impl InitialisableClient for CliNetworkRequesterClient {
     }
 
     fn construct_config(init_args: &Self::InitArgs) -> Self::Config {
-        override_config(
+        let mut config = override_config(
             Config::new(&init_args.common_args.id),
             OverrideConfig::from(init_args.clone()),
-        )
+        );
+        config.base.debug.gateway_connection.address_family =
+            init_args.common_args.address_family.unwrap_or_default();
+        config
     }
 }
 

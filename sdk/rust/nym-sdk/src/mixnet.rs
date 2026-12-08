@@ -101,6 +101,7 @@ pub use nym_client_core::client::key_manager::persistence::{KeySecret, Passphras
 /// Database key for [`StoragePaths::with_database_key`].
 #[cfg(feature = "fs-storage")]
 pub use nym_sqlcipher::DatabaseKey;
+pub use nym_topology::node::AddressFamily;
 #[cfg(feature = "fs-storage")]
 pub use paths::StoragePaths;
 pub use sink::{MixnetMessageSink, MixnetMessageSinkTranslator};

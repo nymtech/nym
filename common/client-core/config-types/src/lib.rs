@@ -6,6 +6,7 @@ use nym_config::serde_helpers::{de_maybe_stringified, ser_maybe_stringified};
 use nym_sphinx_addressing::Recipient;
 use nym_sphinx_params::{PacketSize, PacketType};
 use nym_statistics_common::types::SessionType;
+use nym_topology::node::AddressFamily;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::num::{NonZero, NonZeroUsize};
@@ -40,6 +41,8 @@ const DEFAULT_MAX_STARTUP_TOPOLOGY_WAITING_PERIOD: Duration = Duration::from_sec
 // bought bandwidth tokens to not have time to be spent; Once we remove the gateway from the
 // bandwidth bridging protocol, we can come back to a smaller timeout value
 const DEFAULT_GATEWAY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const DEFAULT_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const DEFAULT_IPV6_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 
 const DEFAULT_COVER_TRAFFIC_PRIMARY_SIZE_RATIO: f64 = 0.70;
 
@@ -171,6 +174,11 @@ impl Config {
 
     pub fn with_forget_me(mut self, forget_me: ForgetMe) -> Self {
         self.debug.forget_me = forget_me;
+        self
+    }
+
+    pub fn with_address_family(mut self, address_family: AddressFamily) -> Self {
+        self.debug.gateway_connection.address_family = address_family;
         self
     }
 
@@ -514,12 +522,28 @@ pub struct GatewayConnection {
     /// before giving up on it.
     #[serde(with = "humantime_serde")]
     pub gateway_response_timeout: Duration,
+
+    /// The IP address families the client dials on its gateway: `ipv4-only`, `ipv4-and-ipv6`
+    /// (IPv6 first) or `ipv6-only`.
+    pub address_family: AddressFamily,
+
+    /// Time limit for one gateway listener, from the TCP connect to the end of the WebSocket
+    /// upgrade. After it the client tries the next listener.
+    #[serde(with = "humantime_serde")]
+    pub listener_connect_timeout: Duration,
+
+    /// Time limit for an IPv6 listener when the client also dials IPv4.
+    #[serde(with = "humantime_serde")]
+    pub ipv6_listener_connect_timeout: Duration,
 }
 
 impl Default for GatewayConnection {
     fn default() -> Self {
         GatewayConnection {
             gateway_response_timeout: DEFAULT_GATEWAY_RESPONSE_TIMEOUT,
+            address_family: AddressFamily::default(),
+            listener_connect_timeout: DEFAULT_LISTENER_CONNECT_TIMEOUT,
+            ipv6_listener_connect_timeout: DEFAULT_IPV6_LISTENER_CONNECT_TIMEOUT,
         }
     }
 }

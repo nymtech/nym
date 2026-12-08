@@ -165,14 +165,15 @@ impl StorageManager {
     ) -> Result<(), sqlx::Error> {
         sqlx::query!(
             r#"
-                INSERT INTO remote_gateway_details(gateway_id_bs58, derived_aes256_gcm_siv_key, generation_id, gateway_listener, fallback_listener, expiration_timestamp)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO remote_gateway_details(gateway_id_bs58, derived_aes256_gcm_siv_key, generation_id, gateway_listener, fallback_listener, additional_listeners, expiration_timestamp)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             "#,
             remote.gateway_id_bs58,
             remote.derived_aes256_gcm_siv_key,
             remote.generation_id,
             remote.published_data.gateway_listener,
             remote.published_data.fallback_listener,
+            remote.published_data.additional_listeners,
             remote.published_data.expiration_timestamp
         )
             .execute(&self.connection_pool)
@@ -187,10 +188,11 @@ impl StorageManager {
     ) -> Result<(), sqlx::Error> {
         sqlx::query!(
             r#"
-                UPDATE remote_gateway_details SET gateway_listener = ?, fallback_listener = ?, expiration_timestamp = ? WHERE gateway_id_bs58 = ?
+                UPDATE remote_gateway_details SET gateway_listener = ?, fallback_listener = ?, additional_listeners = ?, expiration_timestamp = ? WHERE gateway_id_bs58 = ?
             "#,
             published_data.gateway_listener,
             published_data.fallback_listener,
+            published_data.additional_listeners,
             published_data.expiration_timestamp,
             gateway_id_bs58
         )

@@ -4,7 +4,7 @@
 use crate::console_log;
 use futures::{Sink, Stream};
 use gloo_net::websocket::futures::WebSocket;
-use gloo_net::websocket::{Message, WebSocketError};
+use gloo_net::websocket::{Message, State, WebSocketError};
 use gloo_utils::errors::JsError;
 use std::fmt::{self, Formatter};
 use std::io;
@@ -38,6 +38,17 @@ fn try_from_tungstenite_message(msg: WsMessage) -> Result<gloo_net::websocket::M
     }
 }
 
+/// Whether the page or worker that runs this code was loaded over HTTPS. A browser blocks a plain
+/// `ws://` connection from such a page. Outside a browser (no `location`) this is `false`.
+pub fn page_is_https() -> bool {
+    let global = js_sys::global();
+    js_sys::Reflect::get(&global, &"location".into())
+        .and_then(|location| js_sys::Reflect::get(&location, &"protocol".into()))
+        .ok()
+        .and_then(|protocol| protocol.as_string())
+        .is_some_and(|protocol| protocol == "https:")
+}
+
 // Safety: when compiled to wasm32 everything is going to be running on a single thread and so there
 // is no shared memory right now.
 //
@@ -57,8 +68,19 @@ pub struct JSWebsocket {
 impl JSWebsocket {
     pub fn new(url: &str) -> Result<Self, JsError> {
         let inner = WebSocket::open(url)?;
-        console_log!("Websocket to {:?} is now open!", url);
+        console_log!("Opening websocket to {:?}", url);
         Ok(JSWebsocket { inner })
+    }
+
+    /// Waits for the open event or the error event of the socket.
+    pub async fn wait_until_open(&mut self) -> Result<(), WsError> {
+        futures::future::poll_fn(|cx| Pin::new(&mut self.inner).poll_ready(cx))
+            .await
+            .map_err(map_ws_error)?;
+        match self.inner.state() {
+            State::Open => Ok(()),
+            _ => Err(WsError::ConnectionClosed),
+        }
     }
 
     pub async fn close(self, code: Option<u16>, reason: Option<&str>) -> Result<(), JsError> {

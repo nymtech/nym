@@ -3,7 +3,8 @@
 
 use crate::commands::CliSocks5Client;
 use crate::config::{
-    default_config_directory, default_config_filepath, default_data_directory, Config,
+    default_config_directory, default_config_filepath, default_data_directory, BaseClientConfig,
+    Config,
 };
 use crate::{
     commands::{override_config, OverrideConfig},
@@ -40,6 +41,10 @@ impl InitialisableClient for CliSocks5Client {
         override_config(
             Config::new(&init_args.common_args.id, &init_args.provider.to_string()),
             OverrideConfig::from(init_args.clone()),
+        )
+        .with_base(
+            BaseClientConfig::with_address_family,
+            init_args.common_args.address_family.unwrap_or_default(),
         )
     }
 }

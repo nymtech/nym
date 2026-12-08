@@ -15,6 +15,7 @@ use crate::{
 use nym_client_core_gateways_storage::GatewayDetails;
 use nym_crypto::asymmetric::ed25519;
 use nym_topology::NymTopology;
+use nym_topology::node::AddressFamily;
 use nym_validator_client::UserAgent;
 use std::path::PathBuf;
 use tracing::info;
@@ -33,6 +34,11 @@ pub struct CommonClientAddGatewayArgs {
     /// Specifies whether the client will attempt to enforce tls connection to the desired gateway.
     #[clap(long)]
     pub force_tls_gateway: bool,
+
+    /// IP address families to dial on the gateway: ipv4-only, ipv4-and-ipv6 (IPv6 first) or
+    /// ipv6-only. Defaults to the value in the client configuration.
+    #[clap(long)]
+    pub address_family: Option<AddressFamily>,
 
     /// Specifies whether the new gateway should be determined based by latency as opposed to being chosen
     /// uniformly.
@@ -87,6 +93,9 @@ where
         Some(common_args.latency_based_selection),
         common_args.force_tls_gateway,
         false,
+        common_args
+            .address_family
+            .unwrap_or(core.debug.gateway_connection.address_family),
     );
     tracing::debug!("Gateway selection specification: {selection_spec:?}");
 
@@ -170,7 +179,12 @@ where
         identity: gateway_details.gateway_id,
         active: common_args.set_active,
         typ: gateway_registration.details.typ().to_string(),
-        endpoint: Some(gateway_details.published_data.listeners.primary.clone()),
-        fallback_endpoint: gateway_details.published_data.listeners.fallback.clone(),
+        endpoint: Some(gateway_details.published_data.listeners.primary().clone()),
+        fallback_endpoint: gateway_details.published_data.listeners.fallback().cloned(),
+        additional_endpoints: gateway_details
+            .published_data
+            .listeners
+            .additional()
+            .to_vec(),
     })
 }

@@ -27,6 +27,7 @@ nym-pemstore = { workspace = true, optional = true }
 nym-sphinx-params = { workspace = true }
 nym-sphinx-addressing = { workspace = true }
 nym-statistics-common = { workspace = true }
+nym-topology = { workspace = true }
 
 
 [features]

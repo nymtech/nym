@@ -1,7 +1,7 @@
 // Copyright 2022-2023 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{connection_state::BuilderState, Config};
+use super::{connection_state::BuilderState, AddressFamily, Config};
 use crate::mixnet::native_client::{LegacyClient, MixnetClientInner};
 use crate::mixnet::{MixnetClient, Recipient};
 use crate::GatewayTransceiver;
@@ -319,10 +319,19 @@ where
         self
     }
 
-    /// Attempt to only choose a gateway with its IP address only, ignored if force_tls is set
+    /// Dial the gateway by its announced IP addresses only, without its hostname listeners.
     #[must_use]
     pub fn no_hostname(mut self, no_hostname: bool) -> Self {
         self.no_hostname = no_hostname;
+        self
+    }
+
+    /// The IP address families the client dials on its gateway. The default is IPv4 only;
+    /// `Ipv4AndIpv6` tries IPv6 first. Set it after [`Self::debug_config`], which replaces the
+    /// whole debug configuration.
+    #[must_use]
+    pub fn address_family(mut self, address_family: AddressFamily) -> Self {
+        self.config.debug_config.gateway_connection.address_family = address_family;
         self
     }
 
@@ -547,7 +556,7 @@ where
     /// Force the client to connect using wss protocol with the gateway.
     force_tls: bool,
 
-    /// Force the client to pick gateway IP and not hostname, ignored if force_tls is set
+    /// Dial the gateway by its announced IP addresses only, without its hostname listeners.
     no_hostname: bool,
 
     /// Allows passing an externally controlled shutdown handle.
@@ -751,6 +760,7 @@ where
             None,
             self.force_tls,
             self.no_hostname,
+            self.config.debug_config.gateway_connection.address_family,
         );
 
         let available_gateways = self.available_gateways().await?;
@@ -803,6 +813,7 @@ where
             available_gateways,
             self.force_tls,
             self.no_hostname,
+            self.config.debug_config.gateway_connection.address_family,
         )
         .await
     }

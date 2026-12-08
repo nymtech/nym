@@ -12,9 +12,11 @@ use nym_client_core_gateways_storage::{
 };
 use nym_crypto::asymmetric::ed25519;
 use nym_gateway_client::SharedSymmetricKey;
-use nym_gateway_client::client::{GatewayListeners, InitGatewayClient};
+use nym_gateway_client::client::{GatewayListeners, InitGatewayClient, listener_ip};
 use nym_sphinx::addressing::clients::Recipient;
-use nym_topology::node::RoutingNode;
+use nym_topology::node::{
+    AddressFamily, ListenerOptions, PLAIN_WS_LISTENERS_PERMITTED, RoutingNode,
+};
 use nym_validator_client::client::IdentityKey;
 use serde::Serialize;
 use std::fmt::{Debug, Display};
@@ -36,57 +38,75 @@ pub enum SelectedGateway {
     },
 }
 
+/// The listener rules for a client: `must_use_tls` leaves out the `ws://` entries, as phase 5 of
+/// the move to TLS on every gateway will for every client.
+pub fn listener_options(
+    must_use_tls: bool,
+    no_hostname: bool,
+    address_family: AddressFamily,
+) -> ListenerOptions {
+    ListenerOptions {
+        address_family,
+        no_hostname,
+        plain_ws: !must_use_tls && PLAIN_WS_LISTENERS_PERMITTED,
+    }
+}
+
+/// Applies the current rules to a stored listener list: the address family setting and the
+/// `ws://` rule may have changed since the client stored it. `None` when no entry is left.
+pub fn apply_listener_rules(
+    listeners: &GatewayListeners,
+    options: ListenerOptions,
+) -> Option<GatewayListeners> {
+    let rank = |url: &Url| options.listener_rank(url.scheme() == "wss", listener_ip(url));
+    let mut kept: Vec<Url> = listeners
+        .entries()
+        .filter(|url| rank(url).is_some())
+        .cloned()
+        .collect();
+    kept.sort_by_key(|url| rank(url));
+    GatewayListeners::new(kept).ok()
+}
+
 impl SelectedGateway {
     pub fn from_topology_node(
         node: RoutingNode,
         must_use_tls: bool,
         no_hostname: bool,
+        address_family: AddressFamily,
     ) -> Result<Self, ClientCoreError> {
-        // for now, let's use 'old' behaviour, if you want to change it, you can pass it up the enum stack yourself : )
-        let prefer_ipv6 = false;
-
-        let (gateway_listener, fallback_listener) = if must_use_tls {
-            let (maybe_primary, fallback) =
-                node.wss_entry_address_with_fallback(prefer_ipv6, no_hostname);
-            (
-                maybe_primary.ok_or(ClientCoreError::UnsupportedWssProtocol {
-                    gateway: node.identity_key.to_base58_string(),
-                })?,
-                fallback,
-            )
-        } else {
-            let (maybe_primary, fallback) =
-                node.ws_entry_address_with_fallback(prefer_ipv6, no_hostname);
-            (
-                maybe_primary.ok_or(ClientCoreError::UnsupportedEntry {
+        let gateway_id = node.identity_key.to_base58_string();
+        let raw_listeners =
+            node.entry_listeners(listener_options(must_use_tls, no_hostname, address_family));
+        if raw_listeners.is_empty() {
+            return Err(if must_use_tls {
+                ClientCoreError::UnsupportedWssProtocol {
+                    gateway: gateway_id,
+                }
+            } else {
+                ClientCoreError::UnsupportedEntry {
                     id: node.node_id,
-                    identity: node.identity_key.to_base58_string(),
-                })?,
-                fallback,
-            )
-        };
+                    identity: gateway_id,
+                }
+            });
+        }
 
-        let fallback_listener_url = fallback_listener.and_then(|address| {
-            Url::parse(&address)
-                .inspect_err(|err| {
-                    tracing::warn!("Malformed fallback listener, none will be used : {err}")
+        let listeners = raw_listeners
+            .into_iter()
+            .map(|raw_listener| {
+                Url::parse(&raw_listener).map_err(|source| ClientCoreError::MalformedListener {
+                    gateway_id: gateway_id.clone(),
+                    raw_listener,
+                    source,
                 })
-                .ok()
-        });
-
-        let gateway_listener_url =
-            Url::parse(&gateway_listener).map_err(|source| ClientCoreError::MalformedListener {
-                gateway_id: node.identity_key.to_base58_string(),
-                raw_listener: gateway_listener,
-                source,
-            })?;
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let gateway_listeners = GatewayListeners::new(listeners)
+            .map_err(|source| ClientCoreError::InvalidListenerList { gateway_id, source })?;
 
         Ok(SelectedGateway::Remote {
             gateway_id: node.identity_key,
-            gateway_listeners: GatewayListeners {
-                primary: gateway_listener_url,
-                fallback: fallback_listener_url,
-            },
+            gateway_listeners,
         })
     }
 
@@ -176,12 +196,14 @@ pub enum GatewaySelectionSpecification {
     UniformRemote {
         must_use_tls: bool,
         no_hostname: bool,
+        address_family: AddressFamily,
     },
 
     /// Should the new, remote, gateway be selected based on latency.
     RemoteByLatency {
         must_use_tls: bool,
         no_hostname: bool,
+        address_family: AddressFamily,
     },
 
     /// Gateway with this specific identity should be chosen.
@@ -189,6 +211,7 @@ pub enum GatewaySelectionSpecification {
     Specified {
         must_use_tls: bool,
         no_hostname: bool,
+        address_family: AddressFamily,
         identity: IdentityKey,
     },
 
@@ -205,6 +228,7 @@ impl Default for GatewaySelectionSpecification {
         GatewaySelectionSpecification::UniformRemote {
             must_use_tls: false,
             no_hostname: false,
+            address_family: AddressFamily::default(),
         }
     }
 }
@@ -215,22 +239,26 @@ impl GatewaySelectionSpecification {
         latency_based_selection: Option<bool>,
         must_use_tls: bool,
         no_hostname: bool,
+        address_family: AddressFamily,
     ) -> Self {
         if let Some(identity) = gateway_identity {
             GatewaySelectionSpecification::Specified {
                 identity,
                 must_use_tls,
                 no_hostname,
+                address_family,
             }
         } else if let Some(true) = latency_based_selection {
             GatewaySelectionSpecification::RemoteByLatency {
                 must_use_tls,
                 no_hostname,
+                address_family,
             }
         } else {
             GatewaySelectionSpecification::UniformRemote {
                 must_use_tls,
                 no_hostname,
+                address_family,
             }
         }
     }
@@ -367,6 +395,9 @@ pub struct InitResults {
     pub gateway_id: String,
     pub gateway_listener: String,
     pub fallback_listener: Option<String>,
+    /// Listeners 3 to 6.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_listeners: Vec<String>,
     pub gateway_registration: OffsetDateTime,
     pub address: Recipient,
 }
@@ -384,13 +415,19 @@ impl InitResults {
             identity_key: address.identity().to_base58_string(),
             encryption_key: address.encryption_key().to_base58_string(),
             gateway_id: gateway.gateway_id.to_base58_string(),
-            gateway_listener: gateway.published_data.listeners.primary.to_string(),
+            gateway_listener: gateway.published_data.listeners.primary().to_string(),
             fallback_listener: gateway
                 .published_data
                 .listeners
-                .fallback
-                .as_ref()
+                .fallback()
                 .map(|uri| uri.to_string()),
+            additional_listeners: gateway
+                .published_data
+                .listeners
+                .additional()
+                .iter()
+                .map(|uri| uri.to_string())
+                .collect(),
             gateway_registration: registration,
             address,
         }
@@ -405,6 +442,13 @@ impl Display for InitResults {
         writeln!(f, "Encryption: {}", self.encryption_key)?;
         writeln!(f, "Gateway ID: {}", self.gateway_id)?;
         writeln!(f, "Gateway: {}", self.gateway_listener)?;
+        for listener in self
+            .fallback_listener
+            .iter()
+            .chain(&self.additional_listeners)
+        {
+            writeln!(f, "Gateway fallback: {listener}")?;
+        }
         write!(f, "Registered at: {}", self.gateway_registration)
     }
 }
@@ -419,17 +463,16 @@ mod tests {
         *dummy_ed25519_keypair(seed).public_key()
     }
 
-    #[test]
-    fn must_use_tls_selects_wss_ip_with_wss_hostname_fallback() {
+    fn gateway_node(wss_port: Option<u16>) -> RoutingNode {
         let ip: std::net::IpAddr = "1.2.3.4".parse().unwrap();
-        let node = RoutingNode {
+        RoutingNode {
             node_id: 1,
             mix_host: std::net::SocketAddr::new(ip, 1789),
             entry: Some(nym_topology::EntryDetails {
-                ip_addresses: vec![ip],
+                ip_addresses: vec![ip, "2001:db8::1".parse().unwrap()],
                 clients_ws_port: 9000,
                 hostname: Some("gateway.example".to_string()),
-                clients_wss_port: Some(9001),
+                clients_wss_port: wss_port,
             }),
             identity_key: gateway_id(1),
             sphinx_key: *nym_crypto::asymmetric::x25519::KeyPair::new(&mut deterministic_rng())
@@ -439,18 +482,158 @@ mod tests {
                 mixnet_entry: true,
                 mixnet_exit: false,
             },
-        };
+        }
+    }
 
-        let SelectedGateway::Remote {
-            gateway_listeners, ..
-        } = SelectedGateway::from_topology_node(node, true, false).unwrap()
-        else {
-            panic!("expected a remote gateway")
-        };
-        assert_eq!(gateway_listeners.primary.as_str(), "wss://1.2.3.4:9001/");
+    fn selected_listeners(
+        node: RoutingNode,
+        must_use_tls: bool,
+        no_hostname: bool,
+        address_family: AddressFamily,
+    ) -> Result<Vec<String>, ClientCoreError> {
+        match SelectedGateway::from_topology_node(node, must_use_tls, no_hostname, address_family)?
+        {
+            SelectedGateway::Remote {
+                gateway_listeners, ..
+            } => Ok(gateway_listeners.entries().map(Url::to_string).collect()),
+            SelectedGateway::Custom { .. } => panic!("expected a remote gateway"),
+        }
+    }
+
+    fn listeners(raw: &[&str]) -> GatewayListeners {
+        GatewayListeners::new(raw.iter().map(|url| url.parse().unwrap()).collect()).unwrap()
+    }
+
+    #[test]
+    fn the_default_selection_follows_the_transition_order() {
         assert_eq!(
-            gateway_listeners.fallback.map(|url| url.to_string()),
-            Some("wss://gateway.example:9001/".to_string())
+            selected_listeners(
+                gateway_node(Some(9001)),
+                false,
+                false,
+                AddressFamily::Ipv4Only
+            )
+            .unwrap(),
+            vec![
+                "wss://1.2.3.4:9001/",
+                "wss://gateway.example:9001/",
+                "ws://1.2.3.4:9000/",
+                "ws://gateway.example:9000/",
+            ]
+        );
+    }
+
+    #[test]
+    fn must_use_tls_leaves_out_the_ws_entries() {
+        assert_eq!(
+            selected_listeners(
+                gateway_node(Some(9001)),
+                true,
+                false,
+                AddressFamily::Ipv4AndIpv6
+            )
+            .unwrap(),
+            vec![
+                "wss://[2001:db8::1]:9001/",
+                "wss://1.2.3.4:9001/",
+                "wss://gateway.example:9001/",
+            ]
+        );
+    }
+
+    #[test]
+    fn must_use_tls_without_a_wss_port_is_unsupported() {
+        assert!(matches!(
+            selected_listeners(gateway_node(None), true, false, AddressFamily::Ipv4Only),
+            Err(ClientCoreError::UnsupportedWssProtocol { .. })
+        ));
+    }
+
+    #[test]
+    fn no_hostname_with_the_default_gives_the_nymvpn_pair() {
+        assert_eq!(
+            selected_listeners(
+                gateway_node(Some(9001)),
+                false,
+                true,
+                AddressFamily::Ipv4Only
+            )
+            .unwrap(),
+            vec!["wss://1.2.3.4:9001/", "ws://1.2.3.4:9000/"]
+        );
+    }
+
+    #[test]
+    fn stored_listeners_follow_a_changed_address_family() {
+        let stored = listeners(&[
+            "wss://[2001:db8::1]:9001",
+            "wss://1.2.3.4:9001",
+            "wss://gateway.example:9001",
+            "ws://[2001:db8::1]:9000",
+            "ws://1.2.3.4:9000",
+            "ws://gateway.example:9000",
+        ]);
+        let applied = apply_listener_rules(
+            &stored,
+            listener_options(false, false, AddressFamily::Ipv4Only),
+        )
+        .unwrap();
+        assert_eq!(
+            applied.entries().map(Url::as_str).collect::<Vec<_>>(),
+            vec![
+                "wss://1.2.3.4:9001/",
+                "wss://gateway.example:9001/",
+                "ws://1.2.3.4:9000/",
+                "ws://gateway.example:9000/",
+            ]
+        );
+    }
+
+    #[test]
+    fn stored_listeners_are_reordered_for_ipv6_first() {
+        let stored = listeners(&[
+            "wss://1.2.3.4:9001",
+            "ws://1.2.3.4:9000",
+            "wss://[2001:db8::1]:9001",
+        ]);
+        let applied = apply_listener_rules(
+            &stored,
+            listener_options(false, false, AddressFamily::Ipv4AndIpv6),
+        )
+        .unwrap();
+        assert_eq!(
+            applied.entries().map(Url::as_str).collect::<Vec<_>>(),
+            vec![
+                "wss://[2001:db8::1]:9001/",
+                "wss://1.2.3.4:9001/",
+                "ws://1.2.3.4:9000/",
+            ]
+        );
+    }
+
+    #[test]
+    fn stored_ws_entries_go_when_plain_ws_is_not_permitted() {
+        let stored = listeners(&["wss://1.2.3.4:9001", "ws://1.2.3.4:9000"]);
+        let applied = apply_listener_rules(
+            &stored,
+            listener_options(true, false, AddressFamily::Ipv4Only),
+        )
+        .unwrap();
+        assert_eq!(
+            applied.entries().map(Url::as_str).collect::<Vec<_>>(),
+            vec!["wss://1.2.3.4:9001/"]
+        );
+    }
+
+    #[test]
+    fn stored_listeners_of_another_family_leave_nothing() {
+        let stored = listeners(&["wss://1.2.3.4:9001", "ws://1.2.3.4:9000"]);
+        assert!(
+            apply_listener_rules(
+                &stored,
+                listener_options(false, false, AddressFamily::Ipv6Only)
+            )
+            .is_none()
         );
     }
 
@@ -458,10 +641,7 @@ mod tests {
         gateway_id: ed25519::PublicKey,
         generation_id: Option<GenerationId>,
     ) -> GatewayRegistration {
-        let listeners = GatewayListeners {
-            primary: "ws://127.0.0.1:9000".parse().unwrap(),
-            fallback: None,
-        };
+        let listeners = GatewayListeners::single("ws://127.0.0.1:9000".parse().unwrap());
         GatewayDetails::Remote(RemoteGatewayDetails {
             gateway_id,
             shared_key: Arc::new(SharedSymmetricKey::try_from_bytes(&[1; 32]).unwrap()),

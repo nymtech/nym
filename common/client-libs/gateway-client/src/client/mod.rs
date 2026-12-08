@@ -32,6 +32,7 @@ use time::OffsetDateTime;
 use tracing::instrument;
 use tracing::*;
 use tungstenite::protocol::Message;
+#[cfg(target_arch = "wasm32")]
 use url::Url;
 
 #[cfg(unix)]
@@ -47,11 +48,13 @@ use std::os::raw::c_int as RawFd;
 use wasmtimer::tokio::sleep;
 
 pub mod config;
+pub mod listeners;
+pub use listeners::{listener_ip, GatewayListeners, GatewayListenersError};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod websockets;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::client::websockets::connect_async_with_fallback;
+use crate::client::websockets::connect_to_listeners;
 
 pub struct GatewayConfig {
     pub gateway_identity: ed25519::PublicKey,
@@ -66,12 +69,6 @@ impl GatewayConfig {
             gateway_listeners,
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct GatewayListeners {
-    pub primary: Url,
-    pub fallback: Option<Url>,
 }
 
 #[must_use]
@@ -197,20 +194,13 @@ impl GatewayClient {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn establish_connection(&mut self) -> Result<(), GatewayClientError> {
-        if let Some(fallback_url) = &self.gateway_addresses.fallback {
-            debug!(
-                "Attempting to establish connection to gateway at: {}, with fallback at: {fallback_url}",
-                self.gateway_addresses.primary
-            );
-        } else {
-            debug!(
-                "Attempting to establish connection to gateway at: {}",
-                self.gateway_addresses.primary
-            );
-        }
-        let (ws_stream, _) = connect_async_with_fallback(
+        debug!(
+            "Attempting to establish connection to gateway at: {}",
+            self.gateway_addresses
+        );
+        let (ws_stream, _) = connect_to_listeners(
             &self.gateway_addresses,
-            self.cfg.connection.use_hickory_dns,
+            &self.cfg.connection,
             #[cfg(unix)]
             self.connection_fd_callback.clone(),
         )
@@ -223,15 +213,31 @@ impl GatewayClient {
 
     #[cfg(target_arch = "wasm32")]
     pub async fn establish_connection(&mut self) -> Result<(), GatewayClientError> {
-        let ws_stream = match JSWebsocket::new(self.gateway_addresses.primary.as_ref()) {
-            Ok(ws_stream) => ws_stream,
-            Err(e) => {
-                return Err(GatewayClientError::NetworkErrorWasm(e));
+        // a browser blocks a plain `ws://` connection from an HTTPS page
+        let https_page = nym_wasm_utils::websocket::page_is_https();
+        let mut failures = Vec::new();
+        for listener in self.gateway_addresses.entries() {
+            if https_page && listener.scheme() == "ws" {
+                failures.push(format!("{listener}: plain ws:// from an HTTPS page"));
+                continue;
             }
-        };
-
-        self.connection = SocketState::Available(Box::new(ws_stream));
-        Ok(())
+            let limit = self
+                .gateway_addresses
+                .connect_timeout(listener, &self.cfg.connection);
+            match open_js_websocket(listener, limit).await {
+                Ok(ws_stream) => {
+                    self.connection = SocketState::Available(Box::new(ws_stream));
+                    return Ok(());
+                }
+                Err(failure) => {
+                    warn!("could not connect to gateway listener {listener}: {failure}");
+                    failures.push(format!("{listener}: {failure}"));
+                }
+            }
+        }
+        Err(GatewayClientError::NoListenerConnected {
+            failures: failures.join("; "),
+        })
     }
 
     // ignore the current socket state (with which we can't do much anyway)
@@ -616,7 +622,7 @@ impl GatewayClient {
     #[instrument(skip_all,
         fields(
             gateway = %self.gateway_identity,
-            gateway_address = %self.gateway_addresses.primary
+            gateway_address = %self.gateway_addresses.primary()
         )
     )]
     pub async fn perform_initial_authentication(
@@ -1191,3 +1197,21 @@ impl InitGatewayClient {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+
+#[cfg(target_arch = "wasm32")]
+async fn open_js_websocket(
+    listener: &Url,
+    limit: std::time::Duration,
+) -> Result<JSWebsocket, String> {
+    let mut ws_stream = JSWebsocket::new(listener.as_str()).map_err(|err| err.to_string())?;
+    let failure = match wasmtimer::tokio::timeout(limit, ws_stream.wait_until_open()).await {
+        Ok(Ok(())) => return Ok(ws_stream),
+        Ok(Err(err)) => err.to_string(),
+        Err(_) => format!("timed out after {limit:?}"),
+    };
+    // dropping the socket does not close it, so a late open would leave it orphaned
+    if let Err(err) = ws_stream.close(None, None).await {
+        debug!("could not close the websocket to {listener}: {err}");
+    }
+    Err(failure)
+}

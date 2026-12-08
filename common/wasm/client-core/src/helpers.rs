@@ -18,6 +18,7 @@ use nym_client_core::init::{
 };
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
+use nym_topology::node::AddressFamily;
 use nym_topology::wasm_helpers::WasmFriendlyNymTopology;
 use nym_topology::{EpochRewardedSet, NymTopology, RoutingNode};
 use nym_validator_client::client::IdentityKey;
@@ -138,8 +139,13 @@ pub async fn setup_gateway_wasm(
     {
         GatewaySetup::MustLoad { gateway_id: None }
     } else {
-        let selection_spec =
-            GatewaySelectionSpecification::new(chosen_gateway.clone(), None, force_tls, false);
+        let selection_spec = GatewaySelectionSpecification::new(
+            chosen_gateway.clone(),
+            None,
+            force_tls,
+            false,
+            AddressFamily::default(),
+        );
 
         GatewaySetup::New {
             specification: selection_spec,
@@ -219,6 +225,7 @@ pub async fn add_gateway(
         latency_based_selection,
         force_tls,
         false,
+        AddressFamily::default(),
     );
 
     let preferred_gateway = preferred_gateway

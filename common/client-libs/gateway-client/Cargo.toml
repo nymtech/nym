@@ -90,6 +90,9 @@ features = ["js"]
 
 [dev-dependencies]
 async-trait = { workspace = true }
+rcgen = "0.14"
+rustls = { workspace = true, features = ["ring", "std"] }
+tokio-rustls = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "net", "time"] }
 
 [features]

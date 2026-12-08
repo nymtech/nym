@@ -59,8 +59,13 @@ where
                 identity: remote_details.gateway_id,
                 active: active_gateway == Some(remote_details.gateway_id),
                 typ: GatewayType::Remote.to_string(),
-                endpoint: Some(remote_details.published_data.listeners.primary.clone()),
-                fallback_endpoint: remote_details.published_data.listeners.fallback.clone(),
+                endpoint: Some(remote_details.published_data.listeners.primary().clone()),
+                fallback_endpoint: remote_details.published_data.listeners.fallback().cloned(),
+                additional_endpoints: remote_details
+                    .published_data
+                    .listeners
+                    .additional()
+                    .to_vec(),
             }),
             GatewayDetails::Custom(_) => info.push(GatewayInfo {
                 registration: gateway.registration_timestamp,
@@ -69,6 +74,7 @@ where
                 typ: gateway.details.typ().to_string(),
                 endpoint: None,
                 fallback_endpoint: None,
+                additional_endpoints: Vec::new(),
             }),
         };
     }

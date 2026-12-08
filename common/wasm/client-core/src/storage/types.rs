@@ -40,6 +40,7 @@ impl TryFrom<WasmRawRegisteredGateway> for GatewayRegistration {
             published_data: RawGatewayPublishedData {
                 gateway_listener: value.published_data.gateway_listener,
                 fallback_listener: value.published_data.fallback_listener,
+                additional_listeners: value.published_data.additional_listeners,
                 expiration_timestamp: value.published_data.expiration_timestamp,
             },
         };
@@ -78,15 +79,21 @@ pub struct WasmRawGatewayPublishedData {
 
     pub fallback_listener: Option<String>,
 
+    /// Listeners 3 to 6, separated by single spaces. Absent in records an older client wrote.
+    #[serde(default)]
+    pub additional_listeners: Option<String>,
+
     pub expiration_timestamp: OffsetDateTime,
 }
 
 impl<'a> From<&'a GatewayPublishedData> for WasmRawGatewayPublishedData {
     fn from(value: &'a GatewayPublishedData) -> Self {
+        let raw = RawGatewayPublishedData::from(value);
         WasmRawGatewayPublishedData {
-            gateway_listener: value.listeners.primary.to_string(),
-            fallback_listener: value.listeners.fallback.as_ref().map(|uri| uri.to_string()),
-            expiration_timestamp: value.expiration_timestamp,
+            gateway_listener: raw.gateway_listener,
+            fallback_listener: raw.fallback_listener,
+            additional_listeners: raw.additional_listeners,
+            expiration_timestamp: raw.expiration_timestamp,
         }
     }
 }

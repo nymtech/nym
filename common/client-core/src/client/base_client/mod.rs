@@ -33,7 +33,7 @@ use crate::config::{Config, DebugConfig};
 use crate::error::ClientCoreError;
 use crate::init::{
     setup_gateway,
-    types::{GatewaySetup, InitialisationResult},
+    types::{GatewaySetup, InitialisationResult, apply_listener_rules, listener_options},
 };
 use futures::channel::mpsc;
 use nym_bandwidth_controller::{BandwidthController, BandwidthTicketProvider};
@@ -570,12 +570,22 @@ where
                     shutdown_tracker.clone_shutdown_token(),
                 )
             } else {
-                let cfg = GatewayConfig::new(details.gateway_id, details.published_data.listeners);
+                let gateway_connection = &config.debug.gateway_connection;
+                // hostname and `ws://` entries were already left out when the client stored the
+                // list, so only the address family and the phase rule apply here
+                let options = listener_options(false, false, gateway_connection.address_family);
+                let listeners = apply_listener_rules(&details.published_data.listeners, options)
+                    .ok_or_else(|| ClientCoreError::NoUsableStoredListener {
+                        gateway_id: details.gateway_id.to_base58_string(),
+                    })?;
+                let cfg = GatewayConfig::new(details.gateway_id, listeners);
                 GatewayClient::new(
                     GatewayClientConfig::new_default()
                         .with_disabled_credentials_mode(config.client.disabled_credentials_mode)
-                        .with_response_timeout(
-                            config.debug.gateway_connection.gateway_response_timeout,
+                        .with_response_timeout(gateway_connection.gateway_response_timeout)
+                        .with_listener_connect_timeouts(
+                            gateway_connection.listener_connect_timeout,
+                            gateway_connection.ipv6_listener_connect_timeout,
                         ),
                     cfg,
                     managed_keys.identity_keypair(),

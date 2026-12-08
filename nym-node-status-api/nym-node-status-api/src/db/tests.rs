@@ -538,6 +538,38 @@ fn test_scraper_node_info_contact_addresses_with_custom_http_api_port() {
 }
 
 #[test]
+fn test_scraper_node_info_contact_addresses_https_ports_and_ipv6() {
+    use crate::db::models::{ScrapeNodeKind, ScraperNodeInfo};
+
+    let node_info = ScraperNodeInfo {
+        node_kind: ScrapeNodeKind::MixingNymNode { node_id: 123 },
+        hosts: vec!["1.1.1.1".to_string(), "2001:db8::1".to_string()],
+        http_api_port: None,
+    };
+
+    let addresses = node_info.contact_addresses();
+
+    assert!(addresses.contains(&"https://1.1.1.1".to_string()));
+    assert!(addresses.contains(&"https://1.1.1.1:8443".to_string()));
+    assert!(addresses.contains(&"http://[2001:db8::1]:8080".to_string()));
+    assert!(addresses.contains(&"https://[2001:db8::1]:8443".to_string()));
+    let position = |url: &str| addresses.iter().position(|address| address == url);
+    assert!(position("https://1.1.1.1") < position("https://1.1.1.1:8443"));
+
+    let custom_port = ScraperNodeInfo {
+        http_api_port: Some(9999),
+        ..node_info
+    };
+    assert_eq!(
+        custom_port.contact_addresses(),
+        vec![
+            "http://1.1.1.1:9999".to_string(),
+            "http://[2001:db8::1]:9999".to_string(),
+        ]
+    );
+}
+
+#[test]
 fn test_scrape_node_kind_node_id() {
     use crate::db::models::ScrapeNodeKind;
 

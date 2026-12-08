@@ -7,7 +7,7 @@ use nym_contracts_common::Percent;
 use nym_crypto::asymmetric::ed25519::serde_helpers::bs58_ed25519_pubkey;
 use nym_crypto::asymmetric::x25519::serde_helpers::bs58_x25519_pubkey;
 use nym_crypto::asymmetric::{ed25519, x25519};
-use nym_network_defaults::DEFAULT_NYM_NODE_HTTP_PORT;
+use nym_network_defaults::{DEFAULT_NYM_NODE_HTTP_PORT, DEFAULT_NYM_NODE_HTTPS_PROXY_PORT};
 use nym_node_requests::api::v1::node::models::NodeDescription;
 use nym_validator_client::{client::NymNodeDetails, nym_api::SkimmedNodeV1};
 use serde::{Deserialize, Serialize};
@@ -521,13 +521,13 @@ impl ScraperNodeInfo {
 
         let mut urls = Vec::new();
         for host in self.hosts.iter().map(url_host) {
-            // the scraper reads no announced HTTPS port, so it tries 443, then 8443
-            // (8443 on WireGuard gateways, where the bridge holds 443)
+            // the scraper reads no announced HTTPS port: nodes serve their HTTPS site on 8443,
+            // and 443 stays for nodes that have not moved yet
             urls.append(&mut vec![
                 format!("http://{}:{}", host, DEFAULT_NYM_NODE_HTTP_PORT),
                 format!("http://{}:8000", host),
+                format!("https://{}:{}", host, DEFAULT_NYM_NODE_HTTPS_PROXY_PORT),
                 format!("https://{}", host),
-                format!("https://{}:8443", host),
                 format!("http://{}", host),
             ]);
 

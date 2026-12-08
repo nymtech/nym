@@ -76,15 +76,14 @@ BRIDGE_LOG="${BRIDGE_LOG:-info}"
 TLS_PORT=4443
 SSH_PORT=4422
 # Extra listeners on standard ports, next to the ones above: TLS on 443 looks like web traffic,
-# SSH on 2222 like an admin SSH port. 443 is only used when nginx doesn't want it (see
-# nginx_wants_443); 2222 is skipped when something else holds it. --no-extra-ports skips both.
+# SSH on 2222 like an admin SSH port. nginx serves HTTPS on 8443, so 443 is free for the bridge;
+# either port is skipped when something else holds it. --no-extra-ports skips both.
 EXTRA_TLS_PORT=443
 EXTRA_SSH_PORT=2222
 ADD_EXTRA=1
 # Opt-in: publish the bridge on its own IP(s) instead of the node's (--bridge-ip=IP[,IP]);
 # --bridge-ip=auto goes back to the node's IPs
 BRIDGE_IP=""
-RELEASED_443=0
 
 # Paths
 NYM_ETC_DIR="/etc/nym"
@@ -388,29 +387,6 @@ tcp_port_holder() {
   echo "${line:-another process}"
 }
 
-# the HTTPS port nginx should use: HTTPS_PORT, else the one saved in env.sh ($ENV_FILE)
-configured_https_port() {
-  local p="${HTTPS_PORT:-}"
-  if [[ -z "$p" && -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
-    p="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?HTTPS_PORT=[\"']?([0-9]+).*/\2/p" "$ENV_FILE" | tail -1)"
-  fi
-  echo "$p"
-}
-
-# Only nginx decides who holds 443: true when nginx is set to (or configured to) listen on 443.
-# Without HTTPS_PORT, nginx's own config decides, so hand-made setups on 443 are left alone.
-nginx_wants_443() {
-  local p
-  p="$(configured_https_port)"
-  if [[ -n "$p" ]]; then [[ "$p" == "443" ]]; return; fi
-  command -v nginx >/dev/null 2>&1 || return 1
-  # nginx -T prints the whole active config; if it fails (e.g. a broken config), read the
-  # enabled files directly
-  local cfg
-  cfg="$(nginx -T 2>/dev/null || cat /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf /etc/nginx/sites-enabled/* 2>/dev/null || true)"
-  grep -qE '^[[:space:]]*listen[[:space:]]+([^;[:space:]]*:)?443([^0-9]|$)' <<< "$cfg"
-}
-
 append_transport() {
   printf '\n[[transports]]\ntransport_type = "%s"\n[transports.args]\nlisten = "[::]:%s"\n' "$1" "$2" >> "$CONF"
 }
@@ -435,26 +411,9 @@ remove_transport() {
   cat "$tmp" > "$CONF"; rm -f "$tmp"
 }
 
-# TLS on 443 and SSH on 2222 as additional listeners; gives 443 back when nginx wants it
+# TLS on 443 and SSH on 2222 as additional listeners
 manage_extra_ports() {
-  local changed=0 holder fallback
-
-  # giving 443 back to nginx happens whatever the flags say: nginx can't start without it
-  if nginx_wants_443 && has_transport tls_plain "$EXTRA_TLS_PORT"; then
-    title "Handing port $EXTRA_TLS_PORT back to nginx"
-    # keep a TLS listener: if 443 is the only one (e.g. an earlier --tls-port=443), add one first
-    if [[ "$(grep -c '^tls_plain ' <<< "$(list_ports)")" -le 1 ]]; then
-      fallback="$TLS_PORT"; [[ "$fallback" == "$EXTRA_TLS_PORT" ]] && fallback=4443
-      if [[ -z "$(tcp_port_holder "$fallback")" ]]; then
-        append_transport tls_plain "$fallback"; ok "added tls_plain on tcp/$fallback so TLS stays available"
-      else
-        warn "TCP $fallback is in use: the bridge has no TLS listener after giving up $EXTRA_TLS_PORT"
-      fi
-    fi
-    remove_transport tls_plain "$EXTRA_TLS_PORT"
-    RELEASED_443=1; changed=1
-    warn "nginx is set to use port $EXTRA_TLS_PORT: removed the bridge's TLS listener there"
-  fi
+  local changed=0 holder
 
   if [[ "$ADD_TLS_SSH" -ne 1 ]]; then
     :
@@ -462,14 +421,12 @@ manage_extra_ports() {
     info "--no-extra-ports: not adding TLS/$EXTRA_TLS_PORT and SSH/$EXTRA_SSH_PORT"
   else
   title "Extra listeners: TLS/$EXTRA_TLS_PORT, SSH/$EXTRA_SSH_PORT"
-  if nginx_wants_443; then
-    info "nginx uses port $EXTRA_TLS_PORT, so the bridge doesn't take it"
-  elif has_transport tls_plain "$EXTRA_TLS_PORT"; then
+  if has_transport tls_plain "$EXTRA_TLS_PORT"; then
     info "tls_plain on $EXTRA_TLS_PORT already present"
   else
     holder="$(tcp_port_holder "$EXTRA_TLS_PORT")"
     if [[ -n "$holder" && "$holder" != "nym-bridge" ]]; then
-      warn "TCP $EXTRA_TLS_PORT is in use by $holder; NOT adding tls_plain there. To give it to the bridge, move nginx HTTPS to 8443 (HTTPS_PORT=8443) and rerun"
+      warn "TCP $EXTRA_TLS_PORT is in use by $holder; NOT adding tls_plain there. If it is nginx, rerun setup-nginx-proxy-wss.sh, which moves HTTPS to 8443, then rerun this script"
     else
       append_transport tls_plain "$EXTRA_TLS_PORT"; changed=1
       ok "added tls_plain on tcp/$EXTRA_TLS_PORT"
@@ -657,11 +614,6 @@ restart_and_verify() {
   verify_quic_key || return 1
   ok "service active and listening on all configured ports"
 
-  # the bridge just let go of 443 for nginx: start nginx on it now
-  if [[ "$RELEASED_443" -eq 1 ]] && systemctl list-unit-files nginx.service >/dev/null 2>&1; then
-    if systemctl restart nginx; then ok "nginx restarted and can use port $EXTRA_TLS_PORT"
-    else warn "nginx did not restart; check: nginx -t && systemctl status nginx"; fi
-  fi
 }
 
 # --------------------------------------------------------------------------------------
@@ -765,9 +717,8 @@ Arguments / flags:
   --no-extra-ports      do not add the extra listeners TLS/443 and SSH/2222
   --bridge-ip=IP[,IP]   opt-in: publish the bridge on its own IP(s); --bridge-ip=auto reverts
 
-Extra listeners: TLS on 443 is added unless nginx wants 443 (HTTPS_PORT=443, the HTTPS_PORT
-saved in env.sh, or nginx configured on 443); when nginx wants it back, the bridge releases
-443 and restarts nginx. SSH on 2222 is added unless the port is taken.
+Extra listeners: TLS on 443 and SSH on 2222 are added unless the port is taken. nginx serves
+the node HTTPS site on 8443, so it does not need 443.
 
 Environment:
   BRIDGE_TAG            release to install: 'latest' (default) or a pinned vX.Y.Z

@@ -133,9 +133,9 @@ pub(crate) async fn connect(
     cancel: &CancellationToken,
 ) -> Result<(BridgeSender, BridgeReceiver)> {
     // `nym_bridges` builds a rustls `ClientConfig` via the process-default crypto
-    // provider; install ring before the first connect.
+    // provider; install aws-lc-rs before the first connect.
     INSTALL_PROVIDER.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 
     // `BridgeConn::try_connect` is itself cancel-aware (it races the dial and the
@@ -210,7 +210,7 @@ mod tests {
     /// issued for.
     fn spawn_mock_bridge() -> (SocketAddr, String, String) {
         INSTALL_PROVIDER.call_once(|| {
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         });
 
         // Any 32 bytes are a valid ed25519 seed; use a fixed one for determinism.

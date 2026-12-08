@@ -2,7 +2,7 @@ name: ci-nym-sdk-features
 
 # Verifies the nym-sdk feature gating: every feature combination compiles, an
 # ephemeral (default-features = false) client does not pull in the sqlx storage stack,
-# and a `tls-aws-lc-rs` build without `credentials` does not pull in ring.
+# and a build without `credentials` does not pull in ring.
 on:
   pull_request:
     paths:
@@ -52,13 +52,11 @@ jobs:
         with:
           tool: cargo-hack
 
-      # The nym-sdk gate itself: every feature combination up to triples, across all
+      # The nym-sdk gate itself: every feature combination up to pairs, across all
       # targets so the feature-gated examples are compiled under the combos that
-      # enable them. nym-sdk does not compile without a TLS provider feature, so each
-      # combination includes one. Depth 3 keeps every pair of non-TLS features checked
-      # alongside a provider; at depth 2 the provider takes one of the two slots.
+      # enable them.
       - name: nym-sdk feature powerset
-        run: cargo hack check -p nym-sdk --feature-powerset --depth 3 --all-targets --at-least-one-of tls-ring,tls-aws-lc-rs
+        run: cargo hack check -p nym-sdk --feature-powerset --depth 2 --all-targets
 
       # The upstream crates whose sqlx dependency is now optional.
       - name: nym-credential-storage feature powerset
@@ -104,15 +102,15 @@ jobs:
           fi
           echo "ok: sqlx is not in the ephemeral nym-sdk dependency tree"
 
-      # `tls-aws-lc-rs` without `credentials` must not link ring. `credentials` is left out
+      # nym-sdk without `credentials` must not link ring. `credentials` is left out
       # because its tendermint-rpc HTTP client brings ring through reqwest 0.11 and rustls 0.21.
-      - name: Assert ring is absent from a tls-aws-lc-rs nym-sdk
+      - name: Assert ring is absent from nym-sdk without credentials
         run: |
-          features=fs-storage,socks5,ipr,stream,tcp-proxy,client-pool,cli,tls-aws-lc-rs
+          features=fs-storage,socks5,ipr,stream,tcp-proxy,client-pool,cli
           tree=$(cargo tree -p nym-sdk --no-default-features --features "$features" -e normal,build --target all -i ring)
           if grep -q '^ring' <<< "$tree"; then
-            echo "::error::ring is linked into nym-sdk with tls-aws-lc-rs and without credentials"
+            echo "::error::ring is linked into nym-sdk without credentials"
             echo "$tree"
             exit 1
           fi
-          echo "ok: ring is not in the tls-aws-lc-rs nym-sdk dependency tree"
+          echo "ok: ring is not in the nym-sdk dependency tree without credentials"

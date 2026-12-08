@@ -48,7 +48,7 @@ fn tls_connector() -> TlsConnector {
 #[tokio::main]
 async fn main() -> Result<(), BoxError> {
     nym_bin_common::logging::setup_tracing_logger();
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Failed to install rustls crypto provider");
 

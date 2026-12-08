@@ -93,6 +93,13 @@ struct Harness {
 
 /// A client in the post-authentication state `claim_bandwidth` requires, without running the handshake.
 fn authenticated_client(gateway_url: Url) -> Harness {
+    client_with_listeners(GatewayListeners {
+        primary: gateway_url,
+        fallback: None,
+    })
+}
+
+fn client_with_listeners(gateway_listeners: GatewayListeners) -> Harness {
     let mut rng = rand::rng();
     let gateway_identity = *ed25519::KeyPair::new(&mut rng).public_key();
     let local_identity = Arc::new(ed25519::KeyPair::new(&mut rng));
@@ -111,13 +118,7 @@ fn authenticated_client(gateway_url: Url) -> Harness {
 
     let mut client = GatewayClient::new(
         cfg,
-        GatewayConfig::new(
-            gateway_identity,
-            GatewayListeners {
-                primary: gateway_url,
-                fallback: None,
-            },
-        ),
+        GatewayConfig::new(gateway_identity, gateway_listeners),
         local_identity,
         Some(Arc::new(shared_key)),
         PacketRouter::new(ack_tx, mix_tx, shutdown.clone()),
@@ -166,4 +167,22 @@ async fn replay_rejection_is_typed_and_keeps_the_ticket_spent() {
     let err = h.client.claim_bandwidth().await.unwrap_err();
     assert!(err.is_ticket_replay());
     assert_eq!(h.reverts.load(Ordering::SeqCst), 0);
+}
+
+/// A url on which nothing listens: the port was bound once and released.
+async fn closed_port_url() -> Url {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    Url::parse(&format!("ws://127.0.0.1:{port}")).unwrap()
+}
+
+/// The primary refuses the connection, so the fallback is used.
+#[tokio::test]
+async fn connection_falls_back_when_the_primary_refuses() {
+    let mut h = client_with_listeners(GatewayListeners {
+        primary: closed_port_url().await,
+        fallback: Some(spawn_fake_gateway(GatewayBehaviour::Vanish).await),
+    });
+    h.client.establish_connection().await.unwrap();
 }

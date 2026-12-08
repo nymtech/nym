@@ -16,7 +16,7 @@ nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'
 curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh -o setup-nginx-proxy-wss.sh
 HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh
 ```
-- The script keeps your HTTPS port. It reads `HTTPS_PORT` and `WIREGUARD` from `env.sh` in the current directory. Without `HTTPS_PORT`, it uses `8443` when `WIREGUARD=true` and `443` otherwise. Put `HTTPS_PORT=443` or `HTTPS_PORT=8443` in front of `bash` to set it yourself. On a WireGuard gateway without `env.sh`, use `HTTPS_PORT=8443`.
+- The script serves HTTPS on `8443` on every node. A node that served HTTPS on `443` moves to `8443`, and port `80` redirects to `https://<HOSTNAME>:8443/`. Open `tcp/8443` at your provider before you run the script. When `ufw` is active, the script adds a rule for `8443/tcp`. The script ignores an `HTTPS_PORT` value.
 - On OpenSSL below 3.5, the script prints this message and does not set `ssl_ecdh_curve`:
 ```text
 This host has no post-quantum key exchange. nginx runs with OpenSSL 3.0.13, and ML-KEM in TLS needs OpenSSL 3.5 or later. Upgrade the host to Ubuntu 26.04 or Debian 13.
@@ -30,10 +30,12 @@ The certificate for <HOSTNAME> still has a key of type RSA after a forced re-iss
 - When certbot fails, the script prints `certbot failed (exit code N); continuing with the certificate that exists, if any`, keeps the current certificate and vhosts, and exits with that code. Fix the cause (DNS record, port `80`, rate limit) and run the script again.
 
 #### Set up nginx by hand? [#pq-tls-upgrade-manual-set-up-nginx-by-hand]
+- Do this step only if you did not run the script in the step before. The script already sets the line below in `/etc/nginx/snippets/nym-ssl-options.conf` and re-issues the certificate. A second `ssl_ecdh_curve` line makes `nginx -t` fail, and a second re-issue counts against the Let's Encrypt rate limit.
 - On OpenSSL 3.5 or later only, add this line to the HTTPS and the WSS `server` blocks, below `ssl_certificate_key`. On an older version, `nginx -t` fails with it:
 ```nginx
 ssl_ecdh_curve "?*X25519MLKEM768:?SecP384r1MLKEM1024:?MLKEM1024 / ?*X25519:?secp256r1 / ?X448:?secp384r1:?secp521r1 / ?ffdhe2048:?ffdhe3072";
 ```
+- Move the HTTPS `server` block to `listen 8443 ssl;` and `listen [::]:8443 ssl;`, and change the `location /` of the port `80` block to `return 301 https://$host:8443$request_uri;`. Keep the `location ^~ /.well-known/acme-challenge/` block above it.
 - Re-issue the certificate once with a P-384 key, then reload nginx:
 ```sh
 certbot certonly --nginx --cert-name <HOSTNAME> --key-type ecdsa --elliptic-curve secp384r1 --force-renewal -d <HOSTNAME>
@@ -42,11 +44,11 @@ nginx -t && systemctl reload nginx
 - The full manual setup is in [WSS & Reverse Proxy](/operators/nodes/nym-node/configuration/proxy-configuration#prefer-post-quantum-key-exchange).
 
 #### Validate [#pq-tls-upgrade-manual-validate]
-- Find your HTTPS port. The ports are the same as before the upgrade:
+- Check the ports:
 ```sh
 ss -lntp | grep nginx
 ```
-- Expect `nginx` on `tcp/80`, `9001` and your HTTPS port: `8443` on WireGuard gateways, `443` on other nodes or with `HTTPS_PORT=443`. Use that port as `<PORT>` below
+- Expect `nginx` on `tcp/80`, `9001` and `8443`. Use `8443` as `<PORT>` below
 - Run the checks from a machine with OpenSSL 3.5 or later (`openssl version`). A gateway on Ubuntu 26.04 or Debian 13 can check itself:
 ```sh
 openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'

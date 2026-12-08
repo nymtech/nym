@@ -1,16 +1,19 @@
 import { Callout } from 'nextra/components';
 
 <Callout>
-**Gateways now prefer post-quantum key exchange and serve an ECDSA P-384 certificate.** On HTTPS (`443` or `8443`) and WSS (`9001`), nginx prefers ML-KEM key exchange when it runs with OpenSSL 3.5 or later. Ubuntu 26.04 and Debian 13 have it. On older releases your gateway keeps the key exchange it has today and gets the P-384 certificate only. No port changes.
+**Gateways now prefer post-quantum key exchange and serve an ECDSA P-384 certificate.** On HTTPS (`8443`) and WSS (`9001`), nginx prefers ML-KEM key exchange when it runs with OpenSSL 3.5 or later. Ubuntu 26.04 and Debian 13 have it. On older releases your gateway keeps the key exchange it has today and gets the P-384 certificate only.
+
+**The landing page and node API move to port `8443` on every node.** A node that served them on `443` moves to `8443`, and port `80` redirects to `https://<HOSTNAME>:8443/`. On WireGuard gateways `nym-bridge` keeps `443`. Open `tcp/8443` in the firewall or security group of your provider.
 
 **Read [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls), then follow the [steps below](#steps-to-upgrade-gateway-tls).**
 </Callout>
 
 **Changes**
 
-- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): sets `ssl_ecdh_curve` with the ML-KEM groups on OpenSSL 3.5 or later, requests a P-384 certificate, re-issues an RSA or P-256 certificate once, and exits with certbot's exit code when certbot fails
-- [Ansible](/operators/orchestration/ansible): the `nginx` role does the same, prints a message for each host without ML-KEM, and fails the play for a host where certbot failed
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): sets `ssl_ecdh_curve` with the ML-KEM groups on OpenSSL 3.5 or later, requests a P-384 certificate, re-issues an RSA or P-256 certificate once, serves HTTPS on `8443` on every node, and exits with certbot's exit code when certbot fails
+- [Ansible](/operators/orchestration/ansible): the `nginx` role does the same (`nginx_https_port` is `8443`), prints a message for each host without ML-KEM, and fails the play for a host where certbot failed
 - [WSS & Reverse Proxy](/operators/nodes/nym-node/configuration/proxy-configuration): the manual nginx and certbot steps with the new settings
 - [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls): what changes on your server, what each distro gets, and what comes next
-- `nym-node-cli.py`: when the nginx setup fails and the node still has its certificate, the warning says that HTTPS and WSS stay up
-- `quic_bridge_deployment.sh` and Network Tunnel Manager: no change
+- `nym-node-cli.py`: opens `8443/tcp`; the `--https-port` option is removed. When the nginx setup fails and the node still has its certificate and a running nginx, the warning says that HTTPS and WSS stay up
+- `quic_bridge_deployment.sh`: the bridge keeps `443`; the `HTTPS_PORT=443` path is removed
+- Network Tunnel Manager: no change, it already opens `8443`

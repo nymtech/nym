@@ -2,10 +2,10 @@ import { Callout } from 'nextra/components';
 
 On WireGuard gateways the bridge's TLS transport uses port `443` and its SSH transport `2222`. On these ports bridge traffic looks like ordinary web and SSH traffic, which is harder to block selectively. The older ports `4443` and `4422` keep running alongside for existing clients.
 
-The node's landing page and API make room for it:
+The node's landing page and API use port `8443` on every node, so they never need `443`:
 
-* Landing page and API over HTTP on port `80`: `http://<HOSTNAME>`. A bare `<HOSTNAME>` typed in a browser lands there too
 * HTTPS on port `8443`: `https://<HOSTNAME>:8443`, with the same certificate and renewals as before
+* HTTP on port `80` redirects to `https://<HOSTNAME>:8443`. A bare `<HOSTNAME>` typed in a browser lands there too
 * Self-described API on `8080`, unchanged
 * WSS on `9001`, unchanged
 
@@ -15,11 +15,11 @@ The setup scripts and Ansible do this on their own. Run them in this order: ngin
 **Consequences**
 * `https://<HOSTNAME>/` reaches the bridge, not your landing page
 * Browsers that remember HSTS (`Strict-Transport-Security`) for your hostname fail on the bare hostname until it expires
-* Links you published to your landing page change to `http://<HOSTNAME>` or `https://<HOSTNAME>:8443`
+* Links you published to your landing page change to `https://<HOSTNAME>:8443`
 * Keep `8080` open: nym-api describes your node over it. A node reachable only via `443` drops out of the network
 * The bridge shares your node's IP. This protects against protocol detection, not against IP blocking
 </Callout>
 
-**Keep the landing page on `443` (opt-out):** set `HTTPS_PORT=443` (CLI: `--https-port 443`, Ansible: `nginx_https_port: 443`) and rerun the nginx setup and the bridge script. The bridge gives `443` back and keeps TLS on `4443`. Choose this if you send HSTS or rely on `https://<HOSTNAME>/`. A server where something else already holds `443` keeps the bridge's TLS on `4443` automatically.
+A server where another program holds `443` keeps the bridge's TLS on `4443`. The bridge script skips `443` and prints a warning.
 
 **Bridge on its own IP (opt-in):** with a second IP on the server, run the bridge script with `--bridge-ip=<PUBLIC_IP>`, using that second IP. For IPv4 and IPv6, list both, separated by a comma. The bridge is then published on that IP and the node keeps its own. When the bridge IP gets blocked, swap it and rerun. `--bridge-ip=auto` goes back to the node's IPs. Bridge addresses are still published in the directory, so rotation is the gain, not hiding.

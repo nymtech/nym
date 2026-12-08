@@ -33,13 +33,14 @@ fatal: [<INVENTORY_HOST>]: FAILED! => {"changed": false, "msg": "certbot failed 
 - Custom templates in `playbooks/templates/` must not set `ssl_ecdh_curve`. Otherwise `nginx -t` reports `"ssl_ecdh_curve" directive is duplicate` and the role stops before nginx restarts.
 
 #### Ports [#pq-tls-upgrade-ansible-ports]
-- No new port. `nginx_https_port` still decides the HTTPS port: `8443` on WireGuard gateways by default, `443` on other nodes or with `nginx_https_port: 443`.
+- The HTTPS site moves to `8443` on every node. There is no `443` option: remove `nginx_https_port` from your inventory and `group_vars`, or the role stops with a message. Open `tcp/8443` at your provider before the run. The role adds a `ufw` rule for `8443/tcp` on the nodes that `ufw` manages, and the Network Tunnel Manager already opens it on the other gateways. On WireGuard gateways the bridge keeps `443`.
+- Port `80` redirects to `https://<HOSTNAME>:8443/`.
 
 #### Validate [#pq-tls-upgrade-ansible-validate]
 ```sh
 ansible all -m shell -a "nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'; ss -lntp | grep nginx"
 ```
-- Expect `OpenSSL 3.5` or later on the hosts that get ML-KEM, and `nginx` on `tcp/80`, `9001` and the HTTPS port: `8443`, or `443` with `nginx_https_port: 443` and on nodes without WireGuard. Use that port as `<PORT>` below
+- Expect `OpenSSL 3.5` or later on the hosts that get ML-KEM, and `nginx` on `tcp/80`, `9001` and `8443`. Use `8443` as `<PORT>` below
 - From your own machine, with OpenSSL 3.5 or later (`openssl version`), for each gateway:
 ```sh
 openssl s_client -connect <HOSTNAME>:<PORT> -servername <HOSTNAME> -tls1_3 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'

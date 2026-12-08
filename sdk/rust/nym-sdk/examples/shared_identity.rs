@@ -88,7 +88,7 @@ async fn main() -> anyhow::Result<()> {
         "Shared key (first 8 bytes): {:02x?}",
         &shared_key_bytes[..8]
     );
-    println!("Gateway listener: {}", published_data.listeners.primary);
+    println!("Gateway listener: {}", published_data.listeners.primary());
 
     // send a self-ping to prove client-A works
     client_a

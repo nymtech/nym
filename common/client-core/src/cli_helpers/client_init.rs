@@ -17,6 +17,7 @@ use nym_crypto::asymmetric::ed25519;
 use nym_crypto::rng::os_rng;
 use nym_sphinx::addressing::Recipient;
 use nym_topology::NymTopology;
+use nym_topology::node::AddressFamily;
 use nym_validator_client::UserAgent;
 use std::path::PathBuf;
 use tracing::info;
@@ -46,6 +47,11 @@ pub struct CommonClientInitArgs {
     /// Specifies whether the client will attempt to enforce tls connection to the desired gateway.
     #[clap(long)]
     pub force_tls_gateway: bool,
+
+    /// IP address families to dial on the gateway: ipv4-only (the default), ipv4-and-ipv6 (IPv6
+    /// first) or ipv6-only. Saved in the client configuration.
+    #[clap(long)]
+    pub address_family: Option<AddressFamily>,
 
     /// Specifies whether the new gateway should be determined based by latency as opposed to being chosen
     /// uniformly.
@@ -131,20 +137,21 @@ where
     let user_chosen_gateway_id = common_args.gateway;
     tracing::debug!("User chosen gateway id: {user_chosen_gateway_id:?}");
 
-    let selection_spec = GatewaySelectionSpecification::new(
-        user_chosen_gateway_id.map(|id| id.to_base58_string()),
-        Some(common_args.latency_based_selection),
-        common_args.force_tls_gateway,
-        false,
-    );
-    tracing::debug!("Gateway selection specification: {selection_spec:?}");
-
     // Load and potentially override config
     tracing::debug!("Init arguments: {init_args:#?}");
     let config = C::construct_config(&init_args);
     tracing::debug!("Constructed config: {config:#?}");
     let paths = config.common_paths();
     let core = config.core_config();
+
+    let selection_spec = GatewaySelectionSpecification::new(
+        user_chosen_gateway_id.map(|id| id.to_base58_string()),
+        Some(common_args.latency_based_selection),
+        common_args.force_tls_gateway,
+        false,
+        core.debug.gateway_connection.address_family,
+    );
+    tracing::debug!("Gateway selection specification: {selection_spec:?}");
 
     tracing::info!(
         "Using nym-api: {}",

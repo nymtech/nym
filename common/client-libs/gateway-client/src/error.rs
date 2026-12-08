@@ -46,6 +46,9 @@ pub enum GatewayClientError {
         source: Box<WsError>,
     },
 
+    #[error("could not connect to any gateway listener: {failures}")]
+    NoListenerConnected { failures: String },
+
     #[error("no socket address for endpoint: {address}")]
     NoEndpointForConnection { address: String },
 

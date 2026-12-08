@@ -61,10 +61,7 @@ impl GatewayPackets {
         match self.clients_address.as_ref() {
             Some(gateway_listener) => Ok(Some(GatewayConfig {
                 gateway_identity: self.pub_key,
-                gateway_listeners: GatewayListeners {
-                    primary: Url::parse(gateway_listener)?,
-                    fallback: None,
-                },
+                gateway_listeners: GatewayListeners::single(Url::parse(gateway_listener)?),
             })),
             None => Ok(None),
         }

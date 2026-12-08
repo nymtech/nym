@@ -34,6 +34,7 @@ use nym_sphinx::params::SphinxKeyRotation;
 use nym_sphinx::receiver::{MessageReceiver, SphinxMessageReceiver};
 use nym_statistics_common::clients::ClientStatsSender;
 use nym_task::ShutdownToken;
+use nym_topology::node::AddressFamily;
 use nym_topology::{NodeId, NymRouteProvider, Role, RoutingNode};
 use rand::CryptoRng;
 use rand::seq::IndexedRandom;
@@ -63,10 +64,15 @@ impl SessionGateway {
     fn listeners(&self, topology: &NymRouteProvider) -> anyhow::Result<GatewayListeners> {
         let node = self.routing_node(topology)?;
 
-        // the client's default gateway selection: no forced TLS, hostnames allowed
+        // the client's default gateway selection: no forced TLS, hostnames allowed, IPv4 only
         let SelectedGateway::Remote {
             gateway_listeners, ..
-        } = SelectedGateway::from_topology_node(node.clone(), false, false)?
+        } = SelectedGateway::from_topology_node(
+            node.clone(),
+            false,
+            false,
+            AddressFamily::default(),
+        )?
         else {
             bail!("the client's gateway selection did not return a remote gateway");
         };

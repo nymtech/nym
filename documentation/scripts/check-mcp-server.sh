@@ -38,4 +38,4 @@ BASE="${BASE%/docs}"
 
 DOCS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BYPASS="${2:-${BYPASS:-}}" exec "$DOCS_ROOT/docs/node_modules/.bin/retrieval-mcp-check" \
-  "$BASE/docs/api/mcp" "$DOCS_ROOT/mcp-probes/server.json" "$DOCS_ROOT/mcp-probes/retrieval.json"
+  "$BASE/docs/api/mcp" "$DOCS_ROOT/mcp-probes/server.json" "$DOCS_ROOT/mcp-probes/retrieval.json" "$DOCS_ROOT/mcp-probes/retrieval-ts.json"

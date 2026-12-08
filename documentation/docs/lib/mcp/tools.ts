@@ -226,7 +226,7 @@ export function createTools(deps: ToolDeps): McpTool[] {
           {
             name: 'search_code',
             description:
-              'Search the Nym source code (SDK crates/packages, wasm, and the Sphinx/smolmix internals) and the NymVPN client source (core, desktop, Android and Apple apps) for relevant functions, types and examples. Returns ranked snippets with GitHub deep-links. Use for "how is X implemented / show me the code" questions the prose docs do not answer.',
+              'Search the Nym source code (SDK crates/packages, wasm, and the Sphinx/smolmix internals) and the NymVPN client source (core, desktop, Android and Apple apps) for relevant functions, types and examples. Returns ranked snippets with GitHub deep-links: the TypeScript packages, their examples and their wasm (published to npm from develop) link at develop, and the rest of the Nym code links at the newest nym-binaries release tag. Use for "how is X implemented / show me the code" questions the prose docs do not answer.',
             inputSchema: {
               type: 'object',
               properties: {

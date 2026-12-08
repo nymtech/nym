@@ -59,14 +59,16 @@ Later sessions load the file with `set -a && . ~/.retrieval-store-dev.env && set
 read -rs VOYAGE_API_KEY && export VOYAGE_API_KEY
 REQUIRE_EMBEDDINGS=1 node ../scripts/next-scripts/generate-index.mjs
 REQUIRE_EMBEDDINGS=1 node ../scripts/next-scripts/generate-code-index.mjs
+RETRIEVAL_CODE_SHARD=code-ts REQUIRE_EMBEDDINGS=1 node ../scripts/next-scripts/generate-code-index.mjs
 set -a && . ~/.retrieval-store-dev.env && set +a
 node lib/retrieval/write-store.mts docs
 node lib/retrieval/write-store.mts code
+node lib/retrieval/write-store.mts code-ts
 ```
 
 1. `read -rs` reads the key without showing it and without putting it in your shell history.
-2. The two generators write `public/docs-index.json` and `public/code-index.json` with vectors. `REQUIRE_EMBEDDINGS=1` makes them fail instead of writing files without vectors, which the writer refuses.
-3. `write-store.mts docs` and `write-store.mts code` write the `nym/docs` and `nym/code` shards with the vectors from those files. They embed nothing themselves. Locally, both shards come from your checkout and the code links point at develop. CI writes the code shard from the newest release instead.
+2. The generators write `public/docs-index.json`, `public/code-index.json` and `public/code-ts-index.json` with vectors. `REQUIRE_EMBEDDINGS=1` makes them fail instead of writing files without vectors, which the writer refuses.
+3. `write-store.mts docs`, `write-store.mts code` and `write-store.mts code-ts` write the `nym/docs`, `nym/code` and `nym-ts/code` shards with the vectors from those files. They embed nothing themselves. Locally, all shards come from your checkout and the code links point at develop. CI writes `nym/code` from the newest release instead.
 
 Expected result: one line for each shard, for example `nym/docs (voyage-3-large) at no revision: 2039 chunks, 2039 changed, 0 unchanged, 0 deleted`. A second run prints `0 changed`.
 
@@ -83,7 +85,7 @@ npx next dev -p 3999
 bash scripts/check-mcp-server.sh http://localhost:3999
 ```
 
-Expected result: `1 failed` on the last line. The failed probe is "nym code links point at a release tag": the local code shard links at `develop`, and the probe expects a `nym-binaries-v*` tag. To make it pass, set `RETRIEVAL_SOURCE_DIR` to a checkout of a release tag and `RETRIEVAL_SOURCE_REF` to that tag when you run `generate-code-index.mjs` in step 4.
+Expected result: `1 failed` on the last line. The failed probe is "nym code links point at a release tag": the local code shard links at `develop`, and the probe expects a `nym-binaries-v*` tag. To make it pass, set `RETRIEVAL_SOURCE_DIR` to a checkout of a release tag and `RETRIEVAL_SOURCE_REF` to that tag when you run `generate-code-index.mjs` without `RETRIEVAL_CODE_SHARD` in step 4. Do not set them on the `code-ts` run: `retrieval-ts.json` expects links at develop.
 
 ## Stop or remove the store
 

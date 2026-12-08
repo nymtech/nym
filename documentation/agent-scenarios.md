@@ -13,8 +13,8 @@ Two things are being tested, and they fail differently:
   editorially or at generation, and the fix is in the prose and in what the index
   surfaces.
 
-Automated coverage lives in the probe files `mcp-probes/server.json` and
-`mcp-probes/retrieval.json`, which `scripts/check-mcp-server.sh` runs against a
+Automated coverage lives in the probe files `mcp-probes/server.json`,
+`mcp-probes/retrieval.json` and `mcp-probes/retrieval-ts.json`, which `scripts/check-mcp-server.sh` runs against a
 deployment and the `mcp-checks` workflow of `nymtech/retrieval-indexer` runs
 against nym.com each day. The scenarios below are
 the wider suite, including the ones a human still has to read.

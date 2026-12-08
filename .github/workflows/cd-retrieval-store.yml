@@ -5,7 +5,10 @@ name: cd-retrieval-store
 #
 # The docs shard follows develop, because Vercel builds nym.com/docs from
 # develop. The code shard follows the newest published nym-binaries-v* release,
-# with links at its tag: users run releases, and a tag link does not move.
+# with links at its tag: users run releases, and a tag link does not move. The
+# code-ts shard (TS_ROOTS in documentation/indexed-sources.mjs: the npm packages,
+# their examples and their wasm) follows develop, because releaserd publishes
+# the npm packages from develop on their own cycle.
 #
 # A release event runs this file as it is at the tagged commit, so a release
 # whose commit does not hold this file starts no code write: dispatch one from
@@ -19,10 +22,10 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: The shards to write. docs is develop's head, code is the newest release
+        description: The shards to write. docs and code-ts are develop's head, code is the newest release
         type: choice
-        options: [both, docs, code]
-        default: both
+        options: [all, docs, code, code-ts]
+        default: all
       allow_shrink:
         description: Let a shard lose more than 20% of its rows in this run (an intended removal)
         type: boolean
@@ -40,7 +43,7 @@ jobs:
     # variables, not secrets.
     if: >-
       vars.RETRIEVAL_STORE_ENABLED == '1' && github.ref == 'refs/heads/develop' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.shard != 'code'))
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.shard == 'all' || inputs.shard == 'docs')))
     runs-on: arc-linux-latest
     # Two runs on one shard must not overlap: the second fails with "another run
     # changed it while this one was embedding". This queues a new run behind the
@@ -128,7 +131,7 @@ jobs:
     if: >-
       vars.RETRIEVAL_STORE_ENABLED == '1' && (
       (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'nym-binaries-v') && !github.event.release.prerelease) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.shard != 'docs'))
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && (inputs.shard == 'all' || inputs.shard == 'code')))
     runs-on: arc-linux-latest
     concurrency:
       group: retrieval-store-code
@@ -214,3 +217,73 @@ jobs:
       - name: Check that production serves the shards
         if: steps.release.outputs.stale != '1'
         run: node_modules/.bin/retrieval-mcp-check https://nym.com/docs/api/mcp ../mcp-probes/retrieval.json
+
+  code-ts:
+    # The same branch rule as the docs job: only develop writes.
+    if: >-
+      vars.RETRIEVAL_STORE_ENABLED == '1' && github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.shard == 'all' || inputs.shard == 'code-ts')))
+    runs-on: arc-linux-latest
+    concurrency:
+      group: retrieval-store-code-ts
+      cancel-in-progress: false
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: documentation/docs
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.0.9
+        with:
+          version: 11.1.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install project dependencies
+        run: pnpm i
+      # Its own prefix, which does not start with nym-embed-code-, and no fallback
+      # to another job's cache. The cache only grows, so a fallback to the code
+      # job's cache would save all of its Rust vectors again on each push, and the
+      # code job could restore this cache, which has none of them.
+      - name: Restore embedding cache
+        uses: actions/cache/restore@v4
+        with:
+          path: documentation/docs/node_modules/.cache/nym-docs
+          key: nym-embed-tscode-${{ github.sha }}
+          restore-keys: |
+            nym-embed-tscode-
+      - name: Build the code index
+        run: node ../scripts/next-scripts/generate-code-index.mjs
+        env:
+          RETRIEVAL_CODE_SHARD: code-ts
+          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+          REQUIRE_EMBEDDINGS: "1"
+      - name: Save embedding cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: documentation/docs/node_modules/.cache/nym-docs
+          key: nym-embed-tscode-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check that this commit is develop's head
+        id: head
+        run: |
+          head=$(git ls-remote origin refs/heads/develop | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::could not read the head of develop"
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::develop is at $head, not $GITHUB_SHA, so this run does not write the store."
+            echo "stale=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write the store
+        if: steps.head.outputs.stale != '1'
+        run: node lib/retrieval/write-store.mts code-ts
+        env:
+          RETRIEVAL_STORE_WRITE_URL: ${{ secrets.RETRIEVAL_STORE_WRITE_URL }}
+          RETRIEVAL_STORE_CA_CERT: ${{ secrets.RETRIEVAL_STORE_CA_CERT }}
+          ALLOW_SHRINK: ${{ inputs.allow_shrink && '1' || '' }}
+      - name: Check that production serves the shard
+        if: steps.head.outputs.stale != '1'
+        run: node_modules/.bin/retrieval-mcp-check https://nym.com/docs/api/mcp ../mcp-probes/retrieval-ts.json

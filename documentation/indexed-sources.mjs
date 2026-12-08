@@ -16,15 +16,20 @@
 // every newly covered file, and every `search_code` query scans the code shard.
 // Add a root because the documentation describes it, not because it exists.
 //
-// Paths are repo-relative. The store write walks these roots in the newest
-// release's checkout, so a new root has chunks only from the first release that
-// holds it; until then the coverage checks fail for it. A root that does not
+// There are two lists, because the code ships on two cycles. ROOTS is the code
+// of the binaries releases: the store write (shard `nym/code`) walks it in the
+// newest `nym-binaries-v*` release's checkout, so a new root has chunks only
+// from the first release that holds it; until then the coverage checks fail for
+// it. TS_ROOTS is the code of the npm packages, which releaserd publishes from
+// develop on its own cycle: the store write (shard `nym-ts/code`) walks it at
+// develop's head on each push. A root is in one list only. A root that does not
 // exist on a given checkout is skipped rather than failing the walk.
 //
-// Each root needs a `path` probe in `mcp-probes/retrieval.json`, and the same
-// list in that file's `store.roots`; `lib/retrieval/index-coverage.test.ts` fails
-// until both match. After the next store write, `scripts/check-mcp-server.sh
-// <deployment>` asserts that every root here is citable, and the store checks of
+// Each root needs a `path` probe in its probe file (`mcp-probes/retrieval.json`
+// for ROOTS, `mcp-probes/retrieval-ts.json` for TS_ROOTS), and the same list in
+// that file's `store.roots`; `lib/retrieval/index-coverage.test.ts` fails until
+// both match. After the next store write, `scripts/check-mcp-server.sh
+// <deployment>` asserts that every root is citable, and the store checks of
 // retrieval-indexer's mcp-checks count the chunks under each root.
 
 export const ROOTS = [
@@ -34,10 +39,7 @@ export const ROOTS = [
 
   // SDKs and the wasm packages built from them
   'sdk/rust',
-  'sdk/typescript/packages',
-  'sdk/typescript/examples',
   'sdk/ffi',
-  'wasm/smolmix',
   'wasm/client',
   'wasm/zknym-lib',
 
@@ -62,3 +64,19 @@ export const ROOTS = [
   // Node implementation, for the operator docs
   'nym-node',
 ];
+
+// The npm packages, their examples, and the Rust of their wasm.
+export const TS_ROOTS = [
+  'sdk/typescript/packages',
+  'sdk/typescript/examples',
+  'wasm/smolmix',
+];
+
+// The code shards that cd-retrieval-store writes, keyed by the name that
+// generate-code-index.mjs (RETRIEVAL_CODE_SHARD) and write-store.mts take.
+// `prefixIds` starts each chunk id with `repo/`, so the ids of two shards cannot
+// collide. The nym shard keeps the unprefixed ids that the store already holds.
+export const CODE_SHARDS = {
+  code: { repo: 'nym', prefixIds: false, roots: ROOTS, indexFile: 'code-index.json', probeFile: 'retrieval.json' },
+  'code-ts': { repo: 'nym-ts', prefixIds: true, roots: TS_ROOTS, indexFile: 'code-ts-index.json', probeFile: 'retrieval-ts.json' },
+};

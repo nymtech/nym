@@ -1,7 +1,7 @@
 # mixDNS Usage Example
 
 Shows how to resolve hostnames over the Nym mixnet using
-`@nymproject/mix-dns`. Each lookup is a DNS-over-HTTPS request through the mixnet and the IPR exit.
+`@nymproject/mix-dns`. A lookup of a hostname that is not yet cached is a DNS-over-HTTPS request through the mixnet and the IPR exit. The result is cached until the tunnel shuts down.
 
 ```ts
 import { setupMixTunnel, mixDNS } from '@nymproject/mix-dns';

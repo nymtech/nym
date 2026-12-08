@@ -24,6 +24,6 @@ node sdk/typescript/examples/mix-dns/node/index.mjs
 pnpm dev:off
 ```
 
-`make -C wasm/smolmix` builds smolmix-wasm. `pnpm dev:on` adds the SDK packages and the examples to the pnpm workspace, and `pnpm install` links them. `pnpm run build:ci:sdk` builds mix-tunnel, mix-fetch, mix-dns and mix-websocket. `pnpm dev:off` removes them from the workspace again and puts back the lockfile.
+`make -C wasm/smolmix` builds smolmix-wasm. On a machine without `taskset`, such as macOS, run `make -C wasm/smolmix TASKSET=` instead. `pnpm dev:on` adds the SDK packages and the examples to the pnpm workspace, and `pnpm install` links them. `pnpm run build:ci:sdk` builds mix-tunnel, mix-fetch, mix-dns and mix-websocket. `pnpm dev:off` removes them from the workspace again and puts back the lockfile.
 
 See [Run in Node.js](https://nym.com/docs/developers/mix-tunnel/get-started#node-js) for how the Node.js build differs from the browser build.

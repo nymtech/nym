@@ -1,13 +1,9 @@
 ---
 # Announces WSS. The nginx role includes this file once the IP address certificate
 # exists and covers every address the node announces.
-# nym-node is restarted only when its config file changes.
-
-- name: Read the nym-node config before the announcement
-  stat:
-    path: "{{ nym_node_config_file }}"
-    checksum_algorithm: sha256
-  register: nym_config_before
+# The restart decision comes from the running node, not from the config file: config.yml
+# writes --public-ips earlier in the play, and a failed init can save the config before it
+# fails, so a checksum pair around this command can miss a change.
 
 - name: Announce WSS
   command:
@@ -18,14 +14,24 @@
       --announce-wss-port {{ wss_port }}
   changed_when: false
 
-- name: Read the nym-node config after the announcement
-  stat:
-    path: "{{ nym_node_config_file }}"
-    checksum_algorithm: sha256
-  register: nym_config_after
+- name: Read the announced WSS port from the running node
+  uri:
+    url: "http://127.0.0.1:{{ http_bind_address.split(':') | last }}/api/v1/gateway/client-interfaces/mixnet-websockets"
+    return_content: true
+  register: nym_running_websockets
+  failed_when: false
+
+- name: Read the announced addresses from the running node
+  uri:
+    url: "http://127.0.0.1:{{ http_bind_address.split(':') | last }}/api/v1/host-information"
+    return_content: true
+  register: nym_running_host
+  failed_when: false
 
 - name: Restart nym-node to publish the announcement
   systemd:
     name: nym-node
     state: restarted
-  when: nym_config_before.stat.checksum | default('') != nym_config_after.stat.checksum | default('')
+  when: >-
+    nym_running_websockets.json.wss_port | default(0) | int != wss_port | int
+    or (nym_running_host.json.data.ip_address | default([]) | sort) != (ip_cert_addresses | sort)

@@ -28,11 +28,6 @@ hostname: ""                                        # keep this fallback, keep i
 
 # nym_version: "nym-binaries-v2026.7-tola"  # to use particular version instead of Latest, provide in such form:
 
-## HTTPS port of the landing page and node API. WireGuard gateways use 8443 so the bridge
-## can take 443 for its TLS transport; other nodes keep 443. Set 443 to keep the landing
-## page on https://<hostname>/ (the bridge then keeps TLS on 4443 only).
-nginx_https_port: "{{ 8443 if (mode | default('') != 'mixnode' and (wireguard_enabled | default(false) | bool)) else 443 }}"
-
 ## custom nginx templates: put a file with the same name in playbooks/templates/
 ## (landing.html.j2, nginx-site.conf.j2, nginx-site-ssl.conf.j2, wss-config.conf.j2)
 ## and it is used instead of the one in roles/nginx. Or point a variable at any path:

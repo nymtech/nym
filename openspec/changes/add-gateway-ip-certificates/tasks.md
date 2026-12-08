@@ -5,7 +5,7 @@ Detail, files, tests and commands for each task are in [phase-2-ip-certificates.
 ## 1. Ansible
 
 - [ ] 1.1 Task 1: Install the pinned lego release binary
-- [ ] 1.2 Task 2: Run the nginx role without a hostname, with a port 80 vhost for the IP addresses
+- [x] 1.2 Task 2: Run the nginx role without a hostname, with a port 80 vhost for the IP addresses
 - [ ] 1.3 Task 3: IP certificate with lego, SAN fallback and renewal
 - [ ] 1.4 Task 4: lego in `setup-nginx-proxy-wss.sh`, and how to move the pin
 - [ ] 1.5 Task 5: Announce WSS once the certificate covers every announced address (changed on 2026-12-08: the WSS port only, and a certificate that leaves out an announced address fails the run)

@@ -3,7 +3,8 @@
 #
 # Usage: phase1.sh HOST HTTPS_PORT EXPECT
 #   HOST        gateway hostname (also used as SNI)
-#   HTTPS_PORT  nginx HTTPS port, 443 or 8443; port 9001 is always checked as well
+#   HTTPS_PORT  nginx HTTPS port, 8443 (443 on a node that has not moved yet); port 9001
+#               is always checked as well
 #   EXPECT      pq: the gateway runs OpenSSL 3.5 or later and must prefer ML-KEM
 #               classical: the gateway runs an older OpenSSL and must not negotiate ML-KEM
 #

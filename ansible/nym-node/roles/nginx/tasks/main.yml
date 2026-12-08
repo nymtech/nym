@@ -8,6 +8,34 @@
     state: present
     update_cache: yes
 
+# an inventory from before the move to 8443 can still set 443, which nym-bridge holds on
+# WireGuard gateways
+- name: Check the HTTPS port
+  assert:
+    that: nginx_https_port | int == 8443
+    fail_msg: >-
+      nginx_https_port is {{ nginx_https_port }}. The node HTTPS site is on 8443 on every node;
+      remove nginx_https_port from the inventory and group_vars.
+    quiet: true
+
+# the nym role opens the same port, but an upgrade with -t nginx does not run it. Only on the
+# ufw-managed nodes of roles/nym/tasks/main.yml: the Network Tunnel Manager opens 8443 on
+# the other gateways
+- name: Check whether ufw is installed
+  stat:
+    path: /usr/sbin/ufw
+  register: nginx_ufw_bin
+
+- name: Allow the HTTPS port in ufw
+  ufw:
+    rule: allow
+    port: "{{ nginx_https_port }}"
+    proto: tcp
+  when:
+    - nginx_ufw_bin.stat.exists
+    - nym_ufw_enable | default(true) | bool
+    - mode | default('') == 'mixnode' or (mode | default('') == 'entry-gateway' and not (wireguard_enabled | default(false) | bool))
+
 - name: Detect the OpenSSL version nginx runs with
   import_tasks: openssl.yml
 
@@ -52,27 +80,6 @@
     - "{{ nginx_wss_template }}"
   check_mode: true
   changed_when: false
-
-# Going back to HTTPS on 443 while the bridge holds 443: let the bridge script release it
-# first (it removes its TLS/443 listener), otherwise nginx can't bind 443.
-- name: Check whether the bridge holds port 443
-  shell: "ss -ltnpH 'sport = :443' | grep -q '\"nym-bridge\"'"
-  register: bridge_on_443
-  changed_when: false
-  failed_when: false
-  when: nginx_https_port | int == 443
-
-- name: Release port 443 from the bridge
-  command:
-    argv:
-      - "{{ nym_install_dir }}/quic_bridge_deployment.sh"
-      - full_bridge_setup
-  environment:
-    NONINTERACTIVE: "1"
-    HTTPS_PORT: "443"
-  when:
-    - nginx_https_port | int == 443
-    - bridge_on_443.rc | default(1) == 0
 
 - name: Deploy landing page
   template:

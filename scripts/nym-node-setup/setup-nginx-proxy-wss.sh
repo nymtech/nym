@@ -66,9 +66,9 @@ HTTPS_PORT=8443
 # lego_sha256 in ansible/nym-node/roles/nginx/defaults/main.yml
 # (ansible/nym-node/tests/lego_pin_matches.sh checks it). Each SHA-256 comes from the
 # release's published checksums file.
-LEGO_VERSION="${LEGO_VERSION:-SUPPLIED DURING BUILDING}"
-LEGO_SHA256_AMD64="${LEGO_SHA256_AMD64:-SUPPLIED DURING BUILDING}"
-LEGO_SHA256_ARM64="${LEGO_SHA256_ARM64:-SUPPLIED DURING BUILDING}"
+LEGO_VERSION="${LEGO_VERSION:-5.9.0}"
+LEGO_SHA256_AMD64="${LEGO_SHA256_AMD64:-996d191bd3684e812df703d8dd72cf4f8afe8965f41c5bf49da1f2df9904a793}"
+LEGO_SHA256_ARM64="${LEGO_SHA256_ARM64:-3bce4a80ae89416ce3f31dc661e2a6e3c1e98e2c96217091f20bee46a9647dcc}"
 LEGO_BIN="/usr/local/bin/lego"
 
 # Installs the pinned lego release into LEGO_BIN. The tarball is checked against the

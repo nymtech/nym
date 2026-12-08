@@ -7,7 +7,8 @@ nginx_site_ssl_template: "{{ (nginx_template_dir ~ '/nginx-site-ssl.conf.j2') if
 nginx_wss_template: "{{ (nginx_template_dir ~ '/wss-config.conf.j2') if (nginx_template_dir ~ '/wss-config.conf.j2') is file else 'wss-config.conf.j2' }}"
 
 # HTTPS port of the landing page and node API on every node. Port 443 is left to nym-bridge
-# on WireGuard gateways, and port 80 redirects to this port
+# on WireGuard gateways, and port 80 redirects to this port. The role accepts no other value:
+# clients and monitors know 8443 and, for nodes not yet moved, 443
 nginx_https_port: 8443
 
 # OpenSSL version nginx uses, parsed from `nginx -V` output in nginx_v_output (set by
@@ -39,10 +40,10 @@ nginx_cert_reissue_marker: "/var/lib/nym-node/p384-reissue-{{ hostname }}"
 # checksums file (lego_<version>_checksums.txt), not from a download alone. To move the pin,
 # change all three values here and in scripts/nym-node-setup/setup-nginx-proxy-wss.sh, then
 # run tests/lego_pin.yml and tests/lego_pin_matches.sh.
-lego_version: "SUPPLIED DURING BUILDING"
+lego_version: "5.9.0"
 lego_sha256:
-  amd64: "SUPPLIED DURING BUILDING"
-  arm64: "SUPPLIED DURING BUILDING"
+  amd64: "996d191bd3684e812df703d8dd72cf4f8afe8965f41c5bf49da1f2df9904a793"
+  arm64: "3bce4a80ae89416ce3f31dc661e2a6e3c1e98e2c96217091f20bee46a9647dcc"
 lego_bin: /usr/local/bin/lego
 lego_arch_expr: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, '') }}"
 lego_url_expr: "https://github.com/go-acme/lego/releases/download/v{{ lego_version }}/lego_v{{ lego_version }}_linux_{{ lego_arch }}.tar.gz"
@@ -50,3 +51,5 @@ lego_url_expr: "https://github.com/go-acme/lego/releases/download/v{{ lego_versi
 # ACME directory for the IP certificate, and where lego keeps its account and certificates
 lego_server: https://acme-v02.api.letsencrypt.org/directory
 lego_path: /var/lib/lego
+# the play, the setup script and lego-renew.service run lego under this lock
+lego_lock: /run/lock/lego.lock

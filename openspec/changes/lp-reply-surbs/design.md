@@ -1,0 +1,287 @@
+## Context
+
+Two roles are used throughout. Alice is the anonymous client: she builds SURBs, hands them to Bob, keeps the recovery material and is the only one who can read a reply. Bob holds her SURBs and spends one per reply packet. A service provider (IP packet router, network requester) is Bob for every client, and an LP client is Bob whenever it replies to another client. Bob may be malicious and the design assumes it.
+
+What shapes the design:
+
+- On the LP data path the client is the last sphinx hop. A route is three mixes, the egress gateway and the recipient, which is the five hops sphinx allows. The entry gateway forwards without processing and is told the next hop by node id (`ForwardSphinxFrameAttributes`), never by the address a sphinx SURB stores.
+- LP neither acknowledges nor retransmits, and has no cover traffic. A message arrives only if every one of its packets does, and LP refuses to send one over 64 KB.
+- sphinx-packet 0.8 has single-seed SURBs (version 260). The user of the SURB gets only the last hop's payload key seed and adds one layer; every hop removes one; the creator keeps a `SurbReplyRecovery` (the identifier and one seed per hop) and is the only one who can undo the layers. The identifier must be non-zero and reaches the final hop in the clear, so it is what the recovery material is found by. Forward packets on LP carry the all-zero identifier.
+- Classic reply SURBs do not fit. They are version 259 (every hop's seed goes to Bob), carry a separate reply key and a 32-byte digest prefix because the gateway is the last hop there, are supplied on request (one SURB can draw 500 from Alice, with no count of what Bob holds), guess a SURB's validity from when it was received, and repair loss by retransmission.
+- An epoch is an hour. A client learns of a new epoch from its topology refresh, every 5 minutes. An embedded provider reads its topology through its node's nym-api cache and can be about 15 minutes behind. nym-node has no chain view of the epoch. Topology metadata carries the current epoch id and key rotation id together.
+- Nodes today forward to any known node whatever its layer, so a SURB built in an old epoch still routes, for as long as nodes accept its key rotation (through the first epoch of the next rotation). A planned rule (forward only to the next layer) will end that at the epoch.
+- The LP pipelines: a message is chunked, then passes the reliability, obfuscation and routing security stages, then framing and transport. The routing security stage takes one chunk and returns one. The client's pipelines live as clones inside a worker pool, called once per job and never ticked; a provider's `SpOutbound` owns one pipeline and ticks it every millisecond. A chunk is 2407 bytes at the standard MTU. Inbound, one message reconstructor is shared by every worker and swept on every fragment.
+- A mixnet test with one faulty node and two or three subpar ones dropped about 22% of packets for one epoch and none the next. That is an edge case rather than the expected loss on LP, but it sets the bar: at loss p in each direction Alice has to issue 1/(1-p)^2 SURBs for every reply she receives just to keep Bob level, 1.06 at 3% and 1.64 at 22%.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Let a provider or a client answer an LP client that has not revealed its address, with replies only that client can read.
+- Honest users come first. A conversation must keep going through failures, slower if need be but never stopped. A malicious Bob is bounded or caught only where that is possible without breaking this.
+- Alice owns the supply: what Bob holds is decided by her count and her limits, not by what he asks for.
+- Replies look like forward packets on the wire.
+- Bob's side is one implementation, used by the client's LP pipeline and by a provider's.
+- The classic mixnet path and its message formats stay as they are.
+
+**Non-Goals:**
+
+- Reliability for replies. The reliability stage stays a no-op until KCP is wired into LP, and classic's retransmission half is not ported.
+- Catching a Bob who under-reports what he holds. A check exists on paper (a status promises a number, and more replies than that from the same batches after the maximum transit prove a lie) but it fires only when he spends his hoard and its false alarms would cut off honest Bobs.
+- Hiding the timing or volume of replies. Alice's upstream is an echo of Bob's replies until cover traffic exists.
+- Saving anything: Bob's held SURBs and all of Alice's state live in memory only. Keeping a provider's SURBs across a restart is an explicit follow-up.
+- SURBs built ahead of an epoch change. The next epoch's layers are not announced ahead of time.
+- Tuning nym-kcp for LP.
+
+## Decisions
+
+### 1. Single-seed SURBs over a five-hop route, handed over as 368 bytes
+
+Alice builds each SURB with `SURB::new_recoverable` over three mixes, the egress gateway and herself, with a random non-zero identifier. Bob receives the sphinx header (348 bytes), the one payload key seed (16) and the first hop's node id (4). The 32-byte sphinx first-hop address is dropped, because nothing on LP reads it. Both sides store seeds, not derived payload keys: holding either gives the same power, a seed is 16 bytes against 192, and the key is derived once either way. A reply is protected by the seed alone: the header identifier tells Alice which SURB was used, so there is no reply key and no digest prefix.
+
+Bob builds a reply as `SphinxPacket { header, payload }` with `Payload::encapsulate_message`, both public in sphinx-packet 0.8, and frames it with the stored node id as the next hop. Alice needs the header and seed out of the `SURB` she built, whose fields are private and have no accessor. A patch release of sphinx-packet adds `SURB::into_parts`, which returns the header, the first hop's address and the seeds; Alice drops the address and refuses a SURB that does not hold exactly one seed. Cutting that release is the first group of tasks. Nothing before the SURB-building group needs sphinx, so the release does not hold up the start, but it is work in another repository with its own review and publish, so it is started first and the SURB builder is written against it. Slicing the documented layout of `SURB::to_bytes` (`HEADER || FIRST_HOP_ADDRESS || SEEDS`) would work without a release and was the earlier plan; it is not taken, because it is code written only to be replaced.
+
+### 2. A batch fills one packet and names its epoch, its key rotation and its number
+
+SURBs travel as `SurbBatch { epoch_id, key_rotation_id, batch_number, surbs }`, 6 SURBs at the standard MTU, the count derived from the chunk size. Alice builds a batch from one topology snapshot, so a batch never mixes epochs, and both ids are read from that snapshot. Larger amounts go as several batches.
+
+One batch per packet, because LP does not retransmit: a batch spread over several packets is lost whole when one is, and each single-packet batch is usable when it arrives. The key rotation id travels with the batch because Bob has to frame a reply with the rotation the SURB was built under, and deriving it from the epoch id needs the rotation schedule, which no LP pipeline holds. The batch number counts up per conversation and is what lets Alice tell a batch still travelling from one that was lost (Decision 5).
+
+The batch size has an override in the debug config for experiments only: a non-default size is visible to Bob. Bob accepts a batch that arrives as a multi-packet message, through ordinary reassembly.
+
+### 3. LP has its own message types, and a reply is plain data
+
+On the LP path three message types replace `NymMessage`: plain data; Alice's data, carrying her sender tag; and a batch, carrying her sender tag so that Bob knows which tag to file it under. The types encode themselves, with no version byte and no flags.
+
+A batch always travels alone. Letting one ride on a data message was in the first design and is dropped: every supply rule produces batches from the tick, not from the application's messages, so nothing ever put one there, and the one clear saving (3 packets instead of 4 when a conversation opens with a small message) does not pay for a fourth layout, a rule for sizing a batch around data, and a request that takes its first SURBs with it when it is lost. Chunking and reassembly pad and unpad plain bytes instead of going through `NymMessage` and `PaddedMessage`. The classic formats are left alone.
+
+Bob's reply is plain data. It needs no sender tag, since Alice finds the conversation from the identifier, and his status is not part of the message (Decision 6).
+
+### 4. A conversation is a recipient
+
+Alice keeps exactly one sender tag per recipient for the life of the client process, as classic does. A restart starts fresh tags. Her count and her limits are per conversation and never shared across recipients: a shared count would let two recipients working together link her tags, by holding back SURBs on one and watching top-ups on the other.
+
+The cost is that a Bob can always tell that two sessions from one running client are the same client. Several conversations with one recipient were rejected: nothing in the first-party clients needs them.
+
+### 5. Bob's status is trusted, and Alice sets her count from every one
+
+Bob's status is `SurbStatus { available, wanted, batch_number }`: everything he holds for the tag across piles, how many more he wants, and the highest batch number he has received. On each status Alice sets her count to `available` plus the SURBs in batches numbered above `batch_number`, up or down. Between statuses the count moves with what she issues and redeems. Loss in either direction, an eviction or a restart at Bob is repaired by the next status.
+
+A fixed allowance for write-offs was the first design and starves an honest conversation: at 22% loss it is used up within a couple of megabytes. An allowance or ratio loose enough for that loss no longer bounds a liar. Waiting out the maximum transit before writing a gap off was rejected because at that loss about 55 SURBs die per second against a ceiling of 264.
+
+She applies every status as it arrives, with no test for which is newer. Nothing in a status orders two of them reliably (a batch that was overtaken raises `available` without raising `batch_number`), and her inbound workers finish in any order. A status applied after a newer one reads too high by what Bob spent in between, or too low by an overtaken batch that landed in between; the next status corrects either, and the issue-rate cap (Decision 8) keeps a miscount during a burst from re-issuing more than one ceiling in a second. A counter in the status would order them exactly, at 2 more bytes per reply packet and a counter per tag at Bob, and was not taken.
+
+Re-basing changes the count only. `available` is a number, so Alice cannot tell which SURBs it covers, and their recovery entries stay until they expire.
+
+### 6. The status is written when the SURB is taken, in front of every reply fragment
+
+The routing security stage writes the status (8 bytes, Decision 25) in front of the fragment at the moment it takes the SURB. Alice reads it as soon as she has recovered the plaintext, before reassembly.
+
+A status inside the reply message would be fixed before chunking, while a packet can then wait for a SURB after chunking. With Q packets waiting for a tag, a released packet's status is older than the Q SURBs Bob has spent since; Alice counts those as in flight, and the reply rate becomes (264 - Q) / round trip, which is zero when the queue is full. Any download faster than the SURB loop fills the queue. Written at the take, the status is current however long the packet waited, and a reply whose message never completes still delivers it.
+
+Bob sends no status without data. A change while he has nothing to send (a dropped pile, a short new pile after a lossy top-up) reaches Alice with his next reply.
+
+Rejected: a separate status packet, as classic's SURB request is (every one costs a SURB, 8% of a download at one per 12, and needs a sending rule); the LP frame attributes (they are per link, rewritten and readable at every hop, so a value copied through would tag the reply across the whole route); reserving the bytes in forward packets too.
+
+### 7. Supply follows a level, up to a ceiling of 264
+
+Alice keeps a level per conversation, the stock she aims to keep at Bob. It starts at the opener, restarts at the top-up size each epoch, is raised to `available + wanted` whenever a status asks for more, up to the ceiling, and does not go down within an epoch. She issues whole batches whenever her count is at least a batch below the level, so a replacement batch for every six replies and the repair after a loss are one rule.
+
+`wanted` is Bob's shortfall: the packets waiting for the tag plus what brings his stock back to his low threshold. He never reports `available + wanted` above his own per-tag cap, so her level cannot exceed what he will keep whatever either side has configured.
+
+The ceiling is LP's receive window (256) plus one batch, rounded up to whole batches: 264, 44 batches. LP owns the window constant, and once KCP is wired in both of its windows are set from it. The ceiling gates replacements and `wanted`; the epoch top-up and the silence pushes are outside it. It bounds what a Bob who reports truthfully holds.
+
+The restart each epoch is how the level comes back down for a conversation that once ramped. Its cost is in Risks.
+
+### 8. At most one ceiling's worth is issued to a conversation per second
+
+What the level rule issues is capped at one ceiling's worth (264 SURBs) per conversation in any second. Anything over waits for a later tick: delayed, never dropped.
+
+Without it a Bob who lies in his status controls `batch_number` as well, makes her count zero every time, and gets a full ceiling for every reply packet he sends, each of which costs him one SURB: geometric growth until her CPU or uplink is the limit, with batch building ahead of her own data (Decision 15). Honest flows fit under the cap at the design's numbers: the ramp from the opener is 246 SURBs at once, and a full-speed download at 22% loss issues 132 a second at a 2 s round trip. It becomes a throughput ceiling of 264 packets a second (about 5 Mbit/s) only when the round trip is under a second.
+
+### 9. An opener of three batches, and a top-up once per epoch
+
+A conversation starts with 3 batches (18 SURBs); the code that opens it may ask for more. Once per epoch Alice sends a top-up of at least Bob's low threshold (66 SURBs), spread over a uniform delay of 0 to 5 minutes, whatever her count says. It has to be outside the ceiling: a stock that ramped to the ceiling in the old epoch is still counted through the overlap, and without the top-up Bob's new pile would never reach his threshold. The delay keeps idle conversations from all moving at her one topology refresh.
+
+### 10. Silence pushes, because a Bob with no SURBs cannot say so
+
+Two things arm a push. While Alice has sent data that no reply has followed, she waits 10 s and pushes one opener, then one batch at doubling waits up to 60 s until a reply arrives. And when replies were arriving and then stop, she sends 5 single-batch pushes (after 10, 20, 40, 60 and 60 s) and gives up. Any reply resets both. Silence pushes are outside the ceiling and the issue-rate cap, because they have to go out when her count says Bob is full, which is what it says after he restarts.
+
+The first push of the first arm is an opener so that the attempt survives loss (all three packets are lost about 1% of the time at 22%) and Bob can answer at once. A repeat only has to let him speak: one batch is enough for him to reply with a current status, and she refills from that. The second arm exists for a stream where only Bob sends, hit by an outage in which he spent his whole stock unheard; it helps only when the outage is shorter than the run.
+
+### 11. Supply only while a conversation is active, and an explicit close
+
+A conversation is active while application data was sent to the recipient, or a reply from it was delivered, within the idle timeout (one epoch by default). After the timeout Alice issues nothing to it. Outstanding SURBs expire on their own, the tag is kept, and the conversation is active again with her next message, which starts with an opener, or with a reply from Bob while he still holds a live SURB.
+
+Bob's replies count as activity so that a stream where only Bob sends is not cut by the timeout. The price is that the timeout bounds only a Bob who goes quiet (see Risks). An explicit close through the client's interface ends supply at once: Alice issues nothing to that recipient, and a reply on one of his remaining SURBs is dropped at the identifier lookup, not unsealed, not delivered and not reopening anything. Only her next message to him opens the conversation again.
+
+### 12. A SURB belongs to its epoch, with one overlap both sides share
+
+After an epoch change, old-epoch SURBs stay usable for an overlap: one hard-coded network-wide constant of about 10 minutes (the 5-minute client topology refresh plus nym-api's lag). It is a constant because Alice and Bob must agree on it.
+
+"Epoch end" is, for each side, the moment it first sees the newer epoch: Alice in her topology, Bob in a batch from that Alice or in his own topology, whichever comes first. Alice drops a SURB's recovery entry, and stops counting it, at the end of its epoch plus the overlap plus one minute for replies in transit. When an overlap ends she caps her count at the unredeemed SURBs of the epochs still alive.
+
+Bob files SURBs per tag in one pile per epoch, and:
+
+1. uses the newest epoch's pile first;
+2. keeps no older pile while the newest holds his low threshold or more; below it, older piles are kept as a fallback, and that includes old-epoch SURBs that arrive late;
+3. stops using a tag's older piles 5 minutes after the first newer-epoch batch arrives on that tag, and in any case one overlap after his own topology first shows the newer epoch. After that cutoff an older-epoch batch is dropped on arrival, and `available` never counts a pile he will not use;
+4. accepts epoch ids only up to his known epoch + 1.
+
+So a tag holds piles for at most two epochs, the newest and the one before it; a batch older than both is dropped on arrival, which only a misbehaving sender produces.
+
+The cutoff in rule 3 follows Alice's batches because her clock decides when the recovery material goes: a newer-epoch batch can only have been built after she switched, and her top-up lands within 5 minutes of that, so his cutoff falls at most about a transit after her switch plus 10 minutes. On his own topology clock a provider could keep using old SURBs for about 15 minutes after she had forgotten them. The fallback in rule 2 matters more than it looks: the top-up is exactly the threshold, so at 22% loss it arrives whole only 6% of the time.
+
+### 13. Every size comes from the frame budget, and a reply chunk is 8 bytes smaller
+
+The chunk size is the frame budget less the routing security overhead, and from it come the per-batch SURB maximum and, once KCP is wired in, its segment size. A message to a recipient chunks at 2407 bytes and one to a sender tag at 2399, because the status takes 8 bytes of every reply payload. The sphinx payload is the same size either way.
+
+One pipeline type carries both: `RoutingSecurity::OVERHEAD_SIZE` becomes a method, `overhead_size(&options)`, and `chunk_size` is computed once `process` has the message. A message is wholly to a recipient or wholly to a sender tag, and that is known before chunking. Rejected: a second pipeline type for messages to a sender tag, and a special case in the chunker.
+
+### 14. Bob takes a SURB per emitted packet, and a packet without one waits
+
+SURBs are taken one per emitted packet at the routing security stage, from the per-tag store, which stays correct once KCP adds retransmissions and acks. A packet with no SURB waits in a holding queue kept per tag by that stage (Decision 18), 264 packets by default. A full queue drops new packets for that tag and never pushes back on the input, which every tag shares: one conversation without SURBs must not stall every client of a provider. A held packet is also dropped once it has waited 60 s, so a vanished client's queue is gone within a minute and a returning one is never sent anything older.
+
+To hold and release, the stage becomes `encrypt(Option<payload>, timestamp) -> Vec<payload>` and is called on every tick, as the reliability and obfuscation stages are. A held packet is absent from the result and released by a later call once a batch has landed, or dropped by one against the tick's time. The stage releases and drops once per tick, on the first call that carries a new timestamp: `process` calls it once per chunk, and going through every waiting tag per chunk would let a flood of held packets slow every reply. A new packet still queues behind those waiting for its tag, so a batch that lands in the middle of a tick releases them, in order, on the next. Before KCP a drop here is a loss like any other on LP.
+
+### 15. The client keeps one pipeline of its own for messages to a sender tag
+
+The client's tick only moves queues, and its pipelines are clones inside worker threads that are never called without a job. A queue inside a clone would wait for that worker's next job and exist once per worker. So `ClientOutbound` keeps one pipeline of its own and, in its existing tick, runs messages addressed to a sender tag through it and calls it with no input otherwise; messages to a recipient stay in the pool. Building a reply from a SURB needs no key exchange, so the tick can afford it. A provider's `SpOutbound` already ticks one pipeline.
+
+Alice's batches are not application input. Her supply logic produces them on the outbound tick from the per-conversation state. Building one is heavy (6 SURBs at five key exchanges each), so it runs in the pool, on a second queue that workers drain before the data queue, so that a client whose own upload keeps the pool full does not starve its download. The worker writes the batch's epoch, the one of the snapshot it built from, into the conversation's record of issued batches. The issue-rate cap keeps one conversation to 44 batch jobs a second, so a recipient cannot turn that priority against her data.
+
+A batch job that comes to nothing (queue full, no topology or route, no gateway session) stays in her count. Bob is refilled once a later batch is acknowledged by a status, or by a silence push. Giving the SURBs back on failure was considered and not taken.
+
+### 16. Batches and statuses never leave an inbound worker
+
+The inbound pipeline holds shared handles to Bob's per-tag store and to Alice's per-conversation state, as it already does to the reassembler and the sessions. A worker files an arriving batch or re-bases a count itself, and the outbound side reads the same handles on its tick. Issuing on the tick and re-basing on a worker each run wholly under one lock per conversation, and a re-base computes the count from the record of issued batches, not from a number read earlier, so neither can undo the other.
+
+Bob's store is shared as a whole behind one lock. Taking is already serial, since each side's outbound wraps every reply on one task, so only inbound filing runs in parallel, at about a sixth of the reply rate. The holding queues are not in the store, so they are not under this lock. The reply packet is built after the lock is released. The store's byte total is a counter; the least recently active tag is found by a walk over the tags, only when the store is over its cap, and one eviction frees a whole pile, so at most about one filing in 44 evicts once the store is full. The store also walks its tags once whenever the tick shows a newer epoch, dropping the piles the rules of Decision 12 no longer use and forgetting each tag left with none. A client that has gone is cleared this way within about an epoch of its last pile's cutoff, so the byte cap is not what collects it; a forgotten tag's highest batch number goes with it, as it does on an eviction. Locks per tag become worth their cost only if an outbound side ever wraps replies in parallel.
+
+Only application data leaves a worker, together with who it is from: a sender tag on Bob's side, the recipient who replied on Alice's side. That is the same recipient-or-sender-tag type the outbound destination uses. The client's output changes from bare bytes to that, and `ClientUnwrappingPipeline`'s output becomes an associated type. Rejected: a worker output enum routed by the handler, which would need a channel between a provider's two directions and delay a batch by a hop.
+
+### 17. Receiving a reply
+
+Alice processes a packet with her sphinx key as today. An all-zero identifier is a forward packet. A non-zero one is looked up in the recovery store: unknown means expired, duplicate or garbage and the packet is dropped; known but belonging to a closed conversation, the entry is deleted and the packet dropped without unsealing; otherwise the plaintext is recovered, the entry deleted, the status read and applied, and the fragment reassembled within that conversation. Providers never build SURBs and drop non-zero identifiers.
+
+Reassembly is per conversation: one reconstructor per conversation and one for forward traffic. Fragments that arrived through different conversations then never combine, which stops two colluding recipients testing whether their tags are one client, and a multi-fragment reply has exactly one conversation.
+
+On LP an incomplete set is dropped after about 60 s instead of classic's 30 minutes: nothing arrives after the maximum transit of about 40 s. The client's tick does the dropping about once a second, over every reconstructor, so a conversation that has gone quiet is swept too and the walk over every buffered set on each fragment goes. A provider has no inbound tick and one reconstructor, so it keeps sweeping on insert.
+
+Each conversation keeps at most one ceiling's worth (264) of incomplete sets; the oldest is dropped when a new one would exceed that. An honest conversation never has more live sets than packets in flight, and under loss the dead sets are the oldest. This, not the timeout, bounds what junk a Bob can park in her memory. A check that refuses a set larger than LP would ever send was considered and left out, so a junk fragment can still allocate a full 255-slot buffer. The limit does not apply to the forward reconstructor or a provider's, which serve many senders at once.
+
+### 18. Bob's memory: a cap per tag, and two byte caps
+
+A per-tag cap (264 SURBs by default, excess dropped from the oldest pile first, and at least Alice's top-up size) and two byte caps: one over the store's piles, one over the holding queues of the routing security stage that owns them. Whoever builds each passes its cap in: 512 MiB per embedded provider from hidden nym-node settings, 64 MiB for a client from its debug config, the same values for both. Over the store's cap, the least recently active tag's whole pile is evicted. Over the queues' cap, waiting packets are dropped from the tag holding the most. A queue flood therefore never costs an honest client its SURBs.
+
+The holding queues live with the sender-tag arm of the routing security stage, not in the store, and are generic over that stage's packet, which reports its size in bytes. The store then holds SURBs only and does not depend on a pipeline's types, and the queues, which only the outbound side touches, stay out of the store's shared lock. The store learns how many packets wait for a tag when a SURB is taken, which is all `wanted` needs. Evicting a tag's pile leaves its waiting packets to their 60 s limit, or to a batch that lands first.
+
+The cost of two caps at the same values is that a provider can hold about twice the old combined figure, 1 GiB at the defaults. A node running two providers can hold twice that again; a budget shared between providers was rejected. Rejected: one byte cap over piles and waiting packets together, which made the store hold the pipeline's packets.
+
+An evicted client recovers through the silence push and Bob's next status.
+
+### 19. Nothing is saved: both sides live in memory
+
+Bob's piles are memory only, for a client and for a service provider alike. After a restart a provider holds no SURBs: a client's next request waits in the provider's holding queue, the client pushes an opener after 10 s, and the first reply's status brings a refill. That is about 10 s plus a round trip per client, once.
+
+Saving a provider's piles on clean shutdown was in the earlier design, chosen when a restart meant up to an epoch of near-dead service per client because her count kept the old SURBs. With the status trusted and silence pushes that reason is gone, and saving is not a small addition: a new path in the provider's persisted config with its upgrade, a shutdown hook over a store several threads share, reloading with expiry, and payload key seeds at rest. It is left to an explicit follow-up, together with periodic saving. That follow-up has to save each tag's highest batch number with its piles, or a reloaded Bob reporting none would make Alice count every batch she ever issued as in flight.
+
+Alice's side (recovery store, counts, levels, sender tags) is memory only. A restart starts fresh conversations with new tags, and old SURBs age out.
+
+### 20. Service providers on LP answer only through SURBs
+
+The explicit-address reply path goes away. A request arriving over LP reaches the provider with the sender tag it carried, and the provider replies to that tag. `LpOutboundOptions.recipient` becomes a recipient or a sender tag.
+
+### 21. Where the values live
+
+Alice's values (ceiling, issue-rate cap, opener, top-up size and delay, silence-push schedule) are tweakable only through their own section of the client's debug config, as classic's reply-SURB values are: like the batch size, a non-default value is visible to Bob and the same for every recipient. The idle timeout is the one an application may set. Bob's values (per-tag cap, low threshold, queue bound, the 60 s limit) go where his two byte caps go: hidden, env-overridable nym-node settings handed to the store and the holding queues for an embedded provider, the debug config for a client. The overlap is a constant.
+
+The defaults are computed, not written as numbers. LP owns one receive-window constant (256). The default ceiling is the window plus one batch, rounded up to whole batches, with the per-batch maximum that follows from the chunk size; Bob's low threshold and Alice's top-up size are a quarter of it; the per-tag cap, the holding queue bound, the per-conversation limit on incomplete sets and the issue-rate cap are one ceiling's worth. The figures quoted throughout (264, 66) are their values at the standard MTU. A larger sphinx payload then carries through without leaving any of them stale: at 10 SURBs per batch the ceiling becomes 270. Both sides compute from the same constant and the same chunk size, so Alice's and Bob's defaults stay in step.
+
+### 22. Build order: the supply rules first, driven through a simulated link
+
+Alice's supply logic and Bob's per-tag store are plain state with no I/O: they are driven by a tick and by what arrives. Once the sphinx-packet release of Decision 1 is under way they are the first code written here and, before any pipeline is touched, are exercised together in tests through a simulated link that loses, delays and reorders packets. The flows: the opener and the ramp to the ceiling; a download at 22% loss in both directions; a full holding queue at Bob; a lost batch and a lost status; an epoch change in the middle of a stream; a provider restart and an eviction; Alice offline and back; an idle conversation; a Bob who lies in his status.
+
+The rules interact over time, and two paper reviews each found their most serious problem by tracing such a flow by hand. If a rule misbehaves here the fix is a constant or a few lines. The wire formats, the trait changes and the wiring into both pipelines follow.
+
+### 23. The SDK's mapping is part of this change
+
+Today the SDK refuses a message with reply SURBs and a reply to a sender tag over LP, and an LP application can only send plain data to a recipient. Once providers answer only through SURBs, an application built on the SDK could not be answered over LP at all, so the mapping lands with the change that removes the explicit-address path. Rejected: a follow-up change (no SDK-based application could be answered by a provider in between), and keeping the address path until then (two reply paths on LP meanwhile, and a removal the design settled postponed). The calls themselves are Decision 24.
+
+### 24. LP has its own calls and types for applications, and the classic-shaped calls stay mapped
+
+A client is either classic or LP for its lifetime, and the classic path is due to be removed, so what an application uses on LP is LP's own. In client-core the LP input takes three kinds of message (plain data to a recipient; data in the conversation with a recipient, with an opener size the caller can raise; data to a sender tag) and a call that closes the conversation with a recipient. The LP output is the received type of Decision 16: data together with a sender that is a sender tag, a recipient or nothing.
+
+The SDK exposes the same as LP-only methods and types on the existing `MixnetClient`. They fail on a legacy client, as legacy-only methods fail on an LP one today. A separate LP client type was rejected: everything built on `MixnetClient` would need porting, and once the classic path is removed the legacy half of `MixnetClient` is deleted and the LP calls are simply its calls.
+
+The classic-shaped calls stay mapped onto LP, for code that is generic over the transport. `InputMessage::Regular` is plain data. `InputMessage::Anonymous` is data in the conversation with its recipient, with `reply_surbs` read as the opener request: when the message opens the conversation the opener is the larger of the default and `reply_surbs`, rounded up to whole batches, and on later messages it is ignored. `InputMessage::Reply` is data to a sender tag. A premade packet is still refused. What is received through the classic-shaped calls is a `ReconstructedMessage` carrying the sender tag for data from an Alice and no sender for a reply or plain data; which recipient replied is available only through the LP type. A field for it on `ReconstructedMessage` was rejected, because that type goes with the classic path (the classic path could fill such a field too, since it has the recipient in hand when it stores reply keys, but that is its own change).
+
+An opener above the default is visible to that recipient. It marks the application rather than the user, since every user of the application asks for the same.
+
+### 25. The wire layout
+
+All integers are big-endian, as the fragment header's are.
+
+| Item | Layout | Size |
+|---|---|---|
+| Status | `available` u16, `wanted` u16, `batch_number` u32 | 8 bytes |
+| SURB in a batch | sphinx header 348, payload key seed 16, first hop's node id u32 | 368 bytes |
+| Batch | `epoch_id` u32, `key_rotation_id` u32, `batch_number` u32, then SURBs to the end of the message | 12 bytes + 368 each |
+| Message | one byte for the type, then: plain data; or sender tag (16) and data; or sender tag (16) and a batch | 1, 17 or 29 bytes before the content |
+
+A batch needs no count field: it is always the whole message (Decision 3), so the count is what remains divided by 368, and a remainder is refused. A chunk to a recipient is 2407 bytes; the fragment header takes 7 and the padding marker 1, leaving 2399 for the message. A batch message with 6 SURBs is 1 + 16 + 12 + 2208 = 2237 bytes, so 6 fit with 162 spare and a seventh does not.
+
+u16 for `available` and `wanted` means a per-tag cap or queue above 65,535 would need a format change; the default is 264. A u32 batch number lasts about three years at the issue-rate cap's 44 batches a second, and a conversation ends with the client process. u32 counts in the status were rejected (4 more bytes in every reply packet for a range nothing needs).
+
+The key rotation id stays in the batch although it follows from the epoch id by the rotation schedule (`(epoch_id - initial_epoch_id) / validity_epochs`): Bob holds no schedule, only a topology accessor with the current rotation id. Carrying it costs 4 of the 162 spare bytes and matches the keys Alice used by construction, since she reads it from the snapshot she built the SURBs from. Inferring it would give both Bob-side pipelines a dependency on nym-api for the schedule and would rely on nym-api's epoch id, rotation id and keys agreeing across a rotation boundary; a wrong guess fails every reply from that batch.
+
+### 26. One idle timeout per client
+
+The idle timeout is one value per client, set in its config when the client is built, in the same section as the other supply values and marked as the one an application may set. A value per conversation, set by a call, was rejected: it would supply only the conversations that need it, at the price of another call in client-core and the SDK and a value kept per conversation. The cost of the single value is that an application needing one long-lived conversation keeps all of them supplied that long, a top-up per conversation per epoch.
+
+### 27. The outbound tick is where the time and the epoch come from
+
+Bob's store and Alice's supply state are plain state: they are told the time and the current epoch and read neither a clock nor topology (Decision 22). In the running client and provider the outbound tick tells them. The ticked pipeline already holds the topology accessor on both: on every call it passes the tick's timestamp and the epoch the accessor shows to Bob's store, and on a client to Alice's supply state as well.
+
+The store keeps the latest epoch it was told and the time it first changed, which is what the backstop of rule 3 counts from (Decision 12). It is built without an epoch and refuses every batch until it is told one: a provider can start before its LP view holds anything, where a client cannot. Inbound workers file a batch against the epoch the store was last told, with the arrival time they are already given, and hold no topology of their own. On Alice's side a change of epoch seen by the tick restarts the levels and schedules the top-ups, the end of an overlap caps the counts, and the once-a-second sweep that drops stale fragment sets also drops recovery entries that have expired.
+
+Rejected: giving both inbound pipelines a topology accessor of their own. The check at filing would then be against a fresh read instead of one up to a tick old, but topology would become a dependency of two more pipelines and the change of epoch would be observed in two places that have to agree on when it happened.
+
+## Risks / Trade-offs
+
+Accepted, with their size:
+
+- [A Bob who under-reports] → held to the issue-rate cap: about 950,000 SURBs per conversation per epoch, for about 440 MB of her upstream, 1,320 key exchanges a second and 91 MB of recovery entries (96 bytes each as stored). An honest full-speed download at 22% loss issues half as much.
+- [A Bob who keeps replying is never idle] → he is supplied for as long as her client runs, about 475,000 SURBs and 220 MB of her upstream per epoch at a 2 s round trip, and every top-up shows him she is online. Only the application's close ends it.
+- [Junk fragments] → a Bob can park up to 264 incomplete sets per conversation for about 60 s: about 3.9 MB with one fragment per set, about 164 MB if he fills every set to one short of 255 fragments, which costs him 67,000 SURBs.
+- [A burst aimed at Alice] → for a Bob who reported truthfully, about 264 packets, 330 during the overlap if he keeps both piles, plus what silence pushes add (about 380 per epoch for a Bob who never replies to an Alice who keeps sending). Bounded, not hidden, until cover traffic exists.
+- [Stockpiling across epochs] → possible for as long as nodes accept the key rotation, until nodes check the layer of the next hop.
+- [After Alice restarts] → a malicious Bob keeps the old SURBs he holds, undecryptable for her but still routed to her, until they stop routing.
+- [Two colluding recipients of one client] → can match the moment her batches switch to a new epoch id, see her conversations stop and resume together, and match any supply value she has changed from its default. A client with a single conversation is not affected.
+- [Reflection through a provider] → Bob cannot see where a SURB leads, so a client can hand a provider SURBs that end at another client whose address it knows. Classic has the same property; anonymous clients are not exposed.
+
+Costs for honest users:
+
+- [Epoch change] → a steady stream with no backlog that needs more than Bob's threshold per round trip (above about 33 packets a second at 2 s) queues at Bob for up to about two round trips. Nothing is lost.
+- [Silence pushes at a healthy Bob] → about 63 packets and 1,900 key exchanges per epoch while Alice simply had the last word; 5 packets and 150 key exchanges after every pause of more than 10 s.
+- [A lagging Alice] → if her topology lags Bob's by more than the overlap, every batch she sends is past his cutoff on arrival and the conversation is dead until her refresh succeeds.
+- [Traffic that starts at Bob's end] → for an idle conversation he holds no SURBs for, it waits until Alice next sends something.
+- [The one-minute margin] → it covers two transits of up to 30 s each; at the maximum transit of about 40 s a few fallback replies sent just before Bob's cutoff can miss.
+- [A provider restart] → it comes back holding no SURBs, so each of its clients waits 10 s or more for a silence push on its next request.
+- [IPR payloads] → the IP packet router bundles packets into messages of at most 1,500 bytes, so a reply SURB carries about 63% of what it could. Not changed here.
+
+## Migration Plan
+
+- No stored data changes shape: nothing of this change is saved on either side.
+- LP clients and the nodes hosting providers are upgraded together, since the content of an LP payload changes and providers stop answering by address. There is no compatibility window: nothing running LP data today has to keep working across the upgrade, so no version marker is added and the explicit-address path is removed outright. Anything left on the old build stops exchanging LP data with upgraded peers at once.
+- Rollback is reverting the change.
+
+## Open Questions
+
+1. Settled: the application-facing calls are Decision 24 and the idle timeout Decision 26. The numbering below is kept because the tasks refer to it.
+2. Settled: the wire layout is Decision 25.
+3. Settled: nothing is saved in this change (Decision 19).
+4. Settled: no compatibility window; clients and nodes move together (Migration Plan).
+5. Settled: the sphinx-packet patch release is the first group of tasks of this change (Decision 1).
+6. The comment on nym-kcp's untuned defaults, uncommitted in the working tree: with this change or on its own.
+7. Settled: a batch never rides on a data message (Decision 3).

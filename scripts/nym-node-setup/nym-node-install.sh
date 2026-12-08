@@ -215,13 +215,18 @@ if [[ -z "${MODE:-}" ]]; then
   exit 1
 fi
 
-# determine public IP (fallback if ifconfig.me fails)
-echo -e "\n* * * Discovering public IP (IPv4) * * *"
-if ! PUBLIC_IP="$(curl -fsS -4 https://ifconfig.me)"; then
-  PUBLIC_IP="$(curl -fsS https://api.ipify.org || echo '')"
+# determine public IP (fallback if ifconfig.me fails); a PUBLIC_IP from env.sh wins, as in
+# setup-nginx-proxy-wss.sh, so that the node announces the address the certificate covers
+if [[ -z "${PUBLIC_IP:-}" ]]; then
+  echo -e "\n* * * Discovering public IP (IPv4) * * *"
+  if ! PUBLIC_IP="$(curl -fsS -4 https://ifconfig.me)"; then
+    PUBLIC_IP="$(curl -fsS https://api.ipify.org || echo '')"
+  fi
 fi
+# nym-node needs an address, and the IP address certificate always holds the IPv4 address
 if [[ -z "${PUBLIC_IP}" ]]; then
-  echo "WARNING: Could not determine public IP automatically."
+  echo "ERROR: Could not determine the public IPv4 address. Set PUBLIC_IP in env.sh and run again."
+  exit 1
 fi
 
 # respect existing WIREGUARD; for gateways: prompt if unset OR if we kept config and ASK_WG=1
@@ -275,24 +280,8 @@ DESCRIPTION="${DESCRIPTION:-}"
 # landing page: the hostname web root, or the IP web root of setup-nginx-proxy-wss.sh
 LANDING_PAGE_DIR="/var/www/${HOSTNAME:-nym-ip}"
 
-# WSS flags for a gateway: announced only when the IP address certificate of
-# setup-nginx-proxy-wss.sh covers every announced address. Clients take
-# wss://<announced address>, so a certificate that leaves out an announced address is an
-# error, and WSS is not announced. On a first install there is no certificate yet;
-# setup-nginx-proxy-wss.sh announces WSS once it has one.
-IP_CERT="/var/lib/lego/certificates/nym-ip.crt"
-WSS_FLAGS=()
-if [[ -s "${IP_CERT}" ]]; then
-  uncovered=()
-  for address in ${PUBLIC_IP:+"${PUBLIC_IP}"} ${PUBLIC_IPV6:+"${PUBLIC_IPV6}"}; do
-    openssl x509 -in "${IP_CERT}" -noout -checkip "${address}" 2>/dev/null | grep -F ' does match certificate' >/dev/null || uncovered+=("${address}")
-  done
-  if [[ ${#uncovered[@]} -eq 0 ]]; then
-    WSS_FLAGS=(--announce-wss-port 9001)
-  else
-    echo "The IP address certificate does not cover ${uncovered[*]}; WSS is not announced. Open tcp/80 on that address and run setup-nginx-proxy-wss.sh again, or stop announcing it." >&2
-  fi
-fi
+# WSS is not announced here: setup-nginx-proxy-wss.sh announces it once its IP address
+# certificate covers every announced address. An existing config keeps its WSS port
 
 # initialize node config
 case "${MODE}" in
@@ -315,7 +304,6 @@ case "${MODE}" in
       ${LOCATION:+--location "$LOCATION"} \
       --wireguard-enabled "${WIREGUARD}" \
       --landing-page-assets-path "${LANDING_PAGE_DIR}" \
-      "${WSS_FLAGS[@]}" \
       -w \
       --init-only
     ;;
@@ -332,7 +320,6 @@ case "${MODE}" in
       ${HOSTNAME:+--hostname "$HOSTNAME"} \
       --location "$LOCATION" \
       --wireguard-enabled "${WIREGUARD:-false}" \
-      "${WSS_FLAGS[@]}" \
       --landing-page-assets-path "${LANDING_PAGE_DIR}" \
       -w \
       --init-only

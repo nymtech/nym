@@ -16,10 +16,10 @@ Tasks 6, 7 and 8 (the nym-node fields `wss_covered_ips` and `https_port`, the ny
 
 ## 3. Clients and monitors
 
-- [ ] 3.1 Task 9: Topology builds the ordered listener list from the address family setting (changed on 2026-12-08: no covered list, no two slots)
-- [ ] 3.2 Task 10: `GatewayListeners` becomes an ordered list, with a connect loop, a timeout for each entry, the wasm path and storage (changed on 2026-12-08)
-- [ ] 3.3 Task 11: The `address family` setting, and clients use the list (changed on 2026-12-08: no v4 nodes; the network monitor TLS checks are in `add-gateway-tls-config-score`)
-- [ ] 3.4 Task 12: nym-node-status-api on 8443 then 443, docs and `scripts/nym-node-setup`
+- [x] 3.1 Task 9: Topology builds the ordered listener list from the address family setting (changed on 2026-12-08: no covered list, no two slots)
+- [x] 3.2 Task 10: `GatewayListeners` becomes an ordered list, with a connect loop, a timeout for each entry, the wasm path and storage (changed on 2026-12-08)
+- [x] 3.3 Task 11: The `address family` setting, and clients use the list (changed on 2026-12-08: no v4 nodes; the network monitor TLS checks are in `add-gateway-tls-config-score`; the wasm client keeps `IPv4 only`, and its option comes in a follow-up change)
+- [x] 3.4 Task 12: nym-node-status-api on 8443 then 443, docs and `scripts/nym-node-setup`
 
 ## 4. Manual setup and operator guide
 

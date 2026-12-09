@@ -14,6 +14,9 @@ mod known_epoch;
 pub mod recovery;
 pub mod store;
 pub mod supply;
+
+#[cfg(test)]
+mod simulated_link;
 #[cfg(test)]
 mod test_helpers;
 

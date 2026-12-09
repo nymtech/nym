@@ -27,14 +27,14 @@ pub struct ReplyWithSurb<P> {
 }
 
 /// A reply packet waiting for a SURB.
-struct HeldPacket<P> {
+struct WaitingPacket<P> {
     packet: P,
     held_since: Instant,
 }
 
 /// One tag's reply packets waiting for SURBs, oldest first.
 struct TagQueue<P> {
-    packets: VecDeque<HeldPacket<P>>,
+    packets: VecDeque<WaitingPacket<P>>,
 
     /// Bytes of the packets waiting.
     bytes: usize,
@@ -57,7 +57,7 @@ impl<P: ByteSize> TagQueue<P> {
     /// Queues `packet` last.
     fn hold(&mut self, packet: P, now: Instant) {
         self.bytes += packet.byte_size();
-        self.packets.push_back(HeldPacket {
+        self.packets.push_back(WaitingPacket {
             packet,
             held_since: now,
         });
@@ -195,10 +195,9 @@ impl<P: ByteSize> HoldingQueue<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::lp::reply_surbs::test_helpers::{KNOWN_EPOCH, batch, store, tag};
-
-    const QUEUE_BOUND: usize = 264;
-    const HOLD_LIMIT: Duration = Duration::from_secs(60);
+    use crate::client::lp::reply_surbs::test_helpers::{
+        HOLD_LIMIT, KNOWN_EPOCH, QUEUE_BOUND, batch, store, tag,
+    };
 
     impl ByteSize for u32 {
         fn byte_size(&self) -> usize {

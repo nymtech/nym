@@ -219,7 +219,7 @@ default-members = [
     "nym-geolocator"
 ]
 
-exclude = ["contracts", "nym-wallet", "cpu-cycles"]
+exclude = ["contracts", "nym-wallet", "cpu-cycles", "nym-bridges"]
 
 [workspace.package]
 authors = ["Nym Technologies SA"]

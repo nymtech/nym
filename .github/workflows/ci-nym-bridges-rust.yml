@@ -1,0 +1,96 @@
+name: ci-nym-bridges-rust
+
+on:
+  pull_request:
+    paths:
+      - 'nym-bridges/**'
+      - '.github/workflows/ci-nym-bridges-rust.yml'
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: '-D warnings'
+
+jobs:
+  format:
+    name: Verify code formatting
+    runs-on: arc-linux-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Format
+        working-directory: nym-bridges
+        run: cargo fmt --all -- --check
+
+  lint:
+    name: Lint with clippy
+    needs: format
+    runs-on: arc-linux-latest
+    env:
+      RUSTFLAGS: -Dwarnings
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: clippy, rustfmt
+
+      - name: Install clippy
+        run: rustup component add clippy --toolchain nightly
+
+      - name: Lint
+        working-directory: nym-bridges
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  test-stable:
+    name: Test 32/64 bit stable
+    runs-on: arc-linux-latest
+    strategy:
+      matrix:
+        include:
+          # 64-bit target
+          - target: x86_64-unknown-linux-gnu
+
+          # 32-bit target
+          - target: i686-unknown-linux-gnu
+            deps: >
+              sudo dpkg --add-architecture i386;
+              sudo touch /etc/apt/sources.list.d/i386-cross-compile-sources.list;
+              echo "deb [arch=i386] http://ports.ubuntu.com/ focal universe\ndeb [arch=i386] http://ports.ubuntu.com/ focal-updates universe\n" | sudo tee -a /etc/apt/sources.list.d/i386-cross-compile-sources.list;
+              sudo apt update && sudo apt install gcc-multilib libsqlite3-dev:i386
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      - name: Install 32-bit dependencies
+        if: matrix.deps != ''
+        run: ${{ matrix.deps }}
+      - name: Test nym-bridges and nym-bridges-types
+        working-directory: nym-bridges
+        run: cargo test --target ${{ matrix.target }} -p nym-bridges -p nym-bridges-types --all-targets --all-features
+      - name: Test workspace
+        working-directory: nym-bridges
+        run: cargo test --target ${{ matrix.target }} --workspace --all-targets
+
+  test-nightly:
+    name: Test Nightly
+    runs-on: arc-linux-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Test
+        working-directory: nym-bridges
+        run: cargo test --workspace --all-targets
+
+  build:
+    name: Build
+    needs: [format, lint]
+    runs-on: arc-linux-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Build library and bins
+        working-directory: nym-bridges
+        run: cargo build --workspace --all-targets

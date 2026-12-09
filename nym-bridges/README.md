@@ -13,6 +13,10 @@
   <a href='https://coveralls.io/github/nymtech/nym-bridges?branch=main'><img src='https://coveralls.io/repos/github/nymtech/nym-bridges/badge.svg?branch=main' alt='Coverage Status' /></a>
 </p>
 
+This tree is the `nym-bridges/` workspace in [nym](https://github.com/nymtech/nym). It is excluded from nym's root Cargo workspace and keeps its own lockfile.
+
+Releases through `v0.4.0` are tagged on [nym-bridges](https://github.com/nymtech/nym-bridges). Releases after this move are tagged `nym-bridges-vX.Y.Z` on `nym`.
+
 This repository implements and provides tooling for a pluggable transport system used to secure and
 obfuscate [Nym VPN](https://github.com/nymtech/nym-vpn-client/) traffic. The
 [nym-bridge](./crates/nym-bridge/) is a server-side transparent forwarder accepting and unwrapping

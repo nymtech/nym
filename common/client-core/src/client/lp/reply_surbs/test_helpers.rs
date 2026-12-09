@@ -9,7 +9,7 @@ use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::preparer::LpReplySurb;
-use nym_sphinx::{HEADER_SIZE, IDENTIFIER_LENGTH, SphinxHeader, SurbReplyRecovery};
+use nym_sphinx::{HEADER_SIZE, SURBIdentifier, SphinxHeader, SurbReplyRecovery};
 use nym_test_utils::helpers::{dummy_ed25519_keypair, u64_seeded_rng};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -18,6 +18,8 @@ use zeroize::Zeroizing;
 pub(super) const KNOWN_EPOCH: EpochId = 5;
 pub(super) const LOW_THRESHOLD: usize = 66;
 pub(super) const PER_TAG_CAP: usize = 264;
+pub(super) const QUEUE_BOUND: usize = 264;
+pub(super) const HOLD_LIMIT: Duration = Duration::from_secs(60);
 
 pub(super) const BATCH_SIZE: usize = 6;
 pub(super) const CEILING: usize = 44 * BATCH_SIZE;
@@ -55,14 +57,15 @@ pub(super) fn batch(epoch_id: EpochId, batch_number: u32, surbs: usize) -> SurbB
         epoch_id,
         key_rotation_id: epoch_id,
         batch_number,
-        surbs: (0..surbs).map(|_| surb()).collect(),
+        surbs: (0..surbs).map(|_| surb([0; 16])).collect(),
     }
 }
 
-fn surb() -> LpReplySurb {
+/// A stand-in SURB: an all-zero header, with `identifier` carried in the payload key seed.
+pub(super) fn surb(identifier: SURBIdentifier) -> LpReplySurb {
     LpReplySurb {
         header: SphinxHeader::from_bytes(&[0u8; HEADER_SIZE]).unwrap(),
-        payload_key_seed: Zeroizing::new([0u8; 16]),
+        payload_key_seed: Zeroizing::new(identifier),
         first_hop_id: 1,
     }
 }
@@ -121,9 +124,9 @@ pub(super) fn status(available: u16, wanted: u16, batch_number: u32) -> ReplySur
     }
 }
 
-/// Recovery material for a one-hop SURB whose identifier is `identifier` repeated.
-pub(super) fn recovery(identifier: u8) -> SurbReplyRecovery {
-    let mut bytes = vec![identifier; IDENTIFIER_LENGTH];
+/// Recovery material for a one-hop SURB with `identifier`.
+pub(super) fn recovery(identifier: SURBIdentifier) -> SurbReplyRecovery {
+    let mut bytes = identifier.to_vec();
     bytes.extend([0u8; 16]);
     SurbReplyRecovery::from_bytes(&bytes).unwrap()
 }

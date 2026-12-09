@@ -100,8 +100,12 @@ mod tests {
     fn an_entry_is_taken_once_and_expires_with_its_epoch() {
         let conversation = conversation(Instant::now());
         let mut store = ReplySurbRecoveryStore::default();
-        store.insert_batch(&conversation, KNOWN_EPOCH, vec![recovery(1), recovery(2)]);
-        store.insert_batch(&conversation, KNOWN_EPOCH + 1, vec![recovery(3)]);
+        store.insert_batch(
+            &conversation,
+            KNOWN_EPOCH,
+            vec![recovery([1; 16]), recovery([2; 16])],
+        );
+        store.insert_batch(&conversation, KNOWN_EPOCH + 1, vec![recovery([3; 16])]);
 
         let taken = store.take(&[1; 16]).unwrap();
         assert_eq!(KNOWN_EPOCH, taken.epoch_id);

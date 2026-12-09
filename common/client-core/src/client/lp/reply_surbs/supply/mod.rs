@@ -5,6 +5,7 @@ use super::known_epoch::KnownEpoch;
 use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
+use rand::Rng;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -107,11 +108,11 @@ impl ReplySurbSupply {
     }
 
     /// Records the epoch the caller's topology shows. A newer epoch restarts every conversation's
-    /// level and schedules its top-up; once the previous epoch's replies can no longer arrive,
-    /// every count is capped at what the current epoch can back.
-    pub fn update_known_epoch(&mut self, epoch: EpochId, now: Instant) {
+    /// level and schedules its top-up after a delay drawn from `rng`; once the previous epoch's
+    /// replies can no longer arrive, every count is capped at what the current epoch can back.
+    pub fn update_known_epoch<R: Rng>(&mut self, epoch: EpochId, now: Instant, rng: &mut R) {
         if self.known_epoch.advance(epoch, now) {
-            self.start_epoch(epoch, now);
+            self.start_epoch(epoch, now, rng);
         }
         if self.is_count_cap_due(now) {
             self.cap_counts_at_unredeemed();
@@ -126,10 +127,10 @@ impl ReplySurbSupply {
             .collect()
     }
 
-    fn start_epoch(&mut self, epoch: EpochId, now: Instant) {
+    fn start_epoch<R: Rng>(&mut self, epoch: EpochId, now: Instant, rng: &mut R) {
         self.count_cap_pending = true;
         for conversation in self.conversations.values() {
-            conversation.start_epoch(epoch, now);
+            conversation.start_epoch(epoch, now, rng);
         }
     }
 
@@ -153,6 +154,7 @@ mod tests {
         BATCH_SIZE, CEILING, KNOWN_EPOCH, OPENER, SILENCE_PUSH_FIRST_WAIT, TOP_UP_MAX_DELAY,
         TOP_UP_SIZE, recipient, status, supply, supply_without_pushes,
     };
+    use nym_test_utils::helpers::deterministic_rng;
 
     #[test]
     fn a_bob_claiming_an_empty_stock_gets_one_ceiling_a_window_and_the_rest_later() {
@@ -198,7 +200,7 @@ mod tests {
         supply.issue_batches(start);
 
         let epoch_change = start + Duration::from_secs(60);
-        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
         let top_up = supply.issue_batches(epoch_change + TOP_UP_MAX_DELAY);
 
         // a batch's worth of replies on SURBs of each epoch: Bob holds 200 over both piles and asks
@@ -217,11 +219,11 @@ mod tests {
         // within the overlap and its minute the old SURBs still count
         let overlap_end = epoch_change + REPLY_SURB_EPOCH_OVERLAP + Duration::from_secs(60);
         let just_before = overlap_end - Duration::from_secs(1);
-        supply.update_known_epoch(KNOWN_EPOCH + 1, just_before);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, just_before, &mut deterministic_rng());
         assert!(supply.issue_batches(just_before).is_empty());
 
         // after it the count is what the new epoch backs, and the level rule refills the rest
-        supply.update_known_epoch(KNOWN_EPOCH + 1, overlap_end);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, overlap_end, &mut deterministic_rng());
         assert_eq!(
             (CEILING - new_epoch_unredeemed) / BATCH_SIZE,
             supply.issue_batches(overlap_end).len()
@@ -246,7 +248,7 @@ mod tests {
         supply.issue_batches(later);
 
         let epoch_change = later + Duration::from_secs(60);
-        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
         let top_up = supply.issue_batches(epoch_change + TOP_UP_MAX_DELAY);
         assert_eq!(TOP_UP_SIZE / BATCH_SIZE, top_up.len());
         assert!(
@@ -279,7 +281,7 @@ mod tests {
 
         // an epoch top-up and a silence push pending at a close are never sent
         let epoch_change = reopened + Duration::from_secs(1);
-        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
         supply.close_conversation(bob);
         let past_both = epoch_change + TOP_UP_MAX_DELAY + Duration::from_secs(60);
         assert!(supply.issue_batches(past_both).is_empty());

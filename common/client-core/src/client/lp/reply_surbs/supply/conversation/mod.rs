@@ -8,7 +8,7 @@ use issue_window::IssueWindow;
 use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
-use rand::RngExt;
+use rand::{Rng, RngExt};
 use silence_pushes::SilencePushes;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -82,8 +82,8 @@ impl SharedConversation {
             .collect()
     }
 
-    pub(super) fn start_epoch(&self, epoch_id: EpochId, now: Instant) {
-        self.lock().start_epoch(epoch_id, now);
+    pub(super) fn start_epoch<R: Rng>(&self, epoch_id: EpochId, now: Instant, rng: &mut R) {
+        self.lock().start_epoch(epoch_id, now, rng);
     }
 
     pub(super) fn cap_count_at_unredeemed(&self) {
@@ -198,16 +198,16 @@ impl Conversation {
     }
 
     /// Restarts the level at the top-up size, counts the new epoch's unredeemed SURBs from zero and,
-    /// if the conversation is active, draws when its top-up goes out.
-    fn start_epoch(&mut self, epoch_id: EpochId, now: Instant) {
+    /// if the conversation is active, draws from `rng` when its top-up goes out.
+    fn start_epoch<R: Rng>(&mut self, epoch_id: EpochId, now: Instant, rng: &mut R) {
         self.stock.restart_level(self.config.top_up_size);
         self.unredeemed.start_epoch(epoch_id);
-        self.top_up_due = self.is_active(now).then(|| now + self.top_up_delay());
+        self.top_up_due = self.is_active(now).then(|| now + self.top_up_delay(rng));
     }
 
     /// A delay drawn uniformly between zero and the top-up's maximum delay.
-    fn top_up_delay(&self) -> Duration {
-        rand::rng().random_range(Duration::ZERO..=self.config.top_up_max_delay)
+    fn top_up_delay<R: Rng>(&self, rng: &mut R) -> Duration {
+        rng.random_range(Duration::ZERO..=self.config.top_up_max_delay)
     }
 
     /// Caps the count at the current epoch's unredeemed SURBs, the only ones left alive once the

@@ -159,6 +159,8 @@ EOF
   state="$(g stub_state)"
   ok1=0
   [[ "$failed" == 0 && "$(task 1-first 'Download the lego release tarball and check its SHA-256')" == changed && "$r" == "lego version $lego_version "* ]] || ok1=1
+  # no other lego run holds the lock, so no wait message
+  [[ "$(task 1-first 'Report the wait for the lego lock')" == skipping ]] || ok1=1
   served_p384 "$info" && covers_both "$info" || ok1=1
   groups_ok || ok1=1
   [[ "$(g ip_redirect "$ipv4")" == "https://$ipv4:8443/" && "$(g ip_redirect "$ipv6")" == "https://[$ipv6]:8443/" ]] || ok1=1
@@ -218,8 +220,12 @@ EOF
   released="$(g lock_released)"
   mtime="$(g cert_mtime)"
   info="$(g ip_cert_info "$ipv4" "$ipv6")"
-  check 2b-role-waits "$({ [ "$failed" == 0 ] && [[ -n "$released" ]] && awk -v m="$mtime" -v r="$released" 'BEGIN { exit !(m > r) }' && served_p384 "$info"; } && echo 0 || echo 1)" \
-    "failed=$failed lock_released=$released cert_written=$mtime served_p384=$(ok served_p384 "$info")"
+  # the role reports the wait before it blocks on the lock
+  local wait_task wait_message=no
+  wait_task="$(task 2b-role-waits 'Report the wait for the lego lock')"
+  grep -q "Waiting for the lego lock /run/lock/lego.lock" "$out/2b-role-waits.log" && wait_message=yes
+  check 2b-role-waits "$({ [ "$failed" == 0 ] && [[ "$wait_task" == ok && "$wait_message" == yes ]] && [[ -n "$released" ]] && awk -v m="$mtime" -v r="$released" 'BEGIN { exit !(m > r) }' && served_p384 "$info"; } && echo 0 || echo 1)" \
+    "failed=$failed wait_report=$wait_task wait_message=$wait_message lock_released=$released cert_written=$mtime served_p384=$(ok served_p384 "$info")"
 
   # 6b. phase2.sh fails on a wrong certificate and with nginx stopped
   local rc_wrong rc_stopped rc_back
@@ -290,8 +296,10 @@ EOF
   released="$(g lock_released)"
   mtime="$(g cert_mtime)"
   info="$(g ip_cert_info "$ipv4" "$ipv6")"
-  check 5d-script-waits "$({ [ "$rc" == 0 ] && [[ -n "$released" ]] && awk -v m="$mtime" -v r="$released" 'BEGIN { exit !(m > r) }' && served_p384 "$info"; } && echo 0 || echo 1)" \
-    "rc=$rc lock_released=$released cert_written=$mtime served_p384=$(ok served_p384 "$info")"
+  wait_message=no
+  grep -q "Waiting for the lego lock /run/lock/lego.lock" "$out/5d-script-waits.log" && wait_message=yes
+  check 5d-script-waits "$({ [ "$rc" == 0 ] && [[ "$wait_message" == yes ]] && [[ -n "$released" ]] && awk -v m="$mtime" -v r="$released" 'BEGIN { exit !(m > r) }' && served_p384 "$info"; } && echo 0 || echo 1)" \
+    "rc=$rc wait_message=$wait_message lock_released=$released cert_written=$mtime served_p384=$(ok served_p384 "$info")"
 
   calls="$(kv "$(g stub_state)" calls)"
   n="$(kv "$(g stub_state)" starts)"

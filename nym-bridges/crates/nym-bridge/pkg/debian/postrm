@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+
+BRIDGES_CONF="/etc/nym/bridges.toml"
+
+case "$1" in
+remove|purge)
+    # Only remove config files on purge
+    if [ "$1" = "purge" ]; then
+        # Per https://www.debian.org/doc/debian-policy/ch-files.html#behavior
+        # "configuration files must be preserved when the package is removed, and
+        #  only deleted when the package is purged."
+        if [ -f ${BRIDGES_CONF} ]; then
+            rm ${BRIDGES_CONF}
+        fi
+        # Also remove client bridge params if it exists
+        if [ -f "/etc/nym/client_bridge_params.json" ]; then
+            rm "/etc/nym/client_bridge_params.json"
+        fi
+        # Remove keys directory if it exists
+        if [ -d "/etc/nym/keys" ]; then
+            rm -rf "/etc/nym/keys"
+        fi
+        # Remove firewall-sync state (rules themselves are removed in prerm)
+        rm -f "/var/lib/nym/bridge-firewall.ports"
+    fi
+    ;;
+esac
+
+#DEBHELPER#

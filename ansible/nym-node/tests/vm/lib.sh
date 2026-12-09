@@ -21,6 +21,10 @@ ssh_opts=(-i "$ssh_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/n
 
 all_distros=(debian-12 debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04)
 
+# the VM's address in QEMU user networking, which the node announces, and Pebble in the VM
+ipv4=10.0.2.15
+acme_server=https://localhost:14000/dir
+
 # OpenSSL 3.5 or later, so ML-KEM is expected
 expect_for() {
   case "$1" in

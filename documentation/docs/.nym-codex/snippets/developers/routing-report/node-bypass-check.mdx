@@ -1,12 +1,19 @@
 ## Part 3 in Node.js: the bypass check [#node-bypass-check]
 
-Node.js publishes each new TCP client socket on the built-in [`net.client.socket` diagnostics channel](https://nodejs.org/api/diagnostics_channel.html#built-in-channels). The native `fetch`, `WebSocket`, `node:http` and `node:https` all open their sockets through `node:net`, so one subscriber sees the connections of all four. Node.js 22 and 24 both do this. `mixFetch` opens no socket for a request: the request travels inside the tunnel's gateway connection.
+Node.js publishes each new TCP client socket on the built-in [`net.client.socket` diagnostics channel](https://nodejs.org/api/diagnostics_channel.html#built-in-channels). The native `fetch`, `WebSocket`, `node:http` and `node:https` all open their sockets through `node:net`, so one subscriber sees the connections of all four. This needs Node.js 22.17.0 or later in the 22.x line, or 24.2.0 or later in the 24.x line. Earlier releases publish only sockets from `net.connect()`, so the check misses `node:https` connections and can print PASS for a bypass. The check exits before it subscribes on an earlier release. `mixFetch` opens no socket for a request: the request travels inside the tunnel's gateway connection.
 
 The check records each connection attempt and the phase in which the socket opened. It records the attempt, not the completed connection, so it also sees a request to a host that refuses or drops the connection. During tunnel setup, the process connects to the nym-api and to the entry gateway. After setup, a connection to any other host is a request that went around the mixnet. Subscribe before the first `setupMixTunnel()` call.
 
 ```js
 import dc from 'node:diagnostics_channel';
 import { setupMixTunnel } from '@nymproject/mix-fetch';
+
+const [major, minor] = process.versions.node.split('.').map(Number);
+const supported = major === 22 ? minor >= 17 : major === 24 ? minor >= 2 : major >= 25;
+if (!supported) {
+  console.error(`Node.js ${process.versions.node} does not publish every socket on net.client.socket. Use 22.17.0+ or 24.2.0+.`);
+  process.exit(2);
+}
 
 const connections = [];
 let phase = 'setup';

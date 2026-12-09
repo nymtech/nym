@@ -1,6 +1,8 @@
-# VM acceptance run for gateway TLS (phase 1)
+# VM acceptance runs for gateway TLS (phases 1 and 2)
 
 `run.sh` runs the phase 1 acceptance checks of the post-quantum gateway TLS work on real VMs. It tests the `nginx` role and `scripts/nym-node-setup/setup-nginx-proxy-wss.sh` with the distro packages of nginx, certbot and systemd, and with [Pebble](https://github.com/letsencrypt/pebble) as the ACME server in place of Let's Encrypt.
+
+`run-phase2.sh` runs the phase 2 checks: the IP address certificate from lego, its renewal unit and lock, and the coverage check. See [Phase 2](#phase-2). Both scripts take the VM, Pebble and SSH code from `lib.sh`, and the helpers that run inside the VM from `guest.sh`.
 
 ## Requirements
 
@@ -36,6 +38,7 @@ Environment variables:
 - Each VM boots from a qcow2 overlay on the cloud image. cloud-init reads its NoCloud seed from a `cidata` ISO that the script makes with `hdiutil`, and creates the user `nymtest` with the SSH key.
 - QEMU forwards local port 10022 to SSH, 10443 to the HTTPS port 8443 of the VM, and 9001 to 9001. `phase1.sh` always checks 9001, so only one VM runs at a time.
 - Pebble runs inside each VM as the `pebble` systemd unit, on `https://localhost:14000/dir`. It validates `http-01` on port 80 of the VM. The test hostname `gw.nymtls.test` resolves to `127.0.0.1` through `/etc/hosts`.
+- Pebble has two profiles: `default` (90 days) and `shortlived` (40 days). lego asks for `shortlived`. Pebble gives an order without a profile, such as one from certbot, a random profile, so both last longer than the 30 days before expiry at which certbot renews.
 - `guest.sh setup` makes a CA for Pebble's HTTPS endpoint and adds it to the system trust store. certbot calls that the test makes itself also set `REQUESTS_CA_BUNDLE`.
 - `/etc/letsencrypt/cli.ini` sets `server = https://localhost:14000/dir`. The role and the script call certbot without `--server`, so certbot reads the ACME server from this file. Neither needs a change for the test.
 - The role runs as an operator runs it: `ansible-playbook deploy.yml -t nginx`, from `ansible/nym-node/playbooks`.
@@ -63,3 +66,52 @@ Environment variables:
 ## Output
 
 `results.tsv` in `VMTEST_DIR` has one line per check of the current run: distro, check, `PASS`, `FAIL`, `SKIP` or `INFO`, and the details. The script empties it at the start, and exits with 1 when a check fails or a VM does not start. The directory for each distro holds the play logs, the certbot and script logs, the probe results, the serial console and the `phase1.sh` output.
+
+## Phase 2
+
+`run-phase2.sh` tests the IP address certificate code of the `nginx` role, the `nym` role's `announce_tls.yml`, `deploy.yml` and `setup-nginx-proxy-wss.sh` on one VM per distro.
+
+```sh
+ansible/nym-node/tests/vm/run-phase2.sh                          # debian-13 and ubuntu-24.04
+ansible/nym-node/tests/vm/run-phase2.sh debian-13 ubuntu-24.04 ubuntu-26.04
+```
+
+It uses `VMTEST_DIR`, `PEBBLE_VERSION`, `QEMU_FIRMWARE_DIR` and `KEEP_VM` as `run.sh` does, and the same local ports. It does not use `SCRIPT_DISTROS`: the setup script runs on every distro. The VM needs network access to download lego from GitHub.
+
+### Test environment
+
+- The announced addresses are the VM's own: `10.0.2.15` and the `fec0::/64` address that QEMU user networking gives it by router advertisement. Pebble runs in the VM and validates `http-01` on port 80 of each address, so both validate. `fec0::dead:beef` is in the same prefix but no host holds it, so its challenge fails.
+- The inventory sets `public_ip`, `public_ipv6` and `lego_server=https://localhost:14000/dir`. The setup script gets `PUBLIC_IP`, `PUBLIC_IPV6`, `LEGO_SERVER` and `MODE=entry-gateway`. `lego_server` (role default) and `LEGO_SERVER` (script default) are the Let's Encrypt production directory; the test only overrides them.
+- lego trusts Pebble's HTTPS endpoint through the system trust store, where `guest.sh setup` installs the test CA. Go reads that store, so `LEGO_CA_CERTIFICATES` is not needed, and `lego-renew.service` also trusts Pebble without a change to the unit.
+- The role runs with `-t nginx`, as for phase 1, with `hostname=gw.nymtls.test`, so each run also has the certbot hostname certificate.
+- nym-node is a stub, `nym-node-stub.py`, installed at `/root/nym-binaries/nym-node` with a `nym-node` systemd unit. `nym-node run ... --init-only` writes `--public-ips`, `--hostname` and `--announce-wss-port` to `/root/.nym/nym-nodes/default-nym-node/config/config.toml` in the format of nym-node's config template (`public_ips = [...]`, `announce_wss_port = N`). `nym-node run` serves `/api/v1/host-information` and `/api/v1/gateway/client-interfaces/mixnet-websockets` on port 8080, from the config as it was at start, so a change shows in the API only after a restart. It logs every call and every start in `/var/log/nym-stub/`. It does not run a mixnet or WebSocket listener, so the WSS proxy on 9001 has no backend; the TLS checks on 9001 still pass because nginx terminates TLS.
+- `tests/acceptance/phase2.sh` runs inside the VM against both addresses, with `CA_FILE` set to Pebble's root (`https://localhost:15000/roots/0`) and `GATEWAY_HOSTNAME=gw.nymtls.test`.
+- The ML-KEM check runs on the Mac with `openssl s_client -noservername` through the forwarded port 10443, so nginx serves the IP address site.
+- `guest.sh lock_hold` holds `/run/lock/lego.lock` in a transient systemd unit, as another lego run would. `guest.sh renew_force on` adds a drop-in with `LEGO_RENEW_FORCE=true` to `lego-renew.service`, so the unit renews a certificate that is not due. The unit has no `--no-random-sleep`, so a forced renewal waits up to a minute or so before it orders.
+
+### Checks
+
+| Check | What the script does | Pass condition |
+|---|---|---|
+| `1b-pin-mismatch` | Runs the role with a wrong `lego_sha256` (`-e`) | The play fails at `Download the lego release tarball and check its SHA-256`; no `/usr/local/bin/lego` |
+| `1-ip-cert` | Runs the role on a fresh VM with both addresses | Recap `failed=0`; the download task reports `changed`; `lego --version` is 5.9.0; the certificate has a `secp384r1` key, both addresses and a 40-day lifetime; nginx serves it without SNI on 8443 and 9001 of both addresses; ML-KEM (OpenSSL 3.5 distros) or X25519 (older ones) without SNI; port 80 redirects `http://<address>/` to `https://<address>:8443/` for both; nginx does not listen on 443; the stub config and API announce WSS port 9001, with one restart |
+| `6a-phase2-good` | `phase2.sh 10.0.2.15 <IPv6> 8443` | Exit code 0 |
+| `3a-second-run` | Runs the role again | `failed=0`; the order task is skipped; Pebble issued no certificate; the renewal unit is unchanged; no nym-node restart |
+| `3b-noncanonical` | Runs the role with the IPv6 address in upper case and uncompressed | As `3a-second-run`; the node config holds the canonical form |
+| `2-renew-unit` | Reads `lego-renew.service` and the timer, starts the unit, starts it with `LEGO_RENEW_FORCE=true`, then starts it while another process holds the lock | `ExecStart=flock -n -E 0 /run/lock/lego.lock /usr/local/bin/lego run ... -d <IPv4> -d <IPv6>`, `ExecStartPost=systemctl reload nginx`, timer enabled and active. First start: exit 0, lego output, one nginx reload. Forced start: a new certificate, served on both ports. Start with the lock held: exit 0, `Result=success`, no lego output |
+| `2b-role-waits` | Holds the lock for 25 s, deletes the certificate, runs the role | `failed=0`; lego wrote the new certificate after the lock holder released the lock; nginx serves it |
+| `6b-phase2-broken` | Serves a self-signed certificate for 10.0.2.15 in place of the lego one, then stops nginx, then restores both | `phase2.sh` fails in both broken states and passes after the restore |
+| `4-partial` | Runs the role with `public_ipv6=fec0::dead:beef` on the node that announces WSS | Recap `failed=1` with `does not cover ... fec0::dead:beef` and the write-back text; one stub call, `--public-ips 10.0.2.15` without `--announce-wss-port`; the config holds `10.0.2.15` and WSS port 9001; no nym-node restart, so the API still has the old addresses |
+| `5a-script-first` | Resets the VM (no Nym nginx files, no lego state, a new Pebble, a new stub config without WSS) and runs the setup script | Exit code 0 and the conditions of `1-ip-cert`; `phase2.sh` passes |
+| `5b-script-noncanonical` | Runs the script with the IPv6 address in upper case and uncompressed | Exit code 0; no new order; the renewal unit is unchanged; no nym-node restart |
+| `5c-script-renew-unit` | Starts the script's `lego-renew.service`, then starts it with the lock held | As in `2-renew-unit` |
+| `5d-script-waits` | Holds the lock for 25 s, deletes the certificate, runs the script | Exit code 0; the certificate is written after the lock is released; nginx serves it |
+| `5e-script-partial` | Runs the script with `PUBLIC_IPV6=fec0::dead:beef` | Exit code 1 with `does not cover`; the same write-back and no-restart conditions as `4-partial` |
+| `5f-script-partial-fresh` | Resets the VM, installs a stub config with `10.0.2.15,fec0::dead:beef` and no WSS port, runs the script with `PUBLIC_IPV6=fec0::dead:beef` | Exit code 1 with `did not announce WSS`; the IPv4-only retry gave a certificate for `10.0.2.15`; no stub call; WSS port still 0 |
+
+### Not tested
+
+- The real nym-node binary. The stub covers only the config keys and API paths that the role and the script read and write.
+- Let's Encrypt itself: its rate limits, ARI answers and the real `shortlived` profile (160 hours). lego's renewal timing for a certificate that is due is not tested; `2-renew-unit` forces the renewal.
+- An IPv6 address that the Internet can reach, and the role's `curl -4 canhazip.com` lookup: the inventory sets `public_ip`.
+- The `nym` role tasks other than `announce_tls.yml` (`-t nginx` skips them), the tunnel and quic roles, and nym-node-cli.py.

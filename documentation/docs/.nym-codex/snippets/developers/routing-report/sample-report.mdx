@@ -33,7 +33,8 @@ Result: PASS, the IPs differ
 | validator.nymtech.net:443 (setup) | 3           |
 | gateway.example.net:9001 (setup)  | 2           |
 
-Result: PASS, no direct connection outside the tunnel
+Result: PASS, no new TCP connection to a host other than the tunnel hosts
+Limits: the tunnel hosts are allowed after setup; reused sockets, UDP and other threads do not show
 
 ## 4. Latency (median of 3 runs)
 

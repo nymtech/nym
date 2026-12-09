@@ -16,7 +16,7 @@ const direct = await sourceIp(fetch);
 console.log({ viaMixnet, direct, differ: viaMixnet !== direct });
 
 // In Node.js, the tunnel keeps timers pending, so the script does not exit by itself.
-process.exit(0);
+if (typeof process !== 'undefined') process.exit(0);
 ```
 
 An echo service can be slow or blocked from one exit. Keep a list of echo services, for example `https://api.ipify.org`, `https://icanhazip.com` and `https://checkip.amazonaws.com`, and use the first one that answers through the mixnet for both paths.

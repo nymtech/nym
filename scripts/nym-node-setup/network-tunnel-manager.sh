@@ -1241,6 +1241,7 @@ apply_port_allowlist() {
     ["WorldOfWorldcraft2"]="3724"
     ["WorldOfWorldcraft3"]="4000"
     ["MagicWormhole"]="4001"
+    ["Nebula"]="4242"                # nip-16 
     ["RWHOIS"]="4321"
     ["SteamGaming2"]="4379-4380"
     ["Jitsi"]="4443"
@@ -1268,7 +1269,7 @@ apply_port_allowlist() {
     ["IRCv3TLS"]="6697"
     ["Iroh"]="7842"
     ["ViberDesktop3"]="7985"
-    ["Railgun"]="8000"              # exit-policy vote: open tcp+udp 8000
+    ["Railgun"]="8000"              # nip-15
     ["HTTPAlternate"]="8008"
     ["GaduGadu"]="8074"
     ["WorldOfWorldcraft5"]="8080"

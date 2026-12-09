@@ -1,0 +1,3 @@
+# run.sh and run-phase2.sh source lib.sh from this directory
+source-path=SCRIPTDIR
+external-sources=true

@@ -1,0 +1,8 @@
+## Get a certificate without a domain name [#get-a-certificate-without-a-domain-name]
+
+Every gateway can serve `wss://` and HTTPS with a Let's Encrypt certificate for its public IP addresses, with or without a domain name. `setup-nginx-proxy-wss.sh` does all the steps below. Use them when you set up nginx by hand. For the reasons behind each step, read [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates).
+
+Requirements:
+
+- `tcp/80` accepts connections from any source on every address in the certificate, for IPv4 and for IPv6. Let's Encrypt connects to it at issue and at every renewal.
+- The server can reach `https://github.com` for the `lego` download.

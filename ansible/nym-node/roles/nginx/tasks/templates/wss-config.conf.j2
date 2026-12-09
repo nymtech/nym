@@ -1,11 +1,11 @@
 server {
-    listen 9001 ssl;
-    listen [::]:9001 ssl;
+    listen 9001 ssl{{ ' default_server' if nginx_site.default_server else '' }};
+    listen [::]:9001 ssl{{ ' default_server' if nginx_site.default_server else '' }};
 
-    server_name {{ hostname }};
+    server_name {{ nginx_site.server_name }};
 
-    ssl_certificate     /etc/letsencrypt/live/{{ hostname }}/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/{{ hostname }}/privkey.pem;
+    ssl_certificate     {{ nginx_site.fullchain }};
+    ssl_certificate_key {{ nginx_site.privkey }};
     include /etc/nginx/snippets/nym-ssl-options.conf;
 
     access_log /var/log/nginx/access.log;

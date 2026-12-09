@@ -1,0 +1,20 @@
+import { Callout } from 'nextra/components';
+
+<Callout>
+**Every gateway can now have a trusted certificate for its IP addresses, with or without a domain name.** Let's Encrypt issues certificates for IP addresses. The setup script and Ansible request one for the public addresses of your node. Your gateway then serves `wss://<PUBLIC_IP>:9001` and HTTPS. A gateway that has a hostname keeps its hostname certificate and gets the IP certificate as well.
+
+**Open `tcp/80` in the firewall or security group of your provider, for IPv4 and for IPv6.** Let's Encrypt connects to port `80` on each address when it issues the certificate and at every renewal. The certificate is valid for about six days and renews on its own.
+
+**Please follow the [steps below](#steps-to-get-an-ip-certificate).** Read [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates) first. That page explains what changes on your server and what comes next.
+</Callout>
+
+**Changes**
+
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): runs with or without `HOSTNAME`, installs the pinned `lego` binary into `/usr/local/bin` after a checksum check, requests the IP certificate, sets up the renewal timer and announces the addresses and the WSS port to `nym-node`. It restarts `nym-node` only when the running node does not announce them yet. It fails when the certificate does not cover every announced address and then writes the covered addresses back to the node configuration. It exits with the exit code of `lego` when `lego` fails
+- [`nym-node-install.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-install.sh): no longer announces the WSS port, which `setup-nginx-proxy-wss.sh` does after its coverage check. A `PUBLIC_IP` in `env.sh` is no longer replaced by the detected address, and the script stops when it finds no IPv4 address. An exit gateway no longer needs a hostname
+- [`nym-node-cli.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-cli.py): new `--public-ipv6`, nginx setup without `--hostname`
+- [Ansible](/operators/orchestration/ansible): the `nginx` role runs on every gateway, with or without a hostname; new `public_ipv6`, `lego_version` and `lego_sha256` (lego `5.9.0`). The `nym` role no longer announces the WSS port at setup; the `nginx` role announces it after the coverage check. `announce_wss: true` is now only for your own WSS proxy. The play fails for a host whose certificate does not cover every announced address, and the role writes the covered addresses back to the node configuration
+- Clients: from a later client release that the changelog names, connect to `wss://<PUBLIC_IP>:9001` first on a gateway that announces a WSS port. With the default setting the order is `wss://<PUBLIC_IP>:9001`, `wss://<HOSTNAME>:9001` on a gateway with a hostname, then the same over `ws://`. Older clients with `must_use_tls` stop with `UnsupportedWssProtocol` on a gateway without a hostname that announces a WSS port; the changelog names the minimum client versions
+- [Get a certificate without a domain name](/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name): the commands for a manual setup
+- [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates): what changes on your server and what comes next. Read before you upgrade
+- [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh) and [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): no change

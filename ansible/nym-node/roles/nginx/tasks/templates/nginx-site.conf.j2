@@ -1,18 +1,34 @@
 server {
-    listen 80;
-    listen [::]:80;
+    listen 80{{ ' default_server' if nginx_site.default_server else '' }};
+    listen [::]:80{{ ' default_server' if nginx_site.default_server else '' }};
 
-    server_name {{ hostname }};
+    server_name {{ nginx_site.server_name }};
 
-    root /var/www/{{ hostname }};
+    root {{ nginx_site.web_root }};
     index index.html;
 
+    # must stay a ^~ match ahead of the proxy below: http-01 for hostname and IP certificates
     location ^~ /.well-known/acme-challenge/ {
         default_type "text/plain";
         try_files $uri =404;
     }
 
+{% if nginx_site_tls | default(true) | bool %}
     location / {
         return 301 https://$host:{{ nginx_https_port }}$request_uri;
     }
+{% else %}
+    # no certificate for this site yet: landing page from the web root, everything else
+    # (node API) from nym-node
+    location / {
+        try_files $uri $uri/ @node;
+    }
+
+    location @node {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+{% endif %}
 }

@@ -1,0 +1,68 @@
+---
+# Installs the pinned lego release binary. The tarball is checked against the pinned SHA-256
+# before anything is unpacked, so a mismatch installs nothing.
+- name: Pick the lego release architecture
+  set_fact:
+    lego_arch: "{{ lego_arch_expr }}"
+
+- name: Stop when there is no lego release binary for this architecture
+  fail:
+    msg: "No lego release binary for {{ ansible_architecture }}. No IP certificate on this host."
+  when: lego_arch | length == 0
+
+- name: Read the installed lego version
+  command: "{{ lego_bin }} --version"
+  register: lego_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Report that check mode does not install lego
+  debug:
+    msg: "Check mode: lego {{ lego_version }} would be downloaded and installed."
+  when:
+    - ansible_check_mode
+    - ("lego version " ~ lego_version ~ " ") not in (lego_installed.stdout | default(''))
+
+# a download in check mode would change the host
+- name: Install the pinned lego release
+  when:
+    - not ansible_check_mode
+    - ("lego version " ~ lego_version ~ " ") not in (lego_installed.stdout | default(''))
+  block:
+    - name: Make a temporary directory for the lego release
+      tempfile:
+        state: directory
+        suffix: lego
+      register: lego_tmp
+
+    - name: Download the lego release tarball and check its SHA-256
+      get_url:
+        url: "{{ lego_url_expr }}"
+        dest: "{{ lego_tmp.path }}/lego.tar.gz"
+        checksum: "sha256:{{ lego_sha256[lego_arch] }}"
+        mode: "0600"
+
+    - name: Unpack the lego release tarball
+      unarchive:
+        src: "{{ lego_tmp.path }}/lego.tar.gz"
+        dest: "{{ lego_tmp.path }}"
+        remote_src: true
+        include:
+          - lego
+
+    - name: Install the lego binary
+      copy:
+        src: "{{ lego_tmp.path }}/lego"
+        dest: "{{ lego_bin }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+  always:
+    - name: Remove the temporary lego directory
+      file:
+        path: "{{ lego_tmp.path }}"
+        state: absent
+      when: lego_tmp.path is defined

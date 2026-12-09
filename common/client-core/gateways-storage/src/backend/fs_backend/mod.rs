@@ -204,10 +204,7 @@ mod tests {
 
     async fn in_memory_store() -> OnDiskGatewaysDetails {
         let connection_pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("./fs_gateways_migrations")
-            .run(&connection_pool)
-            .await
-            .unwrap();
+        manager::migrator().run(&connection_pool).await.unwrap();
         OnDiskGatewaysDetails {
             manager: StorageManager { connection_pool },
         }
@@ -374,5 +371,28 @@ mod tests {
             .map(url::Url::as_str)
             .collect();
         assert_eq!(loaded, ["wss://1.2.3.4:9001/", "ws://1.2.3.4:9000/"]);
+    }
+
+    #[tokio::test]
+    async fn a_database_migrated_by_a_newer_binary_still_opens() {
+        let store = in_memory_store().await;
+        let pool = &store.manager.connection_pool;
+
+        // a migration that only a newer binary knows
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, TRUE, ?, 0)",
+        )
+        .bind(99_991_231_000_000_i64)
+        .bind("from a newer binary")
+        .bind(vec![0_u8; 48])
+        .execute(pool)
+        .await
+        .unwrap();
+
+        assert!(sqlx::migrate!("./fs_gateways_migrations")
+            .run(pool)
+            .await
+            .is_err());
+        manager::migrator().run(pool).await.unwrap();
     }
 }

@@ -59,6 +59,20 @@
       --http --http.webroot {{ nginx_ip_site.web_root }}
       --cert.name nym-ip --profile shortlived --no-random-sleep --force-cert-domains
 
+# a lego-renew.service run holds the lock during its random delay, which can last several
+# minutes, and the order tasks below wait for the lock without output
+- name: Check whether another lego run holds the lego lock
+  command: "flock -n {{ lego_lock }} true"
+  register: lego_lock_check
+  failed_when: false
+  changed_when: false
+  when: lego_needs_order | bool and not ansible_check_mode
+
+- name: Report the wait for the lego lock
+  debug:
+    msg: "Waiting for the lego lock {{ lego_lock }}: another lego run (for example lego-renew.service) holds it. This can take several minutes."
+  when: lego_lock_check is not skipped and lego_lock_check.rc != 0
+
 - name: Request the IP address certificate for all addresses
   command: "flock {{ lego_lock }} {{ lego_bin }} run {{ lego_order_args }} {% for address in ip_cert_addresses %}-d {{ address }} {% endfor %}"
   register: lego_request

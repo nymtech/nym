@@ -3,8 +3,8 @@ usage: nym-node-cli install [-h] [-V] [-d BRANCH] [-v]
                             [--mode {mixnode,entry-gateway,exit-gateway}]
                             [--wireguard-enabled {true,false}]
                             [--hostname HOSTNAME] [--location LOCATION]
-                            [--email EMAIL] [--https-port {443,8443}]
-                            [--moniker MONIKER] [--description DESCRIPTION]
+                            [--email EMAIL] [--moniker MONIKER]
+                            [--description DESCRIPTION]
                             [--public-ip PUBLIC_IP]
                             [--host-ssh-port HOST_SSH_PORT]
                             [--nym-node-binary NYM_NODE_BINARY]
@@ -26,10 +26,6 @@ options:
   --location LOCATION   Node physical country: ISO 3166 alpha-2 (CH), alpha-3
                         (CHE), numeric (756) or name (Switzerland)
   --email EMAIL         Contact email for the node operator
-  --https-port {443,8443}
-                        HTTPS port of the landing page / API. Default: 8443 on
-                        WireGuard gateways (the bridge uses 443), 443
-                        elsewhere. Use 443 to keep https://<hostname>/
   --moniker MONIKER     Public moniker displayed in explorer & NymVPN app
   --description DESCRIPTION
                         Short public description of the node

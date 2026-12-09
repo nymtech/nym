@@ -4,12 +4,12 @@ For WireGuard gateways. Run everything as `root`, in this order.
 
 <Steps>
 ###### Move HTTPS to port 8443 [#bridge-upgrade-manual-move-https-to-port-8443]
-- The nginx script moves the landing page and API from HTTPS `443` to `8443` and serves the landing page on HTTP `80`:
+- The nginx script moves the landing page and API from HTTPS `443` to `8443`, and port `80` redirects to `https://<HOSTNAME>:8443`:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh -o setup-nginx-proxy-wss.sh
-HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> HTTPS_PORT=8443 bash setup-nginx-proxy-wss.sh
+HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh
 ```
-- Set up nginx by hand? In your HTTPS server block change `listen 443 ssl;` and `listen [::]:443 ssl;` to `8443`. In your port `80` server block, replace the redirect to HTTPS (`return 301 https://...`, including certbot's `if ($host = ...)` lines) with `location / { proxy_pass http://127.0.0.1:8080; }`, which serves the landing page and API there. Then run `nginx -t && systemctl reload nginx`. Keeping the landing page on `443`? Skip this change.
+- Set up nginx by hand? In your HTTPS server block change `listen 443 ssl;` and `listen [::]:443 ssl;` to `8443`. In your port `80` server block, replace the redirect to HTTPS (`return 301 https://...`, including certbot's `if ($host = ...)` lines) with `location / { return 301 https://$host:8443$request_uri; }`, below the `location ^~ /.well-known/acme-challenge/` block. Then run `nginx -t && systemctl reload nginx`.
 
 ###### Upgrade the bridge [#bridge-upgrade-manual-upgrade-the-bridge]
 - Installs the newest `nym-bridge`, keeps your QUIC key and adds TLS on `443` and SSH on `2222`:
@@ -31,9 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scri
 ss -lntup | grep -E 'nym-bridge|nginx'
 ```
 - Expect `nym-bridge` on `udp/4443` and `tcp/443`, `4443`, `4422`, `2222`, and `nginx` on `tcp/80`, `8443`, `9001`
-- From another machine, `http://<HOSTNAME>` shows your landing page and `https://<HOSTNAME>:8443` serves HTTPS
-- Kept the landing page on `443`? Then `nginx` is on `tcp/443` instead of `8443`, the bridge has no `tcp/443`, and HTTPS is `https://<HOSTNAME>`
+- From another machine, `https://<HOSTNAME>:8443` shows your landing page, and `http://<HOSTNAME>` redirects there
 - If something else already uses `tcp/2222` (e.g. your SSH), the bridge skips it
 </Steps>
 
-To keep the landing page on `https://<HOSTNAME>/`, use `HTTPS_PORT=443` in the first step and run the bridge script as `HTTPS_PORT=443 ./quic_bridge_deployment.sh`. The bridge then keeps TLS on `4443`.

@@ -3,7 +3,7 @@ import { Callout } from 'nextra/components';
 ```sh
 ufw allow 22/tcp                                  # SSH - you're in control of these ports
 ufw allow 80/tcp                                  # HTTP
-ufw allow 443/tcp                                 # HTTPS
+ufw allow 8443/tcp                                # HTTPS - landing page and node API (nginx)
 ufw allow 1789/tcp                                # Nym specific - Mixnet
 ufw allow 1790/tcp                                # Nym specific - Verloc
 ufw allow 8080/tcp                                # Nym specific - nym-node-api

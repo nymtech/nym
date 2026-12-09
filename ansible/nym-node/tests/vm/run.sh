@@ -89,15 +89,18 @@ run_distro() {
   vm_copy "$here/guest.sh" /tmp/guest.sh
   vm_copy "$(pebble_binary)" /tmp/pebble
   vm_copy "$setup_script" /tmp/setup-nginx-proxy-wss.sh
+  vm_copy "$here/nym-node-stub.py" /tmp/nym-node-stub.py
   if ! g setup /tmp/pebble > "$out/guest-setup.log" 2>&1; then
     record vm FAIL "Pebble setup failed, see $out/guest-setup.log"
     return 1
   fi
+  # the role and the script announce WSS to nym-node once the IP address certificate exists
+  g stub_install /tmp/nym-node-stub.py "$ipv4" > "$out/stub-install.log" 2>&1
 
   inventory="$out/inventory"
   cat > "$inventory" <<EOF
 [nym_nodes]
-$vm ansible_host=127.0.0.1 ansible_port=$ssh_port ansible_user=nymtest ansible_ssh_private_key_file=$ssh_key ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' hostname=$test_hostname email=ops@nymtls.test mode=entry-gateway wireguard_enabled=$(wireguard_for "$distro")
+$vm ansible_host=127.0.0.1 ansible_port=$ssh_port ansible_user=nymtest ansible_ssh_private_key_file=$ssh_key ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' hostname=$test_hostname email=ops@nymtls.test mode=entry-gateway wireguard_enabled=$(wireguard_for "$distro") public_ip=$ipv4 lego_server=$acme_server
 EOF
 
   local failed info before after poll status p384 acc

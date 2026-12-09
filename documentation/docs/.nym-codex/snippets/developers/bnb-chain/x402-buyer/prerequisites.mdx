@@ -1,7 +1,0 @@
-## Prerequisites [#prerequisites]
-
-- Node.js 22 or later.
-- `@nymproject/mix-fetch` 3.1.0 or later. `@x402/fetch` passes `Request` objects to its `fetch` function, and `mixFetch` accepts them from 3.1.0.
-- To complete a payment: a Base Sepolia private key that holds test USDC. The [Circle faucet](https://faucet.circle.com) gives test USDC on Base Sepolia.
-
-Without a key, the code makes a new key with no funds. The seller then refuses the payment, and the full exchange still goes through the mixnet.

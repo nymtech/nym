@@ -53,6 +53,7 @@
 - [mix-dns](https://nym.com/docs/developers/mix-dns): Hostname-to-IP resolution through the mixnet (DNS-over-HTTPS via an IPR exit)
 - [mix-websocket](https://nym.com/docs/developers/mix-websocket): WebSocket-like class for WS and WSS over the mixnet
 - [mix-* Architecture](https://nym.com/docs/developers/mix-architecture): How the shared tunnel, the Web Worker and Comlink boundary (browser) or calling thread (Node.js), and the smoltcp+rustls stack are wired
+- [Routing Report](https://nym.com/docs/developers/routing-report): How to prove that an app's traffic used the mixnet: outbound flows, a source-IP check, a bypass check (leak guard and CSP in the browser, the net.client.socket diagnostics channel in Node.js) and latency, with a sample report and a checklist
 - [Exit Security](https://nym.com/docs/developers/concepts/exit-security): What the exit gateway sees in proxy mode, and how end-to-end differs
 - [Playground](https://nym.com/docs/developers/playground): Interactive browser playground driving the mix-* packages and the raw messaging SDK against the live mixnet
 - [ENS Demo](https://nym.com/docs/developers/demos/ens): Resolve ENS names and fetch IPFS sites over the mixnet via an ethers-to-mixFetch shim

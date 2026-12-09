@@ -1,9 +1,0 @@
-### Install the packages [#install-the-packages]
-
-```sh
-npm install @nymproject/mix-fetch@^3.1.0 @x402/fetch@^2.33.0 @x402/evm@^2.33.0 viem
-```
-
-`@x402/fetch` wraps a `fetch` function and adds the payment step. `@x402/evm` signs the payment. viem makes an account object from the private key.
-
-Put the code of the next steps, in order, in one file named `buyer.mjs`. The `.mjs` extension makes Node.js load the file as an ES module, so top-level `await` works.

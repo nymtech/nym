@@ -24,7 +24,6 @@ export default {
   },
   "playground": "Playground (embedded clients)",
   "demos": "Demos",
-  "bnb-chain": "BNB Chain",
   "mix-tunnel": "mix-tunnel (shared tunnel)",
   "mix-fetch": "mix-fetch (HTTPS requests)",
   "mix-dns": "mix-dns (DNS resolution)",

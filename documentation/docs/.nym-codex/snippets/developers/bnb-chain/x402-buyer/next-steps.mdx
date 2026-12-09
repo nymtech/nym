@@ -1,5 +1,0 @@
-## Next steps after an x402 payment [#next-steps]
-
-- To pay a seller on BNB Chain, use a seller that settles through [B402](https://developers.binance.com/en/docs/products/onchainpay-x402/introduction), Binance's x402 facilitator for BNB Chain. Set `network` to the network that the seller's 402 response lists. B402 testnet access needs approval from Binance.
-- If the seller's asset uses Permit2, `@x402/evm` needs to read the chain. Pass it a signer from `toClientEvmSigner(account, publicClient)`, with a viem public client whose transport uses `mixFetch`, as in [Use mix-fetch with viem](snippet:nym/developers/mix-fetch/guides/viem). Do not pass `rpcUrl`: `@x402/evm` then makes its own RPC client with the native `fetch`, and those RPC calls, with your wallet address, go over the clearnet.
-- To record where each request went, write a [Routing Report](snippet:nym/developers/routing-report/intro).

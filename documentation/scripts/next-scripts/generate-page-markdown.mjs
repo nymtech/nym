@@ -4,9 +4,9 @@
  * Emits one clean Markdown file per docs page under public/, mirroring the page
  * tree, so every page is fetchable as raw markdown:
  *
- *   pages/developers/mcp.mdx      -> public/developers/mcp.md   (/docs/developers/mcp.md)
- *   pages/developers/index.mdx    -> public/developers.md       (/docs/developers.md)
- *   pages/index.mdx               -> public/index.md            (/docs/index.md)
+ *   content/use-with-ai/mcp.mdx   -> public/use-with-ai/mcp.md  (/docs/use-with-ai/mcp.md)
+ *   content/developers/index.mdx  -> public/developers.md       (/docs/developers.md)
+ *   content/index.mdx             -> public/index.md            (/docs/index.md)
  *
  * Once each page has a dereferenceable .md, the "copy as markdown" / "open in
  * Claude" buttons and the llms.txt index all point at these files.
@@ -17,12 +17,12 @@
 
 import fs from 'fs';
 import path from 'path';
-import { parseFrontmatter, pageTitle, pageDescription, stripMdx, inlineMdxPartials, stripHeadingIds, frontmatterLines } from '../../docs/lib/retrieval/mdx.mjs';
-import { loadProjections, loadDocValues } from '../../docs/lib/retrieval/projections.mjs';
+import { parseFrontmatter, pageTitle, pageDescription, stripMdx, inlineMdxPartials, stripHeadingIds, frontmatterLines } from '../../docs/lib/retrieval/indexer.mts';
+import { loadProjections, loadDocValues, mdxOptions } from '../../docs/lib/retrieval/projections.mjs';
 // PAGES_DIR / SITE_URL / SKIP_DIRS are shared with the ordered generators. Only
 // the walk differs: this generator uses a flat file collector (below) so it also
 // emits .md for pages not listed in any _meta.json.
-import { PAGES_DIR, PUBLIC_DIR, SITE_URL, SKIP_DIRS, loadSnippets, composeOptions } from '../../docs/lib/retrieval/pages-source.mjs';
+import { PAGES_DIR, PUBLIC_DIR, SITE_URL, SKIP_DIRS, loadSnippets, composeOptions, absoluteLinks } from '../../docs/lib/retrieval/pages-source.mjs';
 
 /** pages-relative slug: strip extension and a trailing /index; root -> "index". */
 function pageSlug(filePath) {
@@ -59,7 +59,7 @@ for (const file of files) {
   const { data, content } = parseFrontmatter(raw);
   // Partials first, as collectPages does: their text is on the rendered page.
   const whole = inlineMdxPartials(content, { ...composeOptions(file, snippets), lineOffset: frontmatterLines(raw, content) });
-  const body = stripMdx(whole, { expand, values });
+  const body = absoluteLinks(stripMdx(whole, mdxOptions({ expand, values })));
   if (!body) continue; // skip pages that are pure JSX/redirects with no prose
 
   const slug = pageSlug(file);

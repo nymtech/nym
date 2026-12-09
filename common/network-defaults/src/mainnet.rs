@@ -21,9 +21,8 @@ pub const MIXNET_CONTRACT_ADDRESS: &str =
 pub const VESTING_CONTRACT_ADDRESS: &str =
     "n1nc5tatafv6eyq7llkr2gv50ff9e22mnf70qgjlv737ktmt4eswrq73f2nw";
 
-// \/ TODO: this has to be updated once the contract is deployed
-pub const PERFORMANCE_CONTRACT_ADDRESS: &str = "";
-// /\ TODO: this has to be updated once the contract is deployed
+pub const PERFORMANCE_CONTRACT_ADDRESS: &str =
+    "n1gjjt4v9hjnnnjlxe6y27twjhf6lsp8vm9ju0g5d308dhavujna9q69n5vp";
 
 pub const NETWORK_MONITORS_CONTRACT_ADDRESS: &str =
     "n1m3a2ltkjqud8mkmrpqvgllrtv2p4r6js6qwl7p8cqkzrq8jg6e2qwqgl8z";
@@ -61,6 +60,10 @@ pub const NYM_APIS: &[ApiUrlConst] = &[
         front_hosts: None,
     },
     ApiUrlConst {
+        url: "https://cdn1.media-platform.net/api/",
+        front_hosts: None,
+    },
+    ApiUrlConst {
         url: "https://nym-frontdoor.global.ssl.fastly.net/api/",
         front_hosts: Some(&[
             "fastly-support.global.ssl.fastly.net",
@@ -69,8 +72,8 @@ pub const NYM_APIS: &[ApiUrlConst] = &[
         ]),
     },
     ApiUrlConst {
-        url: "https://cdn1.media-platform.net/api/",
-        front_hosts: None,
+        url: "https://nym-frontdoor.vercel.app/api/",
+        front_hosts: Some(&["vercel.app", "vercel.com"]),
     },
 ];
 
@@ -110,16 +113,16 @@ pub const NYM_VPN_APIS: &[ApiUrlConst] = &[
         front_hosts: None,
     },
     ApiUrlConst {
+        url: "https://edge1.streaming-gateway.com/api/",
+        front_hosts: None,
+    },
+    ApiUrlConst {
         url: "https://nymvpn-frontdoor.global.ssl.fastly.net/api/",
         front_hosts: Some(&[
             "fastly-support.global.ssl.fastly.net",
             "yelp.global.ssl.fastly.net",
             "pypi.global.ssl.fastly.net",
         ]),
-    },
-    ApiUrlConst {
-        url: "https://edge1.streaming-gateway.com/api/",
-        front_hosts: None,
     },
 ];
 

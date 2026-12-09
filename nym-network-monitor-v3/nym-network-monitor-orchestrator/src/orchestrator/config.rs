@@ -1,7 +1,11 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::aggregation::materialiser::five_hop_liveness::FiveHopLivenessMaterialiserConfig;
+use crate::http::state::work::FiveHopMixnetRunConfig;
 use crate::orchestrator::chain_capability_refresher::ChainCapabilityConfig;
+use crate::orchestrator::scheduling_telemetry::TelemetryConfig;
+use crate::orchestrator::stale_results_eviction::EvictionConfig;
 use crate::storage::models::{KindSchedule, TestKind};
 use anyhow::{Context, bail};
 use nym_network_defaults::{NymNetworkDetails, env_configured};
@@ -47,6 +51,38 @@ pub(crate) struct LivenessConfig {
     /// costs a full client session where a mixnode target costs a Noise connection. v1 ran a
     /// 50-client window over its whole gateway population per cycle.
     pub(crate) gateway_wave_size: usize,
+}
+
+/// Five-hop liveness: the five-hop mixnet runs' cadence, the gateway bar, the session discard margin
+/// and how fast a carried value fades.
+#[derive(Debug, Copy, Clone)]
+pub(crate) struct FiveHopLivenessConfig {
+    /// Whether five-hop mixnet runs are handed out and five-hop liveness is materialised and applied.
+    pub(crate) enabled: bool,
+
+    /// Minimum time between the starts of two submitted five-hop mixnet runs.
+    pub(crate) interval: Duration,
+
+    /// Maximum number of gateways a five-hop mixnet run carries.
+    pub(crate) gateways_per_run: usize,
+
+    /// How long a five-hop mixnet run stays in flight without a submission.
+    pub(crate) run_timeout: Duration,
+
+    /// Bar for a gateway's latest gateway liveness score while enough candidates reach it.
+    pub(crate) min_gateway_score: f64,
+
+    /// Share of candidate gateways, in `[0, 1]`, that must reach the minimum for it to be the bar.
+    pub(crate) min_gateway_share: f64,
+
+    /// Bar for a gateway's latest gateway liveness score when too few candidates reach the minimum.
+    pub(crate) fallback_min_gateway_score: f64,
+
+    /// Margin, in `[0, 1]`, by which a session's loss rate may exceed its run's other session's.
+    pub(crate) session_loss_margin: f64,
+
+    /// Rate per epoch at which a carried five-hop liveness fades towards full liveness.
+    pub(crate) decay_per_epoch: f64,
 }
 
 /// How far back each kind's aggregate reaches from the start of the epoch it is filed under.
@@ -101,6 +137,9 @@ pub(crate) struct Config {
     /// Scheduling knobs of the liveness kind, whose cadence and lease are its own.
     pub(crate) liveness: LivenessConfig,
 
+    /// Five-hop mixnet runs and five-hop liveness.
+    pub(crate) five_hop_liveness: FiveHopLivenessConfig,
+
     /// How far back each kind's aggregate reaches.
     pub(crate) aggregation_windows: AggregationWindows,
 
@@ -124,13 +163,13 @@ pub(crate) struct Config {
     /// If not provided, the default value from the environment will be retrieved (if available).
     pub(crate) network_monitors_contract_address: Option<AccountId>,
 
-    /// Maximum age of a completed test run row before it is evicted from the local database.
-    /// Rows older than this are assumed to have already been submitted to the nym-api
-    /// (e.g. `7d`, `24h`).
+    /// Maximum age of a completed test run row, or of a five-hop mixnet run with its sessions,
+    /// before it is evicted from the local database. Rows older than this are assumed to have
+    /// already been submitted to the nym-api (e.g. `7d`, `24h`).
     pub(crate) testrun_eviction_age: Duration,
 
-    /// Maximum age of a materialised epoch aggregate or config score before it is evicted
-    /// (e.g. `30d`).
+    /// Maximum age of a materialised epoch aggregate, config score or five-hop liveness value before
+    /// it is evicted (e.g. `30d`).
     pub(crate) aggregate_retention: Duration,
 
     /// Maximum number of nodes queried concurrently during a node refresh cycle.
@@ -152,6 +191,25 @@ pub(crate) struct Config {
     /// Maximum number of results to submit in a single POST request, applied per stream
     pub(crate) result_submission_batch_size: usize,
 
+    /// How often the scheduling-telemetry task recomputes the per-kind capacity picture
+    /// (e.g. `15s`). Must not exceed the deployment's Prometheus scrape interval, or the sampled
+    /// series go stale between scrapes.
+    pub(crate) metrics_refresh_interval: Duration,
+
+    /// How recently an agent must have requested work to count towards the working fleet
+    /// (e.g. `15m`). Wants to be a few multiples of however often the deployment invokes its
+    /// agents, which the orchestrator cannot know.
+    pub(crate) agent_liveness_window: Duration,
+
+    /// How often expired in-flight leases are released (e.g. `30s`). Must not exceed the shortest
+    /// configured lease budget: every lease held past its deadline is a node excluded from
+    /// assignment.
+    pub(crate) lease_release_interval: Duration,
+
+    /// How often rows past their retention are deleted (e.g. `1h`). Deliberately independent of the
+    /// lease cadence, since deleting days-old rows is expensive and need happen only rarely.
+    pub(crate) retention_sweep_interval: Duration,
+
     /// How long a node's cached on-chain standing (balance + feegrant) stays valid before it is due
     /// to be re-queried, before jitter (e.g. `24h`).
     pub(crate) chain_capability_refresh_interval: Duration,
@@ -171,6 +229,16 @@ pub(crate) struct Config {
     /// Config-score penalty applied to a node that cannot transact on chain (balance below the
     /// minimum and no feegrant). A fraction in `[0, 1]`; 0.2 keeps 80% of the score.
     pub(crate) chain_interactions_penalty: f64,
+
+    /// Whether each epoch's measurements are submitted to the performance contract.
+    pub(crate) performance_submission_enabled: bool,
+
+    /// Maximum number of nodes sent to the performance contract in one transaction.
+    pub(crate) performance_submission_batch_size: NonZeroUsize,
+
+    /// Share of a test kind's eligible nodes, in `[0, 1]`, that must have an aggregate above zero for
+    /// that test kind to be submitted; below it the test kind is omitted for every node.
+    pub(crate) performance_submission_coverage_threshold: f64,
 }
 
 impl Config {
@@ -255,6 +323,59 @@ impl Config {
         Ok(client_config)
     }
 
+    /// How five-hop mixnet runs are handed out, or `None` while five-hop liveness is switched off.
+    pub(crate) fn five_hop_mixnet_run_config(&self) -> Option<FiveHopMixnetRunConfig> {
+        let five_hop = &self.five_hop_liveness;
+        five_hop.enabled.then_some(FiveHopMixnetRunConfig {
+            interval: five_hop.interval,
+            run_timeout: five_hop.run_timeout,
+            gateways_per_run: five_hop.gateways_per_run,
+            min_gateway_score: five_hop.min_gateway_score,
+            min_gateway_share: five_hop.min_gateway_share,
+            fallback_min_gateway_score: five_hop.fallback_min_gateway_score,
+            session_loss_margin: five_hop.session_loss_margin,
+        })
+    }
+
+    /// How five-hop liveness is materialised, or `None` while it is switched off.
+    pub(crate) fn five_hop_liveness_materialiser_config(
+        &self,
+    ) -> Option<FiveHopLivenessMaterialiserConfig> {
+        let five_hop = &self.five_hop_liveness;
+        five_hop
+            .enabled
+            .then_some(FiveHopLivenessMaterialiserConfig {
+                decay_per_epoch: five_hop.decay_per_epoch,
+            })
+    }
+
+    pub(crate) fn telemetry_config(&self) -> TelemetryConfig {
+        TelemetryConfig {
+            refresh_interval: self.metrics_refresh_interval,
+            schedules: self.schedules(),
+            agent_liveness_window: self.agent_liveness_window,
+        }
+    }
+
+    pub(crate) fn eviction_config(&self) -> EvictionConfig {
+        EvictionConfig {
+            testrun_eviction_age: self.testrun_eviction_age,
+            aggregate_retention: self.aggregate_retention,
+            lease_release_interval: self.lease_release_interval,
+            retention_sweep_interval: self.retention_sweep_interval,
+        }
+    }
+
+    /// The shortest lease any enabled kind hands out, which is what a lease-release cadence has to
+    /// stay inside. Taken from the schedules rather than from the raw knobs, so a lease belonging
+    /// to a kind that is switched off does not constrain anything.
+    fn shortest_lease_budget(&self) -> Option<Duration> {
+        self.schedules()
+            .iter()
+            .map(|schedule| schedule.lease_budget)
+            .min()
+    }
+
     pub(crate) fn chain_capability_config(&self) -> ChainCapabilityConfig {
         ChainCapabilityConfig {
             denom: self.minimum_on_chain_balance.denom.clone(),
@@ -272,7 +393,9 @@ impl Config {
     /// from part of the evidence. The excess of retention over the window is how far back a restart
     /// can still backfill epochs, and its sizing is left to the operator.
     ///
-    /// Also rejects a chain interactions penalty that is not a fraction.
+    /// Also rejects a chain interactions penalty, a coverage threshold or a five-hop liveness score,
+    /// share or margin that is not a fraction, a five-hop liveness decay that is zero, negative or
+    /// not finite, and five-hop liveness enabled while liveness is disabled.
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         let longest_window = self.aggregation_windows.longest();
         if self.testrun_eviction_age <= longest_window {
@@ -284,10 +407,76 @@ impl Config {
             );
         }
 
+        if let Some(shortest_lease) = self.shortest_lease_budget()
+            && self.lease_release_interval > shortest_lease
+        {
+            bail!(
+                "lease release interval ({}) must not exceed the shortest configured lease budget \
+                 ({}); every lease held past its deadline excludes its node from assignment, so \
+                 lower --lease-release-interval or raise the lease it is being measured against",
+                humantime::format_duration(self.lease_release_interval),
+                humantime::format_duration(shortest_lease),
+            );
+        }
+
         if !(0.0..=1.0).contains(&self.chain_interactions_penalty) {
             bail!(
                 "chain interactions penalty ({}) must be within [0, 1]",
                 self.chain_interactions_penalty
+            );
+        }
+
+        if !(0.0..=1.0).contains(&self.performance_submission_coverage_threshold) {
+            bail!(
+                "performance submission coverage threshold ({}) must be within [0, 1]",
+                self.performance_submission_coverage_threshold
+            );
+        }
+
+        let five_hop = &self.five_hop_liveness;
+        // a run's gateways are drawn among those with a gateway liveness run, and five-hop liveness
+        // only multiplies a one-hop liveness, so without liveness it would silently do nothing
+        if five_hop.enabled && !self.liveness.enabled {
+            bail!(
+                "five-hop liveness cannot be enabled while liveness is disabled; \
+                 set --five-hop-liveness-enabled false or leave --liveness-enabled on"
+            );
+        }
+
+        if !(0.0..=1.0).contains(&five_hop.min_gateway_score) {
+            bail!(
+                "five-hop liveness minimum gateway score ({}) must be within [0, 1]",
+                five_hop.min_gateway_score
+            );
+        }
+
+        if !(0.0..=1.0).contains(&five_hop.min_gateway_share) {
+            bail!(
+                "five-hop liveness minimum gateway share ({}) must be within [0, 1]",
+                five_hop.min_gateway_share
+            );
+        }
+
+        if !(0.0..=1.0).contains(&five_hop.fallback_min_gateway_score) {
+            bail!(
+                "five-hop liveness fallback minimum gateway score ({}) must be within [0, 1]",
+                five_hop.fallback_min_gateway_score
+            );
+        }
+
+        if !(0.0..=1.0).contains(&five_hop.session_loss_margin) {
+            bail!(
+                "five-hop liveness session loss margin ({}) must be within [0, 1]",
+                five_hop.session_loss_margin
+            );
+        }
+
+        // a negative rate would push a carried value below what was measured, towards zero, and at
+        // zero a value would never fade, so it would be carried forever
+        if !(five_hop.decay_per_epoch.is_finite() && five_hop.decay_per_epoch > 0.0) {
+            bail!(
+                "five-hop liveness decay per epoch ({}) must be finite and above zero",
+                five_hop.decay_per_epoch
             );
         }
         Ok(())
@@ -311,6 +500,17 @@ pub(crate) fn test_config(liveness_enabled: bool) -> Config {
             mixnode_wave_size: 100,
             gateway_wave_size: 50,
         },
+        five_hop_liveness: FiveHopLivenessConfig {
+            enabled: true,
+            interval: Duration::from_secs(5 * 60),
+            gateways_per_run: 2,
+            run_timeout: Duration::from_secs(3 * 60),
+            min_gateway_score: 1.0,
+            min_gateway_share: 0.4,
+            fallback_min_gateway_score: 0.98,
+            session_loss_margin: 0.05,
+            decay_per_epoch: 0.1,
+        },
         aggregation_windows: AggregationWindows {
             stress: Duration::from_secs(24 * 60 * 60),
             liveness: Duration::from_secs(6 * 60 * 60),
@@ -326,11 +526,30 @@ pub(crate) fn test_config(liveness_enabled: bool) -> Config {
         chain_authorisation_check_max_attempts: NonZeroU32::MIN,
         chain_authorisation_check_retry_delay: Duration::from_secs(1),
         result_submission_interval: Duration::from_secs(15 * 60),
+        metrics_refresh_interval: Duration::from_secs(15),
+        agent_liveness_window: Duration::from_secs(15 * 60),
+        lease_release_interval: Duration::from_secs(30),
+        retention_sweep_interval: Duration::from_secs(60 * 60),
         result_submission_batch_size: 50,
         chain_capability_refresh_interval: Duration::from_secs(24 * 60 * 60),
         chain_capability_refresh_jitter: Duration::from_secs(60 * 60),
         chain_capability_query_concurrency: NonZeroUsize::new(8).unwrap(),
         minimum_on_chain_balance: Coin::new(1_000_000u128, "unym"),
         chain_interactions_penalty: 0.2,
+        performance_submission_enabled: false,
+        performance_submission_batch_size: NonZeroUsize::new(200).unwrap(),
+        performance_submission_coverage_threshold: 0.5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // the two configs differ in the liveness switch alone, and both have five-hop liveness on
+    #[test]
+    fn five_hop_liveness_without_liveness_is_rejected() {
+        assert!(test_config(true).validate().is_ok());
+        assert!(test_config(false).validate().is_err());
     }
 }

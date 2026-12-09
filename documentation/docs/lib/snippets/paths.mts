@@ -1,4 +1,4 @@
-// Inline source path check (D14, task 2b.1): each repository path that a prose
+// Inline source path check: each repository path that a prose
 // text names in inline code exists in the repository.
 //
 //   node lib/snippets/paths.mts [--from <content dir>] [--root <repo root>]
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fenceTracker } from '../retrieval/mdx.mjs';
+import { fenceTracker } from '@nymproject/retrieval-indexer/mdx';
 import { REPO_ROOT, CODEX_DIR } from './repo.mts';
 
 // `a/b`, `a/b.rs`, `a/b/`: no space, no scheme, at least one slash.

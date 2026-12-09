@@ -6,6 +6,7 @@ use crate::orchestrator::config::AggregationWindows;
 use crate::storage::NetworkMonitorStorage;
 use crate::storage::models::{MixnetEpochAggregate, TestKind, TestRunWindow};
 use nym_validator_client::nyxd::nym_mixnet_contract_common::{EpochId, Interval};
+use std::ops::RangeInclusive;
 use std::time::Duration;
 use strum::IntoEnumIterator;
 use time::OffsetDateTime;
@@ -43,7 +44,7 @@ impl AggregateMaterialiser {
     ///
     /// Driven by the stored runs rather than by the registry: an aggregate is only ever written
     /// where runs exist, so the nodes worth considering are exactly the ones a window turned up.
-    async fn materialise(
+    pub(super) async fn materialise(
         &self,
         mixnet_epoch: EpochId,
         epoch_start: OffsetDateTime,
@@ -103,10 +104,10 @@ impl AggregateMaterialiser {
         Ok(())
     }
 
-    /// Materialises every epoch from the one after the last stored through to the one in progress
-    /// in `interval`.
+    /// The epochs yet to be materialised: from the one after the last stored through to the one in
+    /// progress in `interval`.
     ///
-    /// Deliberately ONE path for what would otherwise be three. In the steady state the range holds
+    /// Deliberately ONE range for what would otherwise be three paths. In the steady state it holds
     /// a single epoch, the one that has just begun. After a restart that spanned transitions it
     /// holds the epochs missed, which is the backfill: a hole is permanent once its runs age out,
     /// while recomputing is cheap and the data is usually still there. And on a first deployment
@@ -121,25 +122,23 @@ impl AggregateMaterialiser {
     ///
     /// A backfilled value can differ from the one that would have been written at the time, because
     /// results have arrived since. That is accepted: evidence that is more complete is not worse.
-    pub(crate) async fn materialise_pending(&self, interval: &Interval) -> anyhow::Result<()> {
+    pub(super) async fn pending_epochs(
+        &self,
+        interval: &Interval,
+    ) -> anyhow::Result<RangeInclusive<EpochId>> {
         let current = interval.current_epoch_absolute_id();
         let last_materialised = self.storage.get_last_materialised_mixnet_epoch().await?;
 
         // `last + 1` in the steady state; the epoch in progress when there is no last one. a range
         // that starts past `current` is empty, which covers the chain not having advanced yet
-        let first = last_materialised.map_or(current, |last| last as EpochId + 1);
-
-        // every epoch in the range has begun, so its start follows from the reading and cannot move
-        for mixnet_epoch in first..=current {
-            self.materialise(mixnet_epoch, interval.epoch_start(mixnet_epoch))
-                .await?;
-        }
-        Ok(())
+        let first = last_materialised.map_or(current, |last| last + 1);
+        Ok(first..=current)
     }
 }
 
+/// Fixtures shared with the materialiser's own tests.
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::storage::models::{
         FIXTURE_SEEN_AT, NewTestRun, minimal_measurement, minimal_test_run, mixnode,
@@ -150,20 +149,20 @@ mod tests {
         InterfaceMeasurement, RunMeasurements,
     };
 
-    const EPOCH_LENGTH: Duration = Duration::from_secs(60 * 60);
-    const WINDOW: Duration = Duration::from_secs(2 * 60 * 60);
-    const RETENTION: Duration = Duration::from_secs(6 * 60 * 60);
-    const NODE: i64 = 1;
+    pub(crate) const EPOCH_LENGTH: Duration = Duration::from_secs(60 * 60);
+    pub(crate) const WINDOW: Duration = Duration::from_secs(2 * 60 * 60);
+    pub(crate) const RETENTION: Duration = Duration::from_secs(6 * 60 * 60);
+    pub(crate) const NODE: i64 = 1;
 
     /// The current time to whole seconds, the precision epoch boundaries have on chain, so a run
     /// placed relative to it lands on the side of a boundary the test intends.
-    fn now() -> OffsetDateTime {
+    pub(crate) fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc().replace_nanosecond(0).unwrap()
     }
 
     /// An interval whose current epoch has absolute id `epochs_elapsed` and began that many epochs
     /// after `first_epoch_start`.
-    fn chain_at(first_epoch_start: OffsetDateTime, epochs_elapsed: u32) -> Interval {
+    pub(crate) fn chain_at(first_epoch_start: OffsetDateTime, epochs_elapsed: u32) -> Interval {
         let mut env = mock_env();
         env.block.time = Timestamp::from_seconds(first_epoch_start.unix_timestamp() as u64);
 
@@ -180,13 +179,16 @@ mod tests {
             stress: WINDOW,
             liveness: WINDOW,
         };
-        AggregateMaterialiser::new(windows, RETENTION, storage.clone())
-            .materialise_pending(&interval)
-            .await
-            .unwrap()
+        let materialiser = AggregateMaterialiser::new(windows, RETENTION, storage.clone());
+        for mixnet_epoch in materialiser.pending_epochs(&interval).await.unwrap() {
+            materialiser
+                .materialise(mixnet_epoch, interval.epoch_start(mixnet_epoch))
+                .await
+                .unwrap();
+        }
     }
 
-    async fn storage_with_node() -> NetworkMonitorStorage {
+    pub(crate) async fn storage_with_node() -> NetworkMonitorStorage {
         let storage = NetworkMonitorStorage::in_memory().await;
         storage
             .store_refresh(&[mixnode(NODE)], FIXTURE_SEEN_AT)
@@ -196,7 +198,7 @@ mod tests {
     }
 
     /// Stores a stress run against [`NODE`] at `test_timestamp`, scoring `received / 10`.
-    async fn store_run(
+    pub(crate) async fn store_run(
         storage: &NetworkMonitorStorage,
         test_timestamp: OffsetDateTime,
         received: usize,
@@ -219,7 +221,10 @@ mod tests {
             .unwrap();
     }
 
-    async fn stored_scores(storage: &NetworkMonitorStorage, mixnet_epoch: i64) -> Vec<f64> {
+    pub(crate) async fn stored_scores(
+        storage: &NetworkMonitorStorage,
+        mixnet_epoch: EpochId,
+    ) -> Vec<f64> {
         storage
             .get_mixnet_epoch_aggregates(mixnet_epoch)
             .await

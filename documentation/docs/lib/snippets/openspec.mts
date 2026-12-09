@@ -1,4 +1,4 @@
-// OpenSpec adapter (D15, tasks 7.1 and 7.1b): one statement record for each
+// OpenSpec adapter: one statement record for each
 // requirement block in openspec/specs/<spec>/spec.md.
 //
 //   node lib/snippets/openspec.mts     print the counts by level and status
@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { slug } from 'github-slugger';
-import { fenceTracker } from '../retrieval/mdx.mjs';
+import { fenceTracker } from '@nymproject/retrieval-indexer/mdx';
 import type { Snippet } from '../retrieval/types.ts';
 import type { Repo } from './repo.mts';
 import { openRepo } from './repo.mts';

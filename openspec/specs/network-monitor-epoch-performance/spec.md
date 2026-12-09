@@ -157,19 +157,19 @@ The floor that is enforced is strict: retention greater than the longest window.
 
 ### Requirement: Aggregates are served per kind on the orchestrator's HTTP API
 
-The orchestrator SHALL expose materialised aggregates over HTTP, keyed by node and epoch, with liveness and stress reported separately alongside their evidence. The response shape MUST admit further entries without a breaking change.
+The orchestrator SHALL expose materialised aggregates over HTTP, keyed by node and epoch, with one-hop liveness and stress reported separately alongside their evidence. The one-hop liveness entry is the liveness aggregate of the node's one-hop runs and is named so because it is not scaled by five-hop liveness: `network-monitor-five-hop-liveness` serves five-hop liveness beside it as an entry of its own, and the product of the two exists only in what is submitted. The response shape MUST admit further entries without a breaking change.
 
-Liveness and stress are kept separate because the weighting that combines them into a single performance figure is deliberately not the orchestrator's concern, and because further entries are expected: config score is the next candidate to move out of nym-api, and it will sit beside liveness and stress rather than being folded into them. Each entry is a named field of its own rather than a value in a uniform map, precisely because that next entry will not share this one's score-and-count shape.
+Liveness and stress are kept separate because the weighting that combines them into a single performance figure is deliberately not the orchestrator's concern: the performance contract applies its own weights. Each entry is a named field of its own rather than a value in a uniform map, because entries do not all share the score-and-count shape: config score, served beside them, is a decomposition of its own, and five-hop liveness is a bare value.
 
-The runs an aggregate was computed from are served per node and kind by the orchestrator's results endpoints, and nym-api holds the same per-run scores, so a value can be checked against its evidence without a surface of its own.
+The runs an aggregate was computed from are served per node and kind by the orchestrator's results endpoints, so a value can be checked against its evidence without a surface of its own. nym-api holds the same per-run scores for stress, and for liveness the scores multiplied by five-hop liveness, as `network-monitor-five-hop-liveness` specifies. Five-hop liveness carries no count, since whatever a scoring strategy counts on the way is its own; the test messages it was computed from are served per epoch by the route session export of `network-monitor-five-hop-liveness`, for as long as the sessions are kept.
 
 #### Scenario: Each entry is reported with its own value and evidence
 - **WHEN** a consumer requests a node's aggregates for an epoch
-- **THEN** it receives a separate liveness and stress entry, each carrying its value and sample count
+- **THEN** it receives a separate one-hop liveness and stress entry, each carrying its value and sample count
 
 #### Scenario: An entry with no aggregate is absent rather than zero
 - **WHEN** a node has a stress aggregate and no liveness aggregate of either kind
-- **THEN** the response omits the liveness entry rather than reporting it as 0.0
+- **THEN** the response omits the one-hop liveness entry rather than reporting it as 0.0
 
 ### Requirement: Materialised aggregates are a rebuildable cache rather than durable state
 
@@ -188,4 +188,26 @@ This keeps the property the orchestrator's storage already relies on, that its d
 #### Scenario: Aggregates during recovery are thin rather than wrong
 - **WHEN** an epoch's window is only partially covered because measurement recently restarted
 - **THEN** the aggregate is computed from the runs that exist and its evidence reports the reduced sample count
+
+### Requirement: A failed materialisation pass is retried within the epoch
+
+When any step of a materialisation pass fails, whether materialising the aggregates, materialising the config scores, or the contract submission that follows them, the orchestrator SHALL start the next pass after the one-minute floor between looks at the chain rather than when the epoch in progress is due to end, and SHALL keep doing so until a pass completes. Each pass SHALL repeat every step. Only a pass in which every step succeeded SHALL wait for the epoch's end. A pass that skips its submission because the epoch's transition has already begun has not failed.
+
+The performance contract accepts measurements only for the epoch in progress, so a pass that waited for the epoch's end after a failure would lose that epoch's submission, even though the failure was usually transient. Repeating every step is safe because each one is idempotent: an epoch whose aggregates are stored is not recomputed, a stored config score is left as it was, and submission resumes from the contract's cursor.
+
+#### Scenario: A failed pass is retried within a minute
+- **WHEN** a pass fails one minute into an epoch due to end in an hour
+- **THEN** the next pass starts about a minute later, not when the epoch is due to end
+
+#### Scenario: A completed pass waits for the epoch's end
+- **WHEN** every step of a pass succeeds
+- **THEN** the next pass starts when the epoch in progress is due to end
+
+#### Scenario: A retry leaves stored figures unchanged
+- **WHEN** a pass stored an epoch's aggregates and then failed to materialise its config scores
+- **THEN** the retry stores the config scores and leaves the stored aggregates exactly as they were
+
+#### Scenario: A stalled transition is not retried as a failure
+- **WHEN** a pass materialises successfully and skips its submission because the epoch's transition has begun
+- **THEN** the pass counts as complete and logs no error
 

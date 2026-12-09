@@ -5,7 +5,7 @@ The v3 mixnode stress-testing subsystem: chain-authorised, one-shot agents drive
 ## Requirements
 ### Requirement: The orchestrator gates startup on chain balance, contract authorisation, identity-key reconciliation, and nym-api recognition
 
-Each network-monitor orchestrator SHALL be an independent daemon holding an ed25519 identity keypair and a Nyx (bip39) account. On startup it MUST complete the following gates in order before serving, aborting startup on any failure: initialise its SQLite database; build a direct-signing nyxd client from its mnemonic; verify its signing account holds at least `1_000_000 unym` (to cover its on-chain transaction fees); verify its bech32 address is present in the network-monitors contract's authorised-orchestrator set, retrying up to `chain_authorisation_check_max_attempts` (default 10) spaced by `chain_authorisation_check_retry_delay` (default 1 minute); reconcile its announced identity key, submitting an `UpdateOrchestratorIdentityKey` transaction and sleeping 30 seconds when the on-chain key differs from (or is missing versus) its local key; and verify nym-api recognises it as authorised via the `known-monitors` self-check endpoint.
+Each network-monitor orchestrator SHALL be an independent daemon holding an ed25519 identity keypair and a Nyx (bip39) account. On startup it MUST complete the following gates in order before serving, aborting startup on any failure: initialise its SQLite database; build a direct-signing nyxd client from its mnemonic; verify its signing account holds at least `1_000_000 unym` (to cover its on-chain transaction fees); verify its bech32 address is present in the network-monitors contract's authorised-orchestrator set, retrying up to `chain_authorisation_check_max_attempts` (default 10) spaced by `chain_authorisation_check_retry_delay` (default 1 minute); only when its configuration enables performance submission, verify its account is an authorised network monitor in the performance contract, with the same retry budget, as `network-monitor-contract-submission` specifies; reconcile its announced identity key, submitting an `UpdateOrchestratorIdentityKey` transaction and sleeping 30 seconds when the on-chain key differs from (or is missing versus) its local key; and verify nym-api recognises it as authorised via the `known-monitors` self-check endpoint.
 
 A fleet MAY run more than one orchestrator; each orchestrator manages only the agents it authorised (`authorised_by == self`).
 
@@ -21,23 +21,11 @@ A fleet MAY run more than one orchestrator; each orchestrator manages only the a
 - **WHEN** the signing account holds fewer than `1_000_000 unym`
 - **THEN** startup aborts before any agent can be authorised on-chain
 
-### Requirement: The orchestrator runs four long-lived tasks and rehydrates its agent set from the contract at startup
-
-On a successful startup the orchestrator SHALL rebuild its in-memory agent registry from the contract (all agents whose `authorised_by` equals its own address) and then spawn exactly four long-lived tasks under a shutdown manager: an HTTP server (serves continuously); a node refresher on `node_refresh_rate` (default 2 hours, first tick immediate); a result submitter on `result_submission_interval` (default 15 minutes, first tick offset by one interval); and a stale-data eviction task on a derived cadence of roughly 2 minutes 30 seconds at default settings. The eviction task MUST additionally run one blocking sweep before serving, to release in-progress rows left behind by a prior crash.
-
-#### Scenario: The full task set is spawned after gating
-- **WHEN** an authorised orchestrator finishes its startup gates
-- **THEN** it rehydrates its agent set from the contract and spawns the HTTP server, node refresher, result submitter, and stale-data eviction tasks
-
-#### Scenario: A prior crash's in-flight rows are released on boot
-- **WHEN** the orchestrator restarts with `testrun_in_progress` rows left over from a previous run
-- **THEN** one blocking eviction sweep runs before serving to clear timed-out in-progress dispatches
-
 ### Requirement: The node refresher builds the testable-node registry from the mixnet contract and each node's self-description
 
-The node refresher SHALL source the node list from the MIXNET contract (all `NymNodeBond`s), NOT from nym-api. For each bonded node it MUST query that node's self-described HTTP endpoint directly (with host-info verification) to learn EVERY ip address the node announces, its announced mix port, its versioned x25519 noise key, its sphinx key and key-rotation id, and whether it reports the mixnode and the entry-gateway role. For a node that announces an entry-gateway interface it MUST additionally learn that interface's plain client websocket port. It MUST NOT record whether the node also announces a wss entry: NOTHING reads that fact. The probe ignores wss entries by construction, the submission carries no such field, and the divergence surface deliberately does not bucket on it, so storing it here would be a copy with no consumer at all. Per-node queries MUST be bounded by `node_info_query_timeout` (default 10 seconds) and run with concurrency `number_of_concurrent_node_queries` (default 32).
+The node refresher SHALL source the node list from the MIXNET contract (all `NymNodeBond`s), NOT from nym-api. For each bonded node it MUST query that node's self-described HTTP endpoint directly (with host-info verification) to learn EVERY ip address the node announces, its announced mix port, its versioned x25519 noise key, its sphinx key and key-rotation id, and whether it reports the mixnode and the entry-gateway role. For a node that announces an entry-gateway interface it MUST additionally learn that interface's plain client websocket port and whether the gateway enforces zk-nyms, which the route test reads so as not to draw a gateway that would refuse a client without a ticket. It MUST NOT record whether the node also announces a wss entry: NOTHING reads that fact. The probe ignores wss entries by construction, the submission carries no such field, and the divergence surface deliberately does not bucket on it, so storing it here would be a copy with no consumer at all. Per-node queries MUST be bounded by `node_info_query_timeout` (default 10 seconds) and run with concurrency `number_of_concurrent_node_queries` (default 32).
 
-A node MUST be described COMPLETELY or not at all: every self-described field comes from one reading of the node's endpoint, and a failure of any part of that reading - including the client websocket interface of a gateway-capable node - MUST discard the whole reading rather than storing the fields that did answer. The refresher MUST record the bond of ALL bonded nodes, including unreachable ones, and MUST write a node's description only from a complete reading, replacing the previous description whole. A node that could not be described keeps its previous description untouched: deleting it would drop a merely slow node out of EVERY kind until a later cycle answered, which at the liveness cadence costs several test slots per incident. A missing description therefore means "never completely described" or "no longer bonded", never "did not answer this time". `identity_key` is never updated, since a `node_id` maps to exactly one identity and is never reassigned.
+A node MUST be described COMPLETELY or not at all: every self-described field comes from one reading of the node's endpoint, and a failure of any part of that reading - including the client websocket interface or the zk-nym enforcement of a gateway-capable node - MUST discard the whole reading rather than storing the fields that did answer. The refresher MUST record the bond of ALL bonded nodes, including unreachable ones, and MUST write a node's description only from a complete reading, replacing the previous description whole. A node that could not be described keeps its previous description untouched: deleting it would drop a merely slow node out of EVERY kind until a later cycle answered, which at the liveness cadence costs several test slots per incident. A missing description therefore means "never completely described" or "no longer bonded", never "did not answer this time". `identity_key` is never updated, since a `node_id` maps to exactly one identity and is never reassigned.
 
 After every SUCCESSFUL read of the contract's bonds, the refresher MUST delete the description of every node absent from that read and keep its bond, so that an unbonded node stops being assigned while remaining visible on the read surface with its last-seen time. A failed contract read MUST write nothing, so it can never delete a description. Without this an unbonded node keeps its last reading forever and is tested indefinitely, since nothing else removes it.
 
@@ -52,6 +40,10 @@ The announced address set MUST be canonicalised (`IpAddr::to_canonical()`), dedu
 #### Scenario: A gateway's client websocket port is recorded
 - **WHEN** the refresher queries a node that announces an entry-gateway interface
 - **THEN** the node's plain client websocket port is stored, and its wss announcement is not, no consumer anywhere in the subsystem reading it
+
+#### Scenario: A gateway's zk-nym enforcement is recorded
+- **WHEN** the refresher queries a node that announces an entry-gateway interface
+- **THEN** whether that gateway enforces zk-nyms is stored with its description
 
 #### Scenario: The announced address set is stored in a stable order
 - **WHEN** a node reports its announced addresses in a different order on a later refresh
@@ -81,7 +73,9 @@ The announced address set MUST be canonicalised (`IpAddr::to_canonical()`), dedu
 
 There SHALL be no in-memory work queue. Work is identified by `(node_id, test_kind)`, and staleness, the address rotation and the eligibility gates are all evaluated PER KIND, so that kinds running at different cadences do not disturb one another.
 
-When an agent requests work, the orchestrator MUST choose the kind, then select targets inside a `BEGIN IMMEDIATE` write transaction that: excludes any node with a `testrun_in_progress` row, REGARDLESS of which kind that row belongs to; requires the node to have a description reporting the role that kind probes; treats a node as eligible only if that kind has never tested it or last tested it before `now - staleness_age` for that kind; orders by that kind's test timestamp ascending with never-tested first; takes up to that kind's wave size, which is one for `mixnode_stress`; rotates each selected node onto the next address in its announced set FOR THAT KIND; records that address as that kind's rotation pointer; and atomically inserts a `testrun_in_progress` row for each, stamped with `started_at`, the kind, and an `expires_at` of `now` plus that kind's lease budget. The response MUST carry the chosen kind and its per-target payload, or an empty assignment when no eligible node exists.
+A route run is not a test kind and is not work in this sense: it targets no single node, takes no in-flight row and has no staleness per node. `network-monitor-five-hop-liveness` specifies it. When one is due, the orchestrator MUST hand it to the requesting agent before choosing a kind, and the rest of this requirement applies only when no route run is handed out.
+
+When an agent requests work, the orchestrator MUST choose the kind, then select targets inside a `BEGIN IMMEDIATE` write transaction that: excludes any node with a `testrun_in_progress` row, REGARDLESS of which kind that row belongs to; requires the node to have a description reporting the role that kind probes; treats a node as eligible only if that kind has never tested it or last tested it before `now - staleness_age` for that kind; orders by that kind's test timestamp ascending with never-tested first; takes up to that kind's wave size, which is one for `mixnode_stress`; rotates each selected node onto the next address in its announced set FOR THAT KIND; records that address as that kind's rotation pointer; and atomically inserts a `testrun_in_progress` row for each, stamped with `started_at`, the kind, and an `expires_at` of `now` plus that kind's lease budget. The response MUST carry a route run, or the chosen kind and its per-target payload, or an empty assignment when there is neither a route run to hand out nor an eligible node.
 
 The kind MUST be the one whose next assignable node is MOST OVERDUE across every enabled kind. A node is due at its last test by that kind plus that kind's staleness interval, and a node the kind has never tested outranks every measured one. Due times MUST be compared rather than raw last-tested timestamps, since kinds run at different cadences and a two-hour kind would otherwise always look older than a fifteen-minute one. Equally overdue kinds MUST resolve in the kinds' declaration order, which MUST place both liveness kinds ahead of `mixnode_stress`, so that a full cold start, where every kind is equally never-tested, begins with liveness. A disabled kind MUST NOT be considered, and when the chosen kind's assignment comes back empty because a concurrent request took its eligible nodes, the request MUST fall through to the next most overdue kind rather than being answered with no work.
 
@@ -96,6 +90,10 @@ The staleness gate is per NODE AND KIND while the rotation is per ADDRESS, so a 
 #### Scenario: The oldest-tested eligible node is assigned
 - **WHEN** an authorised, announced agent requests a testrun and eligible nodes exist
 - **THEN** the orchestrator picks a kind and returns the never-tested-or-oldest node for that kind, inserting a `testrun_in_progress` row for it in the same transaction
+
+#### Scenario: A due route run is handed out before any kind
+- **WHEN** an agent requests work while a route run is due and a liveness kind is overdue
+- **THEN** the agent is given the route run, and the overdue kind is assigned on a later request
 
 #### Scenario: Overdue is judged by due time, not by age
 - **WHEN** the `mixnode_stress` head was last tested 2 hours 5 minutes ago against a 2-hour interval, and the `mixnode_liveness` head 30 minutes ago against a 15-minute interval
@@ -138,7 +136,7 @@ The staleness gate is per NODE AND KIND while the rotation is per ADDRESS, so a 
 - **THEN** up to that kind's wave size of targets are returned in one assignment, each with its own in-flight row and lease
 
 #### Scenario: No eligible node yields an empty assignment
-- **WHEN** no enabled kind has an eligible node, every node each kind may assign being either in progress or tested by that kind more recently than its `staleness_age`
+- **WHEN** no route run is to be handed out and no enabled kind has an eligible node, every node each kind may assign being either in progress or tested by that kind more recently than its `staleness_age`
 - **THEN** the agent receives an empty assignment and exits without testing
 
 ### Requirement: The orchestrator authorises both of an announcing agent's addresses on-chain in one transaction
@@ -222,7 +220,7 @@ Intended follow-ups (recorded here as planned changes, NOT current behaviour): (
 
 ### Requirement: The orchestrator exposes agent and operator HTTP surfaces on separate bearer tokens
 
-The orchestrator SHALL protect its HTTP API with static shared-secret bearer tokens, using two distinct tokens: `agents_token` for the agent surface (`POST /v1/agent/announce`, `POST /v1/agent/request-testrun`, `POST /v1/agent/submit-testrun-result`) and `metrics_and_results_token` for the operator surface (six read-only `GET /v1/results/*` endpoints and `GET /v1/metrics/prometheus`). The root path MUST redirect to Swagger. These bearer tokens authenticate the caller as "a trusted agent" or "a trusted operator"; they are NOT per-agent identities or signatures, and the on-chain allow-set is what actually authorises an agent to probe nodes (enforced at announce-time contract writes and at nym-api ingestion, not at this HTTP layer).
+The orchestrator SHALL protect its HTTP API with static shared-secret bearer tokens, using two distinct tokens: `agents_token` for the agent surface (`POST /v1/agent/announce`, `POST /v1/agent/request-work-assignment`, and `POST /v1/agent/submit-work-result`, which takes a result of every kind of work: one one-hop target's result, or a route run's sessions) and `metrics_and_results_token` for the operator surface (seven read-only `GET /v1/results/*` endpoints and `GET /v1/metrics/prometheus`). The root path MUST redirect to Swagger. These bearer tokens authenticate the caller as "a trusted agent" or "a trusted operator"; they are NOT per-agent identities or signatures, and the on-chain allow-set is what actually authorises an agent to probe nodes (enforced at announce-time contract writes and at nym-api ingestion, not at this HTTP layer).
 
 #### Scenario: The agent and operator surfaces require different tokens
 - **WHEN** a caller presents the `agents_token` to a `/v1/results/*` endpoint
@@ -236,7 +234,15 @@ The orchestrator SHALL protect its HTTP API with static shared-secret bearer tok
 
 The result submitter SHALL forward completed testruns to nym-api, in a SEPARATE STREAM PER TEST KIND. Each stream MUST read its own kind's results table and advance its own persisted watermark, because a testrun id is unique only within its kind and one watermark cannot describe two tables: advancing a shared watermark for one stream would skip unsubmitted rows of another. `mixnode_stress` results MUST be submitted to `POST /v3/nym-nodes/stress-testing/batch-submit`; the results of both liveness kinds MUST be submitted to the liveness endpoint, as two streams sharing one destination.
 
-For each stream the submitter MUST read that stream's persisted watermark, fetch completed testruns of that kind after it in ascending id order, and send them in chunks of `result_submission_batch_size` (default 50). Each `mixnode_stress` run MUST be converted to a `StressTestResult` whose `test_performance` is `packets_received / packets_sent` (or `0.0` when `packets_sent` is zero or duplicates were seen) and whose `was_reachable` is `error.is_none()`. Each run of a liveness kind MUST be converted to a result whose performance is the average over that kind's fixed measurement set, with an interface that produced no measurement counted as zero, and MUST NOT carry the per-interface breakdown it averaged over. The averaging MUST therefore happen here rather than at nym-api: the denominator is the set the run's role is expected to produce, and neither that role nor the interfaces reach the wire, so the receiver could not reconstruct it. An interface that saw duplicates MUST also count as zero, on the same reasoning as the stress path: a node that forwards one packet and replays it nine times counts ten received against ten sent, so scoring the ratio would hand a perfect result to a node delivering a tenth of the traffic. Each batch MUST be wrapped in a submission content carrying `{ signer, timestamp, results }`, given a timestamp that is strictly increasing across EVERY batch of one submission sweep (bumped by 1 nanosecond if the clock has not advanced since the previous batch), because nym-api's replay guard is per endpoint and two streams post to the liveness one, and signed with the orchestrator's ed25519 identity key. Each stream's watermark MUST be advanced only AFTER a successful POST, so a failed submission re-sends the same testruns on the next cycle (at-least-once delivery).
+For each stream the submitter MUST read that stream's persisted watermark, fetch completed testruns of that kind after it in ascending id order, and send them in chunks of `result_submission_batch_size` (default 50). Each `mixnode_stress` run MUST be converted to a `StressTestResult` whose `test_performance` is `packets_received / packets_sent` (or `0.0` when `packets_sent` is zero or duplicates were seen) and whose `was_reachable` is `error.is_none()`. Each run of a liveness kind MUST be converted to a result whose performance is the average over that kind's fixed measurement set, with an interface that produced no measurement counted as zero, and MUST NOT carry the per-interface breakdown it averaged over. That performance MUST then be multiplied by the node's five-hop liveness filed under the newest epoch the orchestrator has materialised, as `network-monitor-five-hop-liveness` defines it, so that nym-api's own liveness figure includes it for as long as this stream exists. A node with none filed there, which includes every node the route test has never measured and, from the epoch after five-hop liveness is disabled, every node, is posted unchanged. Stress results are not scaled. The averaging MUST therefore happen here rather than at nym-api: the denominator is the set the run's role is expected to produce, and neither that role nor the interfaces reach the wire, so the receiver could not reconstruct it. An interface that saw duplicates MUST also count as zero, on the same reasoning as the stress path: a node that forwards one packet and replays it nine times counts ten received against ten sent, so scoring the ratio would hand a perfect result to a node delivering a tenth of the traffic. Each batch MUST be wrapped in a submission content carrying `{ signer, timestamp, results }`, given a timestamp that is strictly increasing across EVERY batch of one submission sweep (bumped by 1 nanosecond if the clock has not advanced since the previous batch), because nym-api's replay guard is per endpoint and two streams post to the liveness one, and signed with the orchestrator's ed25519 identity key. Each stream's watermark MUST be advanced only AFTER a successful POST, so a failed submission re-sends the same testruns on the next cycle (at-least-once delivery).
+
+#### Scenario: A posted liveness run carries the node's five-hop liveness
+- **WHEN** a mixnode liveness run scoring 1.0 is posted for a node whose five-hop liveness is 0.9
+- **THEN** the performance posted to nym-api is 0.9
+
+#### Scenario: A posted stress run is not scaled
+- **WHEN** a mixnode stress run is posted for a node whose five-hop liveness is 0.9
+- **THEN** its posted performance is the run's own
 
 #### Scenario: Only new testruns are submitted, in order
 - **WHEN** the submitter runs with a watermark of N for a given kind
@@ -268,6 +274,8 @@ The submitter MUST NOT treat a successful POST as proof that the batch was store
 
 The stale-data eviction task SHALL clear `testrun_in_progress` rows whose `expires_at` has passed, so that a dispatch abandoned by a crashed or hung agent frees its node for reassignment, and MUST delete completed testruns older than `testrun_eviction_age` (default 7 days) from every kind's results table. One eviction sweep MUST run before the HTTP server begins serving.
 
+These two duties SHALL run on independent cadences, `lease_release_interval` for releasing expired dispatches and `retention_sweep_interval` for deleting old rows, because their requirements are opposed: a held lease excludes its node from assignment and so must be released well inside the shortest lease budget, whereas deleting rows past a multi-day retention is expensive and need happen only rarely. Neither cadence SHALL be derived from the other, nor from any one kind's lease budget: a single cadence computed from the stress budget leaves an abandoned liveness wave holding its targets for several times its own lease.
+
 The deadline MUST be materialised on the in-progress row at hand-out rather than derived by the sweep from a single global timeout, because different test kinds have different budgets (a stress run is minutes, a liveness wave is seconds) and a future kind may be more expensive still. The sweep therefore requires no knowledge of kinds.
 
 #### Scenario: A timed-out dispatch is released
@@ -282,11 +290,15 @@ The deadline MUST be materialised on the in-progress row at hand-out rather than
 - **WHEN** completed testruns are older than `testrun_eviction_age`
 - **THEN** they are deleted from their kind's results table
 
+#### Scenario: Releasing leases does not wait on retention
+- **WHEN** an abandoned dispatch of the shortest-lease kind passes its deadline between two retention passes
+- **THEN** it is released on the next lease-release tick rather than waiting for a retention pass, so the node is excluded from assignment for no longer than one lease-release interval past its deadline
+
 ### Requirement: The agent is a one-shot job that announces, requests one assignment, tests, submits, and exits
 
-The `run-agent` path SHALL be a run-to-completion job, NOT a long-lived daemon: it builds an orchestrator client with a bearer token, loads its x25519 noise key, announces itself, requests a single assignment, and - if one is returned - executes it and exits. An assignment is either ONE stress target or a WAVE of liveness targets executed concurrently; in the wave case each target's result MUST be submitted as soon as that target finishes rather than at the end of the wave. When the assignment is empty it MUST log that no work is available and exit without testing. Fleet scale is therefore achieved by running many short-lived agent invocations rather than one persistent process, with liveness sweep throughput coming from wave concurrency within an invocation rather than from a longer-lived process.
+The `run-agent` path SHALL be a run-to-completion job, NOT a long-lived daemon: it builds an orchestrator client with a bearer token, loads its x25519 noise key, announces itself, requests a single assignment, and - if one is returned - executes it and exits. An assignment is ONE stress target, a WAVE of liveness targets executed concurrently, or a ROUTE RUN; in the wave case each target's result MUST be submitted as soon as that target finishes rather than at the end of the wave, and a route run's sessions are submitted together when the run ends, as `network-monitor-five-hop-liveness` specifies. When the assignment is empty it MUST log that no work is available and exit without testing. Fleet scale is therefore achieved by running many short-lived agent invocations rather than one persistent process, with liveness sweep throughput coming from wave concurrency within an invocation rather than from a longer-lived process.
 
-The agent MUST be able to execute every test kind the orchestrator may assign, since the orchestrator is the party that chooses. The agent binary MUST also provide `build-info`, a `keygen` subcommand that generates ONLY an x25519 noise key (no ed25519 key), and a `test-node` subcommand that runs a single manual test against an explicitly-specified node bypassing the orchestrator (with no `node_id`).
+The agent MUST be able to execute every test kind, and the route run, that the orchestrator may assign, since the orchestrator is the party that chooses. The agent binary MUST also provide `build-info`, a `keygen` subcommand that generates ONLY an x25519 noise key (no ed25519 key), and a `test-node` subcommand that runs a single manual test against an explicitly-specified node bypassing the orchestrator (with no `node_id`).
 
 #### Scenario: An assignment is tested once and submitted
 - **WHEN** the agent receives a non-empty assignment
@@ -299,6 +311,10 @@ The agent MUST be able to execute every test kind the orchestrator may assign, s
 #### Scenario: A wave's results are submitted as they complete
 - **WHEN** one target of a liveness wave finishes while others are still running
 - **THEN** its result is submitted immediately rather than being held until the wave ends
+
+#### Scenario: A route run is executed and submitted once
+- **WHEN** the agent receives a route run
+- **THEN** it runs one client session per gateway of the run concurrently, submits them in one submission when the run ends, and exits
 
 ### Requirement: The agent authenticates to the orchestrator with a static bearer token and does not sign requests
 
@@ -454,7 +470,9 @@ The submission payload SHALL be a `StressTestBatchSubmission`, a `SignedMessage<
 
 ### Requirement: Stored stress-test scores feed node performance and rewarding through a defined consumer surface
 
-The stored stress-test and liveness results SHALL form the subsystem's output contract to the rest of nym-api; the detailed behaviour of each consumer is owned by its own capability, and this requirement fixes only WHICH subsystems read the results and FOR WHAT. The stored per-node stress results MUST be aggregated (average performance and a reachability flag over a configured window) into a stress-testing score; the stored per-node liveness results MUST be aggregated the same way into a separate liveness score; each score MUST feed the node performance provider, which folds them - together with routing and configuration components - into each node's detailed performance, each gated by its own `use_*_data`, `minimum_available_*_results`, and `*_score_weight` configuration flags; and the resulting composite performance MUST flow into rewarding via the node's rewarding-performance derivation.
+The stored stress-test and liveness results SHALL form the subsystem's output contract to the rest of nym-api; the detailed behaviour of each consumer is owned by its own capability, and this requirement fixes only WHICH subsystems read the results and FOR WHAT. The stored per-node stress results MUST be aggregated (average performance and a reachability flag over a configured window) into a stress-testing score; the stored per-node liveness results MUST be aggregated the same way into a separate liveness score; each score MUST feed the node performance provider, which folds them - together with routing and configuration components - into each node's detailed performance, each gated by its own `use_*_data`, `minimum_available_*_results`, and `*_score_weight` configuration flags; and in legacy mode the resulting composite performance MUST flow into rewarding and active-set selection via the node's rewarding-performance derivation.
+
+Everything this requirement describes is nym-api's OWN figure, and it is computed in legacy mode only, that is while `use_performance_contract_data` is off. With it on, nym-api MUST compute no figure of its own: the node-status refresher MUST skip the provider reads, the availability thresholds, the config score and the carry-over below, and MUST instead build the annotation map from the performance contract's verified routing figure, as "In contract mode nym-api publishes the verified routing figure as each node's performance" specifies. That map MUST replace the previous one rather than be merged into it, because the annotation cache is persisted, so a legacy map loaded from disk would otherwise go on being served after the switch is turned on. The `[performance_provider.scoring]` section MUST still be validated by the rules below and MUST have no effect while the switch is on, so that turning the switch on or off is a single change and leaves the weights in force before it untouched. In that mode rewarding and active-set selection take each node's figure from the performance contract, as "In contract mode rewarding pays the contract's figure for the sealed epoch" and "In contract mode the active set is selected by the contract's figure, and by stake alone when nothing was submitted at the epoch" specify.
 
 Liveness MUST be INERT by default, so that it is recorded and queryable without affecting performance or rewarding until an operator deliberately enables it. This is required because two populations will score zero on liveness for reasons unrelated to their forwarding capability: nodes that have not ingested their agents' on-chain authorisations, and gateways not yet carrying the final-hop and monitor-session behaviour that gateway liveness depends on.
 
@@ -464,13 +482,15 @@ This supersedes a formula in which each enabled component took its weight and `r
 
 Renormalisation over the APPLIED set is required rather than optional, because that set varies for two reasons outside the operator's control. A property may not apply to a node at all - stress testing covers mixnodes only, so a gateway would otherwise be docked the stress share for a test it cannot take - and a property may be dropped mid-flight when its availability threshold trips because an orchestrator is down, which would otherwise deflate every node's score for a fault that is not theirs. A consequence MUST be documented: effective weights therefore differ by role, so a declared weight is a share of whatever applies rather than a fixed fraction.
 
-The ENABLED properties' weights MUST sum to 1.0, checked at startup. At least one property MUST be enabled with a non-zero weight, and at least one of legacy v1 routing or liveness MUST be enabled: stress testing applies to mixnodes alone, so on its own it leaves every gateway with an empty applied set and no definable score. When a node's applied set IS empty, NO score may be computed for it and its previous annotation MUST be left in place - a zero would slash it for a gap that is not its fault, and any other value would reward it for nothing measured.
+The ENABLED properties' weights MUST sum to 1.0, checked at startup. At least one property MUST be enabled with a non-zero weight, and at least one of legacy v1 routing or liveness MUST be enabled: stress testing applies to mixnodes alone, so on its own it leaves every gateway with an empty applied set and no definable score. When a node's applied set IS empty, NO score may be computed for it.
+
+Its previous annotation MUST then be carried over only when the gap is nym-api's own fault: this refresh's availability threshold dropped a component the node is eligible for by nym-api's current description of it, and a zero would slash it for an outage that is not its own. The carried annotation MUST keep its previous performance figures and MUST take the node's current rewarded-set role and chain capabilities. Every other node without a score MUST be dropped from the annotation map and is served 0, like a node never annotated: a node nym-api cannot describe is eligible for no component and scores config zero anyway, a node no longer bonded has nothing to be scored for, and a node whose gap is not nym-api's fault must not be served its last figure, because a node that has shut down would otherwise keep it. A carried annotation MUST have no age limit. A carried node is still described, so one that stops answering drops out with the next rebuild of the describe cache, whereas a cap would empty every annotation at once during an orchestrator outage longer than it.
 
 Inertness MUST rest on the component's `enabled` flag defaulting to off, NOT on its weight defaulting to zero. A zero default weight was specified originally and is REJECTED: it is a second gate on the same property, and its only observable effect is a state in which the component reads as enabled while changing nothing, which is indistinguishable from a broken feature. The weight SHOULD therefore default to the value the component is expected to carry once switched on, making enabling a single change. The consequence MUST be documented where an operator will see it: enabling takes effect immediately at that weight, so the divergence surface is to be consulted BEFORE the flip rather than after.
 
 While the weight is zero, nym-api MUST expose a DIVERGENCE surface comparing each node's aggregated liveness score against the v1 monitor's routing score, PER NODE, carrying the two scores, their difference, whether any liveness sample reached the node, and the node's declared role. It MUST list every liveness-eligible bonded node including those with no sample yet, so that coverage and comparison are readable together: the decision to weight liveness needs both how much of the fleet has been measured and how the measured part compares. It MUST omit nodes the orchestrator would never assign a liveness test, since those have no divergence to report rather than a divergence of zero. This surface is the evidence on which the eventual decisions to weight liveness, and separately to retire the v1 routing score, are to be based.
 
-It MUST be served under the UNSTABLE route tree and is explicitly TEMPORARY: it exists to inform those two decisions and is to be deleted once they are made, so nothing durable may be built on it.
+It MUST be served under the UNSTABLE route tree and is explicitly TEMPORARY: it exists to inform those two decisions and is to be deleted once they are made, so nothing durable may be built on it. With `use_performance_contract_data` on it MUST stay mounted and answer 503 naming nym-api's own figure as missing: contract mode computes no routing score, and the liveness its annotations carry is the contract's median rather than nym-api's own figure the surface compares.
 
 The only dimension beyond the per-node rows is the declared role, and only because nym-api already holds it. Bucketing on whether the node announces a wss entry was considered and REJECTED as unjustified complexity: it is inert for mixnodes, which announce no entry interface at all and will be most of the population, and it is second-order to the confound that actually dominates during rollout, namely whether a node yet carries the behaviour liveness depends on. The consequence is accepted rather than hidden: because this subsystem probes only the plain-ws ingress, a gateway with a broken TLS ingress will diverge for a reason this design created, and reading a gateway's divergence requires knowing that. The role field is what signals which of the two unrelated probe paths produced a row.
 
@@ -491,12 +511,20 @@ The only dimension beyond the per-node rows is the declared role, and only becau
 - **THEN** that property's contribution is multiplied by the config score like every other, so a good delivery score cannot lift the node above its configuration ceiling
 
 #### Scenario: A node with nothing applicable keeps its previous annotation
-- **WHEN** no delivery property applies to a node
-- **THEN** no score is computed for it and its existing annotation stands, rather than being replaced by a fabricated figure
+- **WHEN** no delivery property applies to a node because this refresh's availability threshold dropped a component the node is eligible for
+- **THEN** no score is computed for it and its previous performance figures stand, under its current rewarded-set role and chain capabilities, rather than being replaced by a fabricated figure
 
-#### Scenario: A component with no data available does not freeze the annotations
-- **WHEN** the selected performance provider structurally has no data for a component, as the contract provider has none for stress or liveness
-- **THEN** it reports that component as absent rather than as a retrieval failure, so the refresh still writes annotations instead of aborting and leaving them frozen
+#### Scenario: A node with nothing applicable through no fault of ours is dropped
+- **WHEN** no delivery property applies to a node and no availability threshold dropped a component it is eligible for, as for a described node declaring no role while liveness is the only property enabled
+- **THEN** it is left out of the annotation map and served 0, rather than keeping a figure from an earlier refresh
+
+#### Scenario: An undescribed node is never carried over
+- **WHEN** a node nym-api can no longer describe had an annotation, and this refresh's availability threshold dropped a component
+- **THEN** it is left out of the annotation map, because it is eligible for no component, and is served 0
+
+#### Scenario: Contract mode replaces nym-api's own annotations
+- **WHEN** `use_performance_contract_data` is on, the annotation cache holds a legacy map loaded from disk, and a performance snapshot has settled
+- **THEN** the next refresh replaces that map with annotations built from the contract's verified routing figure, reading no stress, liveness or routing data and computing no config score
 
 #### Scenario: Divergence is reported per node
 - **WHEN** a gateway scores zero on liveness while the v1 monitor scores it as routable
@@ -510,13 +538,17 @@ The only dimension beyond the per-node rows is the declared role, and only becau
 - **WHEN** a node declares neither a mixnode nor an entry role, so no liveness test is ever assigned to it
 - **THEN** it does not appear on the surface at all
 
+#### Scenario: The divergence surface is unavailable in contract mode
+- **WHEN** the liveness divergence surface is requested with `use_performance_contract_data` on
+- **THEN** it answers 503 naming nym-api's own figure as missing
+
 #### Scenario: The consumer surface is bounded
 - **WHEN** reasoning about the blast radius of a stress or liveness score
 - **THEN** the readers are the performance aggregation query, the performance provider, and rewarding, each specified by its own capability
 
 ### Requirement: The subsystem's behaviour is governed by orchestrator and agent configuration surfaces with defined defaults
 
-The orchestrator SHALL be configured with the following defaults: `test_interval` 2 hours, `test_timeout` 5 minutes, `node_refresh_rate` 2 hours, `node_info_query_timeout` 10 seconds, `testrun_eviction_age` 7 days, `result_submission_interval` 15 minutes, `result_submission_batch_size` 50, `number_of_concurrent_node_queries` 32, `chain_authorisation_check_max_attempts` 10, `chain_authorisation_check_retry_delay` 1 minute, and an HTTP bind of `0.0.0.0:8080`; plus required secrets (`agents_token`, `metrics_and_results_token`, the bip39 `mnemonic`, and the base58 ed25519 `private_key`) and required endpoints (`nym_api_endpoint`, `rpc_url`, the mixnet and network-monitors contract addresses, and `database_path`).
+The orchestrator SHALL be configured with the following defaults: `test_interval` 2 hours, `test_timeout` 5 minutes, `node_refresh_rate` 2 hours, `node_info_query_timeout` 10 seconds, `testrun_eviction_age` 7 days, `result_submission_interval` 15 minutes, `result_submission_batch_size` 50, `number_of_concurrent_node_queries` 32, `chain_authorisation_check_max_attempts` 10, `chain_authorisation_check_retry_delay` 1 minute, `metrics_refresh_interval` 15 seconds, `agent_liveness_window` 15 minutes, `lease_release_interval` 30 seconds, `retention_sweep_interval` 1 hour, and an HTTP bind of `0.0.0.0:8080`; plus required secrets (`agents_token`, `metrics_and_results_token`, the bip39 `mnemonic`, and the base58 ed25519 `private_key`) and required endpoints (`nym_api_endpoint`, `rpc_url`, the mixnet and network-monitors contract addresses, and `database_path`). `metrics_refresh_interval` MUST NOT exceed the deployment's Prometheus scrape interval, or sampled series go stale between scrapes. `lease_release_interval` MUST NOT exceed the shortest configured lease budget, since every lease held past its deadline is a node excluded from assignment; configuration SHALL fail rather than accept a value that cannot satisfy this.
 
 Where a knob governs a per-kind behaviour it MUST be expressible per kind, except that the two liveness kinds share one staleness interval, one lease budget and one enable flag. The orchestrator MUST additionally carry, for the liveness kinds: a staleness interval (defaulting well below the stress `test_interval`, so that liveness tracks v1's cadence) of 15 minutes, a lease budget used as the in-progress `expires_at` (which MUST bound one concurrent wave, not the sum over its targets, and MUST therefore cover the slower of the two probes) of 1 minute, a wave size PER KIND - 100 for `mixnode_liveness` and 50 for `gateway_liveness`, since a wave is one concurrent batch and a gateway target costs the agent a live client session where a mixnode target costs a Noise connection - and an enable flag allowing both liveness kinds to be switched off without a code change, i.e. by configuration and a restart rather than by a build, defaulting to ON and therefore expressible as an explicit value rather than as a bare presence flag, since a flag that can only be switched on cannot be switched off by a deployment. `test_interval` and `test_timeout` remain the staleness interval and lease budget of `mixnode_stress`.
 
@@ -721,11 +753,11 @@ A node with no description, because it has never been completely described or is
 
 ### Requirement: Orchestrator state is a per-kind SQLite schema and the agent registry is in-memory only
 
-The orchestrator SHALL persist state in a SQLite database of: `nym_node_bond`, the bonded-node registry (node id, identity key, and when the node was last seen bonded); `nym_node_description`, each node's latest complete self-description (mix port, announced address set, noise key, sphinx key and key-rotation id, the mixnode and entry-gateway role flags as the node reports them, and plain client websocket port), at most one per bonded node; a work-state table keyed `(node_id, test_kind)` holding that kind's last-tested timestamp and address rotation pointer; one results table PER KIND (`mixnode_liveness_testrun`, `gateway_liveness_testrun`, `mixnode_stress_testrun`), each row recording the node, the address that was tested, the run's timing and error, and one column group per interface that kind exercises; a submission-watermark table with one row per kind; and `testrun_in_progress` (the in-flight dispatch lock set, keyed by `node_id` alone so that only one test of any kind runs against a node at a time, and carrying a materialised `expires_at` plus the kind it was dispatched for).
+The orchestrator SHALL persist state in a SQLite database of: `nym_node_bond`, the bonded-node registry (node id, identity key, and when the node was last seen bonded); `nym_node_description`, each node's latest complete self-description (mix port, announced address set, noise key, sphinx key and key-rotation id, the mixnode and entry-gateway role flags as the node reports them, plain client websocket port, and whether the gateway enforces zk-nyms), at most one per bonded node; a work-state table keyed `(node_id, test_kind)` holding that kind's last-tested timestamp and address rotation pointer; one results table PER KIND (`mixnode_liveness_testrun`, `gateway_liveness_testrun`, `mixnode_stress_testrun`), each row recording the node, the address that was tested, the run's timing and error, and one column group per interface that kind exercises; a submission-watermark table with one row per kind; and `testrun_in_progress` (the in-flight dispatch lock set, keyed by `node_id` alone so that only one test of any kind runs against a node at a time, and carrying a materialised `expires_at` plus the kind it was dispatched for). It SHALL also hold `five_hop_mixnet_run`, one row per route run handed out, with its start, its expiry and when its sessions were submitted; and `five_hop_mixnet_session`, one row per session of a submitted run that produced a batch, with the gateway, the mixnet epoch its batch names, whether the discard rule keeps it, and the batch itself as it was received; `network-monitor-five-hop-liveness` specifies them.
 
 The set of kinds MUST be listed once, in a `test_kind` table keyed by the kind's name that every kind column references, so that adding a kind inserts a row rather than rebuilding each table naming one, SQLite being unable to alter a `CHECK` constraint.
 
-Every column of a description MUST be non-null except the client websocket port, which MUST be null exactly when the node does not report the entry-gateway role. The roles MUST be stored as the two flags the node reports rather than folded into a combined classification, since every reader asks about one role at a time. A node therefore has either a complete description or none, so no consumer has to reason about a partially described node, and eligibility for every kind requires one. Results and work state MUST reference the bond rather than the description, so deleting a description loses neither.
+Every column of a description MUST be non-null except the client websocket port, which MUST be null exactly when the node does not report the entry-gateway role, and the zk-nym enforcement flag, which MUST be null for a node that does not report that role and stays null on a description written before the column existed, until the next complete reading replaces it. The roles MUST be stored as the two flags the node reports rather than folded into a combined classification, since every reader asks about one role at a time. A node therefore has either a complete description or none, so no consumer has to reason about a partially described node, and eligibility for every kind requires one. Results and work state MUST reference the bond rather than the description, so deleting a description loses neither.
 
 Each kind's results table MUST carry the same column group for every interface it exercises: one `mix_forwarding` group for the two mixnode kinds, and a `client_ingest` and a `client_delivery` group for `gateway_liveness`. A result MUST be stored only under the kind recorded on its in-flight row, and a result shaped for any other kind MUST be rejected; because a result carries exactly one measurement per interface its kind exercises, every column group is written from the submission and none can be missing or extra. A testrun id is unique only within its kind, so the operator read surface MUST address a completed run by its kind as well as its id.
 
@@ -753,6 +785,10 @@ Rehydrating that cache from the contract requires recovering which pair of on-ch
 - **WHEN** a gateway-capable node's description is stored
 - **THEN** it carries the plain client websocket port, and a gateway-capable description without one cannot be written
 
+#### Scenario: An unread enforcement flag is not read as "does not enforce"
+- **WHEN** a gateway's description was written before the zk-nym enforcement column existed
+- **THEN** the column is null until the next complete reading of that gateway replaces the description
+
 #### Scenario: A result of the wrong kind is rejected
 - **WHEN** a node dispatched for `mixnode_liveness` submits a result shaped for `gateway_liveness`
 - **THEN** the submission is rejected and nothing is stored
@@ -776,4 +812,378 @@ Rehydrating that cache from the contract requires recovering which pair of on-ch
 #### Scenario: The agent set is rebuilt from the contract, not from disk
 - **WHEN** the orchestrator restarts
 - **THEN** its agent registry is rehydrated from the network-monitors contract rather than read from local storage
+
+### Requirement: The orchestrator runs seven long-lived tasks and rehydrates its agent set from the contract at startup
+
+On a successful startup the orchestrator SHALL rebuild its in-memory agent registry from the contract (all agents whose `authorised_by` equals its own address) and then spawn exactly seven long-lived tasks under a shutdown manager: an HTTP server (serves continuously); a node refresher on `node_refresh_rate` (default 2 hours, first tick immediate); a result submitter on `result_submission_interval` (default 15 minutes, first tick offset by one interval); a stale-data eviction task driving two independent timers, `lease_release_interval` (default 30 seconds) and `retention_sweep_interval` (default 1 hour); a chain-capability refresher, waking every 5 minutes (first tick immediate) to re-query the nodes whose cached on-chain standing is missing or due; a materialiser, whose first pass runs immediately and each later pass when the epoch in progress is due to end, or after a one-minute floor when the previous pass failed, the interval could not be read, or the epoch is overdue; and a scheduling-telemetry task on `metrics_refresh_interval` (default 15 seconds, first tick immediate). Submission to the performance contract, when on, runs as the last step of the materialiser's pass rather than as a task of its own. The eviction task MUST additionally run one blocking sweep before serving, to release in-progress rows left behind by a prior crash.
+
+#### Scenario: The full task set is spawned after gating
+- **WHEN** an authorised orchestrator finishes its startup gates
+- **THEN** it rehydrates its agent set from the contract and spawns the HTTP server, node refresher, result submitter, stale-data eviction, chain-capability refresher, materialiser, and scheduling-telemetry tasks
+
+#### Scenario: A prior crash's in-flight rows are released on boot
+- **WHEN** the orchestrator restarts with `testrun_in_progress` rows left over from a previous run
+- **THEN** one blocking eviction sweep runs before serving to clear timed-out in-progress dispatches
+
+#### Scenario: Telemetry does not depend on the eviction cadence
+- **WHEN** the scheduling-telemetry task and the stale-data eviction task are both running
+- **THEN** the telemetry task refreshes its series on its own interval, which is shorter than the shortest lease budget, rather than being driven by the eviction sweep
+
+### Requirement: Scheduling telemetry is published per kind from the scheduler's own predicate
+
+The orchestrator SHALL publish, per test kind, the number of nodes due and not in flight, the number in flight, the number in flight whose lease has already expired, how long the longest-running dispatch has been outstanding, how overdue the oldest due node is, the number of nodes it has never tested, and the number of nodes that kind can test. The due count SHALL be produced by the same eligibility predicate the assignment path uses, counted rather than limited, so it cannot report a population the assignment would not have drawn from. A kind holding nothing in flight SHALL report an outstanding age of zero, so that an idle kind is not confused with one holding a very old dispatch.
+
+The overdue figure SHALL be taken over nodes the kind has measured at least once, and nodes it has never measured SHALL be reported only as a count. A node with no result has no due time to be overdue against, and the assignment order places never-tested nodes ahead of every measured one, so folding them in would let a single newly bonded node own the head indefinitely and leave the overdue figure undefined for as long as the network keeps gaining nodes. Kept apart, the overdue figure answers whether the cadence is slipping and the count answers whether new nodes are being picked up, which are different failures with different responses.
+
+#### Scenario: The due count agrees with what an assignment would draw
+- **WHEN** telemetry reports a due count for a kind and an agent then requests work for that kind
+- **THEN** the nodes the assignment locks are drawn from the same set the count was taken over, because both apply one predicate
+
+#### Scenario: Expired leases are distinguishable from live ones
+- **WHEN** in-flight rows exist whose `expires_at` has passed but which the eviction sweep has not yet reaped
+- **THEN** they are counted both as in flight and as expired, so a consumer can tell a fleet busy with live work from one holding locks for abandoned runs
+
+#### Scenario: A saturated kind does not read as an idle one
+- **WHEN** every node due for a kind is currently locked in flight, so the kind has nothing assignable
+- **THEN** its due count is zero while its in-flight count is positive, which together report saturation rather than idleness
+
+#### Scenario: A wave running long is visible before its lease expires
+- **WHEN** a dispatch has been outstanding for most of its lease but has not yet passed its deadline
+- **THEN** the oldest outstanding age for its kind reflects it while its expired count stays zero, so narrowing headroom against the lease is observable without waiting for the dispatch to expire
+
+#### Scenario: A newly bonded node does not make the overdue figure meaningless
+- **WHEN** a node is described for the first time and a kind has never tested it, while every node that kind has measured is comfortably within its cadence
+- **THEN** the overdue figure stays low and the never-tested count rises by one, rather than the new node becoming the head and leaving the overdue figure undefined
+
+#### Scenario: New nodes going unpicked is visible on its own
+- **WHEN** nodes have been described but a kind has not tested any of them for an extended period
+- **THEN** its never-tested count stays elevated, which is a distinct failure from the cadence slipping on nodes already being measured
+
+### Requirement: Utilisation is published as accumulated pending time rather than a computed ratio
+
+For each kind the orchestrator SHALL maintain a monotonic counter of elapsed time during which that kind had work pending or in flight, advancing it by measured elapsed time on each telemetry tick. It SHALL NOT publish a pre-averaged utilisation ratio.
+
+#### Scenario: The counter advances only while work exists
+
+- **WHEN** a kind has neither due nor in-flight work across several telemetry ticks
+- **THEN** its pending-time counter does not advance over those ticks, so the idle interval is recoverable as a rate over any window
+
+#### Scenario: Utilisation survives a restart
+
+- **WHEN** the orchestrator restarts and the counter resets to zero
+- **THEN** a rate taken over the counter still reports utilisation correctly across the restart, because a counter reset is handled by the query rather than reported as an idle fleet
+
+### Requirement: The orchestrator publishes the required assignment rate rather than the configuration behind it
+
+The orchestrator SHALL publish, per kind, the assignment rate required to hold that kind's cadence, computed as its testable population over its configured staleness interval over its configured wave size cap. The wave size used SHALL be the configured cap rather than an observed average, because an observed average falls below the cap exactly when a kind's queue has drained and capacity is most plentiful, which would overstate the requirement precisely when there is most slack.
+
+The orchestrator SHALL NOT publish configuration values as telemetry in their own right. A value that a consumer can read from configuration or environment is not an observation, and republishing it makes the process restate its own input.
+
+#### Scenario: A required rate is available without a consumer knowing the configuration
+
+- **WHEN** a consumer computes how far the fleet is from meeting a kind's requirement
+- **THEN** it divides the published required rate by the observed work-request rate, carrying no cadence or wave size of its own
+
+#### Scenario: A cadence change is reflected without consumer changes
+
+- **WHEN** a kind's staleness interval is reconfigured and the orchestrator restarts
+- **THEN** the published required rate reflects the new interval, and consumers dividing by it follow without being edited
+
+### Requirement: The capacity denominator counts testable nodes, with exclusions published separately
+
+The per-kind population SHALL count only nodes the scheduler can assign, meaning bonded, described and carrying that kind's role. The orchestrator SHALL separately publish the number of bonded nodes with no usable description, so nodes that are absent from every population remain visible.
+
+#### Scenario: An undescribed bonded node is excluded and counted
+
+- **WHEN** a node is bonded but has never answered a refresh with a usable description
+- **THEN** it is absent from every kind's population and is counted among the excluded nodes
+
+### Requirement: Agent fleet size is reported from recent activity, not from the announcement cache
+
+The orchestrator SHALL record, against each agent it knows, when that agent last requested work, stamping it where the request handler already resolves the caller, and SHALL publish the number of agents whose last request falls within `agent_liveness_window`. The previously published counts of known and announced agents SHALL be removed, because the agent cache is seeded from every agent ever authorised, is keyed on an announced address that changes when an agent restarts, and is never pruned, so it counts addresses ever seen rather than agents currently working.
+
+This count exists to reveal partial fleet loss, not to size the fleet. Sizing follows from required throughput against the observed request rate and uses no count, and a count cannot distinguish adding agents from invoking existing ones more often. What it uniquely shows is a loss that no throughput signal reveals, because work is pulled rather than pushed.
+
+#### Scenario: Losing part of the fleet is visible before it hurts
+
+- **WHEN** some agents stop requesting work while the remainder continue, and the remainder still has capacity to absorb the whole population within its cadence
+- **THEN** the recently-seen count falls, even though throughput, pending counts and head lateness are all unchanged, because the surviving agents simply take more work per request
+
+#### Scenario: An agent that stops asking for work leaves the count
+
+- **WHEN** an agent has made no work request for longer than `agent_liveness_window`
+- **THEN** it is no longer counted among recently seen agents, even though it remains in the cache and remains authorised in the contract
+
+#### Scenario: A restarted agent on a new address is not double counted
+
+- **WHEN** an agent restarts and announces a different address, creating a second cache entry
+- **THEN** only the entry that has requested work within the window is counted, so the fleet size does not grow with restarts
+
+### Requirement: A stalled telemetry task is distinguishable from an idle fleet
+
+The orchestrator SHALL publish a monotonic count of completed telemetry ticks.
+
+#### Scenario: A stopped task is detectable
+
+- **WHEN** the telemetry task stops running while the orchestrator continues to serve
+- **THEN** the tick count stops advancing, distinguishing a stalled task from a fleet that genuinely has no pending work, which would otherwise look identical
+
+### Requirement: Per-kind telemetry is carried as a label rather than as one metric name per kind
+
+Series that differ only by the test kind, the node role, or the outcome of one operation SHALL be published as a single metric family carrying that dimension as a label. A series that totals an operation SHALL remain distinct from the family that breaks that operation down by outcome, so that a breakdown is never aggregated together with its own total.
+
+#### Scenario: One family covers every kind
+
+- **WHEN** a consumer queries assignments, in-flight counts, expired leases or wave sizes
+- **THEN** each is one metric family whose series are distinguished by a kind label, and an aggregate across kinds requires no enumeration of metric names
+
+#### Scenario: A new kind needs no new metric name
+
+- **WHEN** a further test kind is introduced
+- **THEN** it appears as an additional label value on the existing families, without a new metric name and without changes to consumers that aggregate across the label
+
+#### Scenario: Run duration is readable per kind
+
+- **WHEN** test-run durations are queried for a single kind
+- **THEN** that kind's distribution is recoverable from the shared duration family, whose buckets span both the liveness lease and the longer stress lease, rather than being merged with every other kind's durations
+
+### Requirement: nym-api keeps a window of the performance contract's per-epoch medians
+
+A nym-api with `[rewarding].enabled` SHALL keep a local window of the performance contract: for each epoch from `R - MAX_FALLBACK_LOOKBACK_EPOCHS` (24) to R, and for the current mixnet epoch X, every node's per-kind medians as `EpochPerformancePaged` returns them, together with the weights in force at X (`WeightsAt { epoch_id: X }`). R SHALL be the newest held epoch not after X in which any node has a bundle. The window MUST NOT keep the pages' scores, which are under each epoch's own weights rather than X's, and MUST hold an epoch read with no nodes as absent, so that it never counts as R.
+
+At startup the window MUST read `LastSubmittedMeasurement` and the weights at X, and, when the contract has received a submission, page the newest submission's epoch, even when X is lower because the mixnet contract cache is behind, and each earlier epoch until one at or below X holds nodes, which is R, then every epoch down to `R - 24`. Submissions go only to the current epoch, so no bundle lies above the newest submission's epoch and no epoch above it is paged. That epoch is paged even above X because X can later reach it without a new submission to trigger a re-page. No epoch below `R - 24` is ever needed, however long an outage lasted, because the contract anchors its fallback at R. When none of the 25 epochs from where the walk starts holds nodes, the load MUST fail rather than walk on toward epoch 0. When the contract has never received a submission, the window holds nothing. Every `contract_polling_interval` (default 150 seconds) the window MUST read `LastSubmittedMeasurement` and the current epoch. When the current epoch has moved on, it MUST read the weights at the new X. When the last submission differs from the one last seen, it MUST re-page every epoch from the recorded submission's epoch to the new one's: only the current epoch takes submissions, but it can move on between two polls, so each epoch that was current at some point in between may have received one. A window that has seen no submission yet MUST be loaded afresh instead. It MUST then drop every epoch below `R - 24`. A poll MUST read everything it needs before changing the window, so that a failed poll leaves it as it was. The current epoch the window holds MUST never move backwards: a poll naming an older epoch keeps the one held, so that a caller with a stale view cannot move the figures, and with them the rewards being computed, to the previous epoch. The last submission the window records MUST be the one read before the pages it triggered, so that a submission landing while they are read shows up as a change at the next poll rather than being masked.
+
+The window is exact against the contract because only the current epoch is writable: every epoch below X is frozen once paged, and the epoch operations run one more poll once X is sealed. Its pages therefore need not be pinned to one height: a node written between two pages of X is picked up when the next poll sees the last submission change.
+
+#### Scenario: A start after an outage loads only what the rule can reach
+- **WHEN** nym-api starts while the newest submission is for epoch 100, every epoch from 60 to 100 holds bundles, and the current epoch is 130
+- **THEN** the window holds epochs 76 to 100 and the weights at 130, pages no epoch above 100, and holds epoch 130 as absent
+
+#### Scenario: A newest submission whose epoch holds nothing
+- **WHEN** the newest submission's epoch holds no bundle, because every node of its batch was skipped as not bonded, and the newest epoch holding bundles is two below it
+- **THEN** the load walks down to that epoch as R and holds the 24 epochs below it as well
+
+#### Scenario: A start while the mixnet contract cache is an epoch behind
+- **WHEN** nym-api starts while the newest submission is for epoch 100, which holds bundles, and its mixnet contract cache still names epoch 99
+- **THEN** the window pages epoch 100 too, and once the cache names 100 it resolves every node from epoch 100's bundles without waiting for another submission
+
+#### Scenario: A load finding nothing near the newest submission fails
+- **WHEN** the contract has received a submission but none of the 25 epochs from where the walk starts holds a bundle
+- **THEN** the load fails after paging those 25 epochs, and pages nothing below them
+
+#### Scenario: A new submission is picked up at the next poll
+- **WHEN** a poll finds that the last submission has changed and names the current epoch X
+- **THEN** X is re-paged, and it becomes R with every epoch below `X - 24` dropped
+
+#### Scenario: A new epoch keeps the window while R stays
+- **WHEN** the current epoch advances from X to X + 1 while nothing has yet been submitted for X + 1
+- **THEN** the weights at X + 1 are read, no epoch is paged, X + 1 is held as absent, and no epoch from `X - 24` to X is dropped
+
+#### Scenario: A stale caller does not move the window back
+- **WHEN** the window holds X and a poll names X - 1
+- **THEN** the window keeps X and its weights, and reads nothing but the last submission
+
+#### Scenario: A late chunk is not lost to the next epoch's first
+- **WHEN** between two polls a chunk lands for X, the epoch moves on to X + 1, and a chunk lands for X + 1
+- **THEN** the next poll re-pages both X and X + 1, and the window holds both chunks
+
+### Requirement: nym-api resolves a node's contract figure with the contract's own resolution rule
+
+The resolution of a node's source bundle for an epoch X that `performance-contract` specifies for `RewardingInputs` SHALL be one function in `nym-performance-contract-common`, called by the contract over its storage and by nym-api over its window, so that the two cannot drift. The function MUST read its inputs through lookups it calls only when the rule needs them, in the contract's order (the bundle at X, then R, then the node's newest-bundle hint, then the walk), so that a hit at X still costs the contract one read. The hint MUST NOT change the result, and nym-api, which holds no pointer, passes none.
+
+nym-api SHALL score the resolved source's medians with `Weights::score` under the window's weights at X, the score being absent when either is. A node's contract figure at X is its source epoch, the source's medians and that score, or nothing when the node has no source.
+
+#### Scenario: nym-api's figure equals the contract's RewardingInputs
+- **WHEN** the window holds the bundles and weights the contract holds, for a node with a bundle at X, a node falling back to an earlier bundle, a node whose newest bundle lies below `R - 24`, and a node whose source cannot be scored
+- **THEN** in each case nym-api's figure at X has the source epoch, medians and score that `RewardingInputs { epoch_id: X, node_id }` returns
+
+#### Scenario: The pointer hint never changes the source
+- **WHEN** the rule runs over any layout of a node's bundles, once with the pointer the contract would hold for it and once without
+- **THEN** both runs resolve the same source
+
+### Requirement: In contract mode rewarding pays the contract's figure for the sealed epoch
+
+With the switch on, the epoch operations SHALL compute the rewards for epoch X only after X's transition has begun, whether this run sent `BeginEpochTransition` or found it begun by this nym-api after a restart, and MUST first bring X up to date in the window with one more poll, X being frozen from then on. That poll reads the contract's last submission and, only when it differs from the one the window recorded, re-pages every epoch from the recorded submission's epoch to X, normally X alone, so in the usual case, where nothing has landed since the epoch's first minutes, it costs one query. Each node of the rewarded set MUST be paid its contract figure's score at X as its rewarding `Performance`, directly: never as a routing component and never multiplied by nym-api's config score, which the contract's score already includes through its config median. A node without a score at X, whether it has no source or its source cannot be scored, MUST be paid zero. A failed read of the contract MUST fail the epoch operation, which is retried, and MUST NOT pay any node zero in place of its figure.
+
+With the switch off, the rewards are computed from nym-api's annotations at the same point, after the transition has begun.
+
+#### Scenario: Rewards follow the sealed epoch
+- **WHEN** the orchestrator's last chunk for X landed after the window's latest poll and X's transition then begins
+- **THEN** the poll before the rewards finds the last submission changed and re-pages X, and every node of that chunk is paid from it
+
+#### Scenario: An unchanged epoch is not re-read
+- **WHEN** X's transition begins and the contract's last submission is the one the window recorded at its last poll
+- **THEN** the poll before the rewards makes no query beyond that one read, and the rewards are computed from the window as it stands
+
+#### Scenario: The contract score is paid as it is
+- **WHEN** a rewarded node's contract score at X is 0.8 and nym-api's own config score for it is 0.5
+- **THEN** it is paid a performance of 0.8
+
+#### Scenario: A node without a score is paid zero
+- **WHEN** a rewarded node has no source at X, or a source the contract cannot score
+- **THEN** it is paid a performance of zero
+
+#### Scenario: A failed read pays no one
+- **WHEN** the poll bringing X up to date fails after the transition has begun
+- **THEN** no `RewardNode` is sent, the epoch operation fails and is retried, and the epoch stays marked as being advanced by this nym-api
+
+#### Scenario: Legacy mode reads annotations after the transition
+- **WHEN** the switch is off and an epoch's operations run
+- **THEN** the rewards are computed from the annotations after `BeginEpochTransition` has been sent
+
+### Requirement: In contract mode the active set is selected by the contract's figure, and by stake alone when nothing was submitted at the epoch
+
+With the switch on, the rewarded set that follows epoch X SHALL be selected with each candidate weighted by `saturation x performance^20`, where performance is the candidate's contract figure's score at X from the window as brought up to date for rewarding. Candidates are chosen as in legacy mode: bonded, described by nym-api, and declaring at least one role they can be assigned. A candidate without a score MUST be skipped. When nothing was submitted at X, that is R < X, every candidate with a score above 0 MUST be given a performance of 1, so that selection among them is by stake alone, and one warning MUST be logged. A candidate whose score is 0 MUST keep it: a node last measured completely dead stays out of the stake-weighted draw and remains available only to the sampler's uniform filler, as in normal operation.
+
+A test kind the orchestrator omits is not that fault, because R keeps advancing on the other kinds. A node measured by that kind alone keeps its last figure for 24 epochs and is then skipped, leaving the draw entirely: the sampler's uniform filler draws only from candidates that remain, so a role whose candidates are all skipped is left underfilled or empty.
+
+#### Scenario: Candidates are weighted by their contract figure
+- **WHEN** two candidates of equal saturation have contract scores of 0.9 and 0.5 at X
+- **THEN** they are weighted `saturation x 0.9^20` and `saturation x 0.5^20`
+
+#### Scenario: Selection falls back to stake when nothing was submitted
+- **WHEN** no bundle exists at X and the candidates' scores come from bundles at R, one of them 0
+- **THEN** every candidate with a score above 0 is weighted by its saturation alone, the candidate scoring 0 keeps weight 0, and a warning is logged
+
+#### Scenario: A candidate without a score is skipped
+- **WHEN** a candidate has no score at X, with or without a bundle at X for other nodes
+- **THEN** it is not among the weighted candidates
+
+### Requirement: nym-api serves a temporary contract-divergence route while it holds both figures
+
+On the nym-api holding the window, the one with `[rewarding].enabled`, with the switch off, nym-api SHALL serve `GET /v3/unstable/nym-nodes/contract-divergence`, comparing, for every bonded node, N, the `performance_score` of nym-api's annotation, with C, the node's contract figure at the current epoch X. Each node MUST land in exactly one category, the first that matches: `missing` (N > 0 and C has no source), `contract_only` (no annotation and C has a score), `unscoreable` (C has a source but no score), `fallback` (C's source epoch is below X), `divergent` (|N - C| at least the threshold), and `agree`. A node that has no annotation or N = 0, and no source in C, MUST NOT be listed or counted. The threshold SHALL be a fixed 0.2, not a request parameter. `fallback` precedes `divergent` so that a stale contract figure is never reported as a measurement disagreement.
+
+The response MUST carry X, the threshold, `refreshed_at` (the oldest of the annotation cache, the describe cache and the window), and for each category a count in total and per declared role (mixnode, entry and exit, from nym-api's describe cache), a node counting under every role it declares and a node nym-api has not described counting in the total only. It MUST carry one row per node in every category except `agree`, holding: the category; nym-api's N, routing score and config score when the node has an annotation; C's source epoch, score, and liveness, stress and config medians when C has a source; the node's role in the current rewarded set, if it has one; and, on `missing` rows only, the node's version and declared roles.
+
+The route MUST stay mounted in every mode. On a nym-api holding no window, with the switch on, or before the window has loaded, it MUST answer 503 with a message naming what is missing: the contract side (this nym-api does not reward, so it holds no window), nym-api's own figure (which contract mode does not compute), or the window. It is TEMPORARY: it exists for the shadow period before the switch is turned on, it is served under the unstable route tree, and it is to be deleted afterwards, so nothing durable may be built on it.
+
+#### Scenario: A node the contract has nothing for is missing
+- **WHEN** a node's N is 0.9 and C has no source
+- **THEN** it is `missing`, and its row carries nym-api's figures, its version and its declared roles
+
+#### Scenario: A node only the contract scores is contract-only
+- **WHEN** a node has no annotation and C has a score of 0.7
+- **THEN** it is `contract_only`, and its row carries the contract's side only
+
+#### Scenario: A source the contract cannot score is unscoreable
+- **WHEN** C has a source without a score, whatever N is
+- **THEN** the node is `unscoreable`
+
+#### Scenario: A stale contract figure is fallback, not divergent
+- **WHEN** a node's N is 0.9 and C is 0.2 from a source epoch below X
+- **THEN** it is `fallback`, and its row carries both figures
+
+#### Scenario: A measured disagreement is divergent
+- **WHEN** a node in the current rewarded set has N 0.9 and C 0.6 from a bundle at X
+- **THEN** it is `divergent`, and its row carries both sides and its rewarded-set role
+
+#### Scenario: Both sides scoring zero agree
+- **WHEN** a node's N is 0 and C is 0 from a bundle at X
+- **THEN** it is `agree`, counted, and has no row
+
+#### Scenario: A node neither side has anything for is not listed
+- **WHEN** a bonded node has no annotation and C has no source
+- **THEN** it is neither counted nor listed
+
+#### Scenario: Counts are per declared role
+- **WHEN** a node declaring both the mixnode and the entry role is `divergent`, and a node nym-api has not described is `contract_only`
+- **THEN** the `divergent` count includes it under both mixnode and entry, and the `contract_only` count includes the undescribed node in its total and under no role
+
+#### Scenario: A difference below the threshold agrees
+- **WHEN** a node's N is 0.9 and C is 0.75 from a bundle at X
+- **THEN** it is `agree`, the difference being below 0.2
+
+#### Scenario: The route names the side it lacks
+- **WHEN** the route is called on a nym-api that does not reward, with the switch on, or before the window has loaded
+- **THEN** it answers 503 with a message naming respectively the contract side, nym-api's own figure, or the window
+
+### Requirement: Every nym-api reads the performance contract, and only the rewarding one holds the window
+
+Every nym-api SHALL read the performance contract, producing attested performance snapshots as `performance-attestation-provider` specifies, whatever its configuration. No setting SHALL decide whether nym-api reads the contract, and it MUST NOT be inferred from the network details carrying the address: the address is assumed present, and network details that do not carry it MUST fail startup. The window of the contract's per-epoch medians ("nym-api keeps a window of the performance contract's per-epoch medians") SHALL be held exactly when `[rewarding].enabled` is set, the only nym-api on which its readers exist: contract-mode rewarding and active-set selection and, with the switch off, the `contract-divergence` route. `[performance_provider].use_performance_contract_data`, the switch, defaulting to `false`, SHALL decide whether nym-api uses its own figure or the contract's: with it on, rewarding and active-set selection use the contract's figure on the nym-api that rewards, every nym-api publishes the contract's verified routing figure, and nym-api computes no figure of its own, as the consumer-surface requirement specifies. The switch MUST NOT require any other setting. Enabled `[performance_provider.scoring.*]` properties MUST NOT be rejected alongside the switch: they have no effect in contract mode, as the consumer-surface requirement specifies.
+
+Startup MUST depend on the mode on the nym-api holding the window. With the switch off, the window is loaded best effort: a failure to load it is logged, the window keeps retrying at its polling interval, and nothing else waits for it. With the switch on, the window MUST be loaded at startup, before the epoch operations start, and startup MUST fail when it cannot be, or when the contract has never received a submission. Contract-mode rewarding and selection have no other figure: an empty contract would pay every node zero and, since a node without a figure is skipped, leave the active set empty, whereas a contract that holds data can never become empty again, its bundles being append-only. A nym-api without `[rewarding].enabled` holds no window and MUST NOT load or check one at startup.
+
+`[performance_provider].read_performance_contract`, `[performance_provider.debug].max_performance_fallback_epochs` and `max_epoch_entries_to_retain` SHALL no longer exist. A configuration that still sets any of them MUST load, the value being ignored.
+
+#### Scenario: A nym-api that does not reward holds no window
+- **WHEN** nym-api runs without `[rewarding].enabled`
+- **THEN** it produces performance snapshots, holds no window, reads no per-epoch medians for one, and its `contract-divergence` route answers 503
+
+#### Scenario: The switch needs no other setting
+- **WHEN** a configuration sets `use_performance_contract_data` and nothing else in `[performance_provider]`
+- **THEN** validation accepts it
+
+#### Scenario: A missing address fails startup
+- **WHEN** the network details carry no performance contract address
+- **THEN** startup fails, whatever the configuration
+
+#### Scenario: Reading is best effort while the switch is off
+- **WHEN** `[rewarding].enabled` is set, the switch is off, and the window's first load fails
+- **THEN** nym-api starts, the failure is logged, the load is retried at the polling interval, and the `contract-divergence` route answers 503 until it succeeds
+
+#### Scenario: A contract that never received a submission stops a contract-mode start
+- **WHEN** `[rewarding].enabled` and the switch are both on, and the contract's last submission carries no data
+- **THEN** startup fails before the epoch operations start
+
+#### Scenario: The scoring section stays as it is across the flip
+- **WHEN** the switch is turned on in a configuration whose scoring section enables `legacy_v1_routing` at its default weight
+- **THEN** validation accepts it, and turning the switch off again restores scoring under exactly those weights
+
+#### Scenario: A removed knob does not break a configuration
+- **WHEN** a configuration still sets `read_performance_contract`, `max_performance_fallback_epochs` or `max_epoch_entries_to_retain`
+- **THEN** it loads and the value has no effect
+
+### Requirement: In contract mode nym-api publishes the verified routing figure as each node's performance
+
+With the switch on, the node-status refresher SHALL build the annotation map from the latest settled performance snapshot (`performance-attestation-provider`): for every node in that snapshot's bond set with a committed entry, an annotation whose `performance_score` is the entry's committed score, or 0 when the entry has none, whose current role is the node's role in the current rewarded set, and which carries no chain capabilities. The topology routes publish a node's performance from `performance_score` alone, as its nearest whole percent, so in contract mode every one of them publishes the value the contract's digest committed at that snapshot's height, which nym-api verified before signing it, to that precision. A bonded node without a committed entry MUST have no annotation, and is served 0 like a node never annotated. No describe-based filter applies: whether a node is alive is the network monitor's measurement. The annotations MUST NOT carry the rewarding figure, which differs from the routing figure only after a partial measurement gap longer than the contract's 24-epoch lookback or in the minutes after a weights update, and which is on chain through `RewardingScore`.
+
+The remaining performance fields are served only by the per-node annotation and performance routes, and MAY therefore carry values the digest does not commit. The config, stress and liveness scores SHALL come from the medians of the entry's bundle that the producer holds beside that snapshot (`performance-attestation-provider`), each 0 when the kind has no median, with the stress and liveness reachability flags set exactly when their median is present. An entry from an epoch older than the one before the newest among the snapshot's entries has no medians, and its sub-scores SHALL keep their defaults. The config score's breakdown is not in the contract and SHALL be inferred from the score, since a node scores 0 unless it is described, runs nym-node and accepted the terms, and 1 only with no versions behind: a positive score SHALL mark the node described, running nym-node and having accepted the terms, and a score of 1 SHALL give 0 versions behind, the versions behind being absent otherwise; a score of 0, or no config median, SHALL leave the config score at the shape served for a node nym-api cannot describe. The config score's chain capabilities and the routing score SHALL keep their defaults. An entry without a score, a bundle the contract cannot score (no config median, or only zero-weighted kinds measured), SHALL be annotated with `performance_score` 0 and the sub-scores of its medians.
+
+While no performance snapshot has settled, a contract-mode refresh MUST fail and leave the annotation map as it is.
+
+Each mode SHALL persist its annotations to a file of its own, so that neither mode loads, or carries over, annotations the other built.
+
+#### Scenario: Published performance is the committed score
+- **WHEN** node 7's committed entry in the latest settled snapshot is from epoch 10 with score 0.85
+- **THEN** its annotation's `performance_score` is 0.85, and the skimmed routes publish it at 85%
+
+#### Scenario: Published performance is the nearest whole percent
+- **WHEN** a node's committed score is 0.29
+- **THEN** the skimmed routes publish it at 29%
+
+#### Scenario: Sub-scores come from the entry's bundle medians
+- **WHEN** node 7's entry is from the newest epoch among the snapshot's entries, and its bundle there has liveness 0.9, stress 0.8 and config 0.95 medians
+- **THEN** its annotation carries liveness 0.9 and stress 0.8 with both reachability flags set, config 0.95 marking it described, running nym-node and having accepted the terms with no versions-behind figure, and the routing score at its default
+
+#### Scenario: A full config score means no versions behind
+- **WHEN** a node's bundle has a config median of 1
+- **THEN** its annotation's config score is 1 with 0 versions behind
+
+#### Scenario: A gateway's stress score is unset
+- **WHEN** a gateway's bundle has liveness and config medians and no stress median
+- **THEN** its stress score is 0 with the reachability flag unset
+
+#### Scenario: An entry from an older epoch keeps default sub-scores
+- **WHEN** node 8's committed entry is from epoch 80 with score 0.7, and the newest epoch among the snapshot's entries is 100
+- **THEN** its `performance_score` is 0.7 and its config, stress, liveness and routing scores keep their defaults
+
+#### Scenario: A node never measured has no annotation
+- **WHEN** a node is in the snapshot's bond set but has no committed entry
+- **THEN** it has no annotation and is served 0
+
+#### Scenario: An unscoreable entry is published at zero
+- **WHEN** a node's committed entry has no score
+- **THEN** its annotation's `performance_score` is 0 and it carries its bundle's medians as sub-scores
+
+#### Scenario: An undescribed node is still published
+- **WHEN** a node nym-api cannot describe has a committed entry with a score
+- **THEN** it is annotated with that score
+
+#### Scenario: No settled snapshot leaves the annotations as they are
+- **WHEN** a contract-mode refresh runs while no performance snapshot has settled
+- **THEN** the refresh fails and the annotation map is left unchanged
+
+#### Scenario: A switch flip does not reuse the other mode's annotations
+- **WHEN** nym-api restarts with the switch flipped, within the annotation cache's age limit
+- **THEN** it loads no persisted annotations, and its first map carries none over
 

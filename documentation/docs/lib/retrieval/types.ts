@@ -1,54 +1,8 @@
-// Shared types for the docs retrieval index.
-//
-// The index is built once per docs deploy (see scripts/next-scripts/
-// generate-index.mjs) and loaded at runtime by the MCP server. Chunks carry a
-// `source` tag so a consumer can restrict to a subset; the MCP does not.
-
-/** A normalised page from any source, before chunking. */
-export interface PageRecord {
-  source: string; // "nym-docs" | "confluence" | ...
-  title: string;
-  description?: string;
-  url: string; // canonical page URL (no anchor)
-  body: string; // clean Markdown
-}
-
-/** One retrievable unit: a heading-scoped slice of a page. */
-export interface Chunk {
-  id: string; // stable, unique: `${pagePath}${#anchor}${~part}`
-  source: string;
-  title: string; // page title
-  heading: string; // section heading
-  url: string; // deep link, page URL + #anchor
-  text: string;
-  tokensEst: number;
-}
-
-/** A chunk with its embedding vector attached (post embed step). */
-export interface EmbeddedChunk extends Chunk {
-  vector: number[];
-}
-
-/** The on-disk index artifact: public/docs-index.json. */
-export interface DocIndex {
-  schema: number;
-  generated: string | null; // ISO timestamp, stamped at build
-  embedding: {
-    provider: string | null;
-    model: string | null;
-    dim: number | null;
-  };
-  chunks: EmbeddedChunk[];
-}
-
-/** A retrieval result: the matched chunk (vector stripped) plus its score. */
-export interface SearchHit {
-  chunk: Chunk;
-  score: number;
-}
-
 // Snippet records: the contract between a source repository and each consumer
-// (codex, the docs site, the index). See openspec/changes/add-codex-snippets.
+// (codex, the docs site, the index). See documentation/DOCS-SYSTEM.md.
+//
+// The retrieval index types (pages, chunks, the index file) live in
+// @nymproject/retrieval-indexer (types).
 
 export type SnippetKind = "prose" | "code" | "diagram" | "model";
 
@@ -64,7 +18,7 @@ export type RefRel =
   | "assessed-against"; // model: a scenario, to an actor or a property
 
 /**
- * Which records are commitments (P9, decided 2026-10-16): the OpenSpec
+ * Which records are commitments: the OpenSpec
  * requirements and the threat model are normative, a specification or an
  * explanation describes, and a guide (a how-to or a tutorial) illustrates.
  */

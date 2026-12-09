@@ -108,15 +108,17 @@
 
 <h1>Quantum-safe connections to Nym gateways</h1>
 <p class="meta">Proposal summary, December 2026. Design approved.</p>
-<p class="lede">Nym proposes to upgrade the encrypted connection between Nym apps and the gateways they connect to, so that a recording of that connection stays private even after large quantum computers exist. Node operators without a domain name will also get a trusted certificate, and the old connection type without this encryption layer will be retired.</p>
+<p class="lede">Nym proposes to upgrade the encrypted connection between Nym apps and the gateways they connect to, so that a recording of that connection stays private even after large quantum computers exist. Every gateway will also get a trusted certificate for its IP address, also gateways without a domain name, and the old connection type without this encryption layer will be retired.</p>
 
 <div class="box">
   <p><strong>In short</strong></p>
   <ul>
     <li>Gateways and Nym apps add a new, quantum-safe way to agree on encryption keys.</li>
     <li>Gateways switch to a stronger certificate type.</li>
-    <li>Gateways that have only an IP address, and no domain name, can get a free trusted certificate.</li>
-    <li>When enough gateways have certificates, Nym apps stop using gateway connections that lack this encryption layer.</li>
+    <li>Every gateway gets a free trusted certificate for its IP addresses, also gateways that have no domain name.</li>
+    <li>The node's own HTTPS site moves to port 8443 on every node.</li>
+    <li>Nym apps connect to the gateway's IP address first, with TLS, and use the domain name next.</li>
+    <li>When 80% of entry gateways have a valid IP address certificate for 4 weeks in a row, Nym apps stop using gateway connections that lack this encryption layer.</li>
     <li>Older apps and older servers keep working while everyone upgrades.</li>
   </ul>
 </div>
@@ -176,31 +178,31 @@
   <div class="phase">
     <span class="num">Step 1</span>
     <h3>Gateways offer quantum-safe keys</h3>
-    <p>Gateways on newer Linux versions already offer ML-KEM through their system software. Nym's setup makes sure they prefer it, and adds options with larger keys. All gateways switch to a stronger P-384 certificate. Older apps keep connecting exactly as they do today.</p>
+    <p>Gateways on newer Linux versions already offer ML-KEM through their system software. Nym's setup makes sure they prefer it, and adds options with larger keys. All gateways switch to a stronger P-384 certificate. The node's own HTTPS site (landing page and node API) moves to port 8443 on every node, so it never conflicts with the nym-bridge program on port 443. Port 80 sends visitors on to port 8443. Older apps keep connecting exactly as they do today.</p>
     <p class="who">Affects: node operators (automatic with Nym's setup scripts)</p>
   </div>
   <div class="phase">
     <span class="num">Step 2</span>
     <h3>Certificates without a domain name</h3>
-    <p>Until now, a trusted certificate needed a domain name, and buying one often needs ID checks or a payment card. Let's Encrypt now issues free certificates for a plain IP address. Gateways can use these instead.</p>
-    <p class="who">Affects: node operators without a domain name</p>
+    <p>Until now, a trusted certificate needed a domain name, and buying one often needs ID checks or a payment card. Let's Encrypt now issues free certificates for a plain IP address. Every gateway gets one for each IP address it announces, also a gateway that has a domain name, because Nym apps connect to the IP address first.</p>
+    <p class="who">Affects: all node operators of gateways (automatic with Nym's setup scripts)</p>
   </div>
   <div class="phase">
     <span class="num">Step 3</span>
     <h3>Nym apps use the new keys</h3>
-    <p>Nym apps, including NymVPN, switch to a cryptography library that supports ML-KEM, and prefer it whenever a gateway offers it. Against older gateways they use the stronger P-384 curve. The first connection to an older gateway takes one extra round trip.</p>
+    <p>Nym apps, including NymVPN, switch to a cryptography library that supports ML-KEM, and prefer it whenever a gateway offers it. Against older gateways they use the stronger P-384 curve. The first connection to an older gateway takes one extra round trip. Apps try a list of connections to each gateway in a fixed order (see the table below).</p>
     <p class="who">Affects: app users (arrives through a normal app update)</p>
   </div>
   <div class="phase">
     <span class="num">Step 4</span>
     <h3>Network scoring rewards upgraded gateways</h3>
-    <p>The network monitor checks each gateway. A gateway's configuration score goes down if it still accepts connections without TLS encryption, or if it does not offer quantum-safe keys on its API and WebSocket connections. Penalties start at zero and rise in announced steps. The penalty for connections without TLS starts only when enough apps have updated.</p>
+    <p>The network monitor checks the TLS setup of each gateway. The main penalty is for a gateway without a valid IP address certificate on each address it announces. It starts as a warning only, then takes 10% off the configuration score after 4 weeks, then 25% after 8 weeks. Smaller penalties apply when a gateway does not offer quantum-safe keys, or uses a certificate key weaker than P-384. The penalty for connections without TLS stays, and starts only when enough apps have updated. The changelog announces each step before it applies.</p>
     <p class="who">Affects: node operators of gateways</p>
   </div>
   <div class="phase">
     <span class="num">Step 5</span>
     <h3>Retire connections without TLS</h3>
-    <p>Some gateways still accept connections without TLS encryption (<code>ws://</code>). The mixnet packets inside stay encrypted, but the connection itself is not protected. Once enough gateways have certificates, Nym apps first warn about these connections, then stop using them.</p>
+    <p>Some gateways still accept connections without TLS encryption (<code>ws://</code>). The mixnet packets inside stay encrypted, but the connection itself is not protected. Nym apps warn about these connections. When 80% or more of entry gateways have a valid IP address certificate on every address they announce, for 4 weeks in a row, Nym apps stop using them, and a gateway must offer TLS to be an entry gateway.</p>
     <p class="who">Affects: everyone, with notice in advance</p>
   </div>
 </div>
@@ -210,17 +212,33 @@
   <span class="arrow">→</span>
   <span class="step">Step 4: scoring favours upgraded gateways</span>
   <span class="arrow">→</span>
-  <span class="step">Enough gateways have certificates</span>
+  <span class="step">80% of gateways have certificates for 4 weeks</span>
   <span class="arrow">→</span>
   <span class="step">Step 5: warn, then stop using ws://</span>
 </div>
+
+<h2>How a Nym app connects to a gateway</h2>
+<p>A Nym app has a setting that chooses which kinds of IP address it uses: IPv4 only (the default), IPv4 and IPv6, or IPv6 only. For each gateway the app makes a list of connections and tries them in order. If one fails, it tries the next. <code>wss://</code> connections use TLS, <code>ws://</code> connections do not. "Until step 5" is the time while gateways still accept <code>ws://</code>.</p>
+
+<table>
+  <thead>
+    <tr><th>App setting</th><th>Until step 5</th><th>After step 5</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>IPv4 only (default)</td><td>wss://IPv4, wss://domain, ws://IPv4, ws://domain</td><td>wss://IPv4, wss://domain</td></tr>
+    <tr><td>IPv4 and IPv6</td><td>wss://IPv6, wss://IPv4, wss://domain, ws://IPv6, ws://IPv4, ws://domain</td><td>wss://IPv6, wss://IPv4, wss://domain</td></tr>
+    <tr><td>IPv6 only</td><td>wss://IPv6, wss://domain, ws://IPv6, ws://domain</td><td>wss://IPv6, wss://domain</td></tr>
+  </tbody>
+</table>
+
+<p>The app leaves out a connection that the gateway does not offer, for example the domain name of a gateway that has none. NymVPN does not use the domain name, so with the default setting it tries wss://IPv4 and then ws://IPv4.</p>
 
 <h2>What node operators need to know</h2>
 <p>Nym will not ship its own builds of nginx or encryption libraries. Your gateway uses the nginx and OpenSSL that come with your Linux distribution, so quantum-safe keys depend on which version of Linux it runs. Certificates for an IP address come from lego, a certificate tool that Nym's setup installs from its official releases, so they work on every supported Linux version.</p>
 
 <table>
   <thead>
-    <tr><th>Your server runs</th><th>Quantum-safe keys</th><th>Stronger certificate</th><th>Certificate without a domain</th></tr>
+    <tr><th>Your server runs</th><th>Quantum-safe keys</th><th>Stronger certificate</th><th>IP address certificate</th></tr>
   </thead>
   <tbody>
     <tr><td>Ubuntu 22.04, 24.04 or 25.04, Debian 11 or 12</td><td class="no">No</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
@@ -234,9 +252,10 @@
 
 <ul>
   <li>Nym's Ansible setup scripts detect your Linux version and turn on everything your server supports. On older versions they print a message that recommends an upgrade.</li>
-  <li>Certificates for IP addresses last about six days. The setup renews them automatically. Port 80 must stay reachable for renewal to work.</li>
+  <li>Certificates for IP addresses last about six days. The setup renews them automatically. Port 80 must stay reachable on every address in the certificate for renewal to work.</li>
+  <li>The node's HTTPS site moves to port 8443 on every node. The setup opens port 8443 in the firewall and moves a site that used port 443. nym-bridge keeps port 443.</li>
   <li>You do not need to change your node's bond information on the blockchain.</li>
-  <li>From step 4, a gateway's configuration score goes down if it still accepts <code>ws://</code> connections from the internet, or if it does not offer quantum-safe keys. An upgraded distro and a certificate avoid both penalties. Nym's setup scripts and docs get an option to stop accepting <code>ws://</code>.</li>
+  <li>From step 4, a gateway's configuration score goes down if it has no valid IP address certificate on each address it announces (a warning first, then 10% after 4 weeks, then 25% after 8 weeks). Smaller penalties apply if it does not offer quantum-safe keys or uses a certificate key weaker than P-384. A penalty for <code>ws://</code> connections from the internet comes later. An upgraded distro and the certificates from Nym's setup avoid all of them. Nym's setup scripts and docs get an option to stop accepting <code>ws://</code>.</li>
   <li>Operators who set up their node by hand, without Nym's Ansible scripts, get the same steps in the operator documentation.</li>
 </ul>
 

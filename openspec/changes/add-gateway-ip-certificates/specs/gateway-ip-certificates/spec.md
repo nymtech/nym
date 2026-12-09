@@ -14,7 +14,7 @@ They MUST NOT detect or require a distro-packaged ACME client for IP certificate
 
 #### Scenario: A wrong checksum installs nothing
 - **WHEN** the role or the script runs with a pinned SHA-256 that does not match the downloaded tarball
-- **THEN** the run fails with a checksum error for that host, `/usr/local/bin/lego` does not exist, and the node runs as before
+- **THEN** the run fails with a checksum error for that host, `/usr/local/bin/lego` does not exist, and the run stops before the nginx configuration changes
 
 #### Scenario: A second run does not download again
 - **WHEN** the role runs on a host where `/usr/local/bin/lego` already has the pinned version

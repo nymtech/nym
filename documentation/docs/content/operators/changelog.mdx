@@ -55,17 +55,17 @@ cargo Profile:      release
 ### Operator & Developer Updates
 
 <Callout type="info" emoji="ℹ️">
-Due to new findings in cryptography, Nym is working on changes for nginx and how certificates are handled. The upgrade is coming out soon. 
+Due to [new findings in cryptography](https://www.johndcook.com/blog/2026/12/05/dlp-attack/), Nym is working on changes for nginx and how certificates are handled. The upgrade of is coming out soon. 
 </Callout>
 
 <Callout>
 [**New bridges & setup:**](#nym-bridges-upgrade--implementation-guide) Follow the steps if you haven't yet.
 
-[**NIP-16 NTM upgrade:**](https://github.com/nymtech/nym/pull/7509): NIP-16 passed, please [rerun NTM](#ntm-and-bridges-server-upgrade) to update your WireGuard exit policy.
+[**NIP-16 NTM upgrade:**](https://github.com/nymtech/nym/pull/7509) NIP-16 passed, please [rerun NTM](#ntm-and-bridges-server-upgrade) to update your WireGuard exit policy.
 </Callout>
 
 <Callout type="warning" emoji="⚠️">
-**Upgrading to this release, your `config.toml` is rewritten on the first restart.** 
+**Upgrading to this release, your `config.toml` is rewritten on the first restart!** 
 
 A `v15` migration adds `nyxd_fallback_urls` under `[nyx]`, used only by the chain watcher. If your `nyxd_urls` was `rpc.nymtech.net`, it moves back to blockstream and `rpc.nymtech.net` becomes the fallback. `--nyxd-urls` and `NYMNODE_NYXD` overrides are not migrated and still win. 
 

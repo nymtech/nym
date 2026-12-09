@@ -14,6 +14,9 @@ sudo apt install nginx
 ```sh
 ufw allow 'Nginx Full'
 
+# the node HTTPS site uses 8443 on every node
+ufw allow 8443/tcp
+
 # you can verify by
 ufw status
 

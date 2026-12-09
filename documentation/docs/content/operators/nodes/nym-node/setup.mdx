@@ -121,8 +121,7 @@ To check whether any node has T&Cs accepted or not can be done by querying Swagg
 ```sh
 # sustitude <PUBLIC_IP> or <HOSTNAME> with a real one
 http://<PUBLIC_IP>:8080/api/v1/auxiliary_details
-https://<HOSTNAME>:8443/api/v1/auxiliary_details   # WireGuard gateways
-https://<HOSTNAME>/api/v1/auxiliary_details        # other nodes
+https://<HOSTNAME>:8443/api/v1/auxiliary_details
 http://<PUBLIC_IP>/api/v1/auxiliary_details
 ```
 
@@ -215,8 +214,7 @@ http://<PUBLIC_IP>:8080/api/v1/swagger/#/
 http://<PUBLIC_IP>/api/v1/swagger/#/
 
 # for reversed proxy/WSS
-https://<HOSTNAME>:8443/api/v1/swagger/#/   # WireGuard gateways
-https://<HOSTNAME>/api/v1/swagger/#/        # other nodes
+https://<HOSTNAME>:8443/api/v1/swagger/#/
 ```
 
 For example to determine which mode your node is running, you can check the `:8080/api/v1/roles` endpoint:
@@ -228,8 +226,7 @@ http://<PUBLIC_IP>:8080/api/v1/roles
 http://<PUBLIC_IP>/api/v1/roles
 
 # for reversed proxy/WSS
-https://<HOSTNAME>:8443/api/v1/roles   # WireGuard gateways
-https://<HOSTNAME>/api/v1/roles        # other nodes
+https://<HOSTNAME>:8443/api/v1/roles
 ```
 
 ## Next steps

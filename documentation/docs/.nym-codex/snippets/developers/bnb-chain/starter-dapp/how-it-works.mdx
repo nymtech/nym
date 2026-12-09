@@ -1,0 +1,9 @@
+## How the routing checks of the BSC dApp work [#how-it-works]
+
+| Check | What it shows | Where it fails |
+|---|---|---|
+| Leak guard (detection) | Your page code did not send a request to the RPC host with `fetch` or `XMLHttpRequest` | It does not see `WebSocket`, `EventSource`, `sendBeacon`, tag sources, Web Workers or iframes |
+| Source IP (positive proof) | One request left from an address that is not yours | It checks one request, not each request |
+| Content Security Policy (enforcement) | The browser blocks each direct request to the RPC host | `wss:` allows a WebSocket to any host |
+
+`mixFetch` does not send the request with the browser's `fetch`. The tunnel's Web Worker sends it as Sphinx packets over one WebSocket to the entry gateway, and the TLS session to the RPC host runs inside the WASM. So a `connect-src` that leaves out the RPC host does not affect the mixnet path. The policy must still allow the WebSocket to the gateway (`wss:`), the nym-api (`https://validator.nymtech.net`), the worker (`worker-src blob:`) and the WASM compilation (`script-src 'wasm-unsafe-eval'`).

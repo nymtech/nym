@@ -1,0 +1,5 @@
+## What the mixnet hides from an x402 seller [#what-the-mixnet-hides]
+
+`mixFetch` hides your IP address from the seller: the seller sees the IP address of a Nym exit gateway. It does not hide your wallet address. The signed payment in the second request names your address, and the seller, the facilitator and the chain all see it. The seller can also group the requests of one tunnel session, because they leave from the same exit. The seller calls the facilitator, not the buyer, so the mixnet does not apply to that call.
+
+[Wallet sync: the mixnet hides the client IP](snippet:nym/network/threat-model/examples/wallet/protected-the-mixnet-hides-the-client-ip) shows the same limits for a wallet.

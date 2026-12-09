@@ -1,0 +1,19 @@
+### Test the enforcement [#test-the-enforcement]
+
+Add a button handler to the end of `src/main.js`. It sends one request to the RPC host with the global `fetch`, not `mixFetch`. The Content Security Policy must block it:
+
+```ts
+const leakButton = document.getElementById('leak');
+leakButton.disabled = false;
+leakButton.addEventListener('click', async () => {
+  try {
+    await fetch(RPC_URL, { method: 'POST', body: '{}' });
+    show('Direct request', 'sent: the Content Security Policy did not block it', false);
+  } catch (error) {
+    show('Direct request', `blocked: ${error.message}`, true);
+  }
+  show('Leak guard count', String(leaks.length), leaks.length > 0);
+});
+```
+
+The button is enabled after the reads finish. The leak guard records the request before the browser blocks it, so its count goes up by one.

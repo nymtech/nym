@@ -1,0 +1,7 @@
+---
+title: "Pay for an x402 API through the mixnet"
+---
+
+An [x402](https://x402.org) buyer usually makes two requests to a seller. The first request gets HTTP 402 and the payment requirements. The second request carries a signed payment. If you wrap `mixFetch` with the x402 client `@x402/fetch`, both requests go through the mixnet, and the seller sees the IP address of a Nym exit gateway, not yours.
+
+The example seller is the public demo at `https://x402.org/protected`. It asks for 0.01 test USDC on Base Sepolia (`eip155:84532`).

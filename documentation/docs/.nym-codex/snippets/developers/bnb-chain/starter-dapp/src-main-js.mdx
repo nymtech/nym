@@ -1,0 +1,66 @@
+### src/main.js [#src-main-js]
+
+```ts
+import { setupMixTunnel, mixFetch } from '@nymproject/mix-fetch';
+import { createPublicClient, http, erc20Abi, formatUnits } from 'viem';
+import { bsc } from 'viem/chains';
+import { installLeakGuard } from './leak-guard.js';
+
+const RPC_URL = 'https://bsc-dataseed.bnbchain.org';
+const ECHO_URL = 'https://api.ipify.org?format=json';
+// NYM on BSC (BEP-20, 6 decimals).
+const NYM_TOKEN = '0x31d0E332ccEf98b583E40e0cEFBb7502c9a6b3f8';
+
+const leaks = installLeakGuard([new URL(RPC_URL).hostname]);
+
+const status = document.getElementById('status');
+const results = document.getElementById('results');
+const show = (label, value, ok) => {
+  const row = results.insertRow();
+  row.insertCell().textContent = label;
+  const cell = row.insertCell();
+  cell.textContent = value;
+  if (ok !== undefined) cell.className = ok ? 'pass' : 'fail';
+};
+
+const started = performance.now();
+await setupMixTunnel();
+status.textContent = `Tunnel ready after ${Math.round(performance.now() - started)} ms.`;
+
+const sourceIp = async (get) => (await (await get(ECHO_URL)).json()).ip;
+const [direct, viaMixnet] = await Promise.all([
+  sourceIp((url) => fetch(url)),
+  sourceIp((url) => mixFetch(url)),
+]);
+show('Source IP, direct', direct);
+show('Source IP, mixnet', viaMixnet, viaMixnet !== direct);
+
+const client = createPublicClient({
+  chain: bsc,
+  transport: http(RPC_URL, { fetchFn: mixFetch, timeout: 60_000 }),
+});
+
+const timed = async (label, fn) => {
+  const callStarted = performance.now();
+  const value = await fn();
+  show(label, `${value} (${Math.round(performance.now() - callStarted)} ms)`);
+};
+await timed('BSC block number', () => client.getBlockNumber());
+await timed('NYM total supply', async () =>
+  formatUnits(await client.readContract({ address: NYM_TOKEN, abi: erc20Abi, functionName: 'totalSupply' }), 6),
+);
+
+show('Direct requests to routed hosts', String(leaks.length), leaks.length === 0);
+
+const leakButton = document.getElementById('leak');
+leakButton.disabled = false;
+leakButton.addEventListener('click', async () => {
+  try {
+    await fetch(RPC_URL, { method: 'POST', body: '{}' });
+    show('Direct request', 'sent: the Content Security Policy did not block it', false);
+  } catch (error) {
+    show('Direct request', `blocked: ${error.message}`, true);
+  }
+  show('Leak guard count', String(leaks.length), leaks.length > 0);
+});
+```

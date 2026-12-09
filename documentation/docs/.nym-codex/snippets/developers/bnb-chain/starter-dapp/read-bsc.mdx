@@ -1,0 +1,24 @@
+### Read BSC through the mixnet [#read-bsc]
+
+Add to the end of `src/main.js` a viem client whose `http` transport uses `mixFetch`, and two reads:
+
+```ts
+const client = createPublicClient({
+  chain: bsc,
+  transport: http(RPC_URL, { fetchFn: mixFetch, timeout: 60_000 }),
+});
+
+const timed = async (label, fn) => {
+  const callStarted = performance.now();
+  const value = await fn();
+  show(label, `${value} (${Math.round(performance.now() - callStarted)} ms)`);
+};
+await timed('BSC block number', () => client.getBlockNumber());
+await timed('NYM total supply', async () =>
+  formatUnits(await client.readContract({ address: NYM_TOKEN, abi: erc20Abi, functionName: 'totalSupply' }), 6),
+);
+
+show('Direct requests to routed hosts', String(leaks.length), leaks.length === 0);
+```
+
+After the reload, the page shows the block number, the NYM supply, and 0 direct requests in green. Set `timeout` above viem's default of 10 s, because the first request after setup can take longer. See [Use mix-fetch with viem](snippet:nym/developers/mix-fetch/guides/viem).

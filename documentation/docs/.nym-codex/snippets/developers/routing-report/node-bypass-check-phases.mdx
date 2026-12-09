@@ -1,0 +1,8 @@
+### Phases of the Node.js bypass check [#node-bypass-check-phases]
+
+The `net.client.socket` bypass check sorts each connection by the phase in which its socket opened: `setup`, `app`, or a phase that you add.
+
+- Set `phase` to a third value, such as `'baseline'`, while you make the direct requests of the [source IP check](snippet:nym/developers/routing-report/source-ip-check) and the [latency](snippet:nym/developers/routing-report/latency) baseline, so that the check does not count them as bypasses.
+- Run nothing else during tunnel setup or a baseline: the check allows every host of the setup phase and ignores the baseline phase.
+- The list of tunnel hosts must hold the nym-api host and one gateway.
+- The tunnel can contact the nym-api again after setup, for example to refresh the topology, and these connections do not count as bypasses.

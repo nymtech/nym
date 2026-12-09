@@ -1,0 +1,30 @@
+### Add the page and its Content Security Policy [#add-the-page]
+
+Create `index.html`. Its Content Security Policy is the enforcement check: `connect-src` does not list the RPC host, so the browser blocks each direct request to it.
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss: https://validator.nymtech.net https://api.ipify.org; worker-src 'self' blob:"
+    />
+    <title>BSC over the Nym mixnet</title>
+    <style>
+      .pass { color: green; }
+      .fail { color: #b00; }
+    </style>
+  </head>
+  <body>
+    <h1>BSC over the Nym mixnet</h1>
+    <p id="status">Starting the mixnet tunnel...</p>
+    <table><tbody id="results"></tbody></table>
+    <p><button id="leak" disabled>Send one request without the mixnet</button></p>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
+```
+
+`wss:` allows a WebSocket to any host. So the policy does not stop a WebSocket that your own page code opens: do not open one, for example to a `wss://` RPC endpoint. [Enforcing with Content Security Policy](snippet:nym/developers/browser-routing/enforcing-with-content-security-policy) explains the other directives.

@@ -1,0 +1,16 @@
+### Run the script [#run-the-script]
+
+With a funded key:
+
+```sh
+X402_PRIVATE_KEY=0x... node buyer.mjs
+```
+
+Without a key, run `node buyer.mjs`.
+
+| Key | Result |
+|---|---|
+| None, or a key with no funds | `402 {"error":"invalid_exact_evm_insufficient_balance"}`: the facilitator refused the payment |
+| Funded with test USDC | Not tested. The x402 protocol returns the protected content after the facilitator settles the payment. |
+
+The output then shows the two source IP addresses. For the time that each request takes through the mixnet, see [Part 4: latency](snippet:nym/developers/routing-report/latency).

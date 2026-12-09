@@ -1,0 +1,8 @@
+## Troubleshooting [#troubleshooting]
+
+| Problem | Cause and fix |
+|---|---|
+| The response is an HTML page, not JSON | The request used the default `Accept` header of `mixFetch`. Set `accept: 'application/json'`. |
+| `setupMixTunnel()` times out | Tunnel setup sometimes fails. Try again. If it fails each time, your network can block port 9001, which most gateways use. See [Part 1: outbound flows](snippet:nym/developers/routing-report/outbound-flows). |
+| The request with the payment is still running after you abort it | An abort rejects the promise, but the request inside the tunnel runs to completion. Do not abort a payment request after you send it. See [Drop-in caveats](snippet:nym/developers/mix-fetch/guides/drop-in-caveats). |
+| `invalid private key` | `X402_PRIVATE_KEY` must be 32 bytes in hex, with or without the `0x` prefix. |

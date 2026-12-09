@@ -1,0 +1,54 @@
+## Sample report [#sample-report]
+
+This is a shortened passing report from a Node.js script that reads BSC mainnet with viem and ethers through `mixFetch`. The IP addresses and the gateway host are documentation values.
+
+```text
+# Routing Report: bsc-rpc
+
+Node v24.21.0. Tunnel ready after 8758 ms.
+
+## 1. Outbound flows
+
+| Flow                                      | Route    | Reason for clearnet                                   |
+|-------------------------------------------|----------|-------------------------------------------------------|
+| viem eth_blockNumber                      | mixnet   |                                                       |
+| viem eth_call NYM totalSupply             | mixnet   |                                                       |
+| ethers eth_getBalance                     | mixnet   |                                                       |
+| ethers eth_getCode                        | mixnet   |                                                       |
+| nym-api topology and entry gateway        | clearnet | The tunnel itself: the client must reach the mixnet.  |
+
+## 2. Source IP seen by an echo service (https://api.ipify.org)
+
+| Path   | IP            |
+|--------|---------------|
+| Mixnet | 198.51.100.24 |
+| Direct | 203.0.113.7   |
+
+Result: PASS, the IPs differ
+
+## 3. Bypass check
+
+| Host                              | Connections |
+|-----------------------------------|-------------|
+| validator.nymtech.net:443 (setup) | 3           |
+| gateway.example.net:9001 (setup)  | 2           |
+
+Result: PASS, no direct connection outside the tunnel
+
+## 4. Latency (median of 3 runs)
+
+| Flow                          | Mixnet ms | Direct ms |
+|-------------------------------|-----------|-----------|
+| viem eth_blockNumber          | 603       | 110       |
+| viem eth_call NYM totalSupply | 2588      | 105       |
+| ethers eth_getBalance         | 728       | 117       |
+| ethers eth_getCode            | 1590      | 118       |
+```
+
+When a request goes around the mixnet, the bypass check names the host and fails:
+
+```text
+| bsc-dataseed.bnbchain.org:443 (app) | 1 |
+
+Result: FAIL, direct connections to bsc-dataseed.bnbchain.org
+```

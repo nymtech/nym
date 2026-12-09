@@ -1,0 +1,15 @@
+### Wrap mixFetch with the x402 client [#wrap-mixfetch]
+
+Add the account to `buyer.mjs`, and pass `mixFetch` to `wrapFetchWithPaymentFromConfig` in place of the global `fetch`. `mixFetch` and the other names come from the imports in the step "Start the tunnel".
+
+```ts
+// Wallets such as MetaMask export the key without the 0x prefix.
+const key = process.env.X402_PRIVATE_KEY?.trim();
+const account = privateKeyToAccount(key ? (key.startsWith('0x') ? key : `0x${key}`) : generatePrivateKey());
+
+const payingFetch = wrapFetchWithPaymentFromConfig(mixFetch, {
+  schemes: [{ network: 'eip155:84532', client: new ExactEvmScheme(account) }],
+});
+```
+
+`payingFetch` sends the first request with `mixFetch`, reads the payment requirements from the 402 response, signs a payment with the account, and sends the second request with `mixFetch`.

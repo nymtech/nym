@@ -1,0 +1,10 @@
+### Limits of the Node.js bypass check [#node-bypass-check-limits]
+
+The `net.client.socket` bypass check has these limits:
+
+| Limit | Effect | What to do |
+|---|---|---|
+| It sees new TCP connections only | An HTTP client keeps an idle socket open and uses it again. The native `fetch` keeps it for 4 s by default, or longer when the server sends a `Keep-Alive: timeout` header. The `node:http` and `node:https` agents also keep sockets. A leaked request to a host that a direct baseline request contacted can use the open socket, and the check does not see it. | Make the direct baseline requests after the app's flows, or only to hosts that the app does not route, such as the echo service |
+| It sees no UDP | QUIC and operating-system DNS lookups do not show. A leaked `fetch` still shows, because its TCP connection attempt follows the lookup. | Subscribe to the `udp.socket` channel for `node:dgram` sockets. List the operating-system DNS lookups and the QUIC flows in the outbound flows by hand. |
+| It sees one thread | A worker thread or a child process has its own channels. | Subscribe in each thread, or keep network code on the main thread |
+| It detects, but does not stop | The request has left when the check records it. Node.js has no in-process equivalent of Content Security Policy. | Fail the run, or the test, when the check finds a bypass |

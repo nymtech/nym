@@ -52,17 +52,17 @@ Clients and monitors read what gateways already announce: `ip_addresses`, `hostn
 
 ### Client connection types (phase 2 defines, phase 5 removes the `ws://` entries)
 
-Decided on 2026-12-08 (the design's "Client connection order across the phases"). The names below that are marked "to be written" do not exist in code yet. At `3564e289b8` (#7503) the code still has the two slots and the functions `ws_entry_address_with_fallback` and `wss_entry_address_with_fallback`, which this change replaces.
+Decided on 2026-12-08 (the design's "Client connection order across the phases"). #7503 (`feature/nginx-mlkem-phase-2-rust`) builds these types. They replace the two slots and the functions `ws_entry_address_with_fallback` and `wss_entry_address_with_fallback` of the first build.
 
-- `nym_gateway_client::client::GatewayListeners`: an ordered list of up to six listener URLs, in place of `{ primary: Url, fallback: Option<Url> }`. To be written.
-- The `address family` client setting with three values, `IPv4 only` (default), `IPv4 and IPv6` and `IPv6 only`, in the client configuration types, the SDK builder, the native client arguments, the wasm client options and `nym-registration-client/src/builder/config.rs`. It replaces the constant `prefer_ipv6 = false` in `common/client-core/src/init/types.rs`. The type name and its place in the configuration are to be written.
-- One function in `common/topology/src/node.rs` builds the list from the setting, `no_hostname`, `must_use_tls` and a flag for the `ws://` entries (true during the transition, false after phase 5). It selects addresses by family. Name to be written.
+- `nym_gateway_client::client::GatewayListeners`: an ordered list of up to six listener URLs, in place of `{ primary: Url, fallback: Option<Url> }`. Built in `common/client-libs/gateway-client/src/client/listeners.rs`.
+- The `address family` client setting with three values, `IPv4 only` (default), `IPv4 and IPv6` and `IPv6 only`, in the client configuration types, the SDK builder, the native client arguments, the wasm client options and `nym-registration-client/src/builder/config.rs`. It replaces the constant `prefer_ipv6 = false` in `common/client-core/src/init/types.rs`. Built as `nym_topology::node::AddressFamily`, in the client configuration as `address_family`. The wasm client options do not expose it yet: the wasm client uses `IPv4 only`, and the option comes in a follow-up change.
+- One function in `common/topology/src/node.rs` builds the list from the setting, `no_hostname`, `must_use_tls` and a flag for the `ws://` entries (true during the transition, false after phase 5). It selects addresses by family. Built as `RoutingNode::entry_listeners(ListenerOptions)`, with the constant `PLAIN_WS_LISTENERS_PERMITTED` for the `ws://` entries.
 - The list for each setting, during the transition (after phase 5 the `ws://` entries go):
   - `IPv4 only`: `wss://<IPv4>`, `wss://<hostname>`, `ws://<IPv4>`, `ws://<hostname>`.
   - `IPv4 and IPv6`: `wss://[<IPv6>]`, `wss://<IPv4>`, `wss://<hostname>`, `ws://[<IPv6>]`, `ws://<IPv4>`, `ws://<hostname>`.
   - `IPv6 only`: `wss://[<IPv6>]`, `wss://<hostname>`, `ws://[<IPv6>]`, `ws://<hostname>`.
 - `no_hostname` drops the hostname entries. `must_use_tls` drops the `ws://` entries. The wasm client on an HTTPS page drops the `ws://` entries. An entry the gateway does not announce is left out. Any error on an entry moves to the next one, and each entry has its own connect timeout.
-- Storage: `gateway_listener` and `fallback_listener` keep entries 1 and 2; entries 3 to 6 go into a new nullable column (native store, wasm store, `InitResults`). Column name to be written.
+- Storage: `gateway_listener` and `fallback_listener` keep entries 1 and 2; entries 3 to 6 go into a new nullable column (native store, wasm store, `InitResults`), built as `additional_listeners`.
 
 ### Config score (phase 4)
 

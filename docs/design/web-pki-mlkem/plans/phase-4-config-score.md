@@ -23,7 +23,7 @@ Changed on 2026-12-08 (final decisions D10, D14, N1, N2, N3):
 ## Global Constraints
 
 - The four penalties have a code default of `0.0`. With all four at zero every node's config score equals its score before this phase.
-- Penalty values, starting values (decided 2026-12-08, N2). A penalty `p` multiplies the config score by `1 - p`, and the penalties multiply with each other and with `chain_interactions_penalty`. nym-api multiplies the weighted node performance by the config score (`nym-api/src/node_status_api/cache/refresher.rs:882` at `3564e289b8`), so `0.10` off the config score is 10% off the node performance value. The changelog announces each step before it applies.
+- Penalty values, starting values (decided 2026-12-08, N2). A penalty `p` multiplies the config score by `1 - p`, and the penalties multiply with each other and with `chain_interactions_penalty`. nym-api multiplies the weighted node performance by the config score (`nym-api/src/node_status_api/cache/refresher.rs:882` on `develop`), so `0.10` off the config score is 10% off the node performance value. The changelog announces each step before it applies.
 
 | Penalty | When the check ships | 4 weeks later | 8 weeks later |
 |---|---|---|---|
@@ -79,7 +79,7 @@ What the decision changes:
 - `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:682-703` (`ConfigScore`).
 - `nym-api/nym-api-requests/src/models/node_status.rs:659-715` (`ConfigScoreV2`), `nym-api/src/node_status_api/cache/config_score.rs`, `nym-api/src/node_status_api/cache/refresher.rs:70,100,440-449`, `nym-api/src/support/config/mod.rs:773,795-800,814`, `common/client-libs/validator-client/src/nym_api/mod.rs:1691-1734` (the submission client methods), and a new nym-api route that accepts the signed gateway TLS batches (to be written; Task 5).
 - `ansible/nym-node/roles/nym/defaults/main.yml`, `roles/nym/tasks/config.yml`, `roles/nginx/tasks/templates/wss-config.conf.j2:31`.
-- `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:324-326` (the WSS proxy block at `a93eea58d0`).
+- `scripts/nym-node-setup/setup-nginx-proxy-wss.sh`, the WSS proxy block (`proxy_pass http://localhost:9000;` at `:327` on `feature/nginx-mlkem-phase-2-ops`).
 - Operator docs, explanation (Task 11): `documentation/docs/.nym-codex/snippets/operators/shared/node-perf-mixnet/gateway-tls-penalties.mdx` (new), `config-score-calculation.mdx` in the same directory, and the two pages that import them, `documentation/docs/content/operators/tokenomics/mixnet-rewards.mdx` and `documentation/docs/content/operators/performance-and-testing/index.mdx`.
 - Operator docs, changelog (Tasks 8 and 12): `documentation/docs/content/operators/changelog.mdx` and four new files in `documentation/docs/components/operators/snippets/`: `wss-only-changelog-entry.mdx`, `wss-only-upgrade-manual.mdx`, `wss-only-upgrade-ansible.mdx`, `wss-only-penalty-announcement.mdx`.
 - Operator docs, how-to (Task 7): `documentation/docs/.nym-codex/snippets/operators/nodes/nym-node/configuration/proxy-configuration/`, `documentation/docs/content/operators/orchestration/ansible.mdx`.
@@ -102,7 +102,7 @@ What the decision changes:
 
 Scoring rule, inside the existing `Some(reported_version)` branch after the chain penalty: when `offers_plain_ws == Some(true)`, `score *= 1.0 - plain_ws_penalty`; when `negotiates_mlkem == Some(false)`, `score *= 1.0 - no_mlkem_penalty`; when `uncovered_wss_address == Some(true)`, `score *= 1.0 - uncovered_wss_penalty`; when `weak_certificate_key == Some(true)`, `score *= 1.0 - weak_key_penalty`. `hostname_certificate_valid` changes nothing. `None` changes nothing.
 
-- [ ] **Step 1: Write the failing tests.** Add the five new fields as `None` to the eight existing input literals (`common/nym-config-score/src/lib.rs` has eight tests at `3564e289b8`), and add a helper `gateway_inputs(ws: Option<bool>, mlkem: Option<bool>) -> NodeConfigInputs` (head version, terms accepted, balance at the minimum, the other new fields `None`). The test penalties `0.1`, `0.3`, `0.5` and `0.05` are arbitrary test values, not the production values.
+- [ ] **Step 1: Write the failing tests.** Add the five new fields as `None` to the eight existing input literals (`common/nym-config-score/src/lib.rs` has eight tests on `develop`), and add a helper `gateway_inputs(ws: Option<bool>, mlkem: Option<bool>) -> NodeConfigInputs` (head version, terms accepted, balance at the minimum, the other new fields `None`). The test penalties `0.1`, `0.3`, `0.5` and `0.05` are arbitrary test values, not the production values.
 
 ```rust
 #[test]
@@ -202,7 +202,7 @@ git commit -m "config-score: optional gateway TLS inputs with penalties that def
 **Files:**
 - Create: `nym-network-monitor-v3/nym-network-monitor-orchestrator/migrations/07_gateway_tls_capability.sql`
 - Modify: `.../src/storage/models.rs:478-520` (`NodeDescription`), `:853` (`ConfigScoreCandidate`), `:885` (`MixnetEpochConfigScore`)
-- Modify: `.../src/storage/manager.rs:892` (`store_refresh`), `:2052` (`get_config_score_candidates`), `:2091` and `:2132` (insert and read of `mixnet_epoch_config_score`); `.../src/storage/mod.rs:567-620`. Line numbers are at `3564e289b8`.
+- Modify: `.../src/storage/manager.rs:892` (`store_refresh`), `:2052` (`get_config_score_candidates`), `:2091` and `:2132` (insert and read of `mixnet_epoch_config_score`); `.../src/storage/mod.rs:567-620`. Line numbers are on `develop`.
 - Modify: `.../src/orchestrator/node_refresher.rs:140-178`
 - Modify: `nym-network-monitor-v3/nym-network-monitor-orchestrator-requests/src/models.rs:682-703`
 
@@ -253,7 +253,7 @@ git commit -m "monitor orchestrator: store gateway TLS probe targets, results an
 - Modify: `.../src/orchestrator/config.rs:215-231`, `:379-386`, `:534-538`; `.../src/cli/run_orchestrator.rs:232-254`, `:336-340`; `.../src/cli/env.rs:91-100`
 - Modify: `nym-network-monitor-v3/nym-network-monitor-orchestrator/Cargo.toml`
 
-Line numbers are at `3564e289b8`.
+Line numbers are on `develop`.
 
 **Interfaces:**
 - Consumes: `GatewayTlsTarget`, `NodeGatewayTlsCapability`, the storage methods (Task 2).
@@ -399,7 +399,7 @@ git commit -m "nym-api: gateway TLS results from the orchestrator, penalties tha
 ### Task 6: Ansible setting that binds `ws://` to localhost
 
 **Files:**
-- Modify: `ansible/nym-node/roles/nym/defaults/main.yml`, `roles/nym/tasks/config.yml:13-41` ("Initialize nym node", at `a93eea58d0`)
+- Modify: `ansible/nym-node/roles/nym/defaults/main.yml`, `roles/nym/tasks/config.yml:13-41` ("Initialize nym node", on `feature/nginx-mlkem-phase-2-ops`)
 - Modify: `ansible/nym-node/roles/nginx/tasks/templates/wss-config.conf.j2:31`
 - Modify: `ansible/nym-node/playbooks/inventory/all`, `playbooks/group_vars/all.yml`
 
@@ -421,7 +421,7 @@ git commit -m "nym-api: gateway TLS results from the orchestrator, penalties tha
 
 5. After the `nym-node` restart, when `ws_bind_address` is `127.0.0.1:9000`: repeat the upgrade request of item 1, because the check before the change does not prove the path after `nym-node` moves to `127.0.0.1:9000`. When it does not return `101`, set `ws_bind_address` back to `[::]:9000`, run `nym-node run ... --entry-bind-address '[::]:9000'` again, restart `nym-node`, and fail the host with `The WebSocket upgrade through nginx failed after the move to 127.0.0.1:9000. The ws:// listener is public again.`
 
-Add `--entry-bind-address {{ ws_bind_address }}` to the `nym-node run` command. The UFW rule for port 9000 (`roles/nym/defaults/main.yml:35` at `a93eea58d0`) stays: nothing listens on the public address, and the setting must work the same on hosts where NTM owns the firewall.
+Add `--entry-bind-address {{ ws_bind_address }}` to the `nym-node run` command. The UFW rule for port 9000 (`roles/nym/defaults/main.yml:35` on `feature/nginx-mlkem-phase-2-ops`) stays: nothing listens on the public address, and the setting must work the same on hosts where NTM owns the firewall.
 
 - [ ] **Step 4: Deploy with the setting on a gateway that has a certificate**
 
@@ -446,7 +446,7 @@ git commit -m "ansible: opt-in setting that binds the ws listener to localhost"
 ### Task 7: Docs and `scripts/nym-node-setup`
 
 **Files:**
-- Modify: `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:326`, `scripts/nym-node-setup/nym-node-install.sh` (line numbers at `a93eea58d0`; #7502 removes the `WSS_FLAGS` block of this file)
+- Modify: `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:327`, `scripts/nym-node-setup/nym-node-install.sh` (line numbers on `feature/nginx-mlkem-phase-2-ops`, where #7502 has removed the `WSS_FLAGS` block of the install script)
 - Modify: `documentation/docs/.nym-codex/snippets/operators/nodes/nym-node/configuration/proxy-configuration/create-the-nginx-wss-configuration-file.mdx:49` and `nym-node-configuration.mdx` in the same directory (the text of `proxy-configuration.mdx` is in these snippets; `documentation/docs/.nym-codex/README.md` says to edit the snippet, not the page)
 - Modify: `documentation/docs/content/operators/orchestration/ansible.mdx`
 
@@ -656,7 +656,7 @@ Do this task and Task 10 before Task 6.
 - Modify: `gateway/src/node/client_handling/websocket/listener.rs` (new function and its tests)
 - Modify: `gateway/src/node/client_handling/websocket/connection_handler/fresh.rs:124` (`peer_address`), `:165-180` (`perform_websocket_handshake`), tests from `:1027`
 - Modify: `gateway/src/node/client_handling/websocket/connection_handler/mod.rs:105-113`
-- Modify: `ansible/nym-node/roles/nginx/tasks/templates/wss-config.conf.j2:29`, `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:324` (at `a93eea58d0`)
+- Modify: `ansible/nym-node/roles/nginx/tasks/templates/wss-config.conf.j2:31`, `scripts/nym-node-setup/setup-nginx-proxy-wss.sh:327` (on `feature/nginx-mlkem-phase-2-ops`)
 - Modify: `documentation/docs/content/operators/nodes/nym-node/configuration/proxy-configuration.mdx`
 
 **Interfaces:**

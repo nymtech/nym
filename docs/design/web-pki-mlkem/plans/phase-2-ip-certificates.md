@@ -16,7 +16,7 @@ Changed on 2026-12-08: the first version of this plan added two self-described f
 
 - ACME client for IP certificates: a pinned lego release binary from the official GitHub releases (https://github.com/go-acme/lego/releases), on every supported distro. Ansible and `setup-nginx-proxy-wss.sh` install it into `/usr/local/bin` only after its SHA-256 matches the pinned value, which comes from the release's published checksums file. The version and the checksums are variables. Hostname certificates stay on the distro certbot. nginx and OpenSSL stay distro packages.
 - Certificate: Let's Encrypt profile `shortlived` (160 hours), P-384 key, http-01 challenge through a web root, IP addresses in the SAN.
-- lego 5 command line, as built in #7502 (`roles/nginx/tasks/ip_certificate_lego.yml` at `a93eea58d0`): `lego run --path <lego_path> --server <lego_server> --email <email> --accept-tos --key-type EC384 --http --http.webroot <web root> --cert.name nym-ip --profile shortlived -d <address> ...`, with `--force-cert-domains` for a new order. Renewal runs the same `lego run`, which renews only when the certificate is due (changed on 2026-12-08; the first version named the lego 4 `lego renew --dynamic --renew-hook`).
+- lego 5 command line, as built in #7502 (`roles/nginx/tasks/ip_certificate_lego.yml`, tasks "Request the IP address certificate for all addresses" and "... for the IPv4 address only" on `feature/nginx-mlkem-phase-2-ops`): `lego run --path <lego_path> --server <lego_server> --email <email> --accept-tos --key-type EC384 --http --http.webroot <web root> --cert.name nym-ip --profile shortlived -d <address> ...`, with `--force-cert-domains` for a new order. Renewal runs the same `lego run`, which renews only when the certificate is due (changed on 2026-12-08; the first version named the lego 4 `lego renew --dynamic --renew-hook`).
 - `deploy.yml` writes `public_ipv6` in canonical form (`ipaddress.ip_address`) in a `pre_task` tagged `always`, and `setup-nginx-proxy-wss.sh` does the same for `PUBLIC_IPV6`. lego compares addresses as text with the certificate, which holds the canonical form; another notation of the same address makes each timer run place an order (built 2026-12-08).
 - The renewal unit, the ansible task and `setup-nginx-proxy-wss.sh` share the lock `/run/lock/lego.lock`: the unit runs lego under `flock -n -E 0` (it ends without error when the lock is held), the task and the script run lego under `flock` (they wait). The unit reloads nginx with a plain `ExecStartPost=systemctl reload nginx` (decided 2026-12-08).
 - Rate limits: 5 certificates per exact identifier set per 7 days, 50 new orders per IPv6 /64 per 7 days. No renewal job may request a certificate on every run.
@@ -34,9 +34,9 @@ Changed on 2026-12-08: the first version of this plan added two self-described f
 
 ## Review Focus
 
-1. A gateway with a hostname that announces `wss_port` and has no IP certificate yet. Expected: the client tries `wss://<ip>`, the TLS handshake fails once, and the client connects to `wss://<hostname>`. This lasts until the gateway has an IP address certificate; the phase 4 penalty is the lever. Test in Task 10 (`certificate_failure_on_the_ip_moves_to_the_hostname`, to be written) and Task 11, step 5.
+1. A gateway with a hostname that announces `wss_port` and has no IP certificate yet. Expected: the client tries `wss://<ip>`, the TLS handshake fails once, and the client connects to `wss://<hostname>`. This lasts until the gateway has an IP address certificate; the phase 4 penalty is the lever. Test in Task 10 (built as `a_certificate_rejection_moves_to_the_next_entry` in `common/client-libs/gateway-client/src/client/tests.rs` on `feature/nginx-mlkem-phase-2-rust`) and Task 11, step 5.
 2. A certificate that covers only some of the announced addresses. Expected: the ansible play and `setup-nginx-proxy-wss.sh` write the covered addresses back with `--public-ips`, fail and name the uncovered addresses, and do not announce `wss_port` in that run. Pinned by Task 5, steps 2 and 4.
-3. A gateway that announces no `wss_port`. Expected: the list has only the `ws://` entries during the transition. Test in Task 9 (`no_wss_port_gives_only_ws_entries`, to be written).
+3. A gateway that announces no `wss_port`. Expected: the list has only the `ws://` entries during the transition. Test in Task 9 (built as `entry_listeners_without_a_wss_port_have_only_ws_entries` in `common/topology/src/node.rs` on `feature/nginx-mlkem-phase-2-rust`).
 4. An old nym-node binary (operator pins `nym_version`). Expected: the play passes, because the role passes only `--announce-wss-port`, which every supported release knows. Pinned by Task 5, step 5.
 5. A client database written before this release, and an older binary that reads a database written by this release. Expected: stored gateways still load in both directions. Entries 1 and 2 stay in `gateway_listener` and `fallback_listener`, and entries 3 to 6 go into a new nullable column, so an older binary reads a valid pair (Task 10).
 6. NymVPN mixnet mode (`no_hostname(true)`, default setting). Expected: two entries during the transition, `wss://<IPv4>` and `ws://<IPv4>`, each with its own connect timeout, inside the 8 second start limit of NymVPN (Task 10).
@@ -83,7 +83,7 @@ Operator docs (paths relative to `documentation/docs/`):
 **Interfaces:**
 - Produces, in the role defaults:
   - `lego_version: "5.9.0"` (decided 2026-12-08), without the `v`.
-  - `lego_sha256`: `amd64: 996d191bd3684e812df703d8dd72cf4f8afe8965f41c5bf49da1f2df9904a793`, `arm64: 3bce4a80ae89416ce3f31dc661e2a6e3c1e98e2c96217091f20bee46a9647dcc`, the SHA-256 values of the `linux_amd64` and `linux_arm64` tarballs from the release's published checksums file. At `a93eea58d0` both values and the version still hold the marker `SUPPLIED DURING BUILDING`; #7502 replaces them.
+  - `lego_sha256`: `amd64: 996d191bd3684e812df703d8dd72cf4f8afe8965f41c5bf49da1f2df9904a793`, `arm64: 3bce4a80ae89416ce3f31dc661e2a6e3c1e98e2c96217091f20bee46a9647dcc`, the SHA-256 values of the `linux_amd64` and `linux_arm64` tarballs from the release's published checksums file. #7502 sets these values and the version in `roles/nginx/defaults/main.yml` and in `setup-nginx-proxy-wss.sh`.
   - `lego_bin: /usr/local/bin/lego`.
   - `lego_arch_expr` (`amd64` for `x86_64`, `arm64` for `aarch64`, otherwise empty) and `lego_url_expr` (the tarball URL for `lego_version` and the architecture).
 - Produces: fact `lego_arch`.
@@ -100,7 +100,7 @@ curl -fsSLI https://github.com/go-acme/lego/releases/download/vV/lego_vV_linux_a
 
 Expected, for `V` = `5.9.0`: the checksums file downloads, the `grep` prints the two lines with the SHA-256 values above, and the tarball exists. If a name differs, record the real names and use them in `lego_url_expr`.
 
-- [ ] **Step 2: Write the failing test** `tests/lego_pin.yml` (localhost, `gather_facts: false`, loads the role defaults), one `assert` each: `lego_arch_expr` gives `amd64` for `ansible_architecture=x86_64`, `arm64` for `aarch64` and an empty string for `armv7l`; `lego_url_expr` for `amd64` equals the URL of step 1; `lego_version is version('5.9.0', '>=')`; both values of `lego_sha256` match `^[0-9a-f]{64}$`. The built test (`tests/lego_pin.yml` at `a93eea58d0`) has these assertions.
+- [ ] **Step 2: Write the failing test** `tests/lego_pin.yml` (localhost, `gather_facts: false`, loads the role defaults), one `assert` each: `lego_arch_expr` gives `amd64` for `ansible_architecture=x86_64`, `arm64` for `aarch64` and an empty string for `armv7l`; `lego_url_expr` for `amd64` equals the URL of step 1; `lego_version is version('5.9.0', '>=')`; both values of `lego_sha256` match `^[0-9a-f]{64}$`. The built test (`tests/lego_pin.yml` on `feature/nginx-mlkem-phase-2-ops`) has these assertions.
 
 - [ ] **Step 3: Run it.** `ansible-playbook tests/lego_pin.yml`. Expected: FAIL, the variables are undefined.
 
@@ -137,7 +137,7 @@ git commit -m "nginx role: install a pinned, checksum-verified lego release bina
 
 **Interfaces:**
 - Consumes: `lego.yml` (Task 1); `certificate.yml` (phase 1).
-- Produces, as built in #7502 (`roles/nginx/tasks/main.yml:26-60` at `a93eea58d0`): facts `ip_cert_addresses` (list: `public_ip`, then `public_ipv6` when set), `nginx_ip_site` (the IP site on every node: `name: nym-ip`, `server_name: _`, `default_server: true`, `web_root: /var/www/nym-ip`, `fullchain` and `privkey` under `{{ lego_path }}/certificates/nym-ip.*`), `nginx_hostname_site` (the hostname site with the certbot paths) and `nginx_sites` (the IP site, plus the hostname site when `hostname` is set). Inventory variable `public_ipv6` (default `""`).
+- Produces, as built in #7502 (`roles/nginx/tasks/main.yml`, task "Set the nginx sites", on `feature/nginx-mlkem-phase-2-ops`): facts `ip_cert_addresses` (list: `public_ip`, then `public_ipv6` when set), `nginx_ip_site` (the IP site on every node: `name: nym-ip`, `server_name: _`, `default_server: true`, `web_root: /var/www/nym-ip`, `fullchain` and `privkey` under `{{ lego_path }}/certificates/nym-ip.*`), `nginx_hostname_site` (the hostname site with the certbot paths) and `nginx_sites` (the IP site, plus the hostname site when `hostname` is set). Inventory variable `public_ipv6` (default `""`).
 
 Changed on 2026-12-07, during the build: every node offers an IP certificate, so there is no "IP mode" and "hostname mode". The first version of this task had facts `nginx_ip_mode`, `nginx_site_name`, `nginx_server_name`, `nginx_web_root`, `nginx_cert_fullchain`, `nginx_cert_privkey` and a setting `ip_cert_enabled`; none of them exists in the code.
 
@@ -190,11 +190,11 @@ flock /run/lock/lego.lock lego run --path /var/lib/lego --server https://acme-st
 
 Expected: `lego version 5.9.0`; the `grep` prints each flag; the first `run` places an order and writes `nym-ip.crt`; the certificate shows both `IP Address:` entries, `NIST CURVE: P-384`, and `Not After` about 160 hours ahead; the second `run` directly after issue places no order and exits 0, because the certificate is not due. Record the point in the lifetime at which `lego run` renews, and whether ARI needs a flag, in the commit message.
 
-- [ ] **Step 2: Write the acceptance script** `tests/acceptance/phase2.sh IPV4 [IPV6] HTTPS_PORT` (`HTTPS_PORT` is `8443`). For each address and for ports `HTTPS_PORT` and `9001`: `openssl s_client -connect ENDPOINT -verify_return_error -verify_ip ADDR </dev/null` must print `Verify return code: 0 (ok)`, and the certificate must show `NIST CURVE: P-384`. `ENDPOINT` is `ADDR:PORT` for IPv4 and `[ADDR]:PORT` for IPv6, because OpenSSL 3.5 rejects `-connect 2001:db8::1:9001` as ambiguous; `-verify_ip` takes the plain address. `curl` URLs use the same brackets. The built script has an `endpoint()` function for this (`tests/acceptance/phase2.sh:30-37` at `a93eea58d0`). Then `curl -s http://ADDR:8080/api/v1/gateway/client-interfaces/mixnet-websockets` must return JSON whose `wss_port` is `9001` (passes after Task 5). Last, `curl -s http://IPV4:8080/api/v1/host-information` must list in `data.ip_address` no address outside the checked addresses, so the certificate covers every announced address.
+- [ ] **Step 2: Write the acceptance script** `tests/acceptance/phase2.sh IPV4 [IPV6] HTTPS_PORT` (`HTTPS_PORT` is `8443`). For each address and for ports `HTTPS_PORT` and `9001`: `openssl s_client -connect ENDPOINT -verify_return_error -verify_ip ADDR </dev/null` must print `Verify return code: 0 (ok)`, and the certificate must show `NIST CURVE: P-384`. `ENDPOINT` is `ADDR:PORT` for IPv4 and `[ADDR]:PORT` for IPv6, because OpenSSL 3.5 rejects `-connect 2001:db8::1:9001` as ambiguous; `-verify_ip` takes the plain address. `curl` URLs use the same brackets. The built script has an `endpoint()` function for this (`tests/acceptance/phase2.sh` on `feature/nginx-mlkem-phase-2-ops`). Then `curl -s http://ADDR:8080/api/v1/gateway/client-interfaces/mixnet-websockets` must return JSON whose `wss_port` is `9001` (passes after Task 5). Last, `curl -s http://IPV4:8080/api/v1/host-information` must list in `data.ip_address` no address outside the checked addresses, so the certificate covers every announced address.
 
 - [ ] **Step 3: Run it against the Task 2 host.** Expected: FAIL at the first `s_client` (connection refused on 9001).
 
-- [ ] **Step 4: Write `ip_certificate.yml`,** in this order, as built in #7502 (`roles/nginx/tasks/ip_certificate.yml` at `a93eea58d0`):
+- [ ] **Step 4: Write `ip_certificate.yml`,** in this order, as built in #7502 (`roles/nginx/tasks/ip_certificate.yml` on `feature/nginx-mlkem-phase-2-ops`):
 
 1. `import_tasks: ip_certificate_lego.yml`.
 2. `stat` the certificate file `nginx_ip_site.fullchain`, register `nginx_ip_cert`.
@@ -202,9 +202,9 @@ Expected: `lego version 5.9.0`; the `grep` prints each flag; the first `run` pla
 4. `set_fact`: `nginx_ip_cert_present` from the `stat`, and `ip_cert_covered` as the entries whose check printed ` does match certificate`. Without a certificate the loop is skipped and `ip_cert_covered` is empty.
 5. After the coverage fact, and only when `ip_cert_covered` is not empty: install `lego-renew.service` and `lego-renew.timer`, then enable and start the timer.
 
-- [ ] **Step 5: Write `ip_certificate_lego.yml`,** as built in #7502 (`roles/nginx/tasks/ip_certificate_lego.yml` at `a93eea58d0`), plus the lock of D8:
+- [ ] **Step 5: Write `ip_certificate_lego.yml`,** as built in #7502 (`roles/nginx/tasks/ip_certificate_lego.yml` on `feature/nginx-mlkem-phase-2-ops`), with the lock of D8:
 
-1. Use `{{ lego_bin }}` from Task 1 in every command below, and run each `lego run` under `flock /run/lock/lego.lock`, which waits while the renewal unit holds the lock (to be added; #7502 has no lock at `a93eea58d0`).
+1. Use `{{ lego_bin }}` from Task 1 in every command below, and run each `lego run` under `flock /run/lock/lego.lock`, which waits while the renewal unit holds the lock (built in #7502: the tasks "Check whether another lego run holds the lego lock" and "Report the wait for the lego lock" print a message, then the request runs under `flock`).
 2. `stat` the certificate and, when it exists, check each entry of `ip_cert_addresses` with `openssl x509 -checkip`. Also check the expiry with `openssl x509 -checkend 0` and count the `IP Address:` entries of `openssl x509 -ext subjectAltName`. Set `lego_needs_order` when the certificate is absent, has expired, does not cover every entry, or holds a different number of addresses than `ip_cert_addresses`, and `lego_covers_ipv4` when it is valid and covers `public_ip`. So a changed, added or removed address, an earlier IPv4-only fallback, or an expired certificate makes the role order again. A removed address needs the order because `lego run` without `--force-cert-domains` renews for the union of `-d` and the certificate addresses. `ip_certificate.yml` counts no address as covered when the certificate has expired (built 2026-12-08).
 3. When `lego_needs_order`: `lego run` with the arguments of the global constraint, `--force-cert-domains` (an existing certificate would otherwise be renewed for its own addresses), and one `-d` per entry of `ip_cert_addresses`. `failed_when: false`, register `lego_request`.
 4. When that order failed, `ip_cert_addresses` has more than one entry, and the certificate does not cover `public_ip` already: the same command with `-d {{ public_ip }}` only, register `lego_request_ipv4`. A certificate that already covers IPv4 stays, so a rerun does not spend the duplicate certificate limit.
@@ -212,7 +212,7 @@ Expected: `lego version 5.9.0`; the `grep` prints each flag; the first `run` pla
 
 The renewal units (`templates/lego-renew.service.j2`, `lego-renew.timer.j2`):
 
-- `lego-renew.service`: `Type=oneshot`. `ExecStart=/usr/bin/flock -n -E 0 /run/lock/lego.lock {{ lego_bin }} run <arguments of the global constraint> {% for address in ip_cert_covered %} -d {{ address }}{% endfor %}`. `flock -n` exits 1 when the lock is held, and `-E 0` makes that exit 0, so a timer run during a play ends without error. `ExecStartPost=systemctl reload nginx` reloads nginx after each run; no comparison of serial numbers. At `a93eea58d0` the unit has no lock and passes `--deploy-hook "systemctl reload nginx"`; both change (decided 2026-12-08).
+- `lego-renew.service`: `Type=oneshot`. `ExecStart=/usr/bin/flock -n -E 0 /run/lock/lego.lock {{ lego_bin }} run <arguments of the global constraint> {% for address in ip_cert_covered %} -d {{ address }}{% endfor %}`. `flock -n` exits 1 when the lock is held, and `-E 0` makes that exit 0, so a timer run during a play ends without error. `ExecStartPost=systemctl reload nginx` reloads nginx after each run; no comparison of serial numbers. The first version of the unit had no lock and passed `--deploy-hook "systemctl reload nginx"`; #7502 builds the unit with the lock and `ExecStartPost` (decided 2026-12-08).
 - `lego-renew.timer`: `OnCalendar=*-*-* 00/6:00:00`, `RandomizedDelaySec=1h`, `Persistent=true`. Four checks a day leave several retries inside the renewal window of a 160-hour certificate, and `lego run` places no order while the certificate is not due.
 
 Known limit: while IPv6 port 80 stays closed, each rerun places one order for all addresses that fails at validation. Let's Encrypt limits failed validations per identifier, so many reruns can reach that limit. The play fails and names the address each time.
@@ -239,7 +239,7 @@ git commit -m "nginx role: IP certificate with lego, IPv4-only fallback and a re
 
 **Interfaces:**
 - Consumes: `lego_version`, `lego_sha256` (Task 1).
-- Produces in the script: `LEGO_VERSION` (`5.9.0`), `LEGO_SHA256_AMD64`, `LEGO_SHA256_ARM64` (defaults equal to the ansible defaults, each overridable from the environment), and a function `install_lego`. The script runs each `lego run` under `flock /run/lock/lego.lock` and writes the same renewal unit as the role (D8, to be added; #7502 at `a93eea58d0` has neither).
+- Produces in the script: `LEGO_VERSION` (`5.9.0`), `LEGO_SHA256_AMD64`, `LEGO_SHA256_ARM64` (defaults equal to the ansible defaults, each overridable from the environment), and a function `install_lego`. The script runs each `lego run` under `flock /run/lock/lego.lock` and writes the same renewal unit as the role (D8; built in #7502 on `feature/nginx-mlkem-phase-2-ops`).
 
 This task takes the place of the earlier certbot 5.4 path, which no longer exists. Hostname certificates stay on the distro certbot in both ansible and the script.
 
@@ -275,7 +275,7 @@ Changed on 2026-12-08: the first version of this task detected the flags `--anno
 - Consumes: `ip_cert_covered`, `ip_cert_addresses`, `nginx_ip_cert_present`, `wss_port`.
 - Produces: fact `ip_cert_uncovered_error` (string), set when the certificate exists and does not cover every entry of `ip_cert_addresses`.
 
-Changed on 2026-12-08 (D4): on a coverage failure the role writes the covered addresses back to the node with `--public-ips` and still fails. At `a93eea58d0` `site.yml:149-171` sets the error and skips the announcement, with no write-back; #7502 adds it.
+Changed on 2026-12-08 (D4): on a coverage failure the role writes the covered addresses back to the node with `--public-ips` and still fails. #7502 builds it in `site.yml`, task "Write the covered addresses back to the nym-node config", after "Keep the coverage error"; the first version set the error and skipped the announcement, with no write-back.
 
 - [ ] **Step 1: Write `announce_tls.yml`:** run `nym-node run --mode {{ mode }} -w --init-only --announce-wss-port {{ wss_port }}`, then read `/api/v1/gateway/client-interfaces/mixnet-websockets` and `/api/v1/host-information` from the running node and restart `nym-node` when it does not announce `wss_port` or the addresses of `ip_cert_addresses`. A checksum of the config file around the command misses the `--public-ips` change that `config.yml` wrote earlier in the play, and a config that a failed init saved (built 2026-12-08). No `--help` probe: every supported `nym-node` knows `--announce-wss-port`.
 
@@ -312,25 +312,25 @@ Changed on 2026-12-08: this task added validator-client methods for the v4 route
 
 ### Task 9: Topology builds the ordered listener list
 
-Changed on 2026-12-08: the first version of this task added `EntryDetails::wss_covered_ips` and `TryFrom<&SkimmedNodeV3> for RoutingNode`, and took `wss://<ip>` only for an address in both `ip_addresses` and `wss_covered_ips`. The second version (built in #7503 at `3564e289b8`) returned two slots from `ws_entry_address_with_fallback` and `wss_entry_address_with_fallback`, on one address picked with `prefer_ipv6`. Both are replaced by one ordered list (the design's "Client connection order across the phases").
+Changed on 2026-12-08: the first version of this task added `EntryDetails::wss_covered_ips` and `TryFrom<&SkimmedNodeV3> for RoutingNode`, and took `wss://<ip>` only for an address in both `ip_addresses` and `wss_covered_ips`. The second version (the first build of #7503) returned two slots from `ws_entry_address_with_fallback` and `wss_entry_address_with_fallback`, on one address picked with `prefer_ipv6`. Both are replaced by one ordered list (the design's "Client connection order across the phases").
 
 **Files:**
-- Modify: `common/topology/src/node.rs` (at `3564e289b8`: `:85-112` address choice, `:114-133` and `:142-193` the two functions, tests from `:284`)
+- Modify: `common/topology/src/node.rs` (the address choice, the two-slot functions and their tests)
 
 **Interfaces:**
 - Consumes: `RoutingNode::ip_addresses`, `EntryDetails::hostname`, `EntryDetails::clients_ws_port`, `EntryDetails::clients_wss_port`, as today.
-- Produces (names to be written): an `AddressFamily` enum with `Ipv4Only` (default), `Ipv4AndIpv6` and `Ipv6Only`, and one function on `RoutingNode` that returns the ordered list of listener URLs for `(address_family, no_hostname, must_use_tls, include_plain_ws)`. It replaces `ws_entry_address_with_fallback` and `wss_entry_address_with_fallback` for client listeners. `include_plain_ws` is true during the transition and false after phase 5.
+- Produces, as built in #7503 on `feature/nginx-mlkem-phase-2-rust`: the enum `AddressFamily` with `Ipv4Only` (default), `Ipv4AndIpv6` and `Ipv6Only` (names `ipv4-only`, `ipv4-and-ipv6`, `ipv6-only`), the struct `ListenerOptions { address_family, no_hostname, plain_ws }`, and `RoutingNode::entry_listeners(options)`, which returns the ordered list of listener URLs. The constant `PLAIN_WS_LISTENERS_PERMITTED` (true during the transition, false after phase 5) sets `plain_ws`; `must_use_tls` sets it to false. `entry_listeners` replaces `ws_entry_address_with_fallback` and `wss_entry_address_with_fallback` for client listeners. The legacy helpers `ws_entry_address` and `ws_entry_address_no_tls` with `prefer_ipv6` stay for the nym-api monitor until phase 4.
 
 Rules:
 
-- `<IPv4>` is the first announced IPv4 address and `<IPv6>` the first announced IPv6 address. The function selects by family, not `ip_addresses.first()` (`node.rs:92` at `3564e289b8`).
+- `<IPv4>` is the first announced IPv4 address and `<IPv6>` the first announced IPv6 address. The function selects by family, not `ip_addresses.first()` as the two-slot version did.
 - During the transition: `IPv4 only` gives `wss://<IPv4>`, `wss://<hostname>`, `ws://<IPv4>`, `ws://<hostname>`. `IPv4 and IPv6` gives `wss://[<IPv6>]`, `wss://<IPv4>`, `wss://<hostname>`, `ws://[<IPv6>]`, `ws://<IPv4>`, `ws://<hostname>`. `IPv6 only` gives `wss://[<IPv6>]`, `wss://<hostname>`, `ws://[<IPv6>]`, `ws://<hostname>`. Without `include_plain_ws` the `ws://` entries go.
-- The hostname comes after the IP addresses in the `ws://` part too. At `3564e289b8` the code puts `ws://<hostname>` first (`node.rs:117-119`, `:175-190`); that changes.
+- The hostname comes after the IP addresses in the `ws://` part too. The two-slot version put `ws://<hostname>` first.
 - `wss://` entries use `wss_port` and `ws://` entries `ws_port`. Format with `SocketAddr::new(ip, port)`, so IPv6 has brackets.
 - An entry is left out when the gateway does not announce it: no address of that family, no `wss_port` (no `wss://` entries), no hostname. `no_hostname` drops the hostname entries. `must_use_tls` drops the `ws://` entries.
 - An empty list when the node has no `entry`.
 
-- [ ] **Step 1: Write the failing tests** in `node.rs`, all to be written. A gateway helper with `ips: Vec<IpAddr>`, `hostname: Option<&str>`, `wss_port: Option<u16>`. Node A: ips `[1.2.3.4, 2001:db8::1]`, hostname `gateway.example`, wss 9001, ws 9000. Node B: ips `[1.2.3.4]`, no hostname, no wss.
+- [ ] **Step 1: Write the failing tests** in `node.rs`. Built in #7503 under other names: `entry_listeners_follow_the_order_table` holds the rows of the order table, with `entry_listeners_for_nymvpn_mixnet_mode`, `entry_listeners_do_not_depend_on_the_announced_address_order`, `entry_listeners_use_the_first_announced_address_of_each_family`, `entry_listeners_without_a_wss_port_have_only_ws_entries`, `entry_listeners_of_a_hostless_gateway_have_only_ip_entries`, `entry_listeners_of_a_node_without_entry_details_are_empty`, `listener_rank_applies_the_options` and `address_family_parses_and_prints_the_same_names`. The table below is the plan. A gateway helper with `ips: Vec<IpAddr>`, `hostname: Option<&str>`, `wss_port: Option<u16>`. Node A: ips `[1.2.3.4, 2001:db8::1]`, hostname `gateway.example`, wss 9001, ws 9000. Node B: ips `[1.2.3.4]`, no hostname, no wss.
 
 | Test | Node | Arguments | Expected list |
 |---|---|---|---|
@@ -345,7 +345,7 @@ Rules:
 | `no_wss_port_gives_only_ws_entries` | B | `Ipv4Only`, plain ws | `ws://1.2.3.4:9000` |
 | `hostname_gateway_tries_the_ip_first` | A | `Ipv4Only`, plain ws | the first entry is `wss://1.2.3.4:9001`, the second `wss://gateway.example:9001` |
 
-These replace the tests of `3564e289b8` (`hostless_gateway_with_wss_port_uses_wss_ip_with_ws_ip_fallback`, `hostname_gateway_with_wss_port_uses_wss_ip_with_wss_hostname_fallback`, `no_hostname_uses_wss_ip_with_ws_ip_fallback`, `wss_ip_follows_ipv6_preference_with_brackets`, `without_wss_port_or_hostname_uses_ws_ips`, `tls_only_uses_wss_ip_with_wss_hostname_fallback`, `tls_only_with_no_hostname_uses_only_wss_ip`, `tls_only_without_wss_port_has_no_listener`).
+These replace the tests of the two-slot version (`hostless_gateway_with_wss_port_uses_wss_ip_with_ws_ip_fallback`, `hostname_gateway_with_wss_port_uses_wss_ip_with_wss_hostname_fallback`, `no_hostname_uses_wss_ip_with_ws_ip_fallback`, `wss_ip_follows_ipv6_preference_with_brackets`, `without_wss_port_or_hostname_uses_ws_ips`, `tls_only_uses_wss_ip_with_wss_hostname_fallback`, `tls_only_with_no_hostname_uses_only_wss_ip`, `tls_only_without_wss_port_has_no_listener`).
 
 - [ ] **Step 2: Run them.** `cargo test -p nym-topology -- node::tests`. Expected: compile errors.
 
@@ -365,20 +365,20 @@ git commit -m "topology: build the ordered listener list from the address family
 
 ### Task 10: `GatewayListeners` becomes an ordered list, with a connect loop, a timeout for each entry, the wasm path and storage
 
-Changed on 2026-12-08. The first version of this task added a third slot, `tls_fallback`, with a store migration. The second version (2026-12-07, built in #7503) kept the two slots `primary` and `fallback` and only added `connection_falls_back_when_the_primary_refuses` (`common/client-libs/gateway-client/src/client/tests.rs` at `3564e289b8`). This version replaces the two slots with a list of up to six entries.
+Changed on 2026-12-08. The first version of this task added a third slot, `tls_fallback`, with a store migration. The second version (2026-12-07, built in #7503) kept the two slots `primary` and `fallback` and only added `connection_falls_back_when_the_primary_refuses` (`common/client-libs/gateway-client/src/client/tests.rs`). This version replaces the two slots with a list of up to six entries.
 
 **Files:**
-- Modify: `common/client-libs/gateway-client/src/client/mod.rs` (`GatewayListeners` at `:71-75`, the wasm `establish_connection` at `:224-235` at `3564e289b8`)
-- Modify: `common/client-libs/gateway-client/src/client/websockets.rs` (`:73`, `:88-94`, `:134-166`)
-- Modify: `common/client-core/gateways-storage/src/types.rs` (`:205-250`), `gateways-storage/src/backend/fs_backend/manager.rs` (`:168`, `:190`), a new migration in `fs_gateways_migrations/`, the `.sqlx` data, `common/wasm/client-core/src/storage/types.rs` (`:75-92`), `common/client-core/src/init/types.rs` (`InitResults`, `:362-395`)
+- Modify: `common/client-libs/gateway-client/src/client/mod.rs` (`GatewayListeners` moves to a new `client/listeners.rs`; the wasm `establish_connection`)
+- Modify: `common/client-libs/gateway-client/src/client/websockets.rs` (`connect_async_with_fallback` becomes `connect_to_listeners`), `client/config.rs` (the connect limits)
+- Modify: `common/client-core/gateways-storage/src/types.rs`, `gateways-storage/src/backend/fs_backend/manager.rs`, a new migration in `fs_gateways_migrations/` (built: `20261208120000_add_additional_listeners.sql`), `common/wasm/client-core/src/storage/types.rs`, `common/client-core/src/init/types.rs` (`InitResults`)
 - Test: `common/client-libs/gateway-client/src/client/tests.rs`
 
-**Interfaces (names to be written):**
-- `GatewayListeners`: an ordered list of up to six `Url`s, with a constructor that rejects an empty list.
-- A connect timeout for each entry that covers the TCP connect, the TLS handshake and the WebSocket upgrade. A timeout is an error, so the client goes to the next entry. A shorter limit for IPv6 entries, used with `Ipv4AndIpv6`. The values are to be measured: with the default setting NymVPN mixnet mode has two entries during the transition, and both connects plus the registration messages must fit inside the 8 second start limit of NymVPN (`nym-registration-client/src/builder/mod.rs:56-60` at `3564e289b8`).
-- Storage: entries 1 and 2 stay in `gateway_listener` and `fallback_listener`; entries 3 to 6 go into a new nullable column (name to be written), so an older binary still reads a valid pair. `fallback_listener` keeps one URL, because an older binary breaks on more than one (`gateways-storage/src/types.rs:233-242`). A stored list is read back through the current setting and phase rule.
+**Interfaces (as built in #7503 on `feature/nginx-mlkem-phase-2-rust`):**
+- `GatewayListeners` in `client/listeners.rs`: an ordered list of up to six `Url`s (`MAX_ENTRIES = 6`); `GatewayListeners::new` rejects an empty list. `primary()` and `fallback()` return entries 1 and 2 for the storage columns, `additional()` entries 3 to 6.
+- A connect timeout for each entry that covers the TCP connect, the TLS handshake and the WebSocket upgrade. A timeout is an error, so the client goes to the next entry. A shorter limit for IPv6 entries, used only when the list also has an IPv4 entry. Built values: `DEFAULT_LISTENER_CONNECT_TIMEOUT` 3 s and `DEFAULT_IPV6_LISTENER_CONNECT_TIMEOUT` 1.5 s (`client/config.rs`), chosen so that with the default setting the two entries of NymVPN mixnet mode during the transition (6 s) fit inside the 8 second start limit of NymVPN (`nym-registration-client/src/builder/mod.rs`). The values are starting values; measure them on the network.
+- Storage: entries 1 and 2 stay in `gateway_listener` and `fallback_listener`; entries 3 to 6 go into the new nullable column `additional_listeners` (one TEXT value, URLs separated by spaces), so an older binary still reads a valid pair. The native store runs its migrations with `set_ignore_missing(true)`, so an older binary also opens a database that a newer binary migrated. `fallback_listener` keeps one URL, because an older binary breaks on more than one (`gateways-storage/src/types.rs:233-242`). A stored list is read back through the current setting and phase rule. That rule only removes entries: a wider setting adds no entry until the stored gateway is refreshed.
 
-- [ ] **Step 1: Write the failing tests** in `tests.rs`, to be written. Keep `connection_falls_back_when_the_primary_refuses`.
+- [ ] **Step 1: Write the failing tests** in `tests.rs`. Keep `connection_falls_back_when_the_primary_refuses`. Built in #7503 as `a_certificate_rejection_moves_to_the_next_entry`, `an_entry_that_times_out_moves_to_the_next_entry` and `every_failed_entry_is_reported_when_none_connects`; the table below is the plan.
 
 | Test | List | Assert |
 |---|---|---|
@@ -388,7 +388,7 @@ Changed on 2026-12-08. The first version of this task added a third slot, `tls_f
 | `certificate_failure_moves_to_ws_for_a_no_hostname_client` | `wss://127.0.0.1:<self-signed>`, `ws://` fake gateway | `Ok` |
 | `every_entry_fails` | two closed ports | `Err` with the last error |
 
-In `gateways-storage`, to be written: `a_list_of_six_round_trips`, `an_old_row_reads_as_a_list_of_two`, and `a_new_row_keeps_a_valid_pair_for_an_old_binary` (the two old columns hold entries 1 and 2).
+In `gateways-storage` (built in `fs_backend/mod.rs` as `six_listeners_round_trip_through_sqlite`, which also checks that the two old columns hold entries 1 and 2, and `a_row_written_without_additional_listeners_loads_as_its_pair`): a list of six round-trips, an old row reads as a list of two, and a new row keeps a valid pair for an old binary.
 
 - [ ] **Step 2: Run them.** `cargo test -p nym-gateway-client -- connection certificate entry` and `cargo test -p nym-client-core-gateways-storage`. Expected: compile errors.
 
@@ -411,17 +411,17 @@ git commit -m "gateway-client: an ordered listener list with a connect timeout f
 Changed on 2026-12-08: the first version of this task fetched nodes through the v4 methods of Task 8 and added `NymTopology::add_skimmed_nodes_v3`. Both are removed. The second version used the two slots. Clients fetch nodes as today.
 
 **Files:**
-- Modify: `common/client-core/src/init/types.rs` (`from_topology_node`, `:40-91` at `3564e289b8`; it holds the constant `prefer_ipv6 = false` at `:46`), its callers `common/client-core/src/init/mod.rs:79`, `:87`, `:95`, `:241`, and `common/client-core/src/init/helpers.rs` (`is_wss()`, `clients_address`)
+- Modify: `common/client-core/src/init/types.rs` (`from_topology_node`, which held the constant `prefer_ipv6 = false`), its callers `common/client-core/src/init/mod.rs:79`, `:87`, `:95`, `:241`, and `common/client-core/src/init/helpers.rs` (`is_wss()`, `clients_address`)
 - Modify: the client configuration types, the SDK builder, the native client arguments, the wasm client options, `nym-registration-client/src/builder/config.rs`
 - Modify: `nym-api/src/network_monitor/monitor/sender.rs:64`, `nym-network-monitor-v3/nym-network-monitor-route-client/src/session.rs:63-74`, `:405` (they build `GatewayListeners`)
 
-**Interfaces (names to be written):**
-- The `address family` setting with the default `IPv4 only`, in each place listed above. NymVPN keeps `no_hostname(true)` (`nym-registration-client/src/builder/config.rs:174` at `3564e289b8`).
+**Interfaces (as built in #7503 on `feature/nginx-mlkem-phase-2-rust`):**
+- The `address family` setting (`AddressFamily`) with the default `IPv4 only`, in each place listed above except the wasm client options: the wasm client uses `AddressFamily::default()`, and the option comes in a later change. NymVPN keeps `no_hostname(true)` (`nym-registration-client/src/builder/config.rs`, field `address_family` of `MixnetClientConfig`).
 - `from_topology_node` takes the setting in place of `prefer_ipv6` and builds `GatewayListeners` from the Task 9 list. It rejects a gateway whose list is empty (`UnsupportedWssProtocol` with `must_use_tls`).
 - `ConnectableGateway::is_wss` returns whether the gateway announces a WSS port, with or without a hostname. On `develop`, commit `508ca5bf9a` made `is_wss()` need a hostname (test `tls_filter_drops_a_gateway_without_a_hostname`); after the rebase that test changes.
 - `clients_address` (`init/helpers.rs:71-73`) uses the `wss://` entry for the latency measurement when the gateway announces a WSS port.
 
-- [ ] **Step 1: Write the failing tests** in `common/client-core/src/init/types.rs`, to be written: one for each row of the order table through `from_topology_node`, `must_use_tls_rejects_a_gateway_without_wss`, and `a_stored_list_follows_the_current_setting`. `must_use_tls_selects_wss_ip_with_wss_hostname_fallback` (at `3564e289b8`) becomes the `must_use_tls` row of the list.
+- [ ] **Step 1: Write the failing tests** in `common/client-core/src/init/types.rs`: one for each row of the order table through `from_topology_node`, `must_use_tls_rejects_a_gateway_without_wss`, and `a_stored_list_follows_the_current_setting`. `must_use_tls_selects_wss_ip_with_wss_hostname_fallback` of the two-slot version becomes the `must_use_tls` row of the list. Built in #7503 as `the_default_selection_follows_the_transition_order`, `must_use_tls_leaves_out_the_ws_entries`, `must_use_tls_without_a_wss_port_is_unsupported`, `no_hostname_with_the_default_gives_the_nymvpn_pair`, `stored_listeners_follow_a_changed_address_family`, `stored_ws_entries_go_when_plain_ws_is_not_permitted` and `stored_listeners_of_another_family_leave_nothing`.
 
 - [ ] **Step 2: Run them.** `cargo test -p nym-client-core -- init::types`. Expected: FAIL.
 
@@ -451,11 +451,11 @@ git commit -m "clients: the address family setting and the ordered listener list
 **Interfaces:**
 - Consumes: the lego commands recorded in Task 3, and `install_lego` (Task 4).
 
-- [ ] **Step 1: Write the failing test** in `db/tests.rs`, `test_scraper_node_info_contact_addresses_https_ports_and_ipv6`: hosts `["1.1.1.1", "2001:db8::1"]`, no custom port. Assert the list contains `https://1.1.1.1:8443`, `https://1.1.1.1`, `http://[2001:db8::1]:8080` and `https://[2001:db8::1]:8443`, and that `https://1.1.1.1:8443` comes before `https://1.1.1.1`. The test exists at `3564e289b8` with the old order (443 first); its order assertion changes (decided 2026-12-08).
+- [ ] **Step 1: Write the failing test** in `db/tests.rs`, `test_scraper_node_info_contact_addresses_https_ports_and_ipv6`: hosts `["1.1.1.1", "2001:db8::1"]`, no custom port. Assert the list contains `https://1.1.1.1:8443`, `https://1.1.1.1`, `http://[2001:db8::1]:8080` and `https://[2001:db8::1]:8443`, and that `https://1.1.1.1:8443` comes before `https://1.1.1.1`. The first build of #7503 had this test with the old order (443 first); #7503 changes its order assertion (decided 2026-12-08).
 
 - [ ] **Step 2: Run it.** `cargo test -p nym-node-status-api test_scraper_node_info_contact_addresses_https`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** in `contact_addresses`: wrap a host that parses as `Ipv6Addr` in brackets, and add `https://{host}:{DEFAULT_NYM_NODE_HTTPS_PROXY_PORT}` directly before `https://{host}`. Add `pub const DEFAULT_NYM_NODE_HTTPS_PROXY_PORT: u16 = 8443;` next to `DEFAULT_NYM_NODE_HTTP_PORT` in `common/network-defaults/src/constants.rs`; the name does not say WireGuard, because every node serves its HTTPS site on 8443. No node announces its HTTPS port, so the scraper always tries 8443 first and keeps 443 for nodes that have not moved yet. At `3564e289b8` the code has the literal `8443` after `https://{host}` and a comment about WireGuard gateways; both change.
+- [ ] **Step 3: Implement** in `contact_addresses`: wrap a host that parses as `Ipv6Addr` in brackets, and add `https://{host}:{DEFAULT_NYM_NODE_HTTPS_PROXY_PORT}` directly before `https://{host}`. Add `pub const DEFAULT_NYM_NODE_HTTPS_PROXY_PORT: u16 = 8443;` next to `DEFAULT_NYM_NODE_HTTP_PORT` in `common/network-defaults/src/constants.rs`; the name does not say WireGuard, because every node serves its HTTPS site on 8443. No node announces its HTTPS port, so the scraper always tries 8443 first and keeps 443 for nodes that have not moved yet. The first build of #7503 had the literal `8443` after `https://{host}` and a comment about WireGuard gateways; #7503 replaces both.
 
 - [ ] **Step 4: Run the test, then fmt, clippy, tests**
 
@@ -465,7 +465,7 @@ cargo clippy -p nym-node-status-api --all-targets -- -D warnings
 cargo test -p nym-node-status-api
 ```
 
-- [ ] **Step 5: Scripts.** `setup-nginx-proxy-wss.sh` no longer requires `HOSTNAME`. It follows the role's path on every node: `install_lego` (Task 4), the port 80 vhost with `/var/www/nym-ip`, the lego command of Task 3 under `flock /run/lock/lego.lock` with the IPv4-only retry, and the lego renewal units of Task 3. The coverage check counts the `public_ips` of the nym-node config as well as `PUBLIC_IP` and `PUBLIC_IPV6`. When the certificate exists and does not cover every announced address, the script writes the covered addresses back with `--public-ips` when the config has a WSS port, prints the error and exits non-zero; it does not announce `wss_port` in that run. On success it writes `--public-ips` with all addresses and `--announce-wss-port 9001`, and restarts a running `nym-node` only when the node API does not announce them yet. `nym-node-install.sh` keeps a `PUBLIC_IP` from `env.sh` and stops with an error when it finds no IPv4 address (built 2026-12-08). Only `setup-nginx-proxy-wss.sh` announces WSS: remove the `IP_CERT` and `WSS_FLAGS` block and the two `"${WSS_FLAGS[@]}"` lines from `nym-node-install.sh` (`:277-295` at `a93eea58d0`; decided 2026-12-08). Check: `bash -n` and `shellcheck` on both files, then a run on a fresh Ubuntu 24.04 host and on a fresh Debian 13 host, each followed by `tests/acceptance/phase2.sh`.
+- [ ] **Step 5: Scripts.** `setup-nginx-proxy-wss.sh` no longer requires `HOSTNAME`. It follows the role's path on every node: `install_lego` (Task 4), the port 80 vhost with `/var/www/nym-ip`, the lego command of Task 3 under `flock /run/lock/lego.lock` with the IPv4-only retry, and the lego renewal units of Task 3. The coverage check counts the `public_ips` of the nym-node config as well as `PUBLIC_IP` and `PUBLIC_IPV6`. When the certificate exists and does not cover every announced address, the script writes the covered addresses back with `--public-ips` when the config has a WSS port, prints the error and exits non-zero; it does not announce `wss_port` in that run. On success it writes `--public-ips` with all addresses and `--announce-wss-port 9001`, and restarts a running `nym-node` only when the node API does not announce them yet. `nym-node-install.sh` keeps a `PUBLIC_IP` from `env.sh` and stops with an error when it finds no IPv4 address (built 2026-12-08). Only `setup-nginx-proxy-wss.sh` announces WSS: remove the `IP_CERT` and `WSS_FLAGS` block and the two `"${WSS_FLAGS[@]}"` lines from `nym-node-install.sh` (decided 2026-12-08; #7502 removes them on `feature/nginx-mlkem-phase-2-ops`). Check: `bash -n` and `shellcheck` on both files, then a run on a fresh Ubuntu 24.04 host and on a fresh Debian 13 host, each followed by `tests/acceptance/phase2.sh`.
 
 - [ ] **Step 6: Docs.** `proxy-configuration.mdx`: a how-to section "Get a certificate without a domain name", with the heading anchor `[#get-a-certificate-without-a-domain-name]` (Tasks 13 and 14 link to it), with the requirements (port 80 reachable on every address in the certificate; outgoing HTTPS to github.com for the lego download), where the lego binary comes from and how it is verified, the manual commands, the renewal timer, the check that the certificate covers every announced address, and `--announce-wss-port`. `ansible.mdx`: the variables `public_ipv6`, `lego_version` and `lego_sha256`, and the table "Gateway OS" from the design's "Upgrade paths" section. Both pages keep `diataxis: how-to` and hold commands only: the reasons live in the explanation page of Task 14, and each new section links to it (`/operators/nodes/nym-node/configuration/ip-certificates`). Verify with the commands of Task 14, step 5.
 
@@ -597,7 +597,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://<IP>/.well-known/acme-challenge/
 
 Expected output: the same bullets as the manual tab. Run the commands against the Task 5 host first and write what they printed.
 
-Closing paragraph after `</Steps>`, the sentence of the built snippet (`ip-certificate-upgrade-ansible.mdx:41` at `a93eea58d0`): a failed `lego` download or checksum check stops the play for that host before the `nginx` configuration changes, and the roles after `nginx` do not run on that host. Run the playbook again. The `base` and `nym` roles run before `nginx`, so the guide does not say that the node is unchanged.
+Closing paragraph after `</Steps>`, the sentence of the built snippet (`ip-certificate-upgrade-ansible.mdx` on `feature/nginx-mlkem-phase-2-ops`): a failed `lego` download or checksum check stops the play for that host before the `nginx` configuration changes, and the roles after `nginx` do not run on that host. Run the playbook again. The `base` and `nym` roles run before `nginx`, so the guide does not say that the node is unchanged.
 
 - [ ] **Step 7: Wire the snippets into `changelog.mdx` and update the ports snippet.**
 

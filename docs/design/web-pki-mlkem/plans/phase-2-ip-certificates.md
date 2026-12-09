@@ -639,10 +639,10 @@ bash -n scripts/nym-node-setup/setup-nginx-proxy-wss.sh scripts/nym-node-setup/q
 shellcheck scripts/nym-node-setup/setup-nginx-proxy-wss.sh scripts/nym-node-setup/quic_bridge_deployment.sh
 grep -c "import IpCertificate" documentation/docs/content/operators/changelog.mdx
 grep -n "^## " documentation/docs/content/operators/changelog.mdx | head -1
-grep -rn "SUPPLIED DURING BUILDING\|NYM_NODE_VERSION\|CLIENT_RELEASE\|LEGO_VERSION" documentation/docs/content/operators documentation/docs/components/operators/snippets
+grep -rn -e "SUPPLIED DURING BUILDING" -e "NYM_NODE_VERSION" -e "CLIENT_RELEASE" -e "lego renew" -e "--dynamic" documentation/docs/content/operators documentation/docs/components/operators/snippets
 ```
 
-Expected: no output from `bash -n` and `shellcheck`; `3`; the line `## IP Address Certificates: WSS Without a Domain Name [#ip-address-certificates]`; and no line from the last `grep` once the release values are in. A line from the last `grep` before the release is a value that is still to be supplied: list each one in the commit message. Then run the docs verification of Task 14, step 5. Expected: the results that step gives.
+Expected: no output from `bash -n` and `shellcheck`; `3`; the line `## IP Address Certificates: WSS Without a Domain Name [#ip-address-certificates]`; and no line from the last `grep` once the release values are in. A line from the last `grep` before the release is a value that is still to be supplied, or lego 4 command text (`lego renew`, `--dynamic`) that the lego 5 command line replaces: list each one in the commit message. The pattern does not match the script variable `LEGO_VERSION`, which the Ansible page names on purpose. Then run the docs verification of Task 14, step 5. Expected: the results that step gives.
 
 - [ ] **Step 9: Commit**
 

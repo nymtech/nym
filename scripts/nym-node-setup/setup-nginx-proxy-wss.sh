@@ -525,6 +525,10 @@ lego_order() {
   # ignores -d; --force-cert-domains makes it order a certificate for the -d addresses
   local args=("${LEGO_ARGS[@]}" --no-random-sleep --force-cert-domains) address
   for address in "$@"; do args+=(-d "${address}"); done
+  # a timer run holds the lock during its random delay, which can last several minutes
+  if ! flock -n "${LEGO_LOCK}" true; then
+    echo "Waiting for the lego lock ${LEGO_LOCK}: another lego run (for example lego-renew.service) holds it. This can take several minutes."
+  fi
   flock "${LEGO_LOCK}" "${LEGO_BIN}" run "${args[@]}"
 }
 

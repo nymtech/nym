@@ -18,11 +18,9 @@ test_hostname=gw.nymtls.test
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 
-# the VM's address in QEMU user networking, and an address in its IPv6 prefix that no host
-# holds, so that an http-01 challenge for it fails
-ipv4=10.0.2.15
+# an address in the VM's IPv6 prefix that no host holds, so that an http-01 challenge for
+# it fails
 unreachable_ipv6=fec0::dead:beef
-acme_server=https://localhost:14000/dir
 lego_version=5.9.0
 
 if [[ $# -gt 0 ]]; then distros=("$@"); else distros=(debian-13 ubuntu-24.04); fi

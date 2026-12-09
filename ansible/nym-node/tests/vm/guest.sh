@@ -239,12 +239,13 @@ reset() {
   acme_config
 }
 
-# run setup-nginx-proxy-wss.sh the way the docs tell operators to
+# run setup-nginx-proxy-wss.sh the way the docs tell operators to, with the VM's address and
+# Pebble for the IP address certificate; arguments NAME=VALUE override them
 run_script() {
   local script="$1"
   shift
   cd /root
-  env "$@" HOSTNAME="$TEST_HOSTNAME" EMAIL="$TEST_EMAIL" bash "$script"
+  env PUBLIC_IP=10.0.2.15 LEGO_SERVER="$ACME_SERVER" "$@" HOSTNAME="$TEST_HOSTNAME" EMAIL="$TEST_EMAIL" bash "$script"
 }
 
 # the HTTPS vhost and the port 80 redirect as the role and the script wrote them before the

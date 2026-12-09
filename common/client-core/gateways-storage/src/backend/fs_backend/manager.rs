@@ -9,11 +9,22 @@ use crate::{
     RawGatewayPublishedData,
 };
 use sqlx::{
+    migrate::Migrator,
     sqlite::{SqliteAutoVacuum, SqliteSynchronous},
     ConnectOptions,
 };
 use std::path::Path;
 use tracing::{debug, error};
+
+/// The migrations of the gateway store.
+pub(crate) fn migrator() -> Migrator {
+    let mut migrator = sqlx::migrate!("./fs_gateways_migrations");
+    // a database that a newer binary migrated has migrations this binary does not know; without
+    // this the binary refuses to open it. The migrations keep the old columns valid for an older
+    // binary (`additional_listeners` leaves the listener pair in place)
+    migrator.set_ignore_missing(true);
+    migrator
+}
 
 #[derive(Debug, Clone)]
 pub struct StorageManager {
@@ -54,12 +65,9 @@ impl StorageManager {
                 StorageError::DatabaseConnectionError { source }
             })?;
 
-        sqlx::migrate!("./fs_gateways_migrations")
-            .run(&connection_pool)
-            .await
-            .inspect_err(|err| {
-                error!("Failed to initialize SQLx database: {err}");
-            })?;
+        migrator().run(&connection_pool).await.inspect_err(|err| {
+            error!("Failed to initialize SQLx database: {err}");
+        })?;
 
         debug!("Database migration finished!");
         Ok(StorageManager { connection_pool })

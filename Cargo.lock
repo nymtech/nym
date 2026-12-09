@@ -6344,7 +6344,7 @@ dependencies = [
 
 [[package]]
 name = "nym-api"
-version = "1.1.93"
+version = "1.1.94"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6658,7 +6658,7 @@ dependencies = [
 
 [[package]]
 name = "nym-cli"
-version = "1.1.90"
+version = "1.1.91"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6743,7 +6743,7 @@ dependencies = [
 
 [[package]]
 name = "nym-client"
-version = "1.1.90"
+version = "1.1.91"
 dependencies = [
  "bs58",
  "clap",
@@ -8379,7 +8379,7 @@ dependencies = [
 
 [[package]]
 name = "nym-network-monitor-agent"
-version = "1.1.2"
+version = "1.1.3"
 dependencies = [
  "anyhow",
  "arrayref",
@@ -8421,7 +8421,7 @@ dependencies = [
 
 [[package]]
 name = "nym-network-monitor-orchestrator"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8526,7 +8526,7 @@ dependencies = [
 
 [[package]]
 name = "nym-network-requester"
-version = "1.1.91"
+version = "1.1.92"
 dependencies = [
  "addr",
  "anyhow",
@@ -8575,7 +8575,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node"
-version = "1.45.0"
+version = "1.46.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -8747,7 +8747,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node-status-agent"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -9357,7 +9357,7 @@ dependencies = [
 
 [[package]]
 name = "nym-socks5-client"
-version = "1.1.90"
+version = "1.1.91"
 dependencies = [
  "bs58",
  "clap",
@@ -10199,7 +10199,7 @@ dependencies = [
 
 [[package]]
 name = "nymvisor"
-version = "0.1.55"
+version = "0.1.56"
 dependencies = [
  "anyhow",
  "bytes",

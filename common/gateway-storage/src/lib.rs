@@ -579,6 +579,16 @@ impl BandwidthGatewayStorage for GatewayStorage {
         Ok(())
     }
 
+    async fn remove_wireguard_peers_with_bandwidth_expired_before(
+        &self,
+        expired_before: OffsetDateTime,
+    ) -> Result<u64, GatewayStorageError> {
+        Ok(self
+            .wireguard_peer_manager
+            .remove_peers_with_bandwidth_expired_before(expired_before)
+            .await?)
+    }
+
     /// Update the stored PSK of the wireguard peer.
     ///
     /// # Arguments

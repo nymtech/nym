@@ -172,6 +172,13 @@ pub trait BandwidthGatewayStorage {
     async fn remove_wireguard_peer(&self, peer_public_key: &str)
     -> Result<(), GatewayStorageError>;
 
+    /// Remove every wireguard peer whose bandwidth expired before the given date.
+    /// Returns the number of removed peers.
+    async fn remove_wireguard_peers_with_bandwidth_expired_before(
+        &self,
+        expired_before: OffsetDateTime,
+    ) -> Result<u64, GatewayStorageError>;
+
     /// Update the stored PSK of the wireguard peer.
     ///
     /// # Arguments
@@ -519,6 +526,29 @@ pub mod mock {
         ) -> Result<(), GatewayStorageError> {
             self.write().await.wireguard_peers.remove(peer_public_key);
             Ok(())
+        }
+
+        async fn remove_wireguard_peers_with_bandwidth_expired_before(
+            &self,
+            expired_before: OffsetDateTime,
+        ) -> Result<u64, GatewayStorageError> {
+            let mut guard = self.write().await;
+            let expired: Vec<String> = guard
+                .wireguard_peers
+                .iter()
+                .filter(|(_, peer)| {
+                    guard
+                        .available_bandwidth
+                        .get(&peer.client_id)
+                        .and_then(|bw| bw.expiration)
+                        .is_some_and(|expiration| expiration < expired_before)
+                })
+                .map(|(public_key, _)| public_key.clone())
+                .collect();
+            for public_key in &expired {
+                guard.wireguard_peers.remove(public_key);
+            }
+            Ok(expired.len() as u64)
         }
 
         async fn update_peer_psk(

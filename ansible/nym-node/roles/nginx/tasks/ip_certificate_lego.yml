@@ -47,6 +47,11 @@
 - name: Decide whether to request an IP address certificate
   set_fact:
     lego_covers_ipv4: "{{ nginx_lego_valid and ' does match certificate' in (lego_cert_checkip.results[0].stdout | default('')) }}"
+    # the certificate holds an address that is not in ip_cert_addresses (a removed address)
+    lego_holds_other: >-
+      {{ nginx_lego_valid and nginx_lego_ip_count | int >
+         (lego_cert_checkip.results | selectattr('stdout', 'defined')
+          | selectattr('stdout', 'search', ' does match certificate') | list | length) }}
     lego_needs_order: >-
       {{ not nginx_lego_valid
          or (lego_cert_checkip.results | rejectattr('stdout', 'search', ' does match certificate') | list | length > 0)
@@ -96,12 +101,16 @@
     - not lego_covers_ipv4 | bool
   notify: Reload nginx
 
+# a failed order is a failure unless the certificate holds exactly the IPv4 address and the
+# order only tried to add the IPv6 address. lego renews for the union of -d and the
+# addresses in the certificate, so a removed address that no longer answers the challenge
+# makes each renewal fail
 - name: Keep the lego result
   set_fact:
     lego_result: "{{ lego_request_ipv4 if (lego_request_ipv4 is not skipped) else lego_request }}"
   when:
     - lego_request is not skipped
-    - lego_request.rc == 0 or not lego_covers_ipv4 | bool
+    - lego_request.rc == 0 or not lego_covers_ipv4 | bool or lego_holds_other | bool
 
 - name: Report a failed request for all addresses
   debug:
@@ -112,11 +121,15 @@
     - lego_request is not skipped
     - lego_request.rc != 0
     - lego_covers_ipv4 | bool
+    - not lego_holds_other | bool
 
 # lego logs its errors to stdout
 - name: Keep the lego error
   set_fact:
-    lego_error: "{{ ((lego_result.stdout_lines | select('search', ' ERROR ') | list) + (lego_result.stderr_lines | default([]))) | join(' ') }}"
+    lego_error: >-
+      {{ 'The certificate still holds an address that the node no longer announces, so its renewal can fail. '
+         if (lego_holds_other | bool and lego_request_ipv4 is skipped) else '' }}{{
+         ((lego_result.stdout_lines | select('search', ' ERROR ') | list) + (lego_result.stderr_lines | default([]))) | join(' ') }}
   when:
     - lego_result is defined
     - lego_result.rc | default(0) != 0

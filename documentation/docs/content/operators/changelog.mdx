@@ -35,6 +35,103 @@ This page displays a full list of all the changes during our release cycle from 
 
 <VarInfo />
 
+## `v2026.24-kyoto`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.24-kyoto)
+- [`nym-node`](/operators/nodes/nym-node) version `1.46.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-12-09T14:02:27.716911206Z
+Build Version:      1.46.0
+Commit SHA:         31eb72ac48e8547ade0bc691d31ca78129251dc1
+Commit Date:        2026-12-09T11:46:17.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.98.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="info" emoji="ℹ️">
+Due to [new findings in cryptography](https://www.johndcook.com/blog/2026/12/05/dlp-attack/), Nym is working on changes for nginx and how certificates are handled. The upgrade of is coming out soon. 
+</Callout>
+
+<Callout>
+[**New bridges & setup:**](#nym-bridges-upgrade--implementation-guide) Follow the steps if you haven't yet.
+
+[**NIP-16 NTM upgrade:**](https://github.com/nymtech/nym/pull/7509) NIP-16 passed, please [rerun NTM](#ntm-and-bridges-server-upgrade) to update your WireGuard exit policy.
+</Callout>
+
+<Callout type="warning" emoji="⚠️">
+**Upgrading to this release, your `config.toml` is rewritten on the first restart!** 
+
+A `v15` migration adds `nyxd_fallback_urls` under `[nyx]`, used only by the chain watcher. If your `nyxd_urls` was `rpc.nymtech.net`, it moves back to blockstream and `rpc.nymtech.net` becomes the fallback. `--nyxd-urls` and `NYMNODE_NYXD` overrides are not migrated and still win. 
+
+Upside: the watcher now reads transaction results straight from the block event instead of racing the RPC node's indexer, so the recurring `could not obtain tx results for tx` noise in your logs should largely disappear ([\#7425](https://github.com/nymtech/nym/pull/7425)).
+</Callout>
+
+**A new `performance contract` goes live with this release.** It will start populating over the coming weeks. It is **not** used for anything yet — no rewarding, no rewarded-set selection. It is there to gather data, and we will say so clearly before that changes.
+
+If you want to start watching your own node in performance-contract land, a mini cheat sheet:
+
+| What you want to check | Endpoint |
+| :-- | :-- |
+| T&Cs, self-described, versions behind | `/v2/nym-nodes/annotation/<NODE_ID>` |
+| Your current config score | `/v2/nym-nodes/annotation/<NODE_ID>` |
+| The figures behind your **future** config score | `/v3/nym-nodes/performance/<NODE_ID>` |
+| The weights those figures are scored under | `/v3/nym-nodes/performance-weights` |
+
+The first two are unchanged. The `/v3` routes are new in this release and answer `404` until the `nym-api` you query has been upgraded.
+
+When this actually starts to matter I will put out a fuller cheat sheet on what to look at and where, since some fields on the older endpoints become redundant.
+
+### Features
+
+- [NMv3: additional liveness tests](https://github.com/nymtech/nym/pull/7471)
+
+- [Add the Vercel frontdoor to the mainnet nym-api](https://github.com/nymtech/nym/pull/7460)
+
+- [Support raw 256-bit keys for pemstore private key encryption](https://github.com/nymtech/nym/pull/7431)
+
+- [Per gateway keys](https://github.com/nymtech/nym/pull/7430)
+
+- [Use tx result from watcher events](https://github.com/nymtech/nym/pull/7425)
+
+- [Accept key passphrase in registration client builder config](https://github.com/nymtech/nym/pull/7422)
+
+- [Query signers concurrently in pseudorandom order to distribute the load more evenly](https://github.com/nymtech/nym/pull/7413)
+
+- [Nym API shared attestation driver](https://github.com/nymtech/nym/pull/7388)
+
+- [Nym API geolocation snapshot attestation](https://github.com/nymtech/nym/pull/7383)
+
+- [Nym API performance snapshot attestation](https://github.com/nymtech/nym/pull/7365)
+
+- [Nym API performance contract usage](https://github.com/nymtech/nym/pull/7351)
+
+- [NMv3: improved metrics](https://github.com/nymtech/nym/pull/7313)
+
+- [NMv3: performance contract submission](https://github.com/nymtech/nym/pull/7298)
+
+- [Attested performance contract client](https://github.com/nymtech/nym/pull/7224)
+
+- [Performance contract attested view](https://github.com/nymtech/nym/pull/7223)
+
+### Bugfix
+
+- [Clamp nym-node-status-api pagination size to prevent panic](https://github.com/nymtech/nym/pull/7467)
+
+- [Update bridges refresh logic](https://github.com/nymtech/nym/pull/7461)
+
+### Refactors & Maintenance
+
+- [Keep the DNS resolver state in one place](https://github.com/nymtech/nym/pull/7470)
+
+- [Shared crate pin bump, wasm-utils default features, unused workspace deps](https://github.com/nymtech/nym/pull/7443)
+
+
 ## Nym Bridges Upgrade & Implementation Guide
 
 <Callout>

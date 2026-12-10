@@ -16,7 +16,9 @@ use nym_bin_common::bin_info;
 use nym_gateway_requests::ClientRequest;
 use nym_wasm_client_core::client::base_client::storage::GatewaysDetailsStore;
 use nym_wasm_client_core::client::{
-    base_client::{BaseClientBuilder, ClientInput, ClientOutput, ClientState},
+    base_client::{
+        BaseClientBuilder, ClientInput, ClientOutput, ClientState, GatewayListenerRules,
+    },
     inbound_messages::InputMessage,
 };
 use nym_wasm_client_core::config::r#override::DebugWasmOverride;
@@ -188,7 +190,11 @@ impl NymClientBuilder {
         console_log!("Config: {:#?}", self.config);
 
         let base_builder =
-            BaseClientBuilder::<QueryReqwestRpcNyxdClient, _>::new(self.config.base, storage, None);
+            BaseClientBuilder::<QueryReqwestRpcNyxdClient, _>::new(self.config.base, storage, None)
+                .with_gateway_listener_rules(GatewayListenerRules {
+                    force_tls: self.force_tls,
+                    no_hostname: false,
+                });
 
         // if let Some(topology_provider) = maybe_topology_provider {
         //     base_builder = base_builder.with_topology_provider(topology_provider);

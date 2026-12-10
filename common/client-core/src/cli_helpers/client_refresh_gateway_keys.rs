@@ -6,7 +6,7 @@ use crate::cli_helpers::{CliClient, CliClientConfig};
 use crate::client::base_client::non_wasm_helpers::setup_fs_gateways_storage;
 use crate::client::key_manager::persistence::{OnDiskKeys, Passphrase};
 use crate::init::setup_gateway;
-use crate::init::types::GatewaySetup;
+use crate::init::types::{GatewaySetup, listener_options};
 use nym_crypto::asymmetric::ed25519;
 
 #[derive(clap::Args, Debug, Clone)]
@@ -39,8 +39,12 @@ where
     let details_store =
         setup_fs_gateways_storage(&paths.gateway_registrations, database_key).await?;
 
+    // a stored list without `ws://` already keeps TLS required, and these clients store no
+    // hostname rule, so only the address family setting applies
+    let address_family = config.core_config().debug.gateway_connection.address_family;
     let gateway_setup = GatewaySetup::RefreshKeys {
         gateway_id: common_args.gateway_id.map(|id| id.to_base58_string()),
+        listener_options: listener_options(false, false, address_family),
         #[cfg(unix)]
         connection_fd_callback: None,
     };

@@ -200,10 +200,8 @@ pub enum ClientCoreError {
         source: nym_gateway_client::client::GatewayListenersError,
     },
 
-    #[error(
-        "no stored listener of gateway {gateway_id} fits the current address family setting; select the gateway again"
-    )]
-    NoUsableStoredListener { gateway_id: String },
+    #[error("no listener of gateway {gateway_id} fits the current listener settings")]
+    NoUsableListener { gateway_id: String },
 
     #[error("node {id} ({identity}) does not support mixnet entry mode")]
     UnsupportedEntry { id: NodeId, identity: String },

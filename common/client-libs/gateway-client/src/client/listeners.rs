@@ -56,13 +56,14 @@ impl GatewayListeners {
         &self.primary
     }
 
-    pub fn fallback(&self) -> Option<&Url> {
-        self.others.first()
+    /// The entries after the first, in order.
+    pub fn others(&self) -> &[Url] {
+        &self.others
     }
 
-    /// Entries 3 to 6.
-    pub fn additional(&self) -> &[Url] {
-        self.others.get(1..).unwrap_or_default()
+    /// Whether the list has a plain `ws://` entry.
+    pub fn has_plain_ws(&self) -> bool {
+        self.entries().any(|listener| listener.scheme() == "ws")
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Url> {
@@ -130,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn listeners_keep_their_order_in_the_first_two_and_additional_slots() {
+    fn listeners_keep_their_order() {
         let listeners = GatewayListeners::new(urls(&[
             "wss://[2001:db8::1]:9001",
             "wss://1.2.3.4:9001",
@@ -141,21 +142,19 @@ mod tests {
 
         assert_eq!(listeners.primary().as_str(), "wss://[2001:db8::1]:9001/");
         assert_eq!(
-            listeners.fallback().map(Url::as_str),
-            Some("wss://1.2.3.4:9001/")
+            listeners.others(),
+            urls(&[
+                "wss://1.2.3.4:9001",
+                "wss://gateway.example:9001",
+                "ws://[2001:db8::1]:9000"
+            ])
         );
-        assert_eq!(
-            listeners.additional(),
-            urls(&["wss://gateway.example:9001", "ws://[2001:db8::1]:9000"])
-        );
-        assert_eq!(listeners.len(), 4);
     }
 
     #[test]
-    fn a_single_listener_has_no_fallback() {
+    fn a_single_listener_has_no_others() {
         let listeners = GatewayListeners::single("ws://1.2.3.4:9000".parse().unwrap());
-        assert_eq!(listeners.fallback(), None);
-        assert!(listeners.additional().is_empty());
+        assert!(listeners.others().is_empty());
     }
 
     #[test]
@@ -234,5 +233,16 @@ mod tests {
             listener_ip(&"wss://gateway.example:9001".parse().unwrap()),
             None
         );
+    }
+
+    #[test]
+    fn a_list_has_plain_ws_only_with_a_ws_entry() {
+        let tls_only =
+            GatewayListeners::new(urls(&["wss://1.2.3.4:9001", "wss://gateway.example:9001"]))
+                .unwrap();
+        assert!(!tls_only.has_plain_ws());
+        let mixed =
+            GatewayListeners::new(urls(&["wss://1.2.3.4:9001", "ws://1.2.3.4:9000"])).unwrap();
+        assert!(mixed.has_plain_ws());
     }
 }

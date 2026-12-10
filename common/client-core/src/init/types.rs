@@ -68,6 +68,34 @@ pub fn apply_listener_rules(
     GatewayListeners::new(kept).ok()
 }
 
+/// The listeners a client dials to connect to its stored gateway: the gateway's current topology
+/// entry under the current settings, so the list follows a changed address family setting and a
+/// changed gateway address. A stored list without a `ws://` entry means that the client registered
+/// with TLS required, so the list then has no `ws://` entry either. `None` when no listener of the
+/// entry fits the settings.
+pub fn connect_listeners(
+    stored: &GatewayListeners,
+    topology_node: &RoutingNode,
+    force_tls: bool,
+    no_hostname: bool,
+    address_family: AddressFamily,
+) -> Option<GatewayListeners> {
+    let must_use_tls = force_tls || !stored.has_plain_ws();
+    let options = listener_options(must_use_tls, no_hostname, address_family);
+    let listeners = topology_node
+        .entry_listeners(options)
+        .into_iter()
+        .filter_map(|raw_listener| {
+            Url::parse(&raw_listener)
+                .inspect_err(|err| {
+                    tracing::warn!("ignoring the malformed listener {raw_listener}: {err}")
+                })
+                .ok()
+        })
+        .collect();
+    GatewayListeners::new(listeners).ok()
+}
+
 impl SelectedGateway {
     pub fn from_topology_node(
         node: RoutingNode,
@@ -276,6 +304,9 @@ pub enum GatewaySetup {
         /// Optionally specify concrete gateway id. If none is selected, the current active gateway will be used.
         gateway_id: Option<String>,
 
+        /// The current listener rules, applied to the stored listeners before they are dialled.
+        listener_options: ListenerOptions,
+
         /// Callback useful for allowing initial connection to gateway
         #[cfg(unix)]
         connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
@@ -394,10 +425,8 @@ pub struct InitResults {
     pub encryption_key: String,
     pub gateway_id: String,
     pub gateway_listener: String,
-    pub fallback_listener: Option<String>,
-    /// Listeners 3 to 6.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub additional_listeners: Vec<String>,
+    /// The other listeners, in the order the client dials them.
+    pub fallback_listeners: Vec<String>,
     pub gateway_registration: OffsetDateTime,
     pub address: Recipient,
 }
@@ -409,25 +438,15 @@ impl InitResults {
         gateway: &RemoteGatewayDetails,
         registration: OffsetDateTime,
     ) -> Self {
+        let listeners = &gateway.published_data.listeners;
         Self {
             version: config.client.version.clone(),
             id: config.client.id.clone(),
             identity_key: address.identity().to_base58_string(),
             encryption_key: address.encryption_key().to_base58_string(),
             gateway_id: gateway.gateway_id.to_base58_string(),
-            gateway_listener: gateway.published_data.listeners.primary().to_string(),
-            fallback_listener: gateway
-                .published_data
-                .listeners
-                .fallback()
-                .map(|uri| uri.to_string()),
-            additional_listeners: gateway
-                .published_data
-                .listeners
-                .additional()
-                .iter()
-                .map(|uri| uri.to_string())
-                .collect(),
+            gateway_listener: listeners.primary().to_string(),
+            fallback_listeners: listeners.others().iter().map(Url::to_string).collect(),
             gateway_registration: registration,
             address,
         }
@@ -442,11 +461,7 @@ impl Display for InitResults {
         writeln!(f, "Encryption: {}", self.encryption_key)?;
         writeln!(f, "Gateway ID: {}", self.gateway_id)?;
         writeln!(f, "Gateway: {}", self.gateway_listener)?;
-        for listener in self
-            .fallback_listener
-            .iter()
-            .chain(&self.additional_listeners)
-        {
+        for listener in &self.fallback_listeners {
             writeln!(f, "Gateway fallback: {listener}")?;
         }
         write!(f, "Registered at: {}", self.gateway_registration)
@@ -559,6 +574,133 @@ mod tests {
                 AddressFamily::Ipv4Only
             )
             .unwrap(),
+            vec!["wss://1.2.3.4:9001/", "ws://1.2.3.4:9000/"]
+        );
+    }
+
+    fn connect_list(
+        stored: &[&str],
+        topology_node: &RoutingNode,
+        force_tls: bool,
+        no_hostname: bool,
+        address_family: AddressFamily,
+    ) -> Option<Vec<String>> {
+        connect_listeners(
+            &listeners(stored),
+            topology_node,
+            force_tls,
+            no_hostname,
+            address_family,
+        )
+        .map(|list| list.entries().map(Url::to_string).collect())
+    }
+
+    #[test]
+    fn the_connect_list_comes_from_the_topology_and_the_current_setting() {
+        // registered with IPv4 only, now set to IPv4 and IPv6: the IPv6 entries come back
+        assert_eq!(
+            connect_list(
+                &["wss://1.2.3.4:9001", "ws://1.2.3.4:9000"],
+                &gateway_node(Some(9001)),
+                false,
+                false,
+                AddressFamily::Ipv4AndIpv6,
+            )
+            .unwrap(),
+            vec![
+                "wss://[2001:db8::1]:9001/",
+                "wss://1.2.3.4:9001/",
+                "wss://gateway.example:9001/",
+                "ws://[2001:db8::1]:9000/",
+                "ws://1.2.3.4:9000/",
+                "ws://gateway.example:9000/",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_connect_list_follows_a_changed_gateway_address() {
+        assert_eq!(
+            connect_list(
+                &["wss://5.6.7.8:9001", "ws://5.6.7.8:9000"],
+                &gateway_node(Some(9001)),
+                false,
+                true,
+                AddressFamily::Ipv4Only,
+            )
+            .unwrap(),
+            vec!["wss://1.2.3.4:9001/", "ws://1.2.3.4:9000/"]
+        );
+    }
+
+    #[test]
+    fn a_stored_list_without_ws_keeps_tls_required() {
+        // what a client that registered with `force_tls` stored: one URL from an older client,
+        // or the whole list
+        for stored in [
+            &["wss://gateway.example:9001"][..],
+            &["wss://1.2.3.4:9001", "wss://gateway.example:9001"][..],
+        ] {
+            assert_eq!(
+                connect_list(
+                    stored,
+                    &gateway_node(Some(9001)),
+                    false,
+                    false,
+                    AddressFamily::Ipv4Only,
+                )
+                .unwrap(),
+                vec!["wss://1.2.3.4:9001/", "wss://gateway.example:9001/"]
+            );
+        }
+    }
+
+    #[test]
+    fn force_tls_leaves_out_the_ws_entries_of_the_topology() {
+        assert_eq!(
+            connect_list(
+                &["wss://1.2.3.4:9001", "ws://1.2.3.4:9000"],
+                &gateway_node(Some(9001)),
+                true,
+                true,
+                AddressFamily::Ipv4Only,
+            )
+            .unwrap(),
+            vec!["wss://1.2.3.4:9001/"]
+        );
+    }
+
+    #[test]
+    fn a_topology_entry_with_no_fitting_listener_gives_no_list() {
+        // the gateway dropped its WSS port, and the client requires TLS
+        assert_eq!(
+            connect_list(
+                &["wss://1.2.3.4:9001"],
+                &gateway_node(None),
+                false,
+                false,
+                AddressFamily::Ipv4Only,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn key_refresh_after_a_dual_stack_registration_dials_ipv4_on_an_ipv4_only_setting() {
+        // stored under `ipv4-and-ipv6`, refreshed under `ipv4-only` with `no_hostname`
+        let stored = listeners(&[
+            "wss://[2001:db8::1]:9001",
+            "wss://1.2.3.4:9001",
+            "ws://[2001:db8::1]:9000",
+            "ws://1.2.3.4:9000",
+        ]);
+        let applied = apply_listener_rules(
+            &stored,
+            listener_options(false, true, AddressFamily::Ipv4Only),
+        )
+        .unwrap();
+        assert_eq!(
+            applied.entries().map(Url::as_str).collect::<Vec<_>>(),
             vec!["wss://1.2.3.4:9001/", "ws://1.2.3.4:9000/"]
         );
     }

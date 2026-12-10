@@ -64,7 +64,10 @@ impl SessionGateway {
     fn listeners(&self, topology: &NymRouteProvider) -> anyhow::Result<GatewayListeners> {
         let node = self.routing_node(topology)?;
 
-        // the client's default gateway selection: no forced TLS, hostnames allowed, IPv4 only
+        // the client's default gateway selection: no forced TLS, hostnames allowed, IPv4 only.
+        // a route session measures mixnet routes, so it dials as a default client does; IPv6
+        // would mix a gateway's IPv6 faults into the route figures. The agent's gateway tests
+        // dial each gateway over IPv4 and IPv6 for reachability
         let SelectedGateway::Remote {
             gateway_listeners, ..
         } = SelectedGateway::from_topology_node(

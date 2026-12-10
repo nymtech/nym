@@ -18,12 +18,12 @@ use nym_client_core::client::base_client::storage::{
     Ephemeral, GatewaysDetailsStore, MixnetClientStorage,
 };
 use nym_client_core::client::base_client::BaseClientBuilder;
-use nym_client_core::client::base_client::{BaseClient, EventSender};
+use nym_client_core::client::base_client::{BaseClient, EventSender, GatewayListenerRules};
 use nym_client_core::client::key_manager::persistence::{KeyStore, KeyStoreError};
 use nym_client_core::config::{DebugConfig, ForgetMe, RememberMe, StatsReporting};
 use nym_client_core::error::ClientCoreError;
 use nym_client_core::init::helpers::gateways_for_init;
-use nym_client_core::init::types::{GatewaySelectionSpecification, GatewaySetup};
+use nym_client_core::init::types::{listener_options, GatewaySelectionSpecification, GatewaySetup};
 use nym_client_core::init::{refresh_gateway_published_data, setup_gateway};
 use nym_sphinx::addressing::nodes::NodeIdentity;
 use nym_task::ShutdownTracker;
@@ -797,6 +797,11 @@ where
 
         Ok(GatewaySetup::RefreshKeys {
             gateway_id: None,
+            listener_options: listener_options(
+                self.force_tls,
+                self.no_hostname,
+                self.config.debug_config.gateway_connection.address_family,
+            ),
             #[cfg(unix)]
             connection_fd_callback: self.connection_fd_callback.clone(),
         })
@@ -1002,7 +1007,11 @@ where
                 .with_wait_for_initial_topology(self.wait_for_initial_topology)
                 .with_forget_me(&self.forget_me)
                 .with_remember_me(&self.remember_me)
-                .with_nym_api_urls(self.config.network_details.nym_api_urls());
+                .with_nym_api_urls(self.config.network_details.nym_api_urls())
+                .with_gateway_listener_rules(GatewayListenerRules {
+                    force_tls: self.force_tls,
+                    no_hostname: self.no_hostname,
+                });
 
         if let Some(user_agent) = self.user_agent {
             base_builder = base_builder.with_user_agent(user_agent);

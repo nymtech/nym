@@ -117,11 +117,17 @@ impl FramingUnwrap<ClientMessage> for LpInboundPipeline {
 impl WireUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPipeline {}
 
 impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPipeline {
+    type Output = Vec<u8>;
+
     /// Hand the frame to whatever handles its kind.
     ///
     /// Every arm reports failure the same way, so a new [`ClientMessage`] variant is a new arm and a
     /// new [`processing`] module - see that module's docs.
-    fn process_unwrapped(&mut self, payload: TimedPayload, kind: ClientMessage) -> Option<Vec<u8>> {
+    fn process_unwrapped(
+        &mut self,
+        payload: TimedPayload,
+        kind: ClientMessage,
+    ) -> Option<Self::Output> {
         let processed = match kind {
             ClientMessage::Sphinx(_metadata) => {
                 // the metadata only carries key rotation info, which is irrelevant to clients

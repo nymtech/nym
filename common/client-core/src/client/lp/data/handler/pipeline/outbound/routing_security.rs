@@ -11,7 +11,7 @@
 //! [`prepare_chunk_for_lp`](FragmentPreparer::prepare_chunk_for_lp) with the classic path rather
 //! than writing route selection twice.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nym_lp_data::PipelinePayload;
 use nym_lp_data::clients::traits::RoutingSecurity;
@@ -28,8 +28,9 @@ where
     R: CryptoRng + Rng,
 {
     // the sphinx packet, plus the frame header naming the hop it is forwarded to
-    const OVERHEAD_SIZE: usize =
-        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE;
+    fn overhead_size(&self, _: &LpOutboundOptions) -> usize {
+        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE
+    }
 
     fn nb_frames(&self) -> usize {
         FRAMES_PER_SPHINX_PACKET
@@ -37,27 +38,26 @@ where
 
     /// Wrap one chunk in a sphinx packet ending at the recipient, and frame it for the gateway.
     ///
-    /// A chunk that cannot be routed comes out empty: the stage is infallible by contract, so an
-    /// empty payload is how it says nothing came of this one, and
-    /// [`to_frame`](nym_lp_data::common::traits::Framing::to_frame) drops it.
+    /// A chunk that cannot be routed comes to nothing.
     fn encrypt(
         &mut self,
-        input: PipelinePayload<LpOutboundOptions>,
-    ) -> PipelinePayload<LpOutboundOptions> {
-        let empty = |input: PipelinePayload<LpOutboundOptions>| {
-            PipelinePayload::new(input.data.timestamp, Vec::new(), input.options, input.dst)
+        input: Option<PipelinePayload<LpOutboundOptions>>,
+        _: Instant,
+    ) -> Vec<PipelinePayload<LpOutboundOptions>> {
+        let Some(input) = input else {
+            return Vec::new();
         };
 
         let Ok(fragment) =
             nym_sphinx::chunking::fragment::Fragment::try_from_bytes(&input.data.data)
                 .inspect_err(|err| warn!("LP outbound: our own chunk did not parse back: {err}"))
         else {
-            return empty(input);
+            return Vec::new();
         };
 
         let Some(topology) = self.topology_accessor.current_route_provider() else {
             warn!("LP outbound: no topology to route against yet");
-            return empty(input);
+            return Vec::new();
         };
 
         // a fresh route per fragment, so they do not travel together
@@ -70,22 +70,22 @@ where
                 )
             })
         else {
-            return empty(input);
+            return Vec::new();
         };
 
         let Ok(frame) = prepared
             .into_lp_frame()
             .inspect_err(|err| warn!("LP outbound: malformed sphinx packet: {err}"))
         else {
-            return empty(input);
+            return Vec::new();
         };
 
-        PipelinePayload::new(
+        vec![PipelinePayload::new(
             input.data.timestamp,
             frame.to_bytes(),
             input.options,
             input.dst,
-        )
+        )]
     }
 }
 

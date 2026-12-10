@@ -23,7 +23,7 @@
     cmd: >
       {{ nym_install_dir }}/nym-node run
       --mode {{ mode }}
-      --public-ips {{ public_ip }}{{ (',' ~ public_ipv6) if (public_ipv6 | default('') | length > 0) else '' }}
+      --public-ips {{ public_ip }}{{ (',' ~ public_ipv6_canonical | default(public_ipv6)) if (public_ipv6 | default('') | length > 0) else '' }}
       --http-bind-address {{ http_bind_address }}
       --mixnet-bind-address {{ mixnet_bind_address }}
       --location {{ location }}

@@ -180,14 +180,13 @@ EOF
   check 3a-second-run "$({ [ "$failed" == 0 ] && [[ "$(task 3a-second-run 'Request the IP address certificate for all addresses')" == skipping && "$after" == "$before" && "$(g renew_units)" == "$units" && "$(kv "$state" starts)" == "$n" ]]; } && echo 0 || echo 1)" \
     "failed=$failed request=$(task 3a-second-run 'Request the IP address certificate for all addresses') issued=$before->$after $state"
 
-  # 3b. the same IPv6 address in upper case and uncompressed: still no new order
-  write_inventory "$ipv6_noncanonical"
-  failed="$(play 3b-noncanonical)"
+  # 3b. the same IPv6 address in upper case and uncompressed, as an extra var, which set_fact
+  # cannot override: still no new order
+  failed="$(play 3b-noncanonical -e "public_ipv6=$ipv6_noncanonical")"
   after="$(issued)"
   state="$(g stub_state)"
   check 3b-noncanonical "$({ [ "$failed" == 0 ] && [[ "$(task 3b-noncanonical 'Request the IP address certificate for all addresses')" == skipping && "$after" == "$before" && "$(g renew_units)" == "$units" && "$(kv "$state" config_ips)" == "$ipv4,$ipv6" && "$(kv "$state" starts)" == "$n" ]]; } && echo 0 || echo 1)" \
-    "failed=$failed inventory=$ipv6_noncanonical request=$(task 3b-noncanonical 'Request the IP address certificate for all addresses') issued=$before->$after $state"
-  write_inventory "$ipv6"
+    "failed=$failed extra_var=$ipv6_noncanonical request=$(task 3b-noncanonical 'Request the IP address certificate for all addresses') issued=$before->$after $state"
 
   # 2. lego-renew.service: the unit, a run, a forced renewal, and a run while the lock is held
   units="$(g renew_units)"

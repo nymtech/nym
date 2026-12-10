@@ -180,44 +180,15 @@ pub async fn scrape_node(node: &ScraperNodeInfo) -> Result<InsertNodeScraperReco
     let client = build_client()?;
     let urls = node.contact_addresses();
 
-    let mut stats = None;
-    let mut error = None;
-    let mut tried_url_list = Vec::new();
-    let mut bridges = BridgeScrape::Unchecked;
+    let (stats, base_url) = first_packet_stats(&client, &urls).await?;
 
-    for url in urls {
-        let url_to_try = format!("{}{}", url.trim_end_matches('/'), PACKET_STATS_URL);
-        tried_url_list.push(url_to_try.clone());
-
-        // try to get stats
-        match client.get(&url_to_try).send().await {
-            Ok(response) => {
-                if let Some(node_stats) = parse_mixnet_stats(response.json().await?) {
-                    stats = Some(node_stats);
-                }
-            }
-            Err(e) => error = Some(anyhow!("{:?} ({})", tried_url_list, e)),
-        }
-
-        // Same contact URL that answered /stats: ask for published bridges
-        // (entry/exit only — mixnodes never store `gateways.bridges`).
-        if stats.is_some() {
-            if matches!(node.node_kind, ScrapeNodeKind::EntryExitNymNode { .. }) {
-                bridges = scrape_bridges(
-                    &client,
-                    url.trim_end_matches('/'),
-                    *node.node_kind.node_id(),
-                )
-                .await;
-            }
-            break;
-        }
-    }
-
-    let stats = stats.ok_or_else(|| {
-        let err_msg = error.map_or_else(|| "Unknown error".to_string(), |e| e.to_string());
-        anyhow::anyhow!("Failed to fetch packet stats from any URL: {}", err_msg)
-    })?;
+    // the same contact URL that answered /stats: ask for published bridges
+    // (entry/exit only, mixnodes never store `gateways.bridges`)
+    let bridges = if matches!(node.node_kind, ScrapeNodeKind::EntryExitNymNode { .. }) {
+        scrape_bridges(&client, base_url, *node.node_kind.node_id()).await
+    } else {
+        BridgeScrape::Unchecked
+    };
 
     let timestamp_utc = now_utc();
     let unix_timestamp = timestamp_utc.unix_timestamp();
@@ -230,6 +201,32 @@ pub async fn scrape_node(node: &ScraperNodeInfo) -> Result<InsertNodeScraperReco
     };
 
     Ok(result)
+}
+
+/// The packet stats from the first contact URL that serves valid stats, with that URL. A failed
+/// request, a body that is not JSON or JSON without packet stats moves to the next URL.
+async fn first_packet_stats<'a>(
+    client: &reqwest::Client,
+    urls: &'a [String],
+) -> Result<(NodeStats, &'a str)> {
+    let mut failures = Vec::new();
+    for url in urls {
+        let base_url = url.trim_end_matches('/');
+        let stats_url = format!("{base_url}{PACKET_STATS_URL}");
+        match fetch_packet_stats(client, &stats_url).await {
+            Ok(stats) => return Ok((stats, base_url)),
+            Err(err) => failures.push(format!("{stats_url}: {err}")),
+        }
+    }
+    Err(anyhow!(
+        "Failed to fetch packet stats from any URL: {}",
+        failures.join("; ")
+    ))
+}
+
+async fn fetch_packet_stats(client: &reqwest::Client, url: &str) -> Result<NodeStats> {
+    let body = client.get(url).send().await?.json().await?;
+    parse_mixnet_stats(body).ok_or_else(|| anyhow!("the response has no packet stats"))
 }
 
 /// Fetch client-params from the same base URL that already answered `/stats`.
@@ -421,6 +418,45 @@ mod tests {
             scrape_bridges(&client, "http://127.0.0.1:1", 1).await,
             BridgeScrape::Unchecked
         ));
+    }
+
+    async fn serve_stats(body: &'static str) -> String {
+        let app = Router::new().route(PACKET_STATS_URL, get(move || async move { body }));
+        let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .expect("bind test listener");
+        let addr = listener.local_addr().expect("local addr");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve test app");
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn packet_stats_skip_a_url_that_does_not_serve_json() {
+        let html = serve_stats("<html>502 Bad Gateway</html>").await;
+        let no_stats = serve_stats(r#"{"foo":"bar"}"#).await;
+        let valid = serve_stats(
+            r#"{"dropped_since_startup":1,"sent_since_startup":2,"received_since_startup":3}"#,
+        )
+        .await;
+        let urls = vec![html, no_stats, format!("{valid}/")];
+
+        let (stats, base_url) = first_packet_stats(&reqwest::Client::new(), &urls)
+            .await
+            .unwrap();
+        assert_eq!(stats.packets_received, 3);
+        assert_eq!(base_url, valid);
+    }
+
+    #[tokio::test]
+    async fn packet_stats_report_each_failed_url() {
+        let html = serve_stats("<html>502 Bad Gateway</html>").await;
+        let err = first_packet_stats(&reqwest::Client::new(), std::slice::from_ref(&html))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(&format!("{html}{PACKET_STATS_URL}")), "{err}");
     }
 
     #[test]

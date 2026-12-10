@@ -520,6 +520,16 @@ covers_all() {
   [[ "${count}" -eq "${#IP_ADDRESSES[@]}" ]]
 }
 
+# true when the certificate holds an address that is not in IP_ADDRESSES (a removed address)
+holds_other_addresses() {
+  local address covered=0 count
+  for address in "${IP_ADDRESSES[@]}"; do
+    if covers "${address}"; then covered=$((covered + 1)); fi
+  done
+  count="$(openssl x509 -in "${IP_CERT}" -noout -ext subjectAltName 2>/dev/null | grep -o 'IP Address:' | wc -l)"
+  [[ "${count}" -gt "${covered}" ]]
+}
+
 lego_order() {
   # lego run renews an existing certificate for the addresses in that certificate and
   # ignores -d; --force-cert-domains makes it order a certificate for the -d addresses
@@ -534,12 +544,19 @@ lego_order() {
 
 if ! covers_all; then
   COVERED_IPV4=false
+  HOLDS_OTHER=false
   covers "${PUBLIC_IP}" && COVERED_IPV4=true
+  [[ -s "${IP_CERT}" ]] && holds_other_addresses && HOLDS_OTHER=true
   echo "Requesting Let's Encrypt certificate for ${IP_ADDRESSES[*]}"
   ORDER_RC=0
   lego_order "${IP_ADDRESSES[@]}" || ORDER_RC=$?
   if [[ "${ORDER_RC}" -ne 0 ]]; then
-    if [[ "${COVERED_IPV4}" == true ]]; then
+    if [[ "${COVERED_IPV4}" == true && "${HOLDS_OTHER}" == true ]]; then
+      # lego renews for the union of -d and the addresses in the certificate, so the
+      # renewal fails once the removed address no longer answers the challenge
+      echo "lego could not order a certificate for ${IP_ADDRESSES[*]}. The certificate still holds an address that the node no longer announces, so its renewal can fail" >&2
+      LEGO_RC="${ORDER_RC}"
+    elif [[ "${COVERED_IPV4}" == true ]]; then
       # a new IPv4-only order would only spend the duplicate certificate limit
       echo "lego could not add ${IP_ADDRESSES[*]:1}; the certificate for ${PUBLIC_IP} stays" >&2
     elif [[ ${#IP_ADDRESSES[@]} -gt 1 ]]; then
@@ -609,6 +626,21 @@ if [[ -s "${NYM_CONFIG}" ]]; then
   CONFIG_WSS_PORT="${CONFIG_WSS_PORT:-0}"
 fi
 
+# the restart decision comes from the running node, not from the config file: a failed
+# init can save the config before it fails, so a checksum pair can miss a change
+NODE_API="http://127.0.0.1:8080"
+# running_announcement_matches WSS_PORT ADDRESS...
+running_announcement_matches() {
+  local websockets host
+  websockets="$(curl -fsS --max-time 5 "${NODE_API}/api/v1/gateway/client-interfaces/mixnet-websockets" 2>/dev/null)" || return 1
+  host="$(curl -fsS --max-time 5 "${NODE_API}/api/v1/host-information" 2>/dev/null)" || return 1
+  python3 -c 'import ipaddress, json, sys
+announced = {ipaddress.ip_address(a) for a in json.loads(sys.argv[3])["data"]["ip_address"]}
+intended = {ipaddress.ip_address(a) for a in sys.argv[4:]}
+sys.exit(0 if json.loads(sys.argv[2]).get("wss_port") == int(sys.argv[1]) and announced == intended else 1)' \
+    "$1" "${websockets}" "${host}" "${@:2}"
+}
+
 COVERAGE_RC=0
 UNCOVERED_IPS=()
 for address in "${IP_ADDRESSES[@]}" "${CONFIG_IPS[@]}"; do
@@ -618,10 +650,15 @@ if [[ -s "${IP_CERT}" && "${MODE:-}" != "mixnode" && ${#UNCOVERED_IPS[@]} -gt 0 
   COVERAGE_RC=1
   echo "The IP address certificate does not cover ${UNCOVERED_IPS[*]}. Open tcp/80 on that address and run again, or stop announcing it." >&2
   # a WSS port from an earlier run stays in the config, so the config must hold only covered
-  # addresses. nym-node is not restarted: the restart is behind the coverage check
+  # addresses, and the running node must stop announcing the others
   if [[ ${#COVERED_IPS[@]} -gt 0 && "${CONFIG_WSS_PORT}" -gt 0 && -x "${NYM_NODE}" ]]; then
     echo "Writing the covered addresses ${COVERED_IPS[*]} back to the node config" >&2
     "${NYM_NODE}" run ${MODE:+--mode "${MODE}"} -w --init-only --public-ips "$(IFS=,; echo "${COVERED_IPS[*]}")"
+    if systemctl is-active --quiet nym-node 2>/dev/null \
+      && ! running_announcement_matches "${CONFIG_WSS_PORT}" "${COVERED_IPS[@]}"; then
+      echo "Restarting nym-node so that it announces only ${COVERED_IPS[*]}" >&2
+      systemctl restart nym-node
+    fi
   fi
 fi
 
@@ -645,25 +682,11 @@ fi
 ###############################################################################
 # step 8: announce WSS
 ###############################################################################
-# the restart decision comes from the running node, not from the config file: a failed
-# init can save the config before it fails, so a checksum pair can miss a change
-NODE_API="http://127.0.0.1:8080"
-running_announcement_matches() {
-  local websockets host
-  websockets="$(curl -fsS --max-time 5 "${NODE_API}/api/v1/gateway/client-interfaces/mixnet-websockets" 2>/dev/null)" || return 1
-  host="$(curl -fsS --max-time 5 "${NODE_API}/api/v1/host-information" 2>/dev/null)" || return 1
-  python3 -c 'import ipaddress, json, sys
-announced = {ipaddress.ip_address(a) for a in json.loads(sys.argv[2])["data"]["ip_address"]}
-intended = {ipaddress.ip_address(a) for a in sys.argv[3:]}
-sys.exit(0 if json.loads(sys.argv[1]).get("wss_port") == 9001 and announced == intended else 1)' \
-    "${websockets}" "${host}" "${IP_ADDRESSES[@]}"
-}
-
 if [[ ${#COVERED_IPS[@]} -gt 0 && "${COVERAGE_RC}" -eq 0 && "${MODE:-}" != "mixnode" && -x "${NYM_NODE}" ]]; then
   echo "Announcing ${IP_ADDRESSES[*]} and --announce-wss-port 9001"
   "${NYM_NODE}" run ${MODE:+--mode "${MODE}"} -w --init-only \
     --public-ips "$(IFS=,; echo "${IP_ADDRESSES[*]}")" --announce-wss-port 9001
-  if systemctl is-active --quiet nym-node 2>/dev/null && ! running_announcement_matches; then
+  if systemctl is-active --quiet nym-node 2>/dev/null && ! running_announcement_matches 9001 "${IP_ADDRESSES[@]}"; then
     systemctl restart nym-node
   fi
 fi

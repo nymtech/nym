@@ -186,8 +186,9 @@ matches.
 ### Arming
 
 There is no protocol version field. A stream arms when its peer sends its
-first liveness frame (`OpenAck`, `Ping` or `Pong`), which proves the peer
-speaks the extension. Keepalive acts only on armed streams: an unarmed
+first `OpenAck` or `Ping`, which proves the peer speaks the extension. A
+`Pong` counts only when it answers an outstanding ping, and only an armed
+stream pings, so a `Pong` never arms a stream. Keepalive acts only on armed streams: an unarmed
 stream is never pinged and never fails, because a peer that has sent no
 liveness frame cannot be told apart from an old SDK or from a server that
 tunnels a different protocol over the stream, and probing it would send

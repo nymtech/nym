@@ -21,13 +21,13 @@ Sections 1, 2, 3 and 6 come first. Sections 4, 5 and 7 come in later pull reques
 
 ## 4. The SDK spec
 
-- [ ] 4.1 Add an `r[sdk.<name>]` line to each of the 12 requirements in `openspec/specs/sdk-mixnet-stream/spec.md`. Run `openspec validate --specs --strict`.
-- [ ] 4.2 Add the spec to the config with `sdk/rust/nym-sdk/**`.
-- [ ] 4.3 Add `impl` markers in `sdk/rust/nym-sdk`, and `verify` markers on the tests that check a requirement.
+- [x] 4.1 Add an `r[sdk.<name>]` line to each of the 12 requirements in `openspec/specs/sdk-mixnet-stream/spec.md`. Run `openspec validate --specs --strict`. Done 2026-12-10.
+- [x] 4.2 Add the spec to the config with `sdk/rust/nym-sdk/**`. Done 2026-12-10.
+- [ ] 4.3 Add `impl` markers in `sdk/rust/nym-sdk`, and `verify` markers on the tests that check a requirement. 2026-12-10: all 12 have an `impl` marker, and 11 have a `verify` marker. Three new tests are witnesses for `sdk.open-ack`, `sdk.keepalive-surbs` and `sdk.keepalive-timing`. Open: `sdk.liveness-docs` has no test, because `ARCHITECTURE.md` keeps it. Weak witnesses: the `sdk.keepalive-timing` test checks the constants, not that the router uses them. The `sdk.wait-established` tests drive the watch, not `wait_established`. No test checks the nonce echo of `sdk.pong-registered`. On 2026-12-10 the text of `sdk.arm-on-proof` changed to match the code: a `Pong` never arms a stream, because `on_pong` needs an outstanding nonce.
 
 ## 5. The Network Monitor V3 specs
 
-- [ ] 5.1 Add id lines to `nym-network-monitor` (29), `network-monitor-config-score` (9) and `network-monitor-epoch-performance` (11), with the prefixes of T5.
+- [ ] 5.1 Add id lines to `nym-network-monitor` (46), `network-monitor-config-score` (9) and `network-monitor-epoch-performance` (12), with the prefixes of T5.
 - [ ] 5.2 Write the `## Purpose` of `network-monitor-config-score` and `network-monitor-epoch-performance`, which are still placeholders and fail strict validation.
 - [ ] 5.3 Add the three specs to the config with the paths of T3.
 - [ ] 5.4 Add `impl` and `verify` markers in `nym-network-monitor-v3`.

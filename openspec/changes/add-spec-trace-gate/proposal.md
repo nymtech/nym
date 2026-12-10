@@ -11,7 +11,7 @@ A developer also sees no warning before CI when a marker is broken.
 - The markers become the only source of the links from code to a requirement. Tracey reads them, and the coverage report asks Tracey for them. The code entries leave `edges.proposed.json`. The threat-model entries stay there for the threat-model owner to review.
 - `.config/tracey/config.styx` covers 7 specs: `sphinx-packet-format`, `client-cover-traffic`, `mix-node-delay`, `sdk-mixnet-stream`, `nym-network-monitor`, `network-monitor-config-score` and `network-monitor-epoch-performance`. It lists every code path that holds a marker for one of these specs.
 - A new CI job runs `tracey query validate --deny warnings` on each pull request. The job blocks the merge when a reference is broken. It also fails on a requirement with no code, no test or no `r[id]` line.
-- The SDK and Network Monitor V3 specs get Tracey ids (61 requirements), then markers in their code.
+- The SDK and Network Monitor V3 specs get Tracey ids (79 requirements), then markers in their code.
 - A lefthook pre-commit job runs the same Tracey check before a commit. It never fails the commit.
 
 ## Capabilities
@@ -22,7 +22,7 @@ A developer also sees no warning before CI when a marker is broken.
 
 ### Modified Capabilities
 
-None. The Tracey ids that the archived specs gain are lines above the requirement text. The text of each requirement stays the same.
+None. The Tracey ids that the archived specs gain are lines above the requirement text. The text of each requirement stays the same, except `sdk.arm-on-proof` in `sdk-mixnet-stream`, which now matches the code: a `Pong` never arms a stream (`design.md`, T5).
 
 ## Impact
 

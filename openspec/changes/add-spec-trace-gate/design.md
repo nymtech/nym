@@ -24,6 +24,8 @@ Tracey reads only the spec files and the code paths that its config names. It do
 
 The job also fails on two kinds of gap, and lists each one in the job summary: a requirement with no `impl` marker or no `verify` marker, and a requirement block with no `r[id]` line in a spec that has `r[id]` lines. Tracey cannot see a requirement with no id, so `tools/internal/spec-trace-gaps.sh` finds it in the spec text: an `r[id]` line must come after the `### Requirement:` heading and before the first scenario. A gap is a fault that a developer must fix. A feature branch can fail this job while its gaps are open, so the branch can add the ids of a spec before their markers. A pull request cannot merge to `develop` until it closes each gap. No requirement is exempt. Most of the code of `delay.only-hop-reads` is in the `sphinx-packet` crate. Its `impl` marker is therefore on `wrap_processed_sphinx_packet`, the call in this repository. A 4-hop test in this repository is its witness.
 
+Tracey 1.4.0 does not read a marker in a Markdown file (checked 2026-12-10, with `<!-- r[impl ...] -->` and with `// r[impl ...]`). The `impl` marker of `sdk.liveness-docs`, which `ARCHITECTURE.md` keeps, is therefore on the `#![doc = include_str!("ARCHITECTURE.md")]` line that puts the file into the module docs.
+
 **Checked with Tracey 1.4.0 on 2026-11-10 (task 1.1).** `validate` itself does not fail on a gap, so the gaps step reads `tracey query --json uncovered` and `untested`:
 
 | Run | `tracey query validate --deny warnings` |
@@ -38,7 +40,7 @@ The runs show that `validate` does not fail on an uncovered requirement, and tha
 
 ### T3: The scope is a list of specs, not of code paths
 
-The scope is 7 specs. The config holds them in one group with one list of code paths: each path below. A marker in one of these paths can name an id of each spec in the group. The group holds the three core specs now. Tasks 4 and 5 add the other four with their paths.
+The scope is 7 specs. The config holds them in one group with one list of code paths: each path below. A marker in one of these paths can name an id of each spec in the group. The group holds the three core specs and `sdk-mixnet-stream` now. Task 5 adds the other three with their paths.
 
 | Spec | Code paths |
 |---|---|
@@ -51,6 +53,8 @@ The scope is 7 specs. The config holds them in one group with one list of code p
 | `network-monitor-epoch-performance` | `nym-network-monitor-v3/nym-network-monitor-orchestrator/**` |
 
 A scope by code path loses true links. For example, if the config leaves out `nym-node/**`, Tracey reports the replay requirement and its witness as uncovered. A spec cannot leave the config while markers name its ids, because each such marker then names an unknown id and the gate fails. With these paths, all 21 core requirements keep their markers, and all their witnesses count.
+
+The Network Monitor V3 rows are from 2026-11-09. On 2026-12-10, after develop added gateway stress testing, `nym-network-monitor` had 46 requirements, and some of them describe code in `nym-api` and `nym-node`. Task 5.3 takes the paths from the code that realises each requirement, not from this table.
 
 Out of the scope: `network-monitor` (15 requirements), which is the older monitor inside `nym-api`, and `sdk-service-provider-example` (11), which describes examples and docs.
 
@@ -65,7 +69,9 @@ The CI job runs on each pull request, so it runs on the archive commit.
 
 ### T5: The archived specs get id lines in place of MODIFIED deltas
 
-The SDK and Network Monitor V3 specs are already in `openspec/specs/`. The OpenSpec way to change them is a MODIFIED delta, which copies each requirement in full: 61 requirements, with the risk that a copy differs from its source. An id line does not change what a requirement says. This change therefore edits the four archived specs in place, and adds only one id line for each requirement, in the form that `add-mixnet-core-specs` uses: the `### Requirement:` heading, an empty line, `r[<id>]`, then the text. A check on 2026-11-09 showed that `openspec validate --specs --strict` accepts an id line in an archived spec.
+The SDK and Network Monitor V3 specs are already in `openspec/specs/`. The OpenSpec way to change them is a MODIFIED delta, which copies each requirement in full: 79 requirements, with the risk that a copy differs from its source. An id line does not change what a requirement says. This change therefore edits the four archived specs in place, and adds only one id line for each requirement, in the form that `add-mixnet-core-specs` uses: the `### Requirement:` heading, an empty line, `r[<id>]`, then the text. A check on 2026-11-09 showed that `openspec validate --specs --strict` accepts an id line in an archived spec.
+
+One exception changes requirement text. `sdk.arm-on-proof` said that a `Pong` arms a stream, but `on_pong` accepts a `Pong` only for the nonce of an outstanding ping, and only an armed stream pings. On 2026-12-10 the requirement and its scenario changed to match the code.
 
 The ids use a short prefix for each spec: `sdk.` for `sdk-mixnet-stream`, `nmv3.` for `nym-network-monitor`, `nmv3.score.` for `network-monitor-config-score`, and `nmv3.epoch.` for `network-monitor-epoch-performance`. The part after the prefix is a short name of the requirement, as in `sdk.open-ack`.
 

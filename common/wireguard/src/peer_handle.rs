@@ -88,7 +88,7 @@ impl PeerHandle {
     async fn expired_bandwidth(&self) -> bool {
         self.bandwidth_storage_manager
             .inner
-            .write()
+            .read()
             .await
             .expired()
             .await
@@ -131,33 +131,41 @@ impl PeerHandle {
         let spent_bandwidth = kernel_peer.consumed_kernel_bandwidth(&cached_peer);
         self.cached_peer.update(kernel_peer);
 
+        // clients cannot obtain tickets during an upgrade, so neither expiry nor usage counts
+        if self.upgrade_mode.enabled() {
+            if spent_bandwidth > 0 {
+                debug!("we're in upgrade mode - {self} is not going to get its bandwidth deducted");
+            }
+            return Ok(true);
+        }
+
         if self.expired_bandwidth().await {
             debug!("{self} has expired bandwidth, removing it");
-            let success = self.remove_peer().await?;
-            self.cached_peer.remove_peer();
-            return Ok(!success);
+            return self.remove_peer_or_retry().await;
         }
 
         if spent_bandwidth > 0 {
             trace!("{self} has used {spent_bandwidth} of bandwidth");
-            if self.upgrade_mode.enabled() {
-                debug!("we're in upgrade mode - {self} is not going to get its bandwidth deducted");
-                return Ok(true);
-            }
-
-            // 'regular' flow
             if self
                 .try_use_bandwidth(spent_bandwidth)
                 .await
                 .is_out_of_bandwidth()
             {
                 debug!("{self} is out of bandwidth, removing it");
-                let success = self.remove_peer().await?;
-                self.cached_peer.remove_peer();
-                return Ok(!success);
+                return self.remove_peer_or_retry().await;
             }
         }
 
+        Ok(true)
+    }
+
+    /// Removes the peer and stops the handle; after a failed removal the handle keeps checking so it retries.
+    async fn remove_peer_or_retry(&mut self) -> Result<bool, Error> {
+        if self.remove_peer().await? {
+            self.cached_peer.remove_peer();
+            return Ok(false);
+        }
+        warn!("could not remove {self}, retrying on the next check");
         Ok(true)
     }
 
@@ -211,5 +219,107 @@ impl PeerHandle {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+// unwraps and panics are fine in test code
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::peer_controller::RemovePeerControlResponse;
+    use defguard_wireguard_rs::host::Peer;
+    use nym_credential_verification::{BandwidthFlushingBehaviourConfig, ClientBandwidth};
+    use nym_credentials_interface::AvailableBandwidth;
+    use nym_gateway_storage::traits::mock::MockGatewayStorage;
+    use nym_task::ShutdownManager;
+
+    fn handle_with_expired_bandwidth(
+        upgrade_mode: UpgradeModeStatus,
+    ) -> (PeerHandle, mpsc::Receiver<PeerControlRequest>) {
+        let peer = Peer::new(Key::new([1u8; 32]));
+        let storage = Arc::new(RwLock::new(MockGatewayStorage::default()));
+        // the default allowance is empty and expired at the unix epoch
+        let bandwidth_storage_manager = BandwidthStorageManager::new(
+            storage,
+            ClientBandwidth::new(AvailableBandwidth::default()),
+            1,
+            BandwidthFlushingBehaviourConfig::default(),
+            true,
+        );
+        let (request_tx, request_rx) = mpsc::channel(1);
+        let shutdown_manager = ShutdownManager::empty_mock();
+        let handle = PeerHandle::new(
+            peer.public_key.clone(),
+            Default::default(),
+            CachedPeerManager::new(&peer),
+            SharedBandwidthStorageManager::new(
+                Arc::new(RwLock::new(bandwidth_storage_manager)),
+                peer.allowed_ips.clone(),
+            ),
+            request_tx,
+            upgrade_mode,
+            &shutdown_manager.child_shutdown_token(),
+        );
+        (handle, request_rx)
+    }
+
+    fn idle_kernel_peer() -> PeerInformation {
+        PeerInformation {
+            tx_bytes: 0,
+            rx_bytes: 0,
+        }
+    }
+
+    async fn respond_to_removal(
+        request_rx: &mut mpsc::Receiver<PeerControlRequest>,
+        response: RemovePeerControlResponse,
+    ) {
+        match request_rx.recv().await {
+            Some(PeerControlRequest::RemovePeer { response_tx, .. }) => {
+                response_tx.send(response).ok();
+            }
+            _ => panic!("expected a peer removal request"),
+        }
+    }
+
+    #[tokio::test]
+    async fn expired_bandwidth_is_not_checked_during_upgrade_mode() {
+        let upgrade_mode = UpgradeModeStatus::default();
+        upgrade_mode.enable();
+        let (mut handle, mut request_rx) = handle_with_expired_bandwidth(upgrade_mode);
+
+        assert!(handle.active_peer(idle_kernel_peer()).await.unwrap());
+        assert!(request_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn expired_peer_is_removed_and_its_handle_stopped() {
+        let (mut handle, mut request_rx) =
+            handle_with_expired_bandwidth(UpgradeModeStatus::default());
+
+        let (keep_checking, _) = tokio::join!(
+            handle.active_peer(idle_kernel_peer()),
+            respond_to_removal(&mut request_rx, Ok(())),
+        );
+
+        assert!(!keep_checking.unwrap());
+    }
+
+    #[tokio::test]
+    async fn failed_removal_keeps_the_handle_checking() {
+        let (mut handle, mut request_rx) =
+            handle_with_expired_bandwidth(UpgradeModeStatus::default());
+
+        let (keep_checking, _) = tokio::join!(
+            handle.active_peer(idle_kernel_peer()),
+            respond_to_removal(
+                &mut request_rx,
+                Err(Error::Internal("kernel refused".to_string()))
+            ),
+        );
+
+        assert!(keep_checking.unwrap());
+        assert!(handle.cached_peer.get_peer().is_some());
     }
 }

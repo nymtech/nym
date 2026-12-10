@@ -1097,6 +1097,19 @@ class NodeSetupCLI:
         env["ENV_FILE"] = os.path.abspath(os.path.join(os.getcwd(), "env.sh"))
         return env
 
+    def _tcp_listeners(self, ports):
+        """Map each TCP port to True if it has a listener; None if ss is missing or fails"""
+        result = {}
+        for port in ports:
+            try:
+                proc = subprocess.run(["ss", "-ltnH", f"sport = :{port}"], capture_output=True, text=True)
+            except OSError:
+                return None
+            if proc.returncode != 0:
+                return None
+            result[port] = bool(proc.stdout.strip())
+        return result
+
     def run_nginx_setup(self):
         """Run the nginx/WSS setup script, skip cleanly without hostname/email, report failures"""
         if not os.environ.get("HOSTNAME"):
@@ -1108,17 +1121,26 @@ class NodeSetupCLI:
         rc = self.run_script(self.nginx_proxy_wss_sh)
         if rc != 0:
             url = self._return_script_url("setup-nginx-proxy-wss.sh")
-            # a certbot error or a certificate without a P-384 key leaves an existing
-            # certificate, and with it HTTPS and WSS, in place; a failed nginx restart
-            # leaves the certificate file but no listener
+            # a failed run can leave nginx active with an old config (HTTP only, or HTTPS on 443),
+            # so test the ports; ss shows a listener, not which process or certificate serves it
             hostname = os.environ.get("HOSTNAME", "")
             cert = Path("/etc/letsencrypt/live") / hostname / "fullchain.pem"
-            nginx_active = subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0
-            if hostname and cert.is_file() and nginx_active:
-                outcome = "the node keeps its current certificate, HTTPS and WSS. The script output above names the error"
-            elif hostname and cert.is_file():
-                outcome = ("the certificate is on disk, but nginx is not active, so the node has no HTTPS and no WSS. "
-                           "Check with: nginx -t && systemctl status nginx")
+            if hostname and cert.is_file():
+                listeners = self._tcp_listeners([8443, 9001, 443])
+                if listeners is None:
+                    nginx_active = subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0
+                    state = "active" if nginx_active else "not active"
+                    outcome = (f"the certificate is on disk and nginx is {state}; the listeners were not checked "
+                               "because ss is missing or failed. Check with: nginx -t && ss -ltn")
+                elif listeners[8443] and listeners[9001]:
+                    outcome = ("the certificate is on disk and ports 8443 (HTTPS) and 9001 (WSS) have a listener. "
+                               "The script output above names the error")
+                else:
+                    def state(port):
+                        return "has a listener" if listeners[port] else "has no listener"
+                    outcome = (f"the certificate is on disk; port 8443 (HTTPS) {state(8443)}, "
+                               f"port 9001 (WSS) {state(9001)}, port 443 (HTTPS before this version, or nym-bridge) "
+                               f"{state(443)}. Check with: nginx -t && ss -ltn")
             else:
                 outcome = "the node continues without WSS"
             print(
@@ -1131,6 +1153,9 @@ class NodeSetupCLI:
     def run_node_installation(self,args):
         """Main function called by argparser command install running full node install flow"""
         self.ensure_env_values(args)
+        if getattr(args, "https_port", None) is not None:
+            print(f"\n[WARN] --https-port {args.https_port} is ignored: HTTPS is on port 8443 on every node. "
+                  "Remove the option from your install command; a later release removes it.")
         # Pass uplink override to all helper scripts if provided
         # NETWORK_DEVICE remains the backward-compatible override for both families
         uplink_updates = {}
@@ -1226,6 +1251,8 @@ class ArgParser:
             help="Node physical country: ISO 3166 alpha-2 (CH), alpha-3 (CHE), numeric (756) or name (Switzerland)",
         )
         install_parser.add_argument("--email", help="Contact email for the node operator")
+        # accepted for one release so that install commands from the earlier docs still run; remove in the next release
+        install_parser.add_argument("--https-port", type=int, help=argparse.SUPPRESS)
         install_parser.add_argument("--moniker", help="Public moniker displayed in explorer & NymVPN app")
         install_parser.add_argument("--description", help="Short public description of the node")
         install_parser.add_argument("--public-ip", help="External IPv4 address (autodetected if omitted)")

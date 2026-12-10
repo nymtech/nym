@@ -42,7 +42,7 @@ A client SHALL hold a gateway's listeners as one ordered list of up to six URLs,
 
 ### Requirement: The client tries the entries in order and moves on after any error
 
-When connecting, the client SHALL try the entries of the list in order and SHALL use the first that connects. Any error on an entry, a TCP error or a TLS error, MUST move the client to the next entry. Each entry MUST have its own connect timeout, which covers the TCP connect, the TLS handshake and the WebSocket upgrade, and a timeout MUST count as an error. The wasm client MUST connect through the same list.
+When connecting, the client SHALL try the entries of the list in order and SHALL use the first that connects. Any error on an entry, a TCP error or a TLS error, MUST move the client to the next entry. Each entry MUST have its own connect timeout, which covers the TCP connect, the TLS handshake and the WebSocket upgrade, and a timeout MUST count as an error. The timeout MUST be the same for every entry and every address family, 2 seconds by default, and registration and key refresh MUST use the configured value. The wasm client MUST connect through the same list.
 
 #### Scenario: A refused entry moves to the next
 - **WHEN** the first entry refuses the TCP connection and the second accepts
@@ -60,17 +60,21 @@ When connecting, the client SHALL try the entries of the list in order and SHALL
 - **WHEN** the first entry drops the TCP SYN packets and the second entry works
 - **THEN** the client gives up on the first entry at its connect timeout and connects through the second
 
-### Requirement: Stored listener lists stay readable by older binaries
+### Requirement: The stored list keeps the two fields, and the connect list comes from the topology
 
-The native gateway store, the wasm store and the init output SHALL keep the first two entries of the list in the existing `gateway_listener` and `fallback_listener` fields, and SHALL store entries 3 to 6 in a new nullable column or field, so that an older binary still reads a valid pair. `fallback_listener` MUST hold one URL. When the client reads a stored list, it MUST apply the current `address family` setting and the current phase rule.
+The native gateway store, the wasm store and the init output SHALL keep the first entry of the list in `gateway_listener` and all other entries in `fallback_listener`, separated by single spaces, with no new column and no migration. A row with one URL in `fallback_listener` MUST read as a list of two. A stored list without a `ws://` entry MUST mean that the client registered with TLS required. When the client starts, it SHALL build the connect list from the gateway's current topology entry with the current `address family`, `force_tls` and `no_hostname` settings, and MUST NOT add `ws://` entries when the stored list has none. Key refresh SHALL dial the stored list filtered and ordered by the current settings.
 
 #### Scenario: A row from before this change
 - **WHEN** a client reads a stored gateway written before this change
 - **THEN** it reads a list of two entries
 
-#### Scenario: An older binary reads a row from this change
-- **WHEN** an older binary reads a stored gateway with six entries
-- **THEN** it reads a valid pair from `gateway_listener` and `fallback_listener` and ignores the new column
+#### Scenario: A changed setting takes effect at the next start
+- **WHEN** a client registered with the default `IPv4 only` is started with `IPv4 and IPv6`, and its gateway announces `1.2.3.4` and `2001:db8::1`
+- **THEN** the connect list starts with `wss://[2001:db8::1]:9001`, built from the topology entry
+
+#### Scenario: Key refresh after a dual-stack registration on an IPv4-only setting
+- **WHEN** a client registered under `IPv4 and IPv6` refreshes its gateway keys with `IPv4 only`
+- **THEN** it dials only the IPv4 entries of the stored list
 
 ### Requirement: A client validates the certificate on a wss connection to an IP address
 

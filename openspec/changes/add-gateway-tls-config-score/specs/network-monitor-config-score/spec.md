@@ -94,7 +94,7 @@ When the gateway announces a hostname, the hostname certificate check SHALL open
 
 The key type check SHALL record the key type of each certificate a completed handshake returns. `weak_certificate_key` SHALL be true when one key is below P-384 (P-256, or any RSA key), false otherwise, and `None` when no handshake completed.
 
-The ML-KEM probe SHALL open TLS 1.3 connections that offer only the `X25519MLKEM768` key-exchange group, with certificate validation on, to the gateway's WSS port and to the node HTTPS site, on each announced address, and with the hostname as well when a hostname is announced. Every node serves the node HTTPS site on 8443, and nodes that have not moved yet serve it on 443, so the probe SHALL try 8443 and then 443. `negotiates_mlkem` SHALL be true only when every handshake completes, and MUST be false when the gateway has no WSS port.
+The ML-KEM probe SHALL open TLS 1.3 connections that offer only the `X25519MLKEM768` key-exchange group, with certificate validation off, to the gateway's WSS port and to the node HTTPS site, on each announced address, and with the hostname as well when a hostname is announced. It measures the key exchange only: an invalid hostname certificate or a missing IP address certificate MUST NOT make `negotiates_mlkem` false, because the hostname result has no penalty and `uncovered_wss_address` already scores the IP address certificate. A connection that is refused or times out SHALL be left out, because `uncovered_wss_address` already counts an address that does not answer. Every node serves the node HTTPS site on 8443, and nodes that have not moved yet serve it on 443, so the probe SHALL try 8443 and then 443. `negotiates_mlkem` SHALL be true only when at least one handshake completes and every handshake on an accepted connection completes, and MUST be false when the gateway has no WSS port.
 
 The plain `ws://` probe SHALL attempt a WebSocket client handshake to `ws://<announced-ip>:<clients_ws_port>` on the gateway's announced addresses, and `offers_plain_ws` SHALL be true when any attempt completes the upgrade.
 
@@ -150,13 +150,21 @@ The plain `ws://` probe SHALL attempt a WebSocket client handshake to `ws://<ann
 - **WHEN** a gateway announces a hostname, serves a valid IP address certificate without SNI, and serves a certificate that does not validate for the hostname when the hostname is sent as SNI
 - **THEN** its cached `uncovered_wss_address` is false and its cached `hostname_certificate_valid` is false
 
+#### Scenario: A certificate fault does not fail the ML-KEM probe
+- **WHEN** a gateway on OpenSSL 3.5 announces a hostname and a WSS port, has no IP address certificate, and negotiates `X25519MLKEM768` on every handshake
+- **THEN** its cached `uncovered_wss_address` is true and its cached `negotiates_mlkem` is true
+
 ### Requirement: The orchestrator reports the IP address certificate coverage of entry gateways
 
-After each sweep the orchestrator SHALL record the number of entry gateways it probed and the number where the IP address certificate check passed on every announced IP address, and SHALL serve the latest share and the history of the last 28 days on its HTTP API and the latest share as a Prometheus gauge. This share is the measure of the transition: above 50% NymVPN mixnet mode can rely on `wss://<ip>`, and at 80% or more for 4 weeks in a row the removal of plain `ws://` starts (`deprecate-gateway-plain-ws`).
+After each sweep the orchestrator SHALL record the number of all current entry gateways and the number whose latest cached result passed the IP address certificate check on every announced IP address, and SHALL count a current entry gateway with no cached result as not passing. A sweep probes only the gateways that are due, so the counts MUST come from the cached results of all entry gateways and not from the gateways of that sweep. The orchestrator SHALL serve the latest share and the history of the last 28 days on its HTTP API and the latest share as a Prometheus gauge. This share is the measure of the transition: above 50% NymVPN mixnet mode can rely on `wss://<ip>`, and at 80% or more for 4 weeks in a row the removal of plain `ws://` starts (`deprecate-gateway-plain-ws`).
 
 #### Scenario: The coverage share is recorded after a sweep
-- **WHEN** a sweep probes three entry gateways and two of them pass the IP address certificate check on every announced IP address
+- **WHEN** there are three entry gateways, a sweep probes one of them because only that one is due, and the cached results of two of the three pass the IP address certificate check on every announced IP address
 - **THEN** the orchestrator records a coverage row with three gateways and two passing, and serves a share of two thirds
+
+#### Scenario: A gateway without a result counts as not passing
+- **WHEN** there are four entry gateways, two have a passing cached result, one has a failing result and one has no result yet
+- **THEN** the orchestrator records a coverage row with four gateways and two passing
 
 ### Requirement: A gateway without a probe result is scored without gateway penalties
 

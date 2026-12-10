@@ -4,7 +4,7 @@
 
 ### Requirement: The client tries the entries in order and moves on after any error
 
-When connecting, the client SHALL try the entries of its listener list (`add-gateway-ip-certificates`) in order and SHALL use the first that connects. Any error on an entry, a TCP error or a TLS error, MUST move the client to the next entry, and each entry MUST have its own connect timeout. There are two states only. During the transition the list ends with the `ws://` entries, so an attacker who blocks the WSS port or tampers with TLS gets a `ws://` connection, and the deprecation warning is the signal. From the release that sets `DEFAULT_ALLOW_PLAIN_WS` to `false` (see "Plain ws is off by default"), the list MUST have no `ws://` entry; a step from `wss://<ip>` to `wss://<hostname>` after any error stays, because it is not a downgrade. There is no stage in which the client uses `ws://` only after a TCP failure.
+When connecting, the client SHALL try the entries of its listener list (`add-gateway-ip-certificates`) in order and SHALL use the first that connects. Any error on an entry, a TCP error or a TLS error, MUST move the client to the next entry, and each entry MUST have its own connect timeout. There are two states only. During the transition the list ends with the `ws://` entries, so an attacker who blocks the WSS port or tampers with TLS gets a `ws://` connection, and the deprecation warning is the signal. From the release that sets the default of `allow_plain_ws` to `false` (see "Plain ws is off by default"), the list MUST have no `ws://` entry; a step from `wss://<ip>` to `wss://<hostname>` after any error stays, because it is not a downgrade. There is no stage in which the client uses `ws://` only after a TCP failure.
 
 #### Scenario: A certificate failure during the transition
 - **WHEN** a client that sets `no_hostname` gets a certificate failure on `wss://1.2.3.4:9001` during the transition
@@ -42,7 +42,7 @@ Before each connection attempt to a listener with scheme `ws`, the client SHALL 
 
 ### Requirement: Gateway selection prefers gateways that announce WSS
 
-When the client chooses a gateway itself, by latency or at random, and at least one candidate gateway has a `wss://` candidate address, the client SHALL choose only among those gateways. When no candidate has one and plain `ws://` is allowed, it SHALL choose among all candidates. When plain `ws://` is not allowed, a gateway that announces no WSS port MUST NOT be chosen as an entry gateway. When the caller requires TLS and no candidate has one, selection MUST fail with the existing "no WSS gateways" error. A gateway that the user names MUST NOT be filtered out by this preference.
+When the client chooses a gateway itself, by latency or at random, and at least one candidate gateway has a `wss://` candidate address, the client SHALL choose only among those gateways. When no candidate has one and plain `ws://` is allowed, it SHALL choose among all candidates. When plain `ws://` is not allowed, a gateway that announces no WSS port MUST NOT be chosen as an entry gateway. When the caller requires TLS and no candidate has one, selection MUST fail with the existing "no WSS gateways" error. A gateway that the user names MUST NOT be filtered out by this preference. The filter reads the announcement, not a connection result: on a network with very few WSS gateways that are all down, such as a test network, random selection can pick a gateway that does not answer while a `ws://`-only gateway works. A chosen WSS gateway still has its `ws://` entries during the transition.
 
 #### Scenario: WSS gateways are preferred
 - **WHEN** the candidates are two gateways that announce WSS and one that does not
@@ -58,11 +58,19 @@ When the client chooses a gateway itself, by latency or at random, and at least 
 
 ### Requirement: Plain ws is off by default
 
-From the phase 5 release, which ships only after 80% or more of entry gateways pass the IP address certificate check of `add-gateway-tls-config-score` on every announced IP address for 4 weeks in a row, and whose date the changelog announces, `DEFAULT_ALLOW_PLAIN_WS` SHALL be `false`, and a client SHALL NOT connect to a gateway over `ws://` unless the configuration field `allow_plain_ws` is set to true. With `allow_plain_ws` false, selection SHALL behave as if TLS were required, the client SHALL drop the `ws://` entries from every list, also from a list read from storage, and a gateway whose only listeners are `ws://`, including a registration stored by an earlier release, MUST be refused with `GatewayClientError::PlainWsDisabled`, which names the address. The client MUST NOT make a plain-text connection in that case. A configuration file written before the field existed MUST load, with the default.
+From the phase 5 release, which ships only after 80% or more of entry gateways pass the IP address certificate check of `add-gateway-tls-config-score` on every announced IP address for 4 weeks in a row, and whose date the changelog announces, the default of the client configuration field `allow_plain_ws` SHALL be `false`, and a client SHALL NOT connect to a gateway over `ws://` unless `allow_plain_ws` is set to true. With `allow_plain_ws` false, selection SHALL behave as if TLS were required, and the client SHALL drop the `ws://` entries from every list it dials: the list for a new registration, the connect list that it builds from the topology at start, and the stored list that key refresh dials. A stored registration with a `ws://` listener therefore gets the gateway's `wss://` entries at start when the gateway now announces WSS. When no `wss://` entry is left, the start and key refresh MUST fail with `ClientCoreError::NoUsableListener`, which names the gateway, and the client MUST NOT make a plain-text connection. Changed on 2026-12-10: the first version named a constant default and a new `nym-gateway-client` error for this case. A configuration file written before the field existed MUST load, with the default.
 
-#### Scenario: A stored ws registration is refused
-- **WHEN** a client with `allow_plain_ws` false loads a stored registration whose primary listener is `ws://1.2.3.4:9000` and which has no other listener
-- **THEN** the connection attempt fails with `PlainWsDisabled` naming that address, and no TCP connection to port 9000 is opened
+#### Scenario: A stored ws registration moves to wss
+- **WHEN** a client with `allow_plain_ws` false loads a stored registration whose only listener is `ws://1.2.3.4:9000`, and the gateway's topology entry now announces WSS port 9001
+- **THEN** the client connects to `wss://1.2.3.4:9001`, and no TCP connection to port 9000 is opened
+
+#### Scenario: A stored ws registration without WSS is refused
+- **WHEN** a client with `allow_plain_ws` false loads a stored registration whose only listener is `ws://1.2.3.4:9000`, and the gateway still announces no WSS port
+- **THEN** the start fails with `NoUsableListener` naming that gateway, and no TCP connection to port 9000 is opened
+
+#### Scenario: Key refresh does not dial ws
+- **WHEN** a client with `allow_plain_ws` false refreshes its keys with a stored list `wss://1.2.3.4:9001`, `ws://1.2.3.4:9000`
+- **THEN** it dials only `wss://1.2.3.4:9001`
 
 #### Scenario: A test network turns ws back on
 - **WHEN** a client sets `allow_plain_ws` to true on a network whose gateways announce only `ws://`

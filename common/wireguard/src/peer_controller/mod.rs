@@ -678,7 +678,7 @@ struct MockWgApi {
     refuse_removals: std::sync::atomic::AtomicBool,
 }
 
-#[cfg(feature = "mock")]
+#[cfg(all(test, feature = "mock"))]
 impl MockWgApi {
     fn set_refuse_removals(&self, refuse: bool) {
         self.refuse_removals
@@ -852,6 +852,8 @@ pub async fn stop_controller(mut shutdown_manager: nym_task::ShutdownManager) {
 }
 
 #[cfg(all(test, feature = "mock"))]
+// unwraps are fine in test code
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

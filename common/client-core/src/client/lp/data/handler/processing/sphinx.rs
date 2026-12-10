@@ -75,10 +75,10 @@ fn recover_plaintext(
 mod tests {
     use super::*;
     use nym_crypto::asymmetric::{ed25519, x25519};
+    use nym_sphinx::NymPacket;
     use nym_sphinx::addressing::clients::Recipient;
     use nym_sphinx::params::PacketSize;
     use nym_sphinx::routing::generate_hop_delays;
-    use nym_sphinx::{Node as SphinxNode, NymPacket};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -114,10 +114,7 @@ mod tests {
         ///
         /// [`prepare_chunk_for_lp`]: nym_sphinx::preparer::MessagePreparer::prepare_chunk_for_lp
         fn packet_carrying(&self, fragment: Vec<u8>) -> TimedPayload {
-            let route = vec![SphinxNode::new(
-                self.recipient.as_sphinx_hop().try_into().unwrap(),
-                (*self.recipient.encryption_key()).into(),
-            )];
+            let route = vec![self.recipient.as_sphinx_node()];
             let delays = generate_hop_delays(Duration::from_millis(1), route.len());
 
             let packet = NymPacket::sphinx_build(

@@ -17,7 +17,9 @@ use nym_sphinx_forwarding::packet::MixPacket;
 use nym_sphinx_params::packet_sizes::PacketSize;
 use nym_sphinx_params::{PacketType, ReplySurbKeyDigestAlgorithm, SphinxKeyRotation};
 use nym_sphinx_types::{
-    Delay, Node as SphinxNode, NymPacket, NymPacketError, PAYLOAD_OVERHEAD_SIZE,
+    Delay, Destination, Node as SphinxNode, NymPacket, NymPacketError, PAYLOAD_OVERHEAD_SIZE,
+    Payload, SINGLE_SEED_SURB_VERSION, SURBIdentifier, SURBMaterial, SphinxPacket,
+    SurbReplyRecovery,
 };
 use nym_topology::lp::LpRouteProvider;
 use nym_topology::{NodeId, NymRouteProvider, NymTopologyError};
@@ -25,8 +27,9 @@ use rand::{CryptoRng, Rng, RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use tracing::*;
 
-use nym_sphinx_anonymous_replies::ReplySurbWithKeyRotation;
+use nym_sphinx_anonymous_replies::{LpReplySurb, ReplySurbWithKeyRotation};
 use nym_sphinx_chunking::monitoring;
+use std::num::NonZeroU128;
 use std::time::Duration;
 
 pub(crate) mod payload;
@@ -57,6 +60,45 @@ impl PreparedLpFragment {
             self.mix_packet.into_packet().to_bytes()?,
         ))
     }
+}
+
+/// A reply SURB for the Lewes Protocol path: what its user is sent, and what its creator keeps to
+/// read the reply.
+pub struct PreparedLpReplySurb {
+    /// Sent to the recipient, in a batch.
+    pub surb: LpReplySurb,
+
+    /// Kept by this client, found by the SURB's identifier.
+    pub recovery: SurbReplyRecovery,
+}
+
+/// Build the packet a held SURB carries back, framed for the gateway to forward.
+pub fn prepare_reply_chunk_for_lp(
+    surb: LpReplySurb,
+    key_rotation_id: u32,
+    message: &[u8],
+) -> Result<LpFrame, NymPacketError> {
+    // as on the forward path: what is carried plus what sphinx wraps it in
+    let payload_size = message.len() + PAYLOAD_OVERHEAD_SIZE;
+    let payload = Payload::encapsulate_message(
+        message,
+        std::slice::from_ref(&*surb.payload_key_seed),
+        payload_size,
+    )?;
+    let packet = SphinxPacket {
+        header: surb.header,
+        payload,
+    };
+
+    let attributes = ForwardSphinxFrameAttributes {
+        key_rotation: SphinxKeyRotation::from(key_rotation_id),
+        next_hop: surb.first_hop_id,
+    };
+    Ok(LpFrame::new_with_attributes(
+        LpFrameKind::ForwardSphinxPacket,
+        attributes,
+        packet.to_bytes(),
+    ))
 }
 
 /// Represents fully packed and prepared [`Fragment`] that can be sent through the mix network.
@@ -384,12 +426,7 @@ pub trait FragmentPreparer {
 
         // the recipient is a hop, not merely the destination: on this path it is the one that
         // performs final-hop processing
-        // SAFETY: a client address fits the sphinx addressing scheme
-        #[expect(clippy::unwrap_used)]
-        route.push(SphinxNode::new(
-            packet_recipient.as_sphinx_hop().try_into().unwrap(),
-            (*packet_recipient.encryption_key()).into(),
-        ));
+        route.push(packet_recipient.as_sphinx_node());
 
         let delays =
             nym_sphinx_routing::generate_hop_delays(self.average_packet_delay(), route.len());
@@ -418,6 +455,50 @@ pub trait FragmentPreparer {
                 sphinx_key_rotation,
             ),
             first_hop_id,
+        })
+    }
+
+    /// Build a single-seed reply SURB over an LP route that ends at `own_address` as its last hop.
+    fn generate_reply_surb_for_lp(
+        &mut self,
+        topology: &LpRouteProvider,
+        own_address: &Recipient,
+    ) -> Result<PreparedLpReplySurb, NymTopologyError> {
+        // the reply reaches this client through its own egress gateway
+        let mix_path = if self.mix_hops_disabled() {
+            topology.empty_path_to_egress(own_address.gateway())?
+        } else {
+            topology.random_path_to_egress(self.rng(), own_address.gateway())?
+        };
+
+        let first_hop_id = mix_path
+            .first()
+            .ok_or(NymTopologyError::NoMixnodesAvailable)?
+            .node_id;
+
+        let mut route = mix_path
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<SphinxNode>>();
+        route.push(own_address.as_sphinx_node());
+
+        let delays =
+            nym_sphinx_routing::generate_hop_delays(self.average_packet_delay(), route.len());
+
+        let identifier: SURBIdentifier = self.rng().random::<NonZeroU128>().get().to_be_bytes();
+        let destination = Destination::new(
+            own_address.identity().derive_destination_address(),
+            identifier,
+        );
+
+        let (surb, recovery) =
+            SURBMaterial::new(route, delays, destination, SINGLE_SEED_SURB_VERSION)
+                .construct_recoverable_SURB()
+                .map_err(NymPacketError::from)?;
+
+        Ok(PreparedLpReplySurb {
+            surb: LpReplySurb::try_from_surb(surb, first_hop_id)?,
+            recovery,
         })
     }
 

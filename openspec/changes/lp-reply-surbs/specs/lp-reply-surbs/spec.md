@@ -4,7 +4,7 @@
 
 Two roles are used in this spec and in `lp-reply-surb-supply` and `lp-reply-surb-store`. Alice is the anonymous client that builds reply SURBs and reads the replies. Bob holds her SURBs and spends one per reply packet; he is a service provider or another LP client, and he MUST be assumed capable of malice.
 
-Alice SHALL build every reply SURB as a single-seed SURB of sphinx version 260, over a route of three mixes, the egress gateway she is reached through, and herself as the final hop. Each SURB MUST carry a non-zero identifier drawn at random for that SURB, and Alice MUST keep the recovery material the construction returns (the identifier and one payload key seed per hop). The recovery material MUST NOT leave her client.
+Alice SHALL build every reply SURB as a single-seed SURB of sphinx version 260, over a route of three mixes, the egress gateway she is reached through, and herself as the final hop (her egress gateway alone in front of her when her client has mix hops disabled, as for her forward packets). Each SURB MUST carry a non-zero identifier drawn at random for that SURB, and Alice MUST keep the recovery material the construction returns (the identifier and one payload key seed per hop). The recovery material MUST NOT leave her client.
 
 Single-seed SURBs are used because the classic kind hands every hop's payload key seed to Bob, which lets him precompute the payload at every hop. With one seed he adds a single layer, every hop removes one, and only the holder of the recovery material can undo them.
 

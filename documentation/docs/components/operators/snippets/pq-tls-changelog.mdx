@@ -14,6 +14,6 @@ import { Callout } from 'nextra/components';
 - [Ansible](/operators/orchestration/ansible): the `nginx` role does the same (`nginx_https_port` is `8443`), prints a message for each host without ML-KEM, and fails the play for a host where certbot failed
 - [WSS & Reverse Proxy](/operators/nodes/nym-node/configuration/proxy-configuration): the manual nginx and certbot steps with the new settings
 - [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls): what changes on your server, what each distro gets, and what comes next
-- `nym-node-cli.py`: opens `8443/tcp`; the `--https-port` option is removed. When the nginx setup fails and the node still has its certificate and a running nginx, the warning says that HTTPS and WSS stay up
+- `nym-node-cli.py`: opens `8443/tcp`. The `--https-port` option is ignored and prints a warning; a later release removes it. When the nginx setup fails and the node still has its certificate, the warning says which of ports `8443` (HTTPS), `9001` (WSS) and `443` have a listener
 - `quic_bridge_deployment.sh`: the bridge keeps `443`; the `HTTPS_PORT=443` path is removed
 - Network Tunnel Manager: no change, it already opens `8443`

@@ -16,6 +16,8 @@ openssl x509 -in /etc/letsencrypt/live/<HOSTNAME>/cert.pem -noout -text | grep -
 certbot certonly --nginx --non-interactive --agree-tos --cert-name <HOSTNAME> --key-type ecdsa --elliptic-curve secp384r1 --force-renewal -m <EMAIL> -d <HOSTNAME>
 ```
 
+- Run the key check above again. Expect `NIST CURVE: P-384`. If the output still shows the old key type, certbot kept the old key: check the certbot version and `/etc/letsencrypt/renewal/<HOSTNAME>.conf` before you try again, because each forced renewal counts against the Let's Encrypt rate limit.
+
 - Serve HTTPS with that certificate on port `8443`. Every node uses `8443`, so the port never conflicts with the TLS transport of `nym-bridge` on `443`:
 ```sh
 cat > /etc/nginx/sites-available/<HOSTNAME>-ssl <<'EOF'
@@ -35,6 +37,8 @@ server {
 EOF
 ln -sf /etc/nginx/sites-available/<HOSTNAME>-ssl /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx
 ```
+
+- This block assumes that the HTTP port of your `nym-node` is `8080` (the default). If you set another port, change `proxy_pass` to use it.
 
 - Redirect port `80` to the HTTPS site. In `/etc/nginx/sites-available/<HOSTNAME>`, replace the `location /` block with this line, then run `nginx -t && systemctl reload nginx`:
 ```nginx

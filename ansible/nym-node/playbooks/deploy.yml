@@ -67,13 +67,14 @@
         msg: "{{ nginx_cert_key_problem }}"
       when: nginx_cert_key_problem is defined
       tags: always
+    # one task, so that a lego error does not hide the coverage error
     - name: Fail on an IP address certificate error
       fail:
-        msg: "lego failed on {{ inventory_hostname }}: {{ lego_error | default('') }}"
-      when: lego_result is defined and lego_result.rc | default(0) != 0
-      tags: always
-    - name: Fail when the IP address certificate does not cover every announced address
-      fail:
-        msg: "{{ ip_cert_uncovered_error }}"
-      when: ip_cert_uncovered_error is defined
+        msg: >-
+          {{ ('lego failed on ' ~ inventory_hostname ~ ': ' ~ lego_error | default('') ~ ' ')
+             if (lego_result is defined and lego_result.rc | default(0) != 0) else '' }}{{
+             ip_cert_uncovered_error | default('') }}
+      when: >-
+        (lego_result is defined and lego_result.rc | default(0) != 0)
+        or ip_cert_uncovered_error is defined
       tags: always

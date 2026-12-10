@@ -193,7 +193,7 @@
     ip_cert_uncovered_error: >-
       The IP address certificate does not cover {{ nginx_ip_uncovered | join(', ') }}.
       Open tcp/80 on that address and run again, or stop announcing it.
-      {{ 'The role wrote the covered addresses back to the node config, and the WSS port from an earlier run stays.'
+      {{ 'The role wrote the covered addresses back to the node config and restarted nym-node if it announced other addresses. The WSS port from an earlier run stays.'
          if (ip_cert_covered | length > 0 and nginx_nym_config_wss_port | int > 0) else 'The role did not announce the WSS port.' }}
   when:
     - mode | default('') != 'mixnode'
@@ -201,14 +201,14 @@
     - nginx_ip_uncovered | length > 0
 
 # a WSS port from an earlier run stays in the config, so the config must hold only covered
-# addresses. The node is not restarted here: the restart is behind the coverage check
+# addresses, and the running node must stop announcing the others
 - name: Write the covered addresses back to the nym-node config
-  command:
-    cmd: >-
-      {{ nym_install_dir }}/nym-node run
-      --mode {{ mode }}
-      -w --init-only
-      --public-ips {{ ip_cert_covered | join(',') }}
+  include_role:
+    name: nym
+    tasks_from: announce_tls
+  vars:
+    nym_announce_ips: "{{ ip_cert_covered }}"
+    nym_announce_wss: false
   when:
     - ip_cert_uncovered_error is defined
     - ip_cert_covered | length > 0
@@ -219,6 +219,8 @@
   include_role:
     name: nym
     tasks_from: announce_tls
+  vars:
+    nym_announce_ips: "{{ ip_cert_addresses }}"
   when:
     - mode | default('') != 'mixnode'
     - nginx_ip_cert_present | bool

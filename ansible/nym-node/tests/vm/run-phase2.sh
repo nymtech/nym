@@ -237,8 +237,8 @@ EOF
     "wrong_cert_rc=$rc_wrong ($(grep -m1 FAIL "$out/6b-phase2-wrong-cert.txt" || true)) nginx_stopped_rc=$rc_stopped restored_rc=$rc_back"
 
   # 4. partial coverage on a gateway that announces WSS: an IPv6 address that cannot be
-  # validated. The play fails with the coverage error, the covered address is written back,
-  # and nym-node is not restarted
+  # validated. The play fails with the coverage error and the lego error, the covered address
+  # is written back, and nym-node is restarted so that it announces only that address
   calls="$(kv "$(g stub_state)" calls)"
   n="$(kv "$(g stub_state)" starts)"
   write_inventory "$unreachable_ipv6"
@@ -246,7 +246,7 @@ EOF
   state="$(g stub_state)"
   new_calls="$(g stub_calls "$calls")"
   check 4-partial "$({ [ "$failed" == 1 ] && grep -q "does not cover .*$unreachable_ipv6" "$out/4-partial.log" && grep -q 'wrote the covered addresses back' "$out/4-partial.log" \
-    && [[ "$(kv "$state" config_ips)" == "$ipv4" && "$(kv "$state" config_wss)" == 9001 && "$(kv "$state" starts)" == "$n" && "$(kv "$state" api_ips)" == "$ipv4,$ipv6" ]] \
+    && [[ "$(kv "$state" config_ips)" == "$ipv4" && "$(kv "$state" config_wss)" == 9001 && "$(kv "$state" starts)" == "$((n + 1))" && "$(kv "$state" api_ips)" == "$ipv4" ]] \
     && [[ "$(grep -c . <<<"$new_calls")" == 1 && "$new_calls" == *"--public-ips $ipv4" && "$new_calls" != *announce-wss-port* ]]; } && echo 0 || echo 1)" \
     "failed=$failed error=$(grep -o 'The IP address certificate does not cover[^"]*' "$out/4-partial.log" | head -n1 | cut -c1-200) $state stub_calls=[$(one_line "$new_calls")]"
   write_inventory "$ipv6"
@@ -304,7 +304,7 @@ EOF
   state="$(g stub_state)"
   new_calls="$(g stub_calls "$calls")"
   check 5e-script-partial "$({ [ "$rc" == 1 ] && grep -q "does not cover .*$unreachable_ipv6" "$out/5e-script-partial.log" \
-    && [[ "$(kv "$state" config_ips)" == "$ipv4" && "$(kv "$state" config_wss)" == 9001 && "$(kv "$state" starts)" == "$n" && "$(kv "$state" api_ips)" == "$ipv4,$ipv6" ]] \
+    && [[ "$(kv "$state" config_ips)" == "$ipv4" && "$(kv "$state" config_wss)" == 9001 && "$(kv "$state" starts)" == "$((n + 1))" && "$(kv "$state" api_ips)" == "$ipv4" ]] \
     && [[ "$(grep -c . <<<"$new_calls")" == 1 && "$new_calls" == *"--public-ips $ipv4" && "$new_calls" != *announce-wss-port* ]]; } && echo 0 || echo 1)" \
     "rc=$rc $state stub_calls=[$(one_line "$new_calls")]"
 

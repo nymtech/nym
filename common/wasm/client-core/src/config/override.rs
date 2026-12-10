@@ -201,14 +201,6 @@ pub struct GatewayConnectionWasmOverride {
     /// before giving up on it.
     #[tsify(optional)]
     pub gateway_response_timeout_ms: Option<u32>,
-
-    /// Time limit for one gateway listener. After it the client tries the next listener.
-    #[tsify(optional)]
-    pub listener_connect_timeout_ms: Option<u32>,
-
-    /// Time limit for an IPv6 listener when the client also dials IPv4.
-    #[tsify(optional)]
-    pub ipv6_listener_connect_timeout_ms: Option<u32>,
 }
 
 impl From<GatewayConnectionWasmOverride> for GatewayConnectionWasm {
@@ -219,12 +211,6 @@ impl From<GatewayConnectionWasmOverride> for GatewayConnectionWasm {
             gateway_response_timeout_ms: value
                 .gateway_response_timeout_ms
                 .unwrap_or(def.gateway_response_timeout_ms),
-            listener_connect_timeout_ms: value
-                .listener_connect_timeout_ms
-                .unwrap_or(def.listener_connect_timeout_ms),
-            ipv6_listener_connect_timeout_ms: value
-                .ipv6_listener_connect_timeout_ms
-                .unwrap_or(def.ipv6_listener_connect_timeout_ms),
         }
     }
 }

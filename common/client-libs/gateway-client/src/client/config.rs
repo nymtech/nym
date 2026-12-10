@@ -42,13 +42,8 @@ impl GatewayClientConfig {
     }
 
     #[must_use]
-    pub fn with_listener_connect_timeouts(
-        mut self,
-        timeout: Duration,
-        ipv6_timeout: Duration,
-    ) -> Self {
+    pub fn with_listener_connect_timeout(mut self, timeout: Duration) -> Self {
         self.connection.listener_connect_timeout = timeout;
-        self.connection.ipv6_listener_connect_timeout = ipv6_timeout;
         self
     }
 
@@ -86,9 +81,6 @@ pub struct Connection {
     /// Time limit for one gateway listener, from the TCP connect to the end of the WebSocket
     /// upgrade. After it the client tries the next listener.
     pub listener_connect_timeout: Duration,
-
-    /// Time limit for an IPv6 listener in a list that also has an IPv4 listener.
-    pub ipv6_listener_connect_timeout: Duration,
 }
 
 impl Connection {
@@ -98,10 +90,9 @@ impl Connection {
     pub const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
     pub const DEFAULT_RECONNECTION_ATTEMPTS: usize = 10;
     pub const DEFAULT_RECONNECTION_BACKOFF: Duration = Duration::from_secs(5);
-    // NymVPN starts its mixnet client within 8 seconds, and its list has two entries during the
-    // transition to TLS on every gateway
-    pub const DEFAULT_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-    pub const DEFAULT_IPV6_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+    // only a silent listener uses the whole limit: a refused connection or a rejected
+    // certificate fails at once
+    pub const DEFAULT_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 }
 
 impl Default for Connection {
@@ -113,7 +104,6 @@ impl Default for Connection {
             reconnection_backoff: Self::DEFAULT_RECONNECTION_BACKOFF,
             use_hickory_dns: true,
             listener_connect_timeout: Self::DEFAULT_LISTENER_CONNECT_TIMEOUT,
-            ipv6_listener_connect_timeout: Self::DEFAULT_IPV6_LISTENER_CONNECT_TIMEOUT,
         }
     }
 }

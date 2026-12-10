@@ -25,6 +25,7 @@ use nym_gateway_client::client::InitGatewayClient;
 use nym_topology::node::{AddressFamily, ListenerOptions, RoutingNode};
 use rand::CryptoRng;
 use serde::Serialize;
+use std::time::Duration;
 #[cfg(unix)]
 use std::{os::fd::RawFd, sync::Arc};
 
@@ -56,6 +57,7 @@ async fn setup_new_gateway<K, D>(
     details_store: &D,
     selection_specification: GatewaySelectionSpecification,
     available_gateways: Vec<RoutingNode>,
+    listener_connect_timeout: Duration,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<InitialisationResult, ClientCoreError>
 where
@@ -133,6 +135,7 @@ where
                 gateway_id,
                 gateway_listeners.clone(),
                 gateway_keys.identity_keypair(),
+                listener_connect_timeout,
                 #[cfg(unix)]
                 connection_fd_callback,
             )
@@ -178,6 +181,7 @@ async fn refresh_gateway_keys<K, D>(
     details_store: &D,
     gateway_id: Option<String>,
     listener_options: ListenerOptions,
+    listener_connect_timeout: Duration,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<InitialisationResult, ClientCoreError>
 where
@@ -207,6 +211,7 @@ where
         gateway_id,
         listeners,
         gateway_keys.identity_keypair(),
+        listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback,
     )
@@ -347,6 +352,7 @@ where
         GatewaySetup::RefreshKeys {
             gateway_id,
             listener_options,
+            listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback,
         } => {
@@ -356,6 +362,7 @@ where
                 details_store,
                 gateway_id,
                 listener_options,
+                listener_connect_timeout,
                 #[cfg(unix)]
                 connection_fd_callback,
             )
@@ -364,6 +371,7 @@ where
         GatewaySetup::New {
             specification,
             available_gateways,
+            listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback,
         } => {
@@ -373,6 +381,7 @@ where
                 details_store,
                 specification,
                 available_gateways,
+                listener_connect_timeout,
                 #[cfg(unix)]
                 connection_fd_callback,
             )

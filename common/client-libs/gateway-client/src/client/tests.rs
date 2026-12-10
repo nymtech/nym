@@ -226,10 +226,9 @@ async fn silent_url() -> Url {
     Url::parse(&format!("ws://127.0.0.1:{port}")).unwrap()
 }
 
-fn short_timeouts() -> config::Connection {
+fn short_timeout() -> config::Connection {
     config::Connection {
         listener_connect_timeout: Duration::from_millis(300),
-        ipv6_listener_connect_timeout: Duration::from_millis(300),
         ..Default::default()
     }
 }
@@ -237,7 +236,7 @@ fn short_timeouts() -> config::Connection {
 async fn connect(listeners: Vec<Url>) -> Result<(), GatewayClientError> {
     websockets::connect_to_listeners(
         &GatewayListeners::new(listeners).unwrap(),
-        &short_timeouts(),
+        &short_timeout(),
         #[cfg(unix)]
         None,
     )

@@ -140,7 +140,7 @@ pub(crate) async fn connect_to_listeners(
 ) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), GatewayClientError> {
     let mut failures = Vec::new();
     for listener in listeners.entries() {
-        let limit = listeners.connect_timeout(listener, connection);
+        let limit = connection.listener_connect_timeout;
         let attempt = connect_async_inner(
             listener.as_str(),
             connection.use_hickory_dns,

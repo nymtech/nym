@@ -775,6 +775,11 @@ where
         Ok(GatewaySetup::New {
             specification: selection_spec,
             available_gateways,
+            listener_connect_timeout: self
+                .config
+                .debug_config
+                .gateway_connection
+                .listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback: self.connection_fd_callback.clone(),
         })
@@ -802,6 +807,11 @@ where
                 self.no_hostname,
                 self.config.debug_config.gateway_connection.address_family,
             ),
+            listener_connect_timeout: self
+                .config
+                .debug_config
+                .gateway_connection
+                .listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback: self.connection_fd_callback.clone(),
         })

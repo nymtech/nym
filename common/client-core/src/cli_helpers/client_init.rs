@@ -199,6 +199,7 @@ where
     let gateway_setup = GatewaySetup::New {
         specification: selection_spec,
         available_gateways,
+        listener_connect_timeout: core.debug.gateway_connection.listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback: None,
     };

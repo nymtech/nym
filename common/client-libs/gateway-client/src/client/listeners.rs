@@ -1,10 +1,8 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::client::config::Connection;
 use std::fmt::{self, Display, Formatter};
 use std::net::IpAddr;
-use std::time::Duration;
 use thiserror::Error;
 use url::{Host, Url};
 
@@ -82,22 +80,6 @@ impl GatewayListeners {
     pub fn filtered(&self, mut keep: impl FnMut(&Url) -> bool) -> Option<Self> {
         let kept: Vec<Url> = self.entries().filter(|url| keep(url)).cloned().collect();
         Self::new(kept).ok()
-    }
-
-    /// The time limit for one connection attempt to `listener`, from the TCP connect to the end
-    /// of the WebSocket upgrade.
-    pub fn connect_timeout(&self, listener: &Url, connection: &Connection) -> Duration {
-        // a list with entries of both address families comes from the `IPv4 and IPv6` setting:
-        // a short limit on its IPv6 entries keeps a host with broken IPv6 from waiting long
-        // before it tries IPv4
-        let has_ipv4_entry = self
-            .entries()
-            .any(|url| matches!(url.host(), Some(Host::Ipv4(_))));
-        if has_ipv4_entry && matches!(listener.host(), Some(Host::Ipv6(_))) {
-            connection.ipv6_listener_connect_timeout
-        } else {
-            connection.listener_connect_timeout
-        }
     }
 }
 
@@ -177,46 +159,6 @@ mod tests {
         let tls_only = listeners.filtered(|url| url.scheme() == "wss").unwrap();
         assert_eq!(tls_only.entries().count(), 1);
         assert!(listeners.filtered(|_| false).is_none());
-    }
-
-    #[test]
-    fn ipv6_entries_get_the_short_limit_only_next_to_an_ipv4_entry() {
-        let connection = Connection::default();
-        let dual = GatewayListeners::new(urls(&[
-            "wss://[2001:db8::1]:9001",
-            "wss://1.2.3.4:9001",
-            "wss://gateway.example:9001",
-        ]))
-        .unwrap();
-        let [ipv6, ipv4, hostname] = urls(&[
-            "wss://[2001:db8::1]:9001",
-            "wss://1.2.3.4:9001",
-            "wss://gateway.example:9001",
-        ])
-        .try_into()
-        .unwrap();
-        assert_eq!(
-            dual.connect_timeout(&ipv6, &connection),
-            connection.ipv6_listener_connect_timeout
-        );
-        assert_eq!(
-            dual.connect_timeout(&ipv4, &connection),
-            connection.listener_connect_timeout
-        );
-        assert_eq!(
-            dual.connect_timeout(&hostname, &connection),
-            connection.listener_connect_timeout
-        );
-
-        let ipv6_only = GatewayListeners::new(urls(&[
-            "wss://[2001:db8::1]:9001",
-            "wss://gateway.example:9001",
-        ]))
-        .unwrap();
-        assert_eq!(
-            ipv6_only.connect_timeout(&ipv6, &connection),
-            connection.listener_connect_timeout
-        );
     }
 
     #[test]

@@ -221,9 +221,7 @@ impl GatewayClient {
                 failures.push(format!("{listener}: plain ws:// from an HTTPS page"));
                 continue;
             }
-            let limit = self
-                .gateway_addresses
-                .connect_timeout(listener, &self.cfg.connection);
+            let limit = self.cfg.connection.listener_connect_timeout;
             match open_js_websocket(listener, limit).await {
                 Ok(ws_stream) => {
                     self.connection = SocketState::Available(Box::new(ws_stream));
@@ -1122,6 +1120,7 @@ impl InitGatewayClient {
         gateway_listeners: GatewayListeners,
         gateway_identity: ed25519::PublicKey,
         local_identity: Arc<ed25519::KeyPair>,
+        listener_connect_timeout: std::time::Duration,
         #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
     ) -> Self {
         log::trace!("Initialising gateway client");
@@ -1139,7 +1138,9 @@ impl InitGatewayClient {
         let bandwidth_provider = Box::new(BandwidthControllerRequestSender::new(bc_tx));
 
         Self(GatewayClient {
-            cfg: GatewayClientConfig::default().with_disabled_credentials_mode(true),
+            cfg: GatewayClientConfig::default()
+                .with_disabled_credentials_mode(true)
+                .with_listener_connect_timeout(listener_connect_timeout),
             authenticated: false,
             bandwidth: ClientBandwidth::new_empty(),
             gateway_addresses: gateway_listeners,

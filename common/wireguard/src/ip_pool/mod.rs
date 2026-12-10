@@ -1,7 +1,7 @@
 // Copyright 2024 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use defguard_wireguard_rs::host::Peer;
+use defguard_wireguard_rs::net::IpAddrMask;
 use ipnetwork::IpNetwork;
 use rand::seq::IteratorRandom;
 use std::collections::HashMap;
@@ -15,14 +15,13 @@ use mock_instant::thread_local::Instant;
 #[cfg(not(test))]
 use std::time::Instant;
 
-// helper to convert peer's allocation into an `IpPair`
-pub fn allocated_ip_pair(peer: &Peer) -> Option<IpPair> {
-    for allowed_ip in &peer.allowed_ips {
+// helper to convert peer's allowed ips into an `IpPair`
+pub fn allocated_ip_pair(allowed_ips: &[IpAddrMask]) -> Option<IpPair> {
+    for allowed_ip in allowed_ips {
         // Extract IPv4 and IPv6 from peer's allowed_ips
         if let IpAddr::V4(ipv4) = allowed_ip.address {
             // Find corresponding IPv6
-            if let Some(ipv6_mask) = peer
-                .allowed_ips
+            if let Some(ipv6_mask) = allowed_ips
                 .iter()
                 .find(|ip| matches!(ip.address, IpAddr::V6(_)))
                 && let IpAddr::V6(ipv6) = ipv6_mask.address

@@ -297,10 +297,9 @@ where
 pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
     rng: &mut R,
     gateways: &[G],
-    must_use_tls: bool,
     options: ListenerOptions,
 ) -> Result<G, ClientCoreError> {
-    let gateways = filter_by_listeners(gateways, must_use_tls, options)?;
+    let gateways = filter_by_listeners(gateways, options)?;
 
     info!(
         "choosing gateway by latency, pinging {} gateways ...",
@@ -338,11 +337,10 @@ pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
     Ok(chosen.gateway.clone())
 }
 
-/// The gateways for which the listener rules leave at least one listener. With `must_use_tls` the
+/// The gateways for which the listener rules leave at least one listener. Without `plain_ws` the
 /// rules leave out `ws://`, so a gateway without a WSS port has none.
 fn filter_by_listeners<G: ConnectableGateway>(
     gateways: &[G],
-    must_use_tls: bool,
     options: ListenerOptions,
 ) -> Result<Vec<&G>, ClientCoreError> {
     let filtered = gateways
@@ -350,7 +348,7 @@ fn filter_by_listeners<G: ConnectableGateway>(
         .filter(|gateway| !gateway.clients_addresses(options).is_empty())
         .collect::<Vec<_>>();
 
-    if filtered.is_empty() && must_use_tls {
+    if filtered.is_empty() && !options.plain_ws {
         return Err(ClientCoreError::NoWssGateways);
     }
     Ok(filtered)
@@ -359,10 +357,9 @@ fn filter_by_listeners<G: ConnectableGateway>(
 pub(super) fn uniformly_random_gateway<R: Rng>(
     rng: &mut R,
     gateways: &[RoutingNode],
-    must_use_tls: bool,
     options: ListenerOptions,
 ) -> Result<RoutingNode, ClientCoreError> {
-    filter_by_listeners(gateways, must_use_tls, options)?
+    filter_by_listeners(gateways, options)?
         .choose(rng)
         .ok_or(ClientCoreError::NoGatewaysOnNetwork)
         .map(|&r| r.clone())

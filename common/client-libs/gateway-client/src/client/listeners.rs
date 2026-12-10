@@ -10,12 +10,6 @@ use url::{Host, Url};
 pub enum GatewayListenersError {
     #[error("a gateway needs at least one listener")]
     Empty,
-
-    #[error(
-        "a gateway has at most {} listeners, got {count}",
-        GatewayListeners::MAX_ENTRIES
-    )]
-    TooMany { count: usize },
 }
 
 /// The listeners of a gateway, in the order a client dials them.
@@ -26,15 +20,7 @@ pub struct GatewayListeners {
 }
 
 impl GatewayListeners {
-    /// Two IP addresses and a hostname, over `wss://` and over `ws://`.
-    pub const MAX_ENTRIES: usize = 6;
-
     pub fn new(entries: Vec<Url>) -> Result<Self, GatewayListenersError> {
-        if entries.len() > Self::MAX_ENTRIES {
-            return Err(GatewayListenersError::TooMany {
-                count: entries.len(),
-            });
-        }
         let mut entries = entries.into_iter();
         let primary = entries.next().ok_or(GatewayListenersError::Empty)?;
         Ok(GatewayListeners {
@@ -44,10 +30,11 @@ impl GatewayListeners {
     }
 
     pub fn single(listener: Url) -> Self {
-        GatewayListeners {
-            primary: listener,
-            others: Vec::new(),
-        }
+        Self::with_others(listener, Vec::new())
+    }
+
+    pub fn with_others(primary: Url, others: Vec<Url>) -> Self {
+        GatewayListeners { primary, others }
     }
 
     pub fn primary(&self) -> &Url {
@@ -66,20 +53,6 @@ impl GatewayListeners {
 
     pub fn entries(&self) -> impl Iterator<Item = &Url> {
         std::iter::once(&self.primary).chain(self.others.iter())
-    }
-
-    pub fn len(&self) -> usize {
-        1 + self.others.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        false
-    }
-
-    /// The entries for which `keep` is true, in the same order, or `None` when none is left.
-    pub fn filtered(&self, mut keep: impl FnMut(&Url) -> bool) -> Option<Self> {
-        let kept: Vec<Url> = self.entries().filter(|url| keep(url)).cloned().collect();
-        Self::new(kept).ok()
     }
 }
 
@@ -140,25 +113,11 @@ mod tests {
     }
 
     #[test]
-    fn listeners_reject_an_empty_or_too_long_list() {
+    fn listeners_reject_an_empty_list() {
         assert_eq!(
             GatewayListeners::new(Vec::new()),
             Err(GatewayListenersError::Empty)
         );
-        let seven = vec!["ws://1.2.3.4:9000".parse().unwrap(); 7];
-        assert_eq!(
-            GatewayListeners::new(seven),
-            Err(GatewayListenersError::TooMany { count: 7 })
-        );
-    }
-
-    #[test]
-    fn filtered_listeners_keep_the_order_and_can_be_empty() {
-        let listeners =
-            GatewayListeners::new(urls(&["wss://1.2.3.4:9001", "ws://1.2.3.4:9000"])).unwrap();
-        let tls_only = listeners.filtered(|url| url.scheme() == "wss").unwrap();
-        assert_eq!(tls_only.entries().count(), 1);
-        assert!(listeners.filtered(|_| false).is_none());
     }
 
     #[test]

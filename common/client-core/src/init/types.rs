@@ -168,29 +168,10 @@ pub fn connect_listeners(
 impl SelectedGateway {
     pub fn from_topology_node(
         node: RoutingNode,
-        must_use_tls: bool,
-        no_hostname: bool,
-        address_family: AddressFamily,
+        options: ListenerOptions,
     ) -> Result<Self, ClientCoreError> {
         let gateway_id = node.identity_key.to_base58_string();
-        let raw_listeners = entry_listeners(
-            &node,
-            listener_options(must_use_tls, no_hostname, address_family),
-        );
-        if raw_listeners.is_empty() {
-            return Err(if must_use_tls {
-                ClientCoreError::UnsupportedWssProtocol {
-                    gateway: gateway_id,
-                }
-            } else {
-                ClientCoreError::UnsupportedEntry {
-                    id: node.node_id,
-                    identity: gateway_id,
-                }
-            });
-        }
-
-        let listeners = raw_listeners
+        let listeners = entry_listeners(&node, options)
             .into_iter()
             .map(|raw_listener| {
                 Url::parse(&raw_listener).map_err(|source| ClientCoreError::MalformedListener {
@@ -200,8 +181,18 @@ impl SelectedGateway {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let gateway_listeners = GatewayListeners::new(listeners)
-            .map_err(|source| ClientCoreError::InvalidListenerList { gateway_id, source })?;
+        let gateway_listeners = GatewayListeners::new(listeners).map_err(|_| {
+            if options.plain_ws {
+                ClientCoreError::UnsupportedEntry {
+                    id: node.node_id,
+                    identity: gateway_id,
+                }
+            } else {
+                ClientCoreError::UnsupportedWssProtocol {
+                    gateway: gateway_id,
+                }
+            }
+        })?;
 
         Ok(SelectedGateway::Remote {
             gateway_id: node.identity_key,
@@ -583,8 +574,10 @@ mod tests {
         no_hostname: bool,
         address_family: AddressFamily,
     ) -> Result<Vec<String>, ClientCoreError> {
-        match SelectedGateway::from_topology_node(node, must_use_tls, no_hostname, address_family)?
-        {
+        match SelectedGateway::from_topology_node(
+            node,
+            listener_options(must_use_tls, no_hostname, address_family),
+        )? {
             SelectedGateway::Remote {
                 gateway_listeners, ..
             } => Ok(gateway_listeners.entries().map(Url::to_string).collect()),

@@ -193,13 +193,6 @@ pub enum ClientCoreError {
     #[error("the specified gateway '{gateway}' does not support the wss protocol")]
     UnsupportedWssProtocol { gateway: String },
 
-    #[error("the listeners of gateway {gateway_id} are not a valid list: {source}")]
-    InvalidListenerList {
-        gateway_id: String,
-        #[source]
-        source: nym_gateway_client::client::GatewayListenersError,
-    },
-
     #[error("no listener of gateway {gateway_id} fits the current listener settings")]
     NoUsableListener { gateway_id: String },
 

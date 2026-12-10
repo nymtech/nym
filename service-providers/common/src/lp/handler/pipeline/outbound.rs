@@ -19,6 +19,7 @@
 
 use std::time::{Duration, Instant};
 
+use nym_client_core::client::lp::data::handler::pipeline::chunking;
 use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::DebugConfig;
@@ -29,7 +30,6 @@ use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{LpFrame, FRAMES_PER_SPHINX_PACKET, MAX_FRAME_PAYLOAD_SIZE};
 use nym_lp_data::{AddressedTimedData, PipelinePayload};
 use nym_sphinx::chunking::fragment::Fragment;
-use nym_sphinx::message::NymMessage;
 use nym_sphinx::preparer::FragmentPreparer;
 use rand::{CryptoRng, Rng, RngExt};
 use tracing::warn;
@@ -76,20 +76,17 @@ impl<R> Chunking<LpOutboundOptions> for SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
+    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
+        chunking::single_chunk_capacity(chunk_size)
+    }
+
     fn chunked(
         &mut self,
         input: PipelinePayload<LpOutboundOptions>,
         chunk_size: usize,
         timestamp: Instant,
     ) -> Vec<PipelinePayload<LpOutboundOptions>> {
-        NymMessage::new_plain(input.data.data)
-            .pad_to_full_packet_lengths(chunk_size)
-            .split_into_fragments(&mut self.rng, chunk_size)
-            .into_iter()
-            .map(|fragment| {
-                PipelinePayload::new(timestamp, fragment.into_bytes(), input.options, input.dst)
-            })
-            .collect()
+        chunking::chunked(&mut self.rng, input, chunk_size, timestamp)
     }
 }
 

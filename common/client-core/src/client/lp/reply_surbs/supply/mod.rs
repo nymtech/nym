@@ -48,6 +48,25 @@ pub struct ReplySurbSupplyConfig {
     pub idle_timeout: Duration,
 }
 
+impl ReplySurbSupplyConfig {
+    /// About 256 reply packets a round trip plus one batch in transit, rounded up to whole
+    /// batches when the configs are built. Once KCP is wired in, its windows are sized to match.
+    pub const DEFAULT_CEILING: usize = 264;
+
+    pub const DEFAULT_OPENER_BATCHES: usize = 3;
+
+    pub const DEFAULT_TOP_UP_MAX_DELAY: Duration = Duration::from_secs(5 * 60);
+
+    pub const DEFAULT_SILENCE_PUSH_FIRST_WAIT: Duration = Duration::from_secs(10);
+
+    pub const DEFAULT_SILENCE_PUSH_MAX_WAIT: Duration = Duration::from_secs(60);
+
+    pub const DEFAULT_SILENCE_PUSH_RUN: usize = 5;
+
+    /// One epoch.
+    pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+}
+
 /// A batch the tick has ordered, with what its batch job needs to build and send it.
 pub struct BatchOrder {
     /// The conversation the batch is for, which names its recipient and the sender tag the batch

@@ -7,8 +7,8 @@ use super::{ReplySurbStatus, SurbBatch};
 use nym_crypto::asymmetric::x25519;
 use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
+use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
-use nym_sphinx::preparer::LpReplySurb;
 use nym_sphinx::{HEADER_SIZE, SURBIdentifier, SphinxHeader, SurbReplyRecovery};
 use nym_test_utils::helpers::{dummy_ed25519_keypair, u64_seeded_rng};
 use std::time::{Duration, Instant};
@@ -47,12 +47,12 @@ pub(super) fn store_without_an_epoch(byte_cap: usize) -> ReplySurbStore {
     })
 }
 
-pub(super) fn tag(byte: u8) -> AnonymousSenderTag {
+pub(crate) fn tag(byte: u8) -> AnonymousSenderTag {
     AnonymousSenderTag::from_bytes([byte; 16])
 }
 
 /// A batch whose key rotation is its epoch id, so that a test can tell which pile a SURB came from.
-pub(super) fn batch(epoch_id: EpochId, batch_number: u32, surbs: usize) -> SurbBatch {
+pub(crate) fn batch(epoch_id: EpochId, batch_number: u32, surbs: usize) -> SurbBatch {
     SurbBatch {
         epoch_id,
         key_rotation_id: epoch_id,
@@ -62,7 +62,7 @@ pub(super) fn batch(epoch_id: EpochId, batch_number: u32, surbs: usize) -> SurbB
 }
 
 /// A stand-in SURB: an all-zero header, with `identifier` carried in the payload key seed.
-pub(super) fn surb(identifier: SURBIdentifier) -> LpReplySurb {
+pub(crate) fn surb(identifier: SURBIdentifier) -> LpReplySurb {
     LpReplySurb {
         header: SphinxHeader::from_bytes(&[0u8; HEADER_SIZE]).unwrap(),
         payload_key_seed: Zeroizing::new(identifier),

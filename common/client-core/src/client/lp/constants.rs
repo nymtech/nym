@@ -4,7 +4,8 @@
 //! The tuning knobs of the client's LP path, in one place.
 //!
 //! Wire sizes and protocol versions are not here: they are part of the format and live with the
-//! types in `nym-lp` and `nym-lp-data`.
+//! types in `nym-lp` and `nym-lp-data`. Reply SURB defaults are associated constants of their
+//! config structs.
 
 use std::time::Duration;
 

@@ -8,6 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use tracing::debug;
 
+#[derive(Clone, Copy)]
 pub struct HoldingQueueConfig {
     /// The most reply packets waiting for one tag; a new packet is dropped when it is full.
     pub queue_bound: usize,
@@ -18,6 +19,10 @@ pub struct HoldingQueueConfig {
     /// The most bytes of packets waiting over every tag; over it, the oldest packet of the tag
     /// holding the most is dropped.
     pub byte_cap: usize,
+}
+
+impl HoldingQueueConfig {
+    pub const DEFAULT_HOLD_LIMIT: Duration = Duration::from_secs(60);
 }
 
 /// A reply packet with the SURB it is sent with.

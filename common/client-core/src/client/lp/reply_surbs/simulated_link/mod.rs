@@ -16,8 +16,8 @@ use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{FRAMES_PER_SPHINX_PACKET, MAX_FRAME_PAYLOAD_SIZE};
 use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
+use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
-use nym_sphinx::preparer::LpReplySurb;
 use nym_sphinx::{HEADER_SIZE, PAYLOAD_OVERHEAD_SIZE, SURBIdentifier};
 use nym_test_utils::helpers::{DeterministicRng, u64_seeded_rng};
 use rand::RngExt;
@@ -34,14 +34,11 @@ const DEFAULT_ONE_WAY_DELAY: RangeInclusive<Duration> =
 /// How often a streaming receiver's application writes.
 const WRITE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The status's size in every reply packet (design Decision 25).
-const STATUS_SIZE: usize = 8;
-
 /// A reply chunk's size: a sphinx packet's frames, less the sphinx packet's overhead and the frame
 /// header naming its hop, less the status (design Decision 13).
 const REPLY_CHUNK_SIZE: usize = MAX_FRAME_PAYLOAD_SIZE * FRAMES_PER_SPHINX_PACKET
     - (HEADER_SIZE + PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE)
-    - STATUS_SIZE;
+    - ReplySurbStatus::SIZE;
 
 /// A sender and a receiver joined by a simulated link each way, on a clock only the test moves.
 struct Harness {

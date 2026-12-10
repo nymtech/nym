@@ -18,6 +18,10 @@ pub type BasicPipelinePayload = PipelinePayload<()>;
 
 pub struct MockChunking;
 impl Chunking<()> for MockChunking {
+    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
+        chunk_size
+    }
+
     fn chunked(
         &mut self,
         input: BasicPipelinePayload,

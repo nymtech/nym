@@ -71,8 +71,8 @@ Bob SHALL take SURBs one per reply packet at the stage that builds the sphinx pa
 
 Taking the SURB where the packet is emitted keeps the count right for anything a later reliability layer emits by itself.
 
-#### Scenario: A multi-fragment reply takes a SURB per fragment
-- **WHEN** Bob replies with a message of three fragments
+#### Scenario: A reply of several chunks takes a SURB per chunk
+- **WHEN** Bob replies with a message of three chunks
 - **THEN** three SURBs are taken, one as each packet is built
 
 #### Scenario: The rotation comes from the batch
@@ -135,9 +135,9 @@ Bob SHALL hold at most his per-tag cap of SURBs for one tag: 264 by default. SUR
 
 ### Requirement: The store's piles and the holding queues each have a byte cap
 
-A store SHALL have a byte cap over the SURBs in its piles, and the holding queues of a routing security stage SHALL have a byte cap of their own over the packets waiting in them. Whoever builds each passes its cap in: 512 MiB by default for each embedded service provider, 64 MiB by default for a client, the same values for both. When the store is over its cap, the whole pile of the least recently active tag MUST be evicted. When the queues are over their cap, waiting packets MUST be dropped from the tag holding the most.
+A store SHALL have a byte cap over the SURBs in its piles, and the holding queues of a routing security stage SHALL have a byte cap of their own over the packets waiting in them. Whoever builds each passes its cap in: 512 MiB for each embedded service provider and 64 MiB for a client, the same values for both caps. When the store is over its cap, the whole pile of the least recently active tag MUST be evicted. When the queues are over their cap, waiting packets MUST be dropped from the tag holding the most.
 
-Keeping the two apart means a flood of queued replies can never cost another client its SURBs. A provider can hold up to both caps, twice the setting at the defaults, and a node running two providers twice that again, since each has its own store and queues.
+Keeping the two apart means a flood of queued replies can never cost another client its SURBs. A provider can hold up to both caps, 1 GiB together, and a node running two providers twice that again, since each has its own store and queues.
 
 #### Scenario: A queue flood costs no SURBs
 - **WHEN** the holding queues are over their cap
@@ -161,11 +161,11 @@ A restarted provider does not need its old SURBs to recover: a client's next req
 - **WHEN** a client sends a request to a provider that has just restarted, and pushes a batch when no reply follows
 - **THEN** the provider answers the waiting request with the pushed SURBs, and its status reports only what it holds now
 
-### Requirement: Bob's values are set where his byte caps are set
+### Requirement: Bob's values are computed defaults
 
-The per-tag cap, the low threshold, the queue bound and the 60 s limit on a held packet SHALL be set where the byte caps are set: for an embedded service provider, settings of the node hosting it that are hidden from its command-line help and can be overridden from the environment; for a client, its debug config.
+The per-tag cap, the low threshold, the queue bound, the 60 s limit on a held packet and the two byte caps SHALL take their defaults, for an embedded service provider and for a client alike. None is a setting.
 
-The defaults MUST be computed from the same source Alice's are (LP's receive window and the batch size, see `lp-reply-surb-supply`), so that the two sides agree without configuration: the per-tag cap and the queue bound are one default ceiling's worth, and the low threshold a quarter of it. The table gives their values at the standard MTU.
+The defaults MUST be computed, when the client or provider starts, from the same source Alice's are (the default ceiling and the batch size, see `lp-reply-surb-supply`), so that the two sides agree without configuration: the per-tag cap and the queue bound are one default ceiling's worth, and the low threshold a quarter of it. The batch size is the one that follows from what the side's own outbound pipeline reports one chunk holds of a message; a provider sends no batch, and takes the figure a client chunking as it does would send. The table gives their values at the standard MTU.
 
 | Value | Default |
 |---|---|
@@ -175,9 +175,9 @@ The defaults MUST be computed from the same source Alice's are (LP's receive win
 | Store byte cap | 512 MiB per embedded provider, 64 MiB for a client |
 | Holding queues byte cap | 512 MiB per embedded provider, 64 MiB for a client |
 
-#### Scenario: Defaults apply without configuration
-- **WHEN** a node starts with none of these values set
-- **THEN** each of its providers' stores uses the defaults of the table
+#### Scenario: The defaults are in force
+- **WHEN** a node starts at the standard MTU
+- **THEN** each of its providers' stores and holding queues uses the values of the table
 
 ### Requirement: Service providers on LP answer only through SURBs
 

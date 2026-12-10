@@ -23,6 +23,7 @@ use super::worker_pool::{Worker, WorkerPool};
 use crate::client::lp::LpDataHandlerError;
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::shared::SharedLpDataState;
+use crate::client::lp::message::LpMessage;
 use nym_sphinx::addressing::nodes::NodeIdentity;
 
 /// The packets one message became, each with the time it may go out.
@@ -117,7 +118,7 @@ impl ClientOutbound {
 
             self.pool.dispatch(PipelinePayload::new(
                 now,
-                message.data,
+                LpMessage::Plain(message.data).into_bytes(),
                 message.options,
                 address,
             ));

@@ -5,7 +5,7 @@ use super::{ReplySurbStoreConfig, TakenReplySurb};
 use crate::client::lp::reply_surbs::known_epoch::KnownEpoch;
 use crate::client::lp::reply_surbs::{ReplySurbStatus, SurbBatch};
 use nym_mixnet_contract_common::{EpochId, KeyRotationId};
-use nym_sphinx::preparer::LpReplySurb;
+use nym_sphinx::anonymous_replies::LpReplySurb;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 

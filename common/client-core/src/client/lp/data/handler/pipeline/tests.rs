@@ -23,14 +23,14 @@ use nym_crypto::rng::{OsRng, os_rng};
 use nym_kkt_ciphersuite::KEM;
 use nym_lp::peer::LpRemotePeer;
 use nym_lp::{LpTransportSession, SessionsMock};
-use nym_lp_data::clients::traits::{ClientUnwrappingPipeline, ClientWrappingPipeline};
+use nym_lp_data::clients::traits::{Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline};
 use nym_lp_data::fragmentation::fragment::Fragment as LpFragment;
 use nym_lp_data::fragmentation::reconstruction::MessageReconstructor as LpFrameReconstructor;
 use nym_lp_data::packet::frame::{
     ForwardSphinxFrameAttributes, LpFrameKind, SphinxFrameAttributes,
 };
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame};
-use nym_lp_data::{AddressedTimedData, PipelineInput, TimedPayload};
+use nym_lp_data::{AddressedTimedData, PipelineInput, PipelinePayload, TimedPayload};
 use nym_lp_gateway_client::extract_forwarded_response;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NymNodeRoutingAddress;
@@ -42,6 +42,8 @@ use time::OffsetDateTime;
 use super::{LpInboundPipeline, LpOutboundOptions, LpOutboundPipeline};
 use crate::client::lp::data::handler::messages::ClientMessage;
 use crate::client::lp::data::shared::{LpGatewaySession, LpGatewaySessions, SharedLpDataState};
+use crate::client::lp::message::LpMessage;
+use crate::client::lp::reply_surbs::test_helpers::{batch, tag};
 use crate::client::topology_control::LpTopologyAccessor;
 
 /// How many mix hops a packet takes, which is what `random_path_to_egress` builds.
@@ -283,11 +285,11 @@ fn a_message_survives_the_whole_client_path() {
     let original = vec![0xab; 10 * 1024];
     let now = Instant::now();
 
-    // the client wraps it
+    // the client wraps it, as the plain message its outbound handler hands the pipeline
     let packets = outbound
         .process(
             Some(PipelineInput::new(
-                original.clone(),
+                LpMessage::Plain(original.clone()).into_bytes(),
                 LpOutboundOptions {
                     recipient: network.recipient,
                 },
@@ -340,4 +342,36 @@ fn a_message_survives_the_whole_client_path() {
     }
 
     assert_eq!(Some(original), recovered);
+}
+
+#[test]
+fn a_batch_of_the_reported_size_is_one_chunk_and_one_surb_more_makes_two() {
+    let network = TestNetwork::new();
+    let mut outbound = network.outbound();
+    let chunk_size = outbound.chunk_size();
+    let capacity = outbound.single_chunk_capacity(chunk_size);
+    let batch_size = LpMessage::max_surbs_in_one_chunk(capacity);
+
+    let now = Instant::now();
+    let mut chunks = |message: Vec<u8>| {
+        let options = LpOutboundOptions {
+            recipient: network.recipient,
+        };
+        let input = PipelinePayload::new(now, message, options, network.gateway_address);
+        outbound.chunked(input, chunk_size, now).len()
+    };
+    let batch_message = |surbs| {
+        LpMessage::SurbBatch {
+            sender_tag: tag(1),
+            batch: batch(1, 0, surbs),
+        }
+        .into_bytes()
+    };
+
+    // the capacity the stage reports is exact
+    assert_eq!(1, chunks(vec![0; capacity]));
+    assert_eq!(2, chunks(vec![0; capacity + 1]));
+
+    assert_eq!(1, chunks(batch_message(batch_size)));
+    assert_eq!(2, chunks(batch_message(batch_size + 1)));
 }

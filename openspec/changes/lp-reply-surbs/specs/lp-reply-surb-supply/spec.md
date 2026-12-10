@@ -98,7 +98,7 @@ A replacement batch for every batch's worth of replies and the repair after a lo
 
 ### Requirement: A ceiling per conversation limits replacements
 
-The level MUST NOT exceed the ceiling, so Alice issues no replacements and serves no `wanted` past it. The default ceiling is the LP receive window of 256 plus one batch, rounded up to whole batches: 264 SURBs, 44 batches. The epoch top-up and the silence pushes are outside the ceiling.
+The level MUST NOT exceed the ceiling, so Alice issues no replacements and serves no `wanted` past it. The default ceiling is 264 SURBs, about 256 reply packets a round trip plus one batch in transit, rounded up to whole batches: 44 batches of 6. The epoch top-up and the silence pushes are outside the ceiling.
 
 The ceiling bounds what a Bob who reports truthfully holds. It does not bound one who under-reports; the issue-rate cap does.
 
@@ -132,14 +132,14 @@ The cap is what bounds a Bob who lies in his status: he controls the batch numbe
 
 ### Requirement: A conversation starts with an opener
 
-When a conversation becomes active (Alice's first message to a recipient, or her first after an idle timeout or a close), she SHALL raise its level to at least the opener, 3 batches (18 SURBs) by default, and the level rule then issues what her count lacks up to the level: the whole opener for a new conversation, less or nothing when her count already covers the level, and more than the opener when the level is already above it, as it is once an epoch change has restarted it at the top-up size. The opener is one of her supply values; the code that opens a conversation does not set it.
+When a conversation becomes active (Alice's first message to a recipient, or her first after an idle timeout), she SHALL raise its level to at least the opener, 3 batches (18 SURBs) by default, and the level rule then issues what her count lacks up to the level: the whole opener for a new conversation, less or nothing when her count already covers the level, and more than the opener when the level is already above it, as it is once an epoch change has restarted it at the top-up size. The opener is one of her supply values; the code that opens a conversation does not set it.
 
 #### Scenario: The first message brings an opener
 - **WHEN** Alice sends her first message with reply SURBs to a recipient
 - **THEN** 3 batches are sent to that recipient with it
 
-#### Scenario: Reopening sends only what the count lacks
-- **WHEN** Alice writes again to a recipient whose conversation she closed while her count still covers her level
+#### Scenario: Becoming active again sends only what the count lacks
+- **WHEN** Alice writes again to the recipient of an idle conversation while her count still covers her level
 - **THEN** no batch is sent with the message and the level is at least the opener
 
 ### Requirement: Each active conversation gets a top-up once per epoch
@@ -198,7 +198,7 @@ Every push is a single batch: a push only has to let Bob speak, and one batch is
 
 ### Requirement: A conversation is supplied only while it is active
 
-A conversation is active while application data was sent to its recipient, or a reply packet from it was recovered, within the idle timeout; a packet counts whether or not its message completes. The default idle timeout is one epoch. An application MUST be able to set it, as one value for all of a client's conversations, in the client's config when the client is built. After the timeout Alice SHALL issue nothing to that conversation: no replacements, no top-ups and no silence pushes. Outstanding SURBs expire on their own and the sender tag is kept.
+A conversation is active while application data was sent to its recipient, or a reply packet from it was recovered, within the idle timeout; a packet counts whether or not its message completes. The idle timeout is one epoch, for all of a client's conversations. After the timeout Alice SHALL issue nothing to that conversation: no replacements, no top-ups and no silence pushes. Outstanding SURBs expire on their own and the sender tag is kept.
 
 An idle conversation becomes active again with her next message to the recipient, which is supplied up to her level again, at least an opener, or with a reply from Bob while he still holds a live SURB.
 
@@ -216,29 +216,11 @@ Bob's replies count as activity so that a stream where only Bob sends is not cut
 - **WHEN** only Bob has sent for longer than the idle timeout, with no pause that long
 - **THEN** the conversation is still supplied
 
-### Requirement: An explicit close ends supply at once and drops later replies
+### Requirement: A reply is recognised by its identifier, and its status is applied before reassembly
 
-An application MUST be able to close a conversation. From the close on Alice SHALL issue nothing to that recipient, and a reply that arrives on one of his remaining SURBs MUST be dropped when its identifier is looked up: its recovery entry is deleted, it is not unsealed, it is not delivered, and it does not reopen the conversation. Only her next message to that recipient opens the conversation again, with the same sender tag and its level raised to at least the opener.
+Alice SHALL process an arriving packet with her sphinx key as for any packet. An all-zero identifier marks a forward packet, which takes the existing path. A non-zero identifier's entry MUST be taken out of the recovery store. An unknown one drops the packet. Otherwise she MUST recover the plaintext with the recovery material, read the status from the front of the plaintext and apply it to the conversation the entry names, and only then hand the chunk to reassembly.
 
-Because Bob's own replies count as activity, the close is the only thing that ends the supply of a Bob who keeps replying.
-
-#### Scenario: A reply after a close is dropped
-- **WHEN** Bob replies on a SURB he still holds after the application closed the conversation
-- **THEN** nothing is delivered to the application and no batch is issued
-
-#### Scenario: A close stops everything at once
-- **WHEN** a conversation is closed while a silence push and an epoch top-up are pending
-- **THEN** neither is sent
-
-#### Scenario: Writing again reopens it
-- **WHEN** Alice sends a message to the recipient of a closed conversation
-- **THEN** supply resumes from a level of at least the opener and his replies are delivered again
-
-### Requirement: A reply is recognised by its identifier and handled within its conversation
-
-Alice SHALL process an arriving packet with her sphinx key as for any packet. An all-zero identifier marks a forward packet, which takes the existing path. A non-zero identifier's entry MUST be taken out of the recovery store. An unknown one drops the packet. One that belongs to a closed conversation is handled as the close requirement says. Otherwise she MUST recover the plaintext with the recovery material, read the status from the front of the plaintext and apply it to the conversation the entry names, and only then reassemble the fragment.
-
-Reassembly MUST be per conversation: fragments that arrived through different conversations never combine, and there is a separate reassembly for forward traffic. A completed reply SHALL be delivered to the application together with the recipient who sent it.
+A reply's chunks SHALL be reassembled by the reassembly forward traffic uses, which this change leaves as it is. A completed reply SHALL be delivered to the application as data with no sender.
 
 A client that never builds SURBs, as a service provider does not, MUST drop a packet with a non-zero identifier.
 
@@ -246,49 +228,29 @@ A client that never builds SURBs, as a service provider does not, MUST drop a pa
 - **WHEN** a packet with an all-zero identifier arrives
 - **THEN** it is handled as before this change
 
-#### Scenario: The application learns who replied
+#### Scenario: A reply is delivered without a sender
 - **WHEN** a reply completes a message
-- **THEN** the message is delivered together with the recipient of the conversation its SURBs belong to
+- **THEN** the message is delivered to the application with no sender tag
 
-#### Scenario: Two conversations never share a message
-- **WHEN** two fragments carrying the same fragment-set id arrive through SURBs of two different conversations
-- **THEN** they are not combined into one message
+#### Scenario: An unknown identifier is dropped
+- **WHEN** a packet arrives with a non-zero identifier that has no recovery entry
+- **THEN** the packet is dropped and nothing is delivered
 
-### Requirement: Incomplete fragment sets on LP are short-lived and limited per conversation
+### Requirement: A batch that is not sent stays in her count
 
-On LP an incomplete fragment set SHALL be dropped once about 60 s have passed since its last fragment, instead of the 30 minutes of the classic path: LP does not retransmit, so nothing arrives after the maximum transit of about 40 s. The client MUST drop stale sets from a periodic sweep on its tick, about once a second, over every conversation's reassembly and the forward one, so that a conversation which has gone quiet is swept too. The classic path's timeout MUST NOT change.
+A batch that could not be built or sent (no route, no topology, no gateway session, or no room to queue it) SHALL stay in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
 
-Each conversation SHALL keep at most one ceiling's worth (264 by default) of incomplete sets. When a new set would exceed that, the oldest MUST be dropped. The limit does not apply to the reassembly of forward traffic.
+Batches are produced by Alice's supply logic, not by the application, and are built by the client's outbound workers along with its data.
 
-An honest conversation never has more live sets than packets in flight, and under loss the dead sets are the oldest, so the limit only shortens the timeout under pressure. It is what bounds the junk a malicious Bob can park in Alice's memory.
+#### Scenario: A batch that was never sent is written off like a lost one
+- **WHEN** a batch could not be queued because the outbound workers were saturated with data, and a later batch reaches Bob
+- **THEN** his next status leaves the missing batch out of her count and she issues what it lacks
 
-#### Scenario: A quiet conversation is swept
-- **WHEN** a conversation receives one fragment of a three-fragment reply and then nothing more
-- **THEN** that fragment is dropped about 60 s later without any further packet arriving in that conversation
+### Requirement: Alice's supply values are computed defaults
 
-#### Scenario: The oldest set gives way
-- **WHEN** a conversation holds 264 incomplete sets and a fragment opening another arrives
-- **THEN** the oldest set is dropped and the new one is kept
+The ceiling, the issue-rate cap, the opener, the top-up size and its delay, the silence-push schedule, the batch size and the idle timeout SHALL take their defaults. None is a setting.
 
-#### Scenario: Forward traffic is not limited by the per-conversation maximum
-- **WHEN** more than 264 incomplete sets of forward traffic are waiting
-- **THEN** none is dropped before its timeout
-
-### Requirement: Building batches does not wait behind the client's own data
-
-Batches are produced by Alice's supply logic, not by the application. Building one SHALL NOT be delayed or dropped because of data the client is sending: batch building is taken before data wherever the two wait for the same workers.
-
-A batch that could not be built or sent (no route, no topology, no gateway session, or no room to queue it) stays in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
-
-#### Scenario: A busy upload does not starve the download
-- **WHEN** the client's outbound workers are saturated with data and a replacement batch is due
-- **THEN** the batch is built before the waiting data
-
-### Requirement: Alice's supply values are not ordinary settings
-
-The ceiling, the issue-rate cap, the opener, the top-up size and its delay, the silence-push schedule and the batch size SHALL be changeable only through their own section of the client's debug config, and are meant for experiments. A non-default value is visible to Bob and is the same for every recipient, so it can link her tags. The idle timeout is the exception: an application MAY set it, and a non-default one is just as visible.
-
-The defaults MUST be computed and not written as numbers: the ceiling from LP's receive window (256) plus one batch, rounded up to whole batches, with the batch size that follows from the chunk size; the top-up size as a quarter of the ceiling; the issue-rate cap and the per-conversation limit on incomplete sets as one ceiling's worth. The table gives their values at the standard MTU.
+The defaults that depend on the batch size MUST be computed when the client starts and not written as numbers: the batch size from what its outbound pipeline's chunking stage reports one chunk holds of a message; the ceiling as 264 SURBs rounded up to whole batches; the top-up size as a quarter of the ceiling, rounded up to whole batches; the issue-rate cap as one ceiling's worth; the opener as 3 batches. The table gives their values at the standard MTU.
 
 | Value | Default |
 |---|---|
@@ -300,14 +262,10 @@ The defaults MUST be computed and not written as numbers: the ceiling from LP's 
 | Silence push, replies stopped | 5 single batches after 10, 20, 40, 60 and 60 s |
 | Idle timeout | one epoch |
 
-#### Scenario: Defaults apply without configuration
-- **WHEN** a client starts with no section for these values in its config
-- **THEN** the defaults of the table are used
+#### Scenario: The defaults are in force
+- **WHEN** a client starts at the standard MTU
+- **THEN** the values of the table are used
 
 #### Scenario: The defaults follow the batch size
 - **WHEN** a larger sphinx payload makes a batch hold 10 SURBs
 - **THEN** the default ceiling is 270 SURBs (27 batches) and the values defined from it change with it
-
-#### Scenario: An application sets the idle timeout
-- **WHEN** an application sets the idle timeout to four epochs
-- **THEN** its conversations stay supplied through four epochs without data either way

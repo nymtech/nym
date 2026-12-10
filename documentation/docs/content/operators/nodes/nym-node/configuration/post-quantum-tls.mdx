@@ -56,7 +56,7 @@ The P-384 certificate moves the gateway away from 256-bit elliptic curves and RS
 These stay as they are, and this change does not make them post-quantum.
 </Callout>
 
-Nym ships no nginx or OpenSSL build of its own. Both come from your distribution, so ML-KEM arrives with the OS upgrade. That upgrade also covers everything else on the server that uses TLS.
+Nym ships no nginx or OpenSSL build of its own. Both come from your distribution, so ML-KEM arrives with the OS upgrade. That upgrade also covers other programs on the server that link the system OpenSSL. Rust programs that use rustls, for example `nym-node` and the Nym clients, carry their own TLS library and get ML-KEM from their own release.
 
 ## What your distribution gets [#distributions]
 

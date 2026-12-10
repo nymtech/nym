@@ -9,7 +9,7 @@ For WireGuard gateways. Run everything as `root`, in this order.
 curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh -o setup-nginx-proxy-wss.sh
 HOSTNAME=<HOSTNAME> EMAIL=<EMAIL> bash setup-nginx-proxy-wss.sh
 ```
-- Set up nginx by hand? In your HTTPS server block change `listen 443 ssl;` and `listen [::]:443 ssl;` to `8443`. In your port `80` server block, replace the redirect to HTTPS (`return 301 https://...`, including certbot's `if ($host = ...)` lines) with `location / { return 301 https://$host:8443$request_uri; }`, below the `location ^~ /.well-known/acme-challenge/` block. Then run `nginx -t && systemctl reload nginx`.
+- Set up nginx by hand? In your HTTPS server block change `listen 443 ssl;` and `listen [::]:443 ssl;` to `8443`. In your port `80` server block, replace the redirect to HTTPS (`return 301 https://...`, including certbot's `if ($host = ...)` lines) with `location / { return 301 https://$host:8443$request_uri; }`. If that block has `location / { proxy_pass ... }` instead of a redirect, replace that `location /` block with the same line. Put it below the `location ^~ /.well-known/acme-challenge/` block. Then run `nginx -t && systemctl reload nginx`.
 
 ###### Upgrade the bridge [#bridge-upgrade-manual-upgrade-the-bridge]
 - Installs the newest `nym-bridge`, keeps your QUIC key and adds TLS on `443` and SSH on `2222`:

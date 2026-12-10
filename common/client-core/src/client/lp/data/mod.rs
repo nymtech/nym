@@ -3,14 +3,21 @@
 
 use std::sync::{Arc, mpsc};
 
-use crate::client::lp::constants::PACKET_BUFFER_SIZE;
+use crate::client::lp::constants::{PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP};
 use crate::client::lp::data::handler::LpDataHandler;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
-use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPipeline};
+use crate::client::lp::data::handler::pipeline::outbound::LpDestination;
+use crate::client::lp::data::handler::pipeline::routing_security::AnonymousReplyPreparer;
+use crate::client::lp::data::handler::pipeline::{
+    LpInboundPipeline, LpOutboundOptions, LpOutboundPipeline,
+};
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
+use crate::client::lp::message::LpMessage;
+use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
+use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
 use crate::client::topology_control::LpTopologyAccessor;
 use crate::config::Config;
 use crate::error::ClientCoreError;
@@ -18,8 +25,9 @@ use crate::error::ClientCoreError;
 use nym_crypto::asymmetric::x25519;
 use nym_crypto::rng::os_rng;
 use nym_lp::transport::LpDatagramChannel;
+use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
 use nym_lp_gateway_client::LpGatewayDataClient;
-use nym_sphinx::addressing::nodes::NodeIdentity;
+use nym_sphinx::addressing::clients::Recipient;
 use nym_task::ShutdownTracker;
 use tokio::net::UdpSocket;
 use tracing::info;
@@ -58,7 +66,7 @@ where
         topology_accessor: LpTopologyAccessor,
         received_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
         outbound_input_rx: LpOutboundMessageReceiver,
-        gateway: NodeIdentity,
+        self_address: Recipient,
         shutdown: ShutdownTracker,
     ) -> Result<Self, ClientCoreError> {
         let socket =
@@ -66,15 +74,34 @@ where
 
         info!("LP data socket bound on {}", socket.local_address()?);
 
-        // what both directions need; anything only one of them touches stays with that one
-        let shared_state = SharedLpDataState::new(gateway_sessions);
-
-        // the workers get one of each of these, cloned from them
+        // the workers get one of each pipeline, cloned from them. The outbound one is built first:
+        // the reply SURB defaults follow from what it chunks a batch at
         let outbound_pipeline = LpOutboundPipeline::new(
             os_rng(),
             config.debug,
+            topology_accessor.clone(),
+            gateway_sessions.clone(),
+        );
+
+        // a batch goes to a recipient in one chunk; any recipient gives the same answer
+        let to_recipient = LpOutboundOptions {
+            destination: LpDestination::Recipient(self_address),
+        };
+        let capacity =
+            outbound_pipeline.single_chunk_capacity(outbound_pipeline.chunk_size(&to_recipient));
+        let reply_surb_configs = ReplySurbConfigs::new(
+            LpMessage::max_surbs_in_one_chunk(capacity),
+            REPLY_SURB_BYTE_CAP,
+        );
+
+        // what both directions need; anything only one of them touches stays with that one
+        let reply_surb_store = SharedReplySurbStore::new(reply_surb_configs.store);
+        let shared_state = SharedLpDataState::new(gateway_sessions, reply_surb_store);
+
+        let anonymous_reply_preparer = AnonymousReplyPreparer::new(
+            shared_state.reply_surb_store().clone(),
+            reply_surb_configs.holding_queue,
             topology_accessor,
-            shared_state.clone(),
         );
         let inbound_pipeline = LpInboundPipeline::new(shared_state.clone(), encryption_keys);
 
@@ -101,11 +128,11 @@ where
         );
 
         let outbound = ClientOutbound::new(
-            outbound_pipeline,
+            outbound_pipeline.with_anonymous_reply_preparer(anonymous_reply_preparer),
             outbound_input_rx,
             outbound_output_tx,
             shared_state,
-            gateway,
+            self_address.gateway(),
             worker_count,
             &shutdown,
         );

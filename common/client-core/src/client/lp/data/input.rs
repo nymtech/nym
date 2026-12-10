@@ -3,7 +3,7 @@
 
 //! What a client hands the LP path to send.
 
-use crate::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use crate::client::lp::data::handler::pipeline::outbound::{LpDestination, LpOutboundOptions};
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NodeIdentity;
 use tokio::sync::mpsc;
@@ -37,7 +37,12 @@ impl LpOutboundMessage {
 
     /// Send `data` to `recipient`, with every other option at its default.
     pub fn to_recipient(recipient: Recipient, data: Vec<u8>) -> Self {
-        Self::new(data, LpOutboundOptions { recipient })
+        Self::new(
+            data,
+            LpOutboundOptions {
+                destination: LpDestination::Recipient(recipient),
+            },
+        )
     }
 
     /// Leave through `gateway` rather than this client's main one.

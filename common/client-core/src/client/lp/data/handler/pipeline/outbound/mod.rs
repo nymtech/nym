@@ -19,7 +19,8 @@
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::data::handler::pipeline::chunking;
-use crate::client::lp::data::shared::SharedLpDataState;
+use crate::client::lp::data::handler::pipeline::routing_security::AnonymousReplyPreparer;
+use crate::client::lp::data::shared::LpGatewaySessions;
 use crate::client::topology_control::LpTopologyAccessor;
 use nym_client_core_config_types::DebugConfig;
 use nym_crypto::rng::OsRng;
@@ -32,6 +33,7 @@ use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame, MAX_UDP_PAYLOAD_SIZE};
 use nym_lp_data::{AddressedTimedData, PipelinePayload, TimedData};
 use nym_sphinx::addressing::clients::Recipient;
+use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use rand::{CryptoRng, Rng, RngExt};
 use std::time::Instant;
 use tracing::warn;
@@ -40,17 +42,29 @@ mod routing_security;
 
 /// What the stages need to know about a message that the bytes cannot say.
 ///
-/// The gateway is not in here: it is the payload's destination, which every stage already carries.
+/// The gateway is not in here: it is the payload's `dst`, which every stage already carries.
 #[derive(Clone, Copy, Debug)]
 pub struct LpOutboundOptions {
-    /// Who the message is for. Every fragment is routed to them separately.
-    pub recipient: Recipient,
+    /// Who the message is for.
+    pub destination: LpDestination,
+}
+
+/// Who an outbound message is for.
+#[derive(Clone, Copy, Debug)]
+pub enum LpDestination {
+    /// An address. Every chunk is routed to it separately.
+    Recipient(Recipient),
+
+    /// Whoever sent a message with this tag, answered through the reply SURBs held for it.
+    SenderTag(AnonymousSenderTag),
 }
 
 /// Wraps outbound messages for the LP path.
 ///
-/// Runs on a blocking worker. Its stages are synchronous, which the topology accessor is fine with:
-/// reads there are wait-free, so they need neither the runtime nor a lock.
+/// Runs on a blocking worker, or on the outbound tick for replies to sender tags. Its stages are
+/// synchronous, which the topology accessor is fine with: reads there are wait-free, so they need
+/// neither the runtime nor a lock. The one lock taken is the reply SURB store's, by the pipeline the
+/// tick runs.
 pub struct LpOutboundPipeline<R> {
     /// Draws routes, sphinx delays, and the split points of both fragmentations.
     rng: R,
@@ -66,7 +80,11 @@ pub struct LpOutboundPipeline<R> {
 
     /// The sessions frames are encrypted on, shared with the inbound direction that decrypts on
     /// them.
-    shared_state: SharedLpDataState,
+    sessions: LpGatewaySessions,
+
+    /// Where a chunk to a sender tag takes its SURB. Only the pipeline the outbound tick runs has
+    /// one.
+    anonymous_reply_preparer: Option<AnonymousReplyPreparer>,
 }
 
 impl<R> LpOutboundPipeline<R>
@@ -77,20 +95,31 @@ where
         mut rng: R,
         debug_config: DebugConfig,
         topology_accessor: LpTopologyAccessor,
-        shared_state: SharedLpDataState,
+        sessions: LpGatewaySessions,
     ) -> Self {
         LpOutboundPipeline {
             nonce: rng.random(),
             rng,
             debug_config,
             topology_accessor,
-            shared_state,
+            sessions,
+            anonymous_reply_preparer: None,
         }
+    }
+
+    /// Reply to sender tags through `preparer`.
+    #[must_use]
+    pub fn with_anonymous_reply_preparer(mut self, preparer: AnonymousReplyPreparer) -> Self {
+        self.anonymous_reply_preparer = Some(preparer);
+        self
     }
 }
 
 /// Deliberately only for [`OsRng`], which holds no state
 /// Cloning stateful RNG will lead to not really random numbers
+///
+/// A clone holds no [`AnonymousReplyPreparer`]: a chunk waiting in it would wait for a tick the
+/// clone never gets.
 impl Clone for LpOutboundPipeline<OsRng> {
     fn clone(&self) -> Self {
         LpOutboundPipeline {
@@ -98,7 +127,8 @@ impl Clone for LpOutboundPipeline<OsRng> {
             nonce: self.nonce,
             debug_config: self.debug_config,
             topology_accessor: self.topology_accessor.clone(),
-            shared_state: self.shared_state.clone(),
+            sessions: self.sessions.clone(),
+            anonymous_reply_preparer: None,
         }
     }
 }
@@ -182,7 +212,7 @@ impl<R> Transport<EncryptedLpPacket> for LpOutboundPipeline<R> {
             ..
         } = frame;
 
-        let packet = self.shared_state.sessions().prepare(dst, data)?;
+        let packet = self.sessions.prepare(dst, data)?;
 
         Ok(AddressedTimedData::new_addressed(timestamp, packet, dst))
     }

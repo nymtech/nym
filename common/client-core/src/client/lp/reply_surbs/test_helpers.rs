@@ -1,7 +1,8 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use super::store::{ReplySurbStore, ReplySurbStoreConfig};
+use super::holding_queue::HoldingQueueConfig;
+use super::store::{ReplySurbStore, ReplySurbStoreConfig, SharedReplySurbStore};
 use super::supply::{ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
 use super::{ReplySurbStatus, SurbBatch};
 use nym_crypto::asymmetric::x25519;
@@ -40,11 +41,30 @@ pub(super) fn store_with_byte_cap(byte_cap: usize, now: Instant) -> ReplySurbSto
 }
 
 pub(super) fn store_without_an_epoch(byte_cap: usize) -> ReplySurbStore {
-    ReplySurbStore::new(ReplySurbStoreConfig {
+    ReplySurbStore::new(store_config(byte_cap))
+}
+
+/// A store for pipelines to share, which knows no epoch until a tick tells it one, with no byte cap
+/// to speak of.
+pub(crate) fn shared_store() -> SharedReplySurbStore {
+    SharedReplySurbStore::new(store_config(usize::MAX))
+}
+
+/// Holding queues with no byte cap to speak of.
+pub(crate) fn holding_queue_config() -> HoldingQueueConfig {
+    HoldingQueueConfig {
+        queue_bound: QUEUE_BOUND,
+        hold_limit: HOLD_LIMIT,
+        byte_cap: usize::MAX,
+    }
+}
+
+fn store_config(byte_cap: usize) -> ReplySurbStoreConfig {
+    ReplySurbStoreConfig {
         low_threshold: LOW_THRESHOLD,
         per_tag_cap: PER_TAG_CAP,
         byte_cap,
-    })
+    }
 }
 
 pub(crate) fn tag(byte: u8) -> AnonymousSenderTag {

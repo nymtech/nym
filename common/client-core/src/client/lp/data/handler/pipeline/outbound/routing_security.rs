@@ -10,42 +10,63 @@
 //! which is what lets this stage share
 //! [`prepare_chunk_for_lp`](FragmentPreparer::prepare_chunk_for_lp) with the classic path rather
 //! than writing route selection twice.
+//!
+//! A chunk to a sender tag draws no route: it takes a reply SURB through the
+//! [`AnonymousReplyPreparer`](super::super::routing_security::AnonymousReplyPreparer) it shares with
+//! a provider's pipeline.
 
 use std::time::{Duration, Instant};
 
 use nym_lp_data::PipelinePayload;
 use nym_lp_data::clients::traits::RoutingSecurity;
 use nym_lp_data::packet::FRAMES_PER_SPHINX_PACKET;
-use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_sphinx::preparer::FragmentPreparer;
 use rand::{CryptoRng, Rng};
 use tracing::warn;
 
-use super::{LpOutboundOptions, LpOutboundPipeline};
+use super::{LpDestination, LpOutboundOptions, LpOutboundPipeline};
+use crate::client::lp::data::handler::pipeline::routing_security;
 
 impl<R> RoutingSecurity<LpOutboundOptions> for LpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    // the sphinx packet, plus the frame header naming the hop it is forwarded to
-    fn overhead_size(&self, _: &LpOutboundOptions) -> usize {
-        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE
+    fn overhead_size(&self, options: &LpOutboundOptions) -> usize {
+        routing_security::overhead_size(options)
     }
 
     fn nb_frames(&self) -> usize {
         FRAMES_PER_SPHINX_PACKET
     }
 
-    /// Wrap one chunk in a sphinx packet ending at the recipient, and frame it for the gateway.
+    /// Wrap one chunk in a sphinx packet, to its recipient or through a reply SURB held for its
+    /// sender tag, and frame it for the gateway. With no chunk, release the replies held earlier.
     ///
     /// A chunk that cannot be routed comes to nothing.
     fn encrypt(
         &mut self,
         input: Option<PipelinePayload<LpOutboundOptions>>,
-        _: Instant,
+        timestamp: Instant,
     ) -> Vec<PipelinePayload<LpOutboundOptions>> {
         let Some(input) = input else {
-            return Vec::new();
+            return match self.anonymous_reply_preparer.as_mut() {
+                Some(preparer) => preparer.release_held(timestamp),
+                None => Vec::new(),
+            };
+        };
+
+        let recipient = match input.options.destination {
+            LpDestination::Recipient(recipient) => recipient,
+            LpDestination::SenderTag(tag) => {
+                // only the pipeline the outbound tick runs has one, and only it is sent these
+                let Some(preparer) = self.anonymous_reply_preparer.as_mut() else {
+                    warn!(
+                        "LP outbound: dropping a chunk to {tag}: this pipeline holds no reply SURBs"
+                    );
+                    return Vec::new();
+                };
+                return preparer.encrypt(tag, input, timestamp);
+            }
         };
 
         let Ok(fragment) =
@@ -62,13 +83,8 @@ where
 
         // a fresh route per fragment, so they do not travel together
         let Ok(prepared) = self
-            .prepare_chunk_for_lp(fragment, &topology, &input.options.recipient)
-            .inspect_err(|err| {
-                warn!(
-                    "LP outbound: no route to {}: {err}",
-                    input.options.recipient
-                )
-            })
+            .prepare_chunk_for_lp(fragment, &topology, &recipient)
+            .inspect_err(|err| warn!("LP outbound: no route to {recipient}: {err}"))
         else {
             return Vec::new();
         };

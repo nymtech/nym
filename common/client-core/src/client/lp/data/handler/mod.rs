@@ -4,8 +4,9 @@
 //! The clock the LP data plane runs on.
 //!
 //! The handler owns both directions - [`inbound`] and [`outbound`] - and does nothing but tick them.
-//! Everything else is theirs: their channels, their worker pools, their buffers. Neither knows the
-//! other exists.
+//! Everything else is theirs: their channels, their worker pools, their buffers. Neither calls the
+//! other; what they share is state behind handles: the sessions, and the reply SURBs held for sender
+//! tags, which inbound files and outbound takes.
 
 use std::time::Instant;
 
@@ -28,7 +29,9 @@ mod worker_pool;
 /// Drives the LP data plane, one millisecond at a time.
 ///
 /// Per-packet work is fanned out across worker pools spawned on the shared blocking pool tracked by
-/// the surrounding [`ShutdownTracker`], so this loop only ever moves things between queues.
+/// the surrounding [`ShutdownTracker`], so this loop mostly moves things between queues. The one
+/// exception is a reply to a sender tag, which the outbound tick wraps itself: a chunk of it can
+/// wait for a SURB until a later tick, and a packet built from a SURB needs no key exchange.
 pub(crate) struct LpDataHandler {
     inbound: ClientInbound,
     outbound: ClientOutbound,

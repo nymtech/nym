@@ -291,7 +291,7 @@ where
             topology_accessor,
             received_tx,
             input_receiver,
-            gateway,
+            self_address,
             shutdown_tracker.clone(),
         )
         .await?

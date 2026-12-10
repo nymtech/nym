@@ -92,15 +92,12 @@ impl SpInboundWorker {
             };
 
             // `None` is ordinary: cover traffic, or a fragment that did not complete its message
-            let Some(plaintext) = unwrapped else {
+            let Some(_received) = unwrapped else {
                 continue;
             };
 
-            let message = ReconstructedMessage {
-                message: plaintext,
-                // TODO: the tag of the sender's reply SURBs, which this pipeline does not keep yet
-                sender_tag: None,
-            };
+            let message: ReconstructedMessage =
+                todo!("9.2: deliver the request with the sender tag it carried");
 
             if self.to_provider.blocking_send(message).is_err() {
                 debug!("LP provider inbound: the provider stopped listening");

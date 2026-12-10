@@ -20,13 +20,15 @@
 use std::time::{Duration, Instant};
 
 use nym_client_core::client::lp::data::handler::pipeline::chunking;
-use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use nym_client_core::client::lp::data::handler::pipeline::outbound::{
+    LpDestination, LpOutboundOptions,
+};
+use nym_client_core::client::lp::data::handler::pipeline::routing_security;
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::DebugConfig;
 use nym_lp_data::clients::helpers::{NoOpObfuscation, NoOpReliability};
 use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline, RoutingSecurity};
 use nym_lp_data::common::traits::{Framing, Transport, WireWrappingPipeline};
-use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{LpFrame, FRAMES_PER_SPHINX_PACKET, MAX_FRAME_PAYLOAD_SIZE};
 use nym_lp_data::{AddressedTimedData, PipelinePayload};
 use nym_sphinx::chunking::fragment::Fragment;
@@ -98,9 +100,8 @@ impl<R> RoutingSecurity<LpOutboundOptions> for SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    // the sphinx packet, plus the frame header naming the hop it is forwarded to
-    fn overhead_size(&self, _: &LpOutboundOptions) -> usize {
-        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE
+    fn overhead_size(&self, options: &LpOutboundOptions) -> usize {
+        routing_security::overhead_size(options)
     }
 
     /// The same as a client's, which together with the frame budget is what makes the chunking
@@ -123,6 +124,13 @@ where
             return Vec::new();
         };
 
+        let recipient = match input.options.destination {
+            LpDestination::Recipient(recipient) => recipient,
+            LpDestination::SenderTag(_) => {
+                todo!("9.1: reply to a sender tag through the anonymous reply preparer")
+            }
+        };
+
         let Ok(fragment) = Fragment::try_from_bytes(&input.data.data).inspect_err(|err| {
             warn!("LP provider outbound: our own chunk did not parse back: {err}")
         }) else {
@@ -136,13 +144,8 @@ where
 
         // a fresh route per fragment, so they do not travel together
         let Ok(prepared) = self
-            .prepare_chunk_for_lp(fragment, &topology, &input.options.recipient)
-            .inspect_err(|err| {
-                warn!(
-                    "LP provider outbound: no route to {}: {err}",
-                    input.options.recipient
-                )
-            })
+            .prepare_chunk_for_lp(fragment, &topology, &recipient)
+            .inspect_err(|err| warn!("LP provider outbound: no route to {recipient}: {err}"))
         else {
             return Vec::new();
         };

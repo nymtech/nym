@@ -229,10 +229,10 @@ impl PeerController {
             .storage()
             .remove_wireguard_peer(&key.to_string())
             .await?;
-        self.bw_storage_managers.remove(key);
 
-        if let Ok(Some(peer)) = self.handle_query_peer_by_key(key).await
-            && let Some(ip_pair) = allocated_ip_pair(&peer)
+        // the bandwidth manager carries the allowed ips, and the storage row is already gone
+        if let Some(bandwidth_manager) = self.bw_storage_managers.remove(key)
+            && let Some(ip_pair) = allocated_ip_pair(bandwidth_manager.allowed_ips())
         {
             self.ip_pool.release(ip_pair)
         }
@@ -281,7 +281,7 @@ impl PeerController {
         nym_metrics::inc!("wg_peer_addition_attempts");
 
         // confirm ip allocation so that it wouldn't be released for as long as the peer exists
-        let Some(ip_pair) = allocated_ip_pair(peer) else {
+        let Some(ip_pair) = allocated_ip_pair(&peer.allowed_ips) else {
             return Err(Error::Internal(
                 "could not determine ip pair allocated to the peer".to_string(),
             ));
@@ -759,10 +759,11 @@ impl WireguardInterfaceApi for MockWgApi {
 }
 
 #[cfg(feature = "mock")]
-pub fn start_controller(
+fn mock_controller(
     request_tx: mpsc::Sender<PeerControlRequest>,
     request_rx: mpsc::Receiver<PeerControlRequest>,
 ) -> (
+    PeerController,
     Arc<RwLock<nym_gateway_storage::traits::mock::MockGatewayStorage>>,
     nym_task::ShutdownManager,
 ) {
@@ -788,8 +789,7 @@ pub fn start_controller(
     .expect("Failed to create IP pool for testing");
 
     let shutdown_manager = nym_task::ShutdownManager::empty_mock();
-    let shutdown_tracker = shutdown_manager.shutdown_tracker_owned();
-    let mut peer_controller = PeerController::new(
+    let peer_controller = PeerController::new(
         ecash_manager,
         Default::default(),
         ip_pool,
@@ -799,9 +799,24 @@ pub fn start_controller(
         request_tx,
         request_rx,
         UpgradeModeStatus::default(),
-        shutdown_tracker.clone(),
+        shutdown_manager.shutdown_tracker_owned(),
     );
-    shutdown_tracker.spawn(async move { peer_controller.run().await });
+
+    (peer_controller, storage, shutdown_manager)
+}
+
+#[cfg(feature = "mock")]
+pub fn start_controller(
+    request_tx: mpsc::Sender<PeerControlRequest>,
+    request_rx: mpsc::Receiver<PeerControlRequest>,
+) -> (
+    Arc<RwLock<nym_gateway_storage::traits::mock::MockGatewayStorage>>,
+    nym_task::ShutdownManager,
+) {
+    let (mut peer_controller, storage, shutdown_manager) = mock_controller(request_tx, request_rx);
+    shutdown_manager
+        .shutdown_tracker()
+        .spawn(async move { peer_controller.run().await });
 
     (storage, shutdown_manager)
 }
@@ -823,5 +838,33 @@ mod tests {
         let (request_tx, request_rx) = mpsc::channel(1);
         let (_, shutdown_manager) = start_controller(request_tx.clone(), request_rx);
         stop_controller(shutdown_manager).await;
+    }
+
+    // the storage row is deleted before the ips are released, so the release must not depend on it
+    #[tokio::test]
+    async fn removing_a_peer_releases_its_ip_pair() {
+        use defguard_wireguard_rs::net::IpAddrMask;
+        use std::str::FromStr;
+
+        let (request_tx, request_rx) = mpsc::channel(1);
+        let (mut controller, storage, _shutdown_manager) = mock_controller(request_tx, request_rx);
+
+        let ip_pair = controller.handle_ip_allocation_request().unwrap();
+        let mut peer = Peer::new(Key::new([1u8; 32]));
+        peer.set_allowed_ips(vec![
+            IpAddrMask::host(ip_pair.ipv4.into()),
+            IpAddrMask::host(ip_pair.ipv6.into()),
+        ]);
+        let client_id = storage
+            .insert_wireguard_peer(&peer, FromStr::from_str("entry_wireguard").unwrap())
+            .await
+            .unwrap();
+        storage.create_bandwidth_entry(client_id).await.unwrap();
+
+        controller.handle_add_request(&peer).await.unwrap();
+        assert_eq!(1, controller.ip_pool.allocated_count());
+
+        controller.remove_peer(&peer.public_key).await.unwrap();
+        assert_eq!(0, controller.ip_pool.allocated_count());
     }
 }

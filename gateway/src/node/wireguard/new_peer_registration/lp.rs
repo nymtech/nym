@@ -30,7 +30,7 @@ impl PeerRegistrator {
         peer: Peer,
     ) -> Result<Option<LpRegistrationResponse>, GatewayWireguardError> {
         // Incomplete data, treat as new registration
-        let Some(allocated_ips) = allocated_ip_pair(&peer) else {
+        let Some(allocated_ips) = allocated_ip_pair(&peer.allowed_ips) else {
             return Ok(None);
         };
 

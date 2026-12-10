@@ -321,7 +321,7 @@ pub async fn start_wireguard(
 
     // Mark existing peer IPs as used in the pool
     for peer in &peers {
-        if let Some(ip_pair) = crate::ip_pool::allocated_ip_pair(peer) {
+        if let Some(ip_pair) = crate::ip_pool::allocated_ip_pair(&peer.allowed_ips) {
             ip_pool.mark_used(ip_pair)?;
         }
     }

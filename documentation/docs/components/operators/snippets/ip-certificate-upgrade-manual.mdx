@@ -10,6 +10,14 @@ For every gateway, with or without a hostname. A gateway that has a hostname kee
 curl -sI https://github.com | head -1
 ```
 
+#### Check for other default servers [#ip-certificate-manual-check-default-servers]
+- The Nym IP sites are the nginx default servers on ports `80`, `8443` and `9001`. nginx allows one default server for each address and port, so `nginx -t` fails when another site on the server also uses `default_server` on these ports. Run:
+```sh
+grep -nE '^[^#]*listen[^;]*[[:space:]]default(_server)?[[:space:]]*(;|[[:space:]])' /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | grep -vE '/sites-enabled/(default|nym-ip|nym-ip-ssl|nym-ip-wss):'
+```
+- Expect no output. The command leaves out the distribution `default` site and the `nym-ip`, `nym-ip-ssl` and `nym-ip-wss` sites of an earlier run, because the script replaces them. If you set up nginx by hand, remove the `default` site yourself, as in [Set up nginx by hand](#ip-certificate-manual-nginx-by-hand).
+- Remove `default_server` (or `default`) from the `listen` lines of each file that the command lists. If your `nginx.conf` includes other directories, check them too.
+
 #### Run the nginx script [#ip-certificate-manual-run-the-nginx-script]
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh -o setup-nginx-proxy-wss.sh
@@ -20,9 +28,14 @@ EMAIL=<EMAIL> PUBLIC_IPV6=<PUBLIC_IPV6> bash setup-nginx-proxy-wss.sh
 - The script installs the pinned `lego` release into `/usr/local/bin` after a SHA-256 check, requests the certificate, installs `lego-renew.timer` and announces the addresses and the WSS port to `nym-node`. It restarts `nym-node` only when the running node does not announce them yet, so a second run does not restart the node.
 - Every node gets HTTPS on `8443`. Port `80` redirects to it once the certificate exists.
 - A checksum error stops the script before it installs `lego` or changes the `nginx` configuration.
-- When the request for all addresses fails, the script requests a certificate for the IPv4 address only. It then prints `The IP address certificate does not cover` followed by the IPv6 address and exits with a non-zero code. It does not announce the WSS port in that run. On a node that announced the WSS port in an earlier run, it writes the covered addresses back to the node configuration, and the WSS port stays. When the IPv4 request fails too, the script prints `lego failed` and exits with the exit code of `lego`.
+- When the request for all addresses fails, the script requests a certificate for the IPv4 address only. It then prints `The IP address certificate does not cover` followed by the IPv6 address and exits with a non-zero code. It does not announce the WSS port in that run. On a node that announced the WSS port in an earlier run, it writes the covered addresses back to the node configuration, and the WSS port stays. It then restarts `nym-node` when the running node announces other addresses, so that the node stops announcing an address that the certificate does not cover. When the IPv4 request fails too, the script prints `lego failed` and exits with the exit code of `lego`.
+- When the request fails and the certificate that exists still holds an address that the node no longer announces, the script prints `lego could not order a certificate` and exits with the exit code of `lego`. lego renews for every address in the certificate, so the renewal fails once that address no longer answers on port `80`.
 
 #### Set up nginx by hand? [#ip-certificate-manual-nginx-by-hand]
+- Remove the distribution `default` site first. It is also a default server on port `80`, and `nginx -t` fails with two:
+```sh
+unlink /etc/nginx/sites-enabled/default
+```
 - The port `80` server block needs the challenge location ahead of the proxy to `nym-node`:
 ```nginx
 location ^~ /.well-known/acme-challenge/ {
@@ -51,9 +64,9 @@ systemctl restart nym-node
 ```sh
 ./network-tunnel-manager.sh configure_network_firewall
 ```
-- On a node with `ufw`, open `8443`: `ufw allow 8443/tcp`.
+- On a node with `ufw`, open `80` and `8443`: `ufw allow 80/tcp && ufw allow 8443/tcp`.
 - At your provider, open `tcp/9001` and `tcp/8443` next to `tcp/80`.
-- Keep `tcp/9000` open. Clients older than a later client release that the changelog names reach a gateway without a hostname over `ws://` only.
+- Keep `tcp/9000` open. Clients older than the next client release, which is not out yet, reach a gateway without a hostname over `ws://` only.
 
 #### Validate [#ip-certificate-manual-validate]
 - On the node:

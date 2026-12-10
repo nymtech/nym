@@ -18,13 +18,21 @@ git pull
 - Remove `nginx_https_port` from the inventory and `group_vars` if you set it. The role serves HTTPS on `8443` and stops on any other value.
 - Optional: set `public_ipv6=<PUBLIC_IPV6>` for each host that has a public IPv6 address with port `80` reachable.
 
+#### Check for other default servers [#ip-certificate-ansible-check-default-servers]
+- The Nym IP sites are the nginx default servers on ports `80`, `8443` and `9001`. nginx allows one default server for each address and port, so `nginx -t` fails when another site on the server also uses `default_server` on these ports. The role fails only after it has written the new sites. From the control machine:
+```sh
+ansible <INVENTORY_HOST> -b -m shell -a "grep -nE '^[^#]*listen[^;]*[[:space:]]default(_server)?[[:space:]]*(;|[[:space:]])' /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | grep -vE '/sites-enabled/(default|nym-ip|nym-ip-ssl|nym-ip-wss):' || true"
+```
+- Expect no output under each host. The command leaves out the distribution `default` site and the `nym-ip`, `nym-ip-ssl` and `nym-ip-wss` sites of an earlier run, because the role replaces them.
+- Remove `default_server` (or `default`) from the `listen` lines of each file that the command lists. If your `nginx.conf` includes other directories, check them too.
+
 #### Run the node and nginx roles [#ip-certificate-ansible-run-the-roles]
 - From `ansible/nym-node/playbooks`:
 ```sh
 ansible-playbook deploy.yml -l <INVENTORY_HOST>
 ```
 - Run without `-t nginx` the first time after this upgrade: the `nym` role passes `public_ipv6` to `nym-node`.
-- Read the end of the play output. `The IP address certificate does not cover` names an announced address that the certificate does not cover. The role does not announce the WSS port in this run. It writes the covered addresses back to the node configuration, and a WSS port from an earlier run stays. The play fails for that host. Open `tcp/80` on that address and run again, or stop announcing it.
+- Read the end of the play output. `The IP address certificate does not cover` names an announced address that the certificate does not cover. The role does not announce the WSS port in this run. On a node that announced the WSS port in an earlier run, it writes the covered addresses back to the node configuration, and the WSS port stays. It then restarts `nym-node` when the running node announces other addresses, so that the node stops announcing an address that the certificate does not cover. The play fails for that host. Open `tcp/80` on that address and run again, or stop announcing it.
 
 #### Validate [#ip-certificate-ansible-validate]
 - From the control machine:
@@ -39,4 +47,4 @@ curl -s -o /dev/null -w '%{http_code}\n' http://<PUBLIC_IP>/.well-known/acme-cha
 - Expect the same output as in the [Validate step of the manual tab](#ip-certificate-manual-validate).
 </Steps>
 
-A failed `lego` download or checksum check stops the play for that host before the `nginx` configuration changes. The roles after `nginx` do not run on that host. A failed certificate request fails the play for that host with `lego failed on <INVENTORY_HOST>:` followed by the error. Run the playbook again after you fix the cause.
+A failed `lego` download or checksum check stops the play for that host before the `nginx` configuration changes. The roles after `nginx` do not run on that host. A failed certificate request fails the play for that host with `lego failed on <INVENTORY_HOST>:` followed by the error. A failed request to add the IPv6 address does not fail the play by itself when the certificate that exists holds exactly the IPv4 address: the coverage error then names the IPv6 address. A failed request does fail the play when the certificate still holds an address that the node no longer announces, because its renewal can fail. Run the playbook again after you fix the cause.

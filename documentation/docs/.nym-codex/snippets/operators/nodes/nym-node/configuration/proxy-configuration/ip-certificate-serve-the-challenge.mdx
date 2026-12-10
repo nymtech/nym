@@ -36,7 +36,10 @@ server {
 }
 ```
 
+- Remove the distribution `default` site. It is also a default server on port `80`, and `nginx -t` fails with two. Then enable the new site:
+
 ```sh
+unlink /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/nym-ip /etc/nginx/sites-enabled/nym-ip
 nginx -t && systemctl reload nginx
 ```

@@ -36,14 +36,20 @@ impl<T, Opts> RoutingSecurity<Opts> for T
 where
     T: NoOpRoutingSecurity,
 {
-    const OVERHEAD_SIZE: usize = 0;
+    fn overhead_size(&self, _: &Opts) -> usize {
+        0
+    }
 
     fn nb_frames(&self) -> usize {
         1
     }
 
-    fn encrypt(&mut self, input: PipelinePayload<Opts>) -> PipelinePayload<Opts> {
-        input
+    fn encrypt(
+        &mut self,
+        input: Option<PipelinePayload<Opts>>,
+        _: Instant,
+    ) -> Vec<PipelinePayload<Opts>> {
+        input.map(|payload| vec![payload]).unwrap_or_default()
     }
 }
 

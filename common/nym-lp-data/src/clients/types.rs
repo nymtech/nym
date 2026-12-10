@@ -81,14 +81,20 @@ impl<Opts, C, R, O, Rs, F, T> RoutingSecurity<Opts> for Pipeline<C, R, O, Rs, F,
 where
     Rs: RoutingSecurity<Opts>,
 {
-    const OVERHEAD_SIZE: usize = Rs::OVERHEAD_SIZE;
+    fn overhead_size(&self, options: &Opts) -> usize {
+        self.security.overhead_size(options)
+    }
 
     fn nb_frames(&self) -> usize {
         self.security.nb_frames()
     }
 
-    fn encrypt(&mut self, input: PipelinePayload<Opts>) -> PipelinePayload<Opts> {
-        self.security.encrypt(input)
+    fn encrypt(
+        &mut self,
+        input: Option<PipelinePayload<Opts>>,
+        timestamp: Instant,
+    ) -> Vec<PipelinePayload<Opts>> {
+        self.security.encrypt(input, timestamp)
     }
 }
 

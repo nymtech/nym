@@ -50,12 +50,14 @@ impl SpInboundPipeline {
 impl NoOpWireUnwrapper for SpInboundPipeline {}
 
 impl ClientUnwrappingPipeline<Vec<u8>, ()> for SpInboundPipeline {
+    type Output = Vec<u8>;
+
     /// The plaintext of a completed message, or `None` while one is still missing fragments.
     ///
     /// What comes out here goes straight to the provider, with none of the
     /// client's delivery machinery in between.
     // TODO : add cover traffic and reliability handling
-    fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<Vec<u8>> {
+    fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<Self::Output> {
         processing::sphinx::process(&self.encryption_keys, &self.reconstructor, payload)
             .inspect_err(|err| warn!("LP provider inbound: dropping a packet: {err}"))
             .ok()

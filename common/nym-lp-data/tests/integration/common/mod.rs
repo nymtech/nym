@@ -71,18 +71,28 @@ impl MockSphinxSecurity {
 }
 
 impl RoutingSecurity<()> for MockSphinxSecurity {
-    const OVERHEAD_SIZE: usize = Self::HEADER.len();
+    fn overhead_size(&self, _: &()) -> usize {
+        Self::HEADER.len()
+    }
 
     fn nb_frames(&self) -> usize {
         self.nb_frames
     }
 
-    fn encrypt(&mut self, input: BasicPipelinePayload) -> BasicPipelinePayload {
-        input.map_data(|data| {
-            let mut packet = Self::HEADER.to_vec();
-            packet.extend(data);
-            packet
-        })
+    fn encrypt(
+        &mut self,
+        input: Option<BasicPipelinePayload>,
+        _: Instant,
+    ) -> Vec<BasicPipelinePayload> {
+        input
+            .map(|data| {
+                vec![data.map_data(|data| {
+                    let mut packet = Self::HEADER.to_vec();
+                    packet.extend(data);
+                    packet
+                })]
+            })
+            .unwrap_or_default()
     }
 }
 

@@ -99,8 +99,9 @@ where
     R: CryptoRng + Rng,
 {
     // the sphinx packet, plus the frame header naming the hop it is forwarded to
-    const OVERHEAD_SIZE: usize =
-        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE;
+    fn overhead_size(&self, _: &LpOutboundOptions) -> usize {
+        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE
+    }
 
     /// The same as a client's, which together with the frame budget is what makes the chunking
     /// identical - see the note on [`packet_size`].
@@ -112,26 +113,25 @@ where
 
     /// Wrap one chunk in a sphinx packet ending at the recipient, and frame it for the gateway.
     ///
-    /// A chunk that cannot be routed comes out empty: the stage is infallible by contract, so an
-    /// empty payload is how it says nothing came of this one, and [`to_frame`](Framing::to_frame)
-    /// drops it.
+    /// A chunk that cannot be routed comes to nothing.
     fn encrypt(
         &mut self,
-        input: PipelinePayload<LpOutboundOptions>,
-    ) -> PipelinePayload<LpOutboundOptions> {
-        let empty = |input: PipelinePayload<LpOutboundOptions>| {
-            PipelinePayload::new(input.data.timestamp, Vec::new(), input.options, input.dst)
+        input: Option<PipelinePayload<LpOutboundOptions>>,
+        _: Instant,
+    ) -> Vec<PipelinePayload<LpOutboundOptions>> {
+        let Some(input) = input else {
+            return Vec::new();
         };
 
         let Ok(fragment) = Fragment::try_from_bytes(&input.data.data).inspect_err(|err| {
             warn!("LP provider outbound: our own chunk did not parse back: {err}")
         }) else {
-            return empty(input);
+            return Vec::new();
         };
 
         let Some(topology) = self.topology_accessor.current_route_provider() else {
             warn!("LP provider outbound: no topology to route against yet");
-            return empty(input);
+            return Vec::new();
         };
 
         // a fresh route per fragment, so they do not travel together
@@ -144,22 +144,22 @@ where
                 )
             })
         else {
-            return empty(input);
+            return Vec::new();
         };
 
         let Ok(frame) = prepared
             .into_lp_frame()
             .inspect_err(|err| warn!("LP provider outbound: malformed sphinx packet: {err}"))
         else {
-            return empty(input);
+            return Vec::new();
         };
 
-        PipelinePayload::new(
+        vec![PipelinePayload::new(
             input.data.timestamp,
             frame.to_bytes(),
             input.options,
             input.dst,
-        )
+        )]
     }
 }
 
@@ -203,7 +203,7 @@ where
     type Frame = LpFrame;
 
     /// Zero, and not because framing is free: the frame header was already paid for by
-    /// [`RoutingSecurity::OVERHEAD_SIZE`], which is where the frame is actually built. Charging it
+    /// [`RoutingSecurity::overhead_size`], which is where the frame is actually built. Charging it
     /// again here would shrink every chunk by a header.
     const OVERHEAD_SIZE: usize = 0;
 
@@ -213,11 +213,6 @@ where
         payload: PipelinePayload<LpOutboundOptions>,
         _frame_size: usize,
     ) -> Vec<AddressedTimedData<Self::Frame>> {
-        // a chunk the routing stage could not do anything with; it already said why
-        if payload.data.data.is_empty() {
-            return Vec::new();
-        }
-
         let Ok(frame) = LpFrame::decode(&payload.data.data).inspect_err(|err| {
             warn!("LP provider outbound: our own frame did not decode back: {err}")
         }) else {

@@ -76,7 +76,7 @@ The outbound client pipeline has six stages, each its own trait:
 
 [`ClientWrappingPipeline`] ties them together. Its provided `process()` runs every stage on every call; a pipeline that does not want a stage plugs in a no-op implementation (see [Helpers](#helpers)) whose overhead is zero. `process()` returns an error only when `Transport` fails, for example because there is no session for the destination.
 
-The chunk size is derived rather than configured: `frame_size() * nb_frames()` minus the routing-security and reliability overheads, where `frame_size()` is `packet_size()` minus the transport and framing overheads.
+The chunk size is derived rather than configured: `frame_size() * nb_frames()` minus the routing-security overhead for the message's options and the reliability overhead, where `frame_size()` is `packet_size()` minus the transport and framing overheads.
 
 [`DynClientWrappingPipeline`] is a dyn-compatible mirror of `ClientWrappingPipeline` with the transport error boxed. Every `ClientWrappingPipeline` gets it through a blanket impl.
 
@@ -87,7 +87,7 @@ The chunk size is derived rather than configured: `frame_size() * nb_frames()` m
 - [`Chunking`] runs only when there is input.
 - [`Reliability::reliable_encode`] is called once per chunk. With no chunks it is called once with `None`, so timer-driven retransmissions can still fire.
 - [`Obfuscation::obfuscate`] follows the same pattern, so cover traffic can be emitted on idle ticks.
-- [`RoutingSecurity`] and the wire layer run on whatever obfuscation emitted, cover traffic included.
+- [`RoutingSecurity::encrypt`] follows the same pattern, so a payload it held can leave on an idle tick; the wire layer runs on whatever it returns.
 
 This is what lets a pipeline do Poisson cover traffic and SURB-ACK retransmission without the caller knowing whether anything is in flight.
 
@@ -144,6 +144,7 @@ Size a frame against `EncryptedLpPacket::OVERHEAD`, not `LpHeader::SIZE`: encryp
 [`NoOpObfuscation`]: src/clients/helpers.rs
 [`Reliability::reliable_encode`]: src/clients/traits.rs
 [`Obfuscation::obfuscate`]: src/clients/traits.rs
+[`RoutingSecurity::encrypt`]: src/clients/traits.rs
 [`WireUnwrappingPipeline::wire_unwrap`]: src/common/traits.rs
 
 ## Implementations

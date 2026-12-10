@@ -355,7 +355,10 @@ fn a_reply_through_a_surb_reaches_its_creator_and_is_recovered() {
     let PreparedLpReplySurb { surb, recovery } = outbound
         .generate_reply_surb_for_lp(&topology, &network.recipient)
         .unwrap();
-    let message = vec![0xab; outbound.chunk_size()];
+    let to_recipient = LpOutboundOptions {
+        recipient: network.recipient,
+    };
+    let message = vec![0xab; outbound.chunk_size(&to_recipient)];
     let frame =
         prepare_reply_chunk_for_lp(surb, topology.current_key_rotation(), &message).unwrap();
 
@@ -390,15 +393,15 @@ fn a_reply_through_a_surb_reaches_its_creator_and_is_recovered() {
 fn a_batch_of_the_reported_size_is_one_chunk_and_one_surb_more_makes_two() {
     let network = TestNetwork::new();
     let mut outbound = network.outbound();
-    let chunk_size = outbound.chunk_size();
+    let options = LpOutboundOptions {
+        recipient: network.recipient,
+    };
+    let chunk_size = outbound.chunk_size(&options);
     let capacity = outbound.single_chunk_capacity(chunk_size);
     let batch_size = LpMessage::max_surbs_in_one_chunk(capacity);
 
     let now = Instant::now();
     let mut chunks = |message: Vec<u8>| {
-        let options = LpOutboundOptions {
-            recipient: network.recipient,
-        };
         let input = PipelinePayload::new(now, message, options, network.gateway_address);
         outbound.chunked(input, chunk_size, now).len()
     };

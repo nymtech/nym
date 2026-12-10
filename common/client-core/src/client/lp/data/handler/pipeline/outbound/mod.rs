@@ -141,11 +141,6 @@ where
         payload: PipelinePayload<LpOutboundOptions>,
         frame_size: usize,
     ) -> Vec<AddressedTimedData<Self::Frame>> {
-        // a chunk the routing stage could not do anything with; it already said why
-        if payload.data.data.is_empty() {
-            return Vec::new();
-        }
-
         let Ok(frame) = LpFrame::decode(&payload.data.data)
             .inspect_err(|err| warn!("LP outbound: our own frame did not decode back: {err}"))
         else {

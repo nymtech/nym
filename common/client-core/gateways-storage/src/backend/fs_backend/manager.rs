@@ -9,22 +9,11 @@ use crate::{
     RawGatewayPublishedData,
 };
 use sqlx::{
-    migrate::Migrator,
     sqlite::{SqliteAutoVacuum, SqliteSynchronous},
     ConnectOptions,
 };
 use std::path::Path;
 use tracing::{debug, error};
-
-/// The migrations of the gateway store.
-pub(crate) fn migrator() -> Migrator {
-    let mut migrator = sqlx::migrate!("./fs_gateways_migrations");
-    // a database that a newer binary migrated has migrations this binary does not know; without
-    // this the binary refuses to open it. The migrations keep the old columns valid for an older
-    // binary (`additional_listeners` leaves the listener pair in place)
-    migrator.set_ignore_missing(true);
-    migrator
-}
 
 #[derive(Debug, Clone)]
 pub struct StorageManager {
@@ -65,9 +54,12 @@ impl StorageManager {
                 StorageError::DatabaseConnectionError { source }
             })?;
 
-        migrator().run(&connection_pool).await.inspect_err(|err| {
-            error!("Failed to initialize SQLx database: {err}");
-        })?;
+        sqlx::migrate!("./fs_gateways_migrations")
+            .run(&connection_pool)
+            .await
+            .inspect_err(|err| {
+                error!("Failed to initialize SQLx database: {err}");
+            })?;
 
         debug!("Database migration finished!");
         Ok(StorageManager { connection_pool })
@@ -173,15 +165,14 @@ impl StorageManager {
     ) -> Result<(), sqlx::Error> {
         sqlx::query!(
             r#"
-                INSERT INTO remote_gateway_details(gateway_id_bs58, derived_aes256_gcm_siv_key, generation_id, gateway_listener, fallback_listener, additional_listeners, expiration_timestamp)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO remote_gateway_details(gateway_id_bs58, derived_aes256_gcm_siv_key, generation_id, gateway_listener, fallback_listener, expiration_timestamp)
+                VALUES (?, ?, ?, ?, ?, ?)
             "#,
             remote.gateway_id_bs58,
             remote.derived_aes256_gcm_siv_key,
             remote.generation_id,
             remote.published_data.gateway_listener,
             remote.published_data.fallback_listener,
-            remote.published_data.additional_listeners,
             remote.published_data.expiration_timestamp
         )
             .execute(&self.connection_pool)
@@ -196,11 +187,10 @@ impl StorageManager {
     ) -> Result<(), sqlx::Error> {
         sqlx::query!(
             r#"
-                UPDATE remote_gateway_details SET gateway_listener = ?, fallback_listener = ?, additional_listeners = ?, expiration_timestamp = ? WHERE gateway_id_bs58 = ?
+                UPDATE remote_gateway_details SET gateway_listener = ?, fallback_listener = ?, expiration_timestamp = ? WHERE gateway_id_bs58 = ?
             "#,
             published_data.gateway_listener,
             published_data.fallback_listener,
-            published_data.additional_listeners,
             published_data.expiration_timestamp,
             gateway_id_bs58
         )

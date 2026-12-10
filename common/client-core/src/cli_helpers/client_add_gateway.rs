@@ -174,17 +174,13 @@ where
         );
     }
 
+    let listeners = &gateway_details.published_data.listeners;
     Ok(GatewayInfo {
         registration: gateway_registration.registration_timestamp,
         identity: gateway_details.gateway_id,
         active: common_args.set_active,
         typ: gateway_registration.details.typ().to_string(),
-        endpoint: Some(gateway_details.published_data.listeners.primary().clone()),
-        fallback_endpoint: gateway_details.published_data.listeners.fallback().cloned(),
-        additional_endpoints: gateway_details
-            .published_data
-            .listeners
-            .additional()
-            .to_vec(),
+        endpoint: Some(listeners.primary().clone()),
+        fallback_endpoints: listeners.others().to_vec(),
     })
 }

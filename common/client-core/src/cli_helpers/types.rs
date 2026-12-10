@@ -16,10 +16,9 @@ pub struct GatewayInfo {
 
     pub typ: String,
     pub endpoint: Option<Url>,
-    pub fallback_endpoint: Option<Url>,
-    /// Listeners 3 to 6.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub additional_endpoints: Vec<Url>,
+    /// The other listeners, in the order the client dials them.
+    #[serde(default)]
+    pub fallback_endpoints: Vec<Url>,
 }
 
 impl Display for GatewayInfo {
@@ -35,11 +34,8 @@ impl Display for GatewayInfo {
         if let Some(endpoint) = &self.endpoint {
             write!(f, " endpoint: {endpoint}")?;
         }
-        if let Some(fallback_endpoint) = &self.fallback_endpoint {
+        for fallback_endpoint in &self.fallback_endpoints {
             write!(f, " fallback: {fallback_endpoint}")?;
-        }
-        for endpoint in &self.additional_endpoints {
-            write!(f, ", {endpoint}")?;
         }
         Ok(())
     }

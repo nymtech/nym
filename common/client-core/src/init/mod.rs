@@ -16,13 +16,13 @@ use crate::init::helpers::{
 };
 use crate::init::types::{
     GatewaySelectionSpecification, GatewaySetup, InitialisationResult, SelectedGateway,
-    listener_options,
+    apply_listener_rules, listener_options,
 };
 use nym_client_core_gateways_storage::{GatewayDetails, GatewayRegistration};
 use nym_client_core_gateways_storage::{GatewayPublishedData, GatewaysDetailsStore, GenerationId};
 use nym_crypto::rng::os_rng;
 use nym_gateway_client::client::InitGatewayClient;
-use nym_topology::node::{AddressFamily, RoutingNode};
+use nym_topology::node::{AddressFamily, ListenerOptions, RoutingNode};
 use rand::CryptoRng;
 use serde::Serialize;
 #[cfg(unix)]
@@ -171,11 +171,13 @@ where
 }
 
 /// Registers again with a gateway that has a stored registration, legacy or derived, under the
-/// keys of a newly drawn generation id, dialling the listeners stored with the registration.
+/// keys of a newly drawn generation id, dialling the listeners stored with the registration that
+/// fit the current listener rules.
 async fn refresh_gateway_keys<K, D>(
     key_store: &K,
     details_store: &D,
     gateway_id: Option<String>,
+    listener_options: ListenerOptions,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<InitialisationResult, ClientCoreError>
 where
@@ -192,13 +194,18 @@ where
         });
     };
 
+    let listeners = apply_listener_rules(&details.published_data.listeners, listener_options)
+        .ok_or_else(|| ClientCoreError::NoUsableListener {
+            gateway_id: gateway_id.to_base58_string(),
+        })?;
+
     let client_keys = load_client_keys(key_store).await?;
     let generation_id = GenerationId::new_random(&mut os_rng());
     let gateway_keys = client_keys.gateway_keys(gateway_id, Some(generation_id));
 
     let new_registration = helpers::register_with_gateway(
         gateway_id,
-        details.published_data.listeners.clone(),
+        listeners,
         gateway_keys.identity_keypair(),
         #[cfg(unix)]
         connection_fd_callback,
@@ -339,6 +346,7 @@ where
         }
         GatewaySetup::RefreshKeys {
             gateway_id,
+            listener_options,
             #[cfg(unix)]
             connection_fd_callback,
         } => {
@@ -347,6 +355,7 @@ where
                 key_store,
                 details_store,
                 gateway_id,
+                listener_options,
                 #[cfg(unix)]
                 connection_fd_callback,
             )

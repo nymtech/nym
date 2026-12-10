@@ -204,7 +204,10 @@ mod tests {
 
     async fn in_memory_store() -> OnDiskGatewaysDetails {
         let connection_pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        manager::migrator().run(&connection_pool).await.unwrap();
+        sqlx::migrate!("./fs_gateways_migrations")
+            .run(&connection_pool)
+            .await
+            .unwrap();
         OnDiskGatewaysDetails {
             manager: StorageManager { connection_pool },
         }
@@ -325,31 +328,20 @@ mod tests {
             .map(url::Url::as_str)
             .collect();
         assert_eq!(loaded, listeners);
-
-        // the columns an older client reads hold the first two entries
-        let (gateway_listener, fallback_listener): (String, Option<String>) = sqlx::query_as(
-            "SELECT gateway_listener, fallback_listener FROM remote_gateway_details WHERE gateway_id_bs58 = ?",
-        )
-        .bind(&gateway_id)
-        .fetch_one(&store.manager.connection_pool)
-        .await
-        .unwrap();
-        assert_eq!(gateway_listener, listeners[0]);
-        assert_eq!(fallback_listener.as_deref(), Some(listeners[1]));
     }
 
     #[tokio::test]
-    async fn a_row_written_without_additional_listeners_loads_as_its_pair() {
+    async fn a_row_with_one_fallback_url_loads_as_a_list_of_two() {
         let store = in_memory_store().await;
         let registration = remote_registration(1, None);
         store.store_gateway_details(&registration).await.unwrap();
         let gateway_id = registration.gateway_id().to_base58_string();
 
-        // what an older client writes: no value in the new column
+        // what an older client writes
         sqlx::query(
-            "UPDATE remote_gateway_details SET gateway_listener = ?, fallback_listener = ?, additional_listeners = NULL WHERE gateway_id_bs58 = ?",
+            "UPDATE remote_gateway_details SET gateway_listener = ?, fallback_listener = ? WHERE gateway_id_bs58 = ?",
         )
-        .bind("wss://1.2.3.4:9001")
+        .bind("wss://gateway.example:9001")
         .bind("ws://1.2.3.4:9000")
         .bind(&gateway_id)
         .execute(&store.manager.connection_pool)
@@ -370,29 +362,9 @@ mod tests {
             .entries()
             .map(url::Url::as_str)
             .collect();
-        assert_eq!(loaded, ["wss://1.2.3.4:9001/", "ws://1.2.3.4:9000/"]);
-    }
-
-    #[tokio::test]
-    async fn a_database_migrated_by_a_newer_binary_still_opens() {
-        let store = in_memory_store().await;
-        let pool = &store.manager.connection_pool;
-
-        // a migration that only a newer binary knows
-        sqlx::query(
-            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, TRUE, ?, 0)",
-        )
-        .bind(99_991_231_000_000_i64)
-        .bind("from a newer binary")
-        .bind(vec![0_u8; 48])
-        .execute(pool)
-        .await
-        .unwrap();
-
-        assert!(sqlx::migrate!("./fs_gateways_migrations")
-            .run(pool)
-            .await
-            .is_err());
-        manager::migrator().run(pool).await.unwrap();
+        assert_eq!(
+            loaded,
+            ["wss://gateway.example:9001/", "ws://1.2.3.4:9000/"]
+        );
     }
 }

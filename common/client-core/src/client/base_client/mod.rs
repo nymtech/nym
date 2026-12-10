@@ -33,7 +33,7 @@ use crate::config::{Config, DebugConfig};
 use crate::error::ClientCoreError;
 use crate::init::{
     setup_gateway,
-    types::{GatewaySetup, InitialisationResult, apply_listener_rules, listener_options},
+    types::{GatewaySetup, InitialisationResult, connect_listeners},
 };
 use futures::channel::mpsc;
 use nym_bandwidth_controller::{BandwidthController, BandwidthTicketProvider};
@@ -53,8 +53,8 @@ use nym_statistics_common::clients::ClientStatsSender;
 use nym_statistics_common::generate_client_stats_id;
 use nym_task::ShutdownTracker;
 use nym_task::connections::{ConnectionCommandReceiver, ConnectionCommandSender, LaneQueueLengths};
-use nym_topology::HardcodedTopologyProvider;
 use nym_topology::provider_trait::TopologyProvider;
+use nym_topology::{HardcodedTopologyProvider, NymTopologyError};
 use nym_validator_client::nym_api::NymApiClientExt;
 use nym_validator_client::{UserAgent, nyxd::contract_traits::DkgQueryClient};
 use rand::seq::SliceRandom;
@@ -234,8 +234,21 @@ pub struct BaseClientBuilder<C, S: MixnetClientStorage> {
 
     setup_method: GatewaySetup,
 
+    // the listener rules for a stored gateway; the address family setting is in the config
+    gateway_listener_rules: GatewayListenerRules,
+
     #[cfg(unix)]
     connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
+}
+
+/// The listener rules that a client applies to its stored gateway when it connects.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GatewayListenerRules {
+    /// Leave out the `ws://` listeners.
+    pub force_tls: bool,
+
+    /// Leave out the hostname listeners.
+    pub no_hostname: bool,
 }
 
 impl<C, S> BaseClientBuilder<C, S>
@@ -263,6 +276,7 @@ where
             event_tx: None,
             user_agent: None,
             setup_method: GatewaySetup::MustLoad { gateway_id: None },
+            gateway_listener_rules: GatewayListenerRules::default(),
             #[cfg(unix)]
             connection_fd_callback: None,
         }
@@ -302,6 +316,12 @@ where
     #[must_use]
     pub fn with_gateway_setup(mut self, setup: GatewaySetup) -> Self {
         self.setup_method = setup;
+        self
+    }
+
+    #[must_use]
+    pub fn with_gateway_listener_rules(mut self, rules: GatewayListenerRules) -> Self {
+        self.gateway_listener_rules = rules;
         self
     }
 
@@ -548,6 +568,8 @@ where
     #[allow(clippy::too_many_arguments)]
     async fn start_gateway_client(
         config: &Config,
+        topology_accessor: &TopologyAccessor,
+        listener_rules: GatewayListenerRules,
         initialisation_result: InitialisationResult,
         bandwidth_provider: Box<dyn BandwidthTicketProvider>,
         packet_router: PacketRouter,
@@ -571,13 +593,22 @@ where
                 )
             } else {
                 let gateway_connection = &config.debug.gateway_connection;
-                // hostname and `ws://` entries were already left out when the client stored the
-                // list, so only the address family and the phase rule apply here
-                let options = listener_options(false, false, gateway_connection.address_family);
-                let listeners = apply_listener_rules(&details.published_data.listeners, options)
-                    .ok_or_else(|| ClientCoreError::NoUsableStoredListener {
-                        gateway_id: details.gateway_id.to_base58_string(),
+                // start step 4 already made sure that the gateway is in the topology
+                let topology_node = topology_accessor
+                    .node_by_identity(details.gateway_id)
+                    .ok_or_else(|| NymTopologyError::NonExistentNode {
+                        node_identity: Box::new(details.gateway_id),
                     })?;
+                let listeners = connect_listeners(
+                    &details.published_data.listeners,
+                    &topology_node,
+                    listener_rules.force_tls,
+                    listener_rules.no_hostname,
+                    gateway_connection.address_family,
+                )
+                .ok_or_else(|| ClientCoreError::NoUsableListener {
+                    gateway_id: details.gateway_id.to_base58_string(),
+                })?;
                 let cfg = GatewayConfig::new(details.gateway_id, listeners);
                 GatewayClient::new(
                     GatewayClientConfig::new_default()
@@ -633,6 +664,8 @@ where
     async fn setup_gateway_transceiver(
         custom_gateway_transceiver: Option<Box<dyn GatewayTransceiver + Send>>,
         config: &Config,
+        topology_accessor: &TopologyAccessor,
+        listener_rules: GatewayListenerRules,
         initialisation_result: InitialisationResult,
         bandwidth_provider: Box<dyn BandwidthTicketProvider>,
         packet_router: PacketRouter,
@@ -658,6 +691,8 @@ where
         // otherwise, setup normal gateway client, etc
         let gateway_client = Self::start_gateway_client(
             config,
+            topology_accessor,
+            listener_rules,
             initialisation_result,
             bandwidth_provider,
             packet_router,
@@ -1094,6 +1129,8 @@ where
         let gateway_transceiver = Self::setup_gateway_transceiver(
             self.custom_gateway_transceiver,
             &self.config,
+            &shared_topology_accessor,
+            self.gateway_listener_rules,
             init_res,
             bandwidth_provider,
             gateway_packet_router,

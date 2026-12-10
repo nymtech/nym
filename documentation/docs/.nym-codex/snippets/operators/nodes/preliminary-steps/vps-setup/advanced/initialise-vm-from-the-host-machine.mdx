@@ -17,3 +17,5 @@ chmod +x ./initialise-vm.sh
 # example
 # ./initialise-vm.sh --name ubuntu1 --password topsecretrootpassword --cpus 4 --ram 8192 --size 60
 ```
+
+- The script installs Ubuntu 26.04 LTS by default. Add `--os debian-13` for Debian 13, or `--os ubuntu-24.04`. It checks the image against the published checksums, and picks the `virt-install` OS name the host knows.

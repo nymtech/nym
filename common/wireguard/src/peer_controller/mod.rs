@@ -230,23 +230,23 @@ impl PeerController {
             .remove_wireguard_peer(&key.to_string())
             .await?;
 
+        if let Err(err) = self.wg_api.remove_peer(key) {
+            nym_metrics::inc!("wg_peer_removal_failed");
+            error!(
+                "Wireguard peer could not be removed from wireguard kernel module. Process should be restarted so that the interface is reset."
+            );
+            return Err(err.into());
+        }
+        nym_metrics::inc!("wg_peer_removal_success");
+
+        // only now does the kernel no longer route the pair, so only now can it be handed out again;
         // the bandwidth manager carries the allowed ips, and the storage row is already gone
         if let Some(bandwidth_manager) = self.bw_storage_managers.remove(key)
             && let Some(ip_pair) = allocated_ip_pair(bandwidth_manager.allowed_ips())
         {
             self.ip_pool.release(ip_pair)
         }
-
-        let ret = self.wg_api.remove_peer(key);
-        if ret.is_err() {
-            nym_metrics::inc!("wg_peer_removal_failed");
-            error!(
-                "Wireguard peer could not be removed from wireguard kernel module. Process should be restarted so that the interface is reset."
-            );
-        } else {
-            nym_metrics::inc!("wg_peer_removal_success");
-        }
-        Ok(ret?)
+        Ok(())
     }
 
     pub async fn generate_bandwidth_manager(
@@ -674,6 +674,16 @@ impl PeerController {
 #[derive(Default)]
 struct MockWgApi {
     peers: std::sync::RwLock<HashMap<Key, Peer>>,
+    /// While set, every peer removal fails as a kernel refusal would.
+    refuse_removals: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(feature = "mock")]
+impl MockWgApi {
+    fn set_refuse_removals(&self, refuse: bool) {
+        self.refuse_removals
+            .store(refuse, std::sync::atomic::Ordering::Release);
+    }
 }
 
 #[cfg(feature = "mock")]
@@ -737,6 +747,16 @@ impl WireguardInterfaceApi for MockWgApi {
         &self,
         peer_pubkey: &Key,
     ) -> std::result::Result<(), defguard_wireguard_rs::error::WireguardInterfaceError> {
+        if self
+            .refuse_removals
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(
+                defguard_wireguard_rs::error::WireguardInterfaceError::NetlinkError(
+                    "mock refused the removal".to_string(),
+                ),
+            );
+        }
         self.peers.write().unwrap().remove(peer_pubkey);
         Ok(())
     }
@@ -764,6 +784,7 @@ fn mock_controller(
     request_rx: mpsc::Receiver<PeerControlRequest>,
 ) -> (
     PeerController,
+    Arc<MockWgApi>,
     Arc<RwLock<nym_gateway_storage::traits::mock::MockGatewayStorage>>,
     nym_task::ShutdownManager,
 ) {
@@ -793,7 +814,7 @@ fn mock_controller(
         ecash_manager,
         Default::default(),
         ip_pool,
-        wg_api,
+        wg_api.clone(),
         Default::default(),
         Default::default(),
         request_tx,
@@ -802,7 +823,7 @@ fn mock_controller(
         shutdown_manager.shutdown_tracker_owned(),
     );
 
-    (peer_controller, storage, shutdown_manager)
+    (peer_controller, wg_api, storage, shutdown_manager)
 }
 
 #[cfg(feature = "mock")]
@@ -813,7 +834,8 @@ pub fn start_controller(
     Arc<RwLock<nym_gateway_storage::traits::mock::MockGatewayStorage>>,
     nym_task::ShutdownManager,
 ) {
-    let (mut peer_controller, storage, shutdown_manager) = mock_controller(request_tx, request_rx);
+    let (mut peer_controller, _, storage, shutdown_manager) =
+        mock_controller(request_tx, request_rx);
     shutdown_manager
         .shutdown_tracker()
         .spawn(async move { peer_controller.run().await });
@@ -840,14 +862,13 @@ mod tests {
         stop_controller(shutdown_manager).await;
     }
 
-    // the storage row is deleted before the ips are released, so the release must not depend on it
-    #[tokio::test]
-    async fn removing_a_peer_releases_its_ip_pair() {
+    // stand in for a completed registration: ip pair allocated, rows written, peer added
+    async fn add_registered_peer(
+        controller: &mut PeerController,
+        storage: &RwLock<nym_gateway_storage::traits::mock::MockGatewayStorage>,
+    ) -> Peer {
         use defguard_wireguard_rs::net::IpAddrMask;
         use std::str::FromStr;
-
-        let (request_tx, request_rx) = mpsc::channel(1);
-        let (mut controller, storage, _shutdown_manager) = mock_controller(request_tx, request_rx);
 
         let ip_pair = controller.handle_ip_allocation_request().unwrap();
         let mut peer = Peer::new(Key::new([1u8; 32]));
@@ -863,8 +884,46 @@ mod tests {
 
         controller.handle_add_request(&peer).await.unwrap();
         assert_eq!(1, controller.ip_pool.allocated_count());
+        peer
+    }
+
+    // the storage row is deleted before the ips are released, so the release must not depend on it
+    #[tokio::test]
+    async fn removing_a_peer_releases_its_ip_pair() {
+        let (request_tx, request_rx) = mpsc::channel(1);
+        let (mut controller, _, storage, _shutdown_manager) =
+            mock_controller(request_tx, request_rx);
+        let peer = add_registered_peer(&mut controller, &storage).await;
 
         controller.remove_peer(&peer.public_key).await.unwrap();
         assert_eq!(0, controller.ip_pool.allocated_count());
+    }
+
+    // while the kernel still routes the pair it must stay reserved, or a new peer could be given it
+    #[tokio::test]
+    async fn failed_kernel_removal_keeps_the_ip_pair_reserved() {
+        let (request_tx, request_rx) = mpsc::channel(1);
+        let (mut controller, wg_api, storage, _shutdown_manager) =
+            mock_controller(request_tx, request_rx);
+        let peer = add_registered_peer(&mut controller, &storage).await;
+
+        wg_api.set_refuse_removals(true);
+        assert!(controller.remove_peer(&peer.public_key).await.is_err());
+        assert_eq!(1, controller.ip_pool.allocated_count());
+        assert!(
+            controller
+                .bw_storage_managers
+                .contains_key(&peer.public_key)
+        );
+
+        // the handle retries; once the kernel cooperates the pair is released
+        wg_api.set_refuse_removals(false);
+        controller.remove_peer(&peer.public_key).await.unwrap();
+        assert_eq!(0, controller.ip_pool.allocated_count());
+        assert!(
+            !controller
+                .bw_storage_managers
+                .contains_key(&peer.public_key)
+        );
     }
 }

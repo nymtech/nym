@@ -32,8 +32,6 @@ use time::OffsetDateTime;
 use tracing::instrument;
 use tracing::*;
 use tungstenite::protocol::Message;
-#[cfg(target_arch = "wasm32")]
-use url::Url;
 
 #[cfg(unix)]
 use std::os::fd::RawFd;
@@ -214,7 +212,7 @@ impl GatewayClient {
     #[cfg(target_arch = "wasm32")]
     pub async fn establish_connection(&mut self) -> Result<(), GatewayClientError> {
         // a browser blocks a plain `ws://` connection from an HTTPS page
-        let https_page = nym_wasm_utils::websocket::page_is_https();
+        let https_page = nym_wasm_utils::page_is_https();
         let mut failures = Vec::new();
         for listener in self.gateway_addresses.entries() {
             if https_page && listener.scheme() == "ws" {
@@ -222,7 +220,7 @@ impl GatewayClient {
                 continue;
             }
             let limit = self.cfg.connection.listener_connect_timeout;
-            match open_js_websocket(listener, limit).await {
+            match JSWebsocket::open_with_timeout(listener.as_str(), limit).await {
                 Ok(ws_stream) => {
                     self.connection = SocketState::Available(Box::new(ws_stream));
                     return Ok(());
@@ -1198,21 +1196,3 @@ impl InitGatewayClient {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
-
-#[cfg(target_arch = "wasm32")]
-async fn open_js_websocket(
-    listener: &Url,
-    limit: std::time::Duration,
-) -> Result<JSWebsocket, String> {
-    let mut ws_stream = JSWebsocket::new(listener.as_str()).map_err(|err| err.to_string())?;
-    let failure = match wasmtimer::tokio::timeout(limit, ws_stream.wait_until_open()).await {
-        Ok(Ok(())) => return Ok(ws_stream),
-        Ok(Err(err)) => err.to_string(),
-        Err(_) => format!("timed out after {limit:?}"),
-    };
-    // dropping the socket does not close it, so a late open would leave it orphaned
-    if let Err(err) = ws_stream.close(None, None).await {
-        debug!("could not close the websocket to {listener}: {err}");
-    }
-    Err(failure)
-}

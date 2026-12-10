@@ -237,4 +237,38 @@ gateway_registrations = '{}'
             "the upgraded config still mentions the authenticator:\n{rewritten}"
         );
     }
+
+    #[tokio::test]
+    async fn a_kyoto_config_keeps_its_fallback_urls_through_the_upgrade() {
+        let dir = tempfile::tempdir().expect("the temp directory is creatable");
+        let config_path = dir.path().join("config.toml");
+
+        let mut cfg = ConfigBuilder::new(
+            "test-node".to_string(),
+            config_path.clone(),
+            dir.path().to_path_buf(),
+        )
+        .build()
+        .expect("the default config builds");
+        cfg.nyx.nyxd_urls = vec![
+            "https://my-own-node.example:443"
+                .parse()
+                .expect("the url is valid"),
+        ];
+        cfg.nyx.nyxd_fallback_urls = vec![
+            "https://my-fallback.example:443"
+                .parse()
+                .expect("the url is valid"),
+        ];
+
+        let previous = with_authenticator_sections(&cfg.format_to_string(), dir.path());
+        std::fs::write(&config_path, previous).expect("the temp directory is writable");
+
+        let loaded = try_load_current_config(&config_path)
+            .await
+            .expect("a kyoto config must upgrade");
+
+        assert_eq!(cfg.nyx.nyxd_urls, loaded.nyx.nyxd_urls);
+        assert_eq!(cfg.nyx.nyxd_fallback_urls, loaded.nyx.nyxd_fallback_urls);
+    }
 }

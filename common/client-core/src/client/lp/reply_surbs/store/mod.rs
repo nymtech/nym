@@ -4,8 +4,8 @@
 use super::known_epoch::KnownEpoch;
 use super::{ReplySurbStatus, SurbBatch};
 use nym_mixnet_contract_common::{EpochId, KeyRotationId};
+use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
-use nym_sphinx::preparer::LpReplySurb;
 use std::collections::HashMap;
 use std::time::Instant;
 use tag::TagSurbs;
@@ -13,6 +13,7 @@ use tracing::debug;
 
 mod tag;
 
+#[derive(Clone, Copy)]
 pub struct ReplySurbStoreConfig {
     /// While a tag's current pile holds fewer SURBs than this, its previous pile is kept as a
     /// fallback.

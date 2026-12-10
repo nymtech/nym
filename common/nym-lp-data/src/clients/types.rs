@@ -35,6 +35,10 @@ impl<Opts, C, R, O, Rs, F, T> Chunking<Opts> for Pipeline<C, R, O, Rs, F, T>
 where
     C: Chunking<Opts>,
 {
+    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
+        self.chunking.single_chunk_capacity(chunk_size)
+    }
+
     fn chunked(
         &mut self,
         input: PipelinePayload<Opts>,

@@ -18,6 +18,7 @@
 //! ack-generating one.
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
+use crate::client::lp::data::handler::pipeline::chunking;
 use crate::client::lp::data::shared::SharedLpDataState;
 use crate::client::topology_control::LpTopologyAccessor;
 use nym_client_core_config_types::DebugConfig;
@@ -31,7 +32,6 @@ use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame, MAX_UDP_PAYLOAD_SIZE};
 use nym_lp_data::{AddressedTimedData, PipelinePayload, TimedData};
 use nym_sphinx::addressing::clients::Recipient;
-use nym_sphinx::message::NymMessage;
 use rand::{CryptoRng, Rng, RngExt};
 use std::time::Instant;
 use tracing::warn;
@@ -107,26 +107,21 @@ impl<R> Chunking<LpOutboundOptions> for LpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    /// Pad the message and split it into pieces that fill a sphinx payload, each a bare `Fragment`.
+    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
+        chunking::single_chunk_capacity(chunk_size)
+    }
+
+    /// Pad the message and split it into pieces that fill a sphinx payload.
     ///
     /// `chunk_size` is what the frame budget leaves for one, so a chunk is exactly what
-    /// `encrypt` then builds a packet around. Not
-    /// [`pad_and_split_message`](nym_sphinx::preparer::FragmentPreparer::pad_and_split_message),
-    /// which takes a [`PacketSize`](nym_sphinx::params::PacketSize) rather than a byte count.
+    /// `encrypt` then builds a packet around.
     fn chunked(
         &mut self,
         input: PipelinePayload<LpOutboundOptions>,
         chunk_size: usize,
         timestamp: Instant,
     ) -> Vec<PipelinePayload<LpOutboundOptions>> {
-        NymMessage::new_plain(input.data.data)
-            .pad_to_full_packet_lengths(chunk_size)
-            .split_into_fragments(&mut self.rng, chunk_size)
-            .into_iter()
-            .map(|fragment| {
-                PipelinePayload::new(timestamp, fragment.into_bytes(), input.options, input.dst)
-            })
-            .collect()
+        chunking::chunked(&mut self.rng, input, chunk_size, timestamp)
     }
 }
 

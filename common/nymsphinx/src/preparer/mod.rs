@@ -17,8 +17,7 @@ use nym_sphinx_forwarding::packet::MixPacket;
 use nym_sphinx_params::packet_sizes::PacketSize;
 use nym_sphinx_params::{PacketType, ReplySurbKeyDigestAlgorithm, SphinxKeyRotation};
 use nym_sphinx_types::{
-    Delay, HEADER_SIZE, Node as SphinxNode, NymPacket, NymPacketError, PAYLOAD_OVERHEAD_SIZE,
-    PayloadKeySeed, SphinxHeader,
+    Delay, Node as SphinxNode, NymPacket, NymPacketError, PAYLOAD_OVERHEAD_SIZE,
 };
 use nym_topology::lp::LpRouteProvider;
 use nym_topology::{NodeId, NymRouteProvider, NymTopologyError};
@@ -28,9 +27,7 @@ use tracing::*;
 
 use nym_sphinx_anonymous_replies::ReplySurbWithKeyRotation;
 use nym_sphinx_chunking::monitoring;
-use std::fmt;
 use std::time::Duration;
-use zeroize::Zeroizing;
 
 pub(crate) mod payload;
 
@@ -59,33 +56,6 @@ impl PreparedLpFragment {
             attributes,
             self.mix_packet.into_packet().to_bytes()?,
         ))
-    }
-}
-
-/// A single-seed reply SURB as an LP sender is handed it: what it needs to build one reply packet.
-pub struct LpReplySurb {
-    /// The precomputed header the reply travels with.
-    pub header: SphinxHeader,
-
-    /// The seed of the one payload layer the sender adds.
-    pub payload_key_seed: Zeroizing<PayloadKeySeed>,
-
-    /// The first hop of the SURB's route, named the way an LP frame names it.
-    pub first_hop_id: NodeId,
-}
-
-impl LpReplySurb {
-    /// The bytes of a SURB's header, seed and first hop.
-    pub const SIZE: usize = HEADER_SIZE + size_of::<PayloadKeySeed>() + size_of::<NodeId>();
-}
-
-impl fmt::Debug for LpReplySurb {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LpReplySurb")
-            .field("header", &self.header)
-            .field("payload_key_seed", &"<redacted>")
-            .field("first_hop_id", &self.first_hop_id)
-            .finish()
     }
 }
 

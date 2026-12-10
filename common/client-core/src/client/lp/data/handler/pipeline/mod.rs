@@ -13,6 +13,7 @@
 //! ```
 //!
 
+pub mod chunking;
 pub mod inbound;
 pub mod outbound;
 

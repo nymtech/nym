@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use nym_client_core::client::lp::message::LpMessage;
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::DebugConfig;
 use nym_crypto::asymmetric::{ed25519, x25519};
@@ -164,7 +165,8 @@ impl TestNetwork {
         }
     }
 
-    /// The whole path: wrap it, forward every frame, unwrap whatever completes.
+    /// The whole path: wrap it as the plain message the outbound handler hands the pipeline,
+    /// forward every frame, unwrap whatever completes.
     fn round_trip(&self, message: Vec<u8>) -> Option<Vec<u8>> {
         let mut outbound = self.outbound();
         let mut inbound = self.inbound();
@@ -173,7 +175,7 @@ impl TestNetwork {
         let frames = outbound
             .process(
                 Some(PipelineInput::new(
-                    message,
+                    LpMessage::Plain(message).into_bytes(),
                     LpOutboundOptions {
                         recipient: self.recipient,
                     },

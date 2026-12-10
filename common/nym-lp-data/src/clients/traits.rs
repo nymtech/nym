@@ -18,7 +18,12 @@ use crate::{PipelineInput, PipelinePayload};
 ///   bytes. Each output [`PipelinePayload`] inherits the input's options and
 ///   destination and is stamped with `timestamp`, ready to be fed through the
 ///   rest of the pipeline.
+/// - `single_chunk_capacity`: The largest message `chunked` returns as a single
+///   chunk of `chunk_size` bytes, which is `chunk_size` less whatever framing
+///   and padding this stage adds itself.
 pub trait Chunking<Opts> {
+    fn single_chunk_capacity(&self, chunk_size: usize) -> usize;
+
     fn chunked(
         &mut self,
         input: PipelinePayload<Opts>,

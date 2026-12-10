@@ -44,7 +44,7 @@ Bob SHALL build a reply as a sphinx packet made of the stored header and a paylo
 
 SURBs SHALL be sent in batches. A batch carries the epoch id and the key rotation id of the topology snapshot its SURBs were built from, a batch number, and the SURBs. Alice MUST build all SURBs of a batch from one topology snapshot, so that a batch never mixes epochs. Batch numbers MUST increase with every batch she issues in a conversation.
 
-By default a batch SHALL hold as many SURBs as fit one sphinx packet, a number derived from the chunk size of a message to a recipient and not written as a constant: 6 at the standard MTU. Larger amounts MUST be sent as several batches. The size MAY be overridden only through the client's debug config, since a non-default size is visible to Bob.
+By default a batch SHALL hold as many SURBs as fit one sphinx packet, a number computed when the client starts from what its outbound pipeline's chunking stage reports one chunk holds of a message, and not written as a constant: 6 at the standard MTU. Larger amounts MUST be sent as several batches. The size is not a setting.
 
 A batch SHALL travel as a message of its own and MUST NOT be attached to a data message. Bob MUST accept a batch that arrives as a multi-packet message.
 
@@ -52,7 +52,7 @@ One batch per packet is the default because LP does not retransmit: a batch spre
 
 #### Scenario: A default batch fits one packet
 - **WHEN** Alice builds a batch of the default size
-- **THEN** the message carrying it is a single fragment, and a batch with one more SURB would be two
+- **THEN** the message carrying it travels as a single packet, and a batch with one more SURB would take two
 
 #### Scenario: A batch names one epoch
 - **WHEN** Alice's topology moves to a new epoch while she is issuing
@@ -68,7 +68,7 @@ One batch per packet is the default because LP does not retransmit: a batch spre
 
 ### Requirement: LP has its own message types, and a reply is plain data
 
-On the LP path a message SHALL be one of three types: plain data; Alice's data, carrying her sender tag; or a batch, carrying her sender tag so that Bob can file it. The types MUST encode themselves, with no version byte and no flag bits. A message is padded to whole fragments and unpadded as plain bytes. The classic message formats (`NymMessage`, `RepliableMessageContent`, `ReplyMessageContent`) MUST NOT change.
+On the LP path a message SHALL be one of three types: plain data; Alice's data, carrying her sender tag; or a batch, carrying her sender tag so that Bob can file it. The types MUST encode themselves, with no version byte and no flag bits. A message travels as its own bytes and MUST NOT be wrapped in a classic message. It is encoded before the chunking stage and decoded after reassembly; how that stage splits, frames and pads the bytes is not part of the message format, and nothing outside the stage MUST depend on it. The classic message formats (`NymMessage`, `RepliableMessageContent`, `ReplyMessageContent`) MUST NOT change.
 
 A reply that Bob sends with a SURB SHALL be plain data. It carries no sender tag, because Alice finds the conversation from the SURB's identifier, and his status is not part of the message.
 
@@ -90,37 +90,27 @@ A received message that is none of the three types MUST be dropped.
 - **WHEN** a reassembled message is none of the three types
 - **THEN** it is dropped and nothing is delivered
 
-### Requirement: Applications use LP's own calls, and the classic-shaped calls stay mapped onto them
+### Requirement: The classic-shaped calls work on an LP client
 
-A client is either classic or LP for its lifetime. On LP an application SHALL be able to send plain data to a recipient, send data in the conversation with a recipient, send data to a sender tag, and close the conversation with a recipient. What it receives SHALL be data together with who it is from: a sender tag for data from an Alice, the recipient who replied for a reply, and nothing for plain data.
+A client is either classic or LP for its lifetime. An LP client SHALL be able to send plain data to a recipient, send data in the conversation with a recipient, and send data to a sender tag. What it receives SHALL be data together with the sender tag it carried, if any: a sender tag for data from an Alice, and none for a reply or for plain data.
 
-The SDK SHALL offer these as methods and types of their own on its client, which fail on a classic client. Its classic-shaped calls MUST keep working on an LP client: a regular message is plain data; an anonymous message is data in the conversation with its recipient, and its `reply_surbs` is ignored, since the opener is not set by the caller; a reply message is data to a sender tag; a premade packet is refused. A message received through the classic-shaped calls carries the sender tag for data from an Alice and no sender for a reply or plain data.
-
-Which recipient replied is reported only through LP's own received type, because the classic received type has a sender tag and nothing else and goes away with the classic path.
+The SDK's classic-shaped calls MUST work on an LP client: a regular message is plain data; an anonymous message is data in the conversation with its recipient, and its `reply_surbs` is ignored, since the opener is not set by the caller; a reply message is data to a sender tag; a premade packet is refused. A received message carries the sender tag for data from an Alice and no sender for a reply or plain data.
 
 #### Scenario: Bob's application learns the sender tag
 - **WHEN** Alice sends data in a conversation
 - **THEN** Bob's application receives the data together with her sender tag
 
-#### Scenario: Alice's application learns who replied
-- **WHEN** Bob replies and Alice's application reads the message through LP's own call
-- **THEN** it receives the data together with the recipient of that conversation
-
-#### Scenario: A reply read through the classic-shaped calls has no sender
-- **WHEN** Alice's application reads that reply through the SDK's classic-shaped calls
+#### Scenario: A reply has no sender
+- **WHEN** Bob replies and Alice's application reads the message
 - **THEN** it receives the data with no sender tag
 
 #### Scenario: reply_surbs does not change the opener
 - **WHEN** an anonymous message with `reply_surbs` 60 opens a conversation on LP
 - **THEN** the opener is the default 3 batches
 
-#### Scenario: An LP call on a classic client fails
-- **WHEN** an application calls one of LP's own methods on a classic client
-- **THEN** the call fails and nothing is sent
-
 ### Requirement: Every reply packet carries Bob's status, written when its SURB is taken
 
-Every reply packet SHALL carry Bob's status in front of its fragment: how many SURBs he holds for the tag once this one is taken, how many more he wants, and the highest batch number he has received in the conversation. The status MUST be written at the moment the SURB for that packet is taken, and MUST NOT be fixed when the message is built or chunked. It is not part of the reply message. Bob sends no status without data.
+Every reply packet SHALL carry Bob's status in front of its chunk: how many SURBs he holds for the tag once this one is taken, how many more he wants, and the highest batch number he has received in the conversation. The status MUST be written at the moment the SURB for that packet is taken, and MUST NOT be fixed when the message is built or chunked. It is not part of the reply message. Bob sends no status without data.
 
 Alice SHALL read the status as soon as she has recovered a reply's plaintext, before reassembly, so that a reply whose message never completes still delivers its status.
 
@@ -131,7 +121,7 @@ A status fixed before the packet waits for a SURB would be as old as the wait: A
 - **THEN** its status reports the highest batch number Bob has received at that moment and what he holds then
 
 #### Scenario: Every packet of a multi-packet reply carries a status
-- **WHEN** Bob sends a reply of three fragments
+- **WHEN** Bob sends a reply of three chunks
 - **THEN** each of the three packets carries its own status
 
 #### Scenario: A status is read from an incomplete message
@@ -140,7 +130,7 @@ A status fixed before the packet waits for a SURB would be as old as the wait: A
 
 ### Requirement: A reply packet is the size of a forward packet, and both chunk sizes come from one source
 
-The chunk size of a message SHALL be the frame budget less the routing security overhead for that message's destination. The overhead for a message to a sender tag includes the status, so such a message is chunked into fragments smaller by the size of the status than those of a message to a recipient: 2407 bytes for a recipient and 2399 for a sender tag at the standard MTU. The sphinx payload of a reply packet MUST be the same size as that of a forward packet.
+The chunk size of a message SHALL be the frame budget less the routing security overhead for that message's destination. The overhead for a message to a sender tag includes the status, so such a message is split into chunks smaller by the size of the status than those of a message to a recipient: 2407 bytes for a recipient and 2399 for a sender tag at the standard MTU. How much of a chunk is left for the message itself SHALL be reported by the chunking stage, and MUST NOT be derived elsewhere from that stage's framing. The sphinx payload of a reply packet MUST be the same size as that of a forward packet.
 
 A message is wholly to a recipient or wholly to a sender tag, and one pipeline type MUST chunk either at the size of its destination. A batch is a message to a recipient. Anything else that needs a chunk size (a later reliability layer's segment size) MUST take it from the same source for the kind of message it sends.
 
@@ -150,7 +140,7 @@ A message is wholly to a recipient or wholly to a sender tag, and one pipeline t
 
 #### Scenario: A message is chunked at the size of its destination
 - **WHEN** the same data is sent once to a recipient and once to a sender tag
-- **THEN** the fragments to the sender tag are smaller by the size of the status
+- **THEN** the chunks to the sender tag are smaller by the size of the status
 
 ### Requirement: The wire layout of the status, the batch and the messages is fixed
 

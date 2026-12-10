@@ -18,6 +18,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Instant;
 
 use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use nym_client_core::client::lp::message::LpMessage;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_data::packet::LpFrame;
 use nym_lp_data::{AddressedTimedData, PipelineInput};
@@ -143,7 +144,7 @@ where
             // Temporary filter, while SURBs do not exist, we allow direct reply for testing's sake
             .filter_map(|reply| match reply.to {
                 ReplyTarget::Recipient(recipient) => Some(PipelineInput::new(
-                    reply.data,
+                    LpMessage::Plain(reply.data).into_bytes(),
                     LpOutboundOptions {
                         recipient: *recipient,
                     },

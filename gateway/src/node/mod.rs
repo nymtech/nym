@@ -29,8 +29,8 @@ use nym_task::ShutdownTracker;
 use nym_topology::TopologyProvider;
 use nym_validator_client::nyxd::AccountId;
 use nym_validator_client::{nyxd, QueryHttpRpcNyxdClient};
+use nym_wireguard::ip_pool::allocated_ip_pair;
 use rand::seq::IndexedRandom;
-use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::*;
@@ -115,8 +115,6 @@ pub struct GatewayTasksBuilder {
         Option<Arc<dyn nym_credential_verification::ecash::traits::EcashManager + Send + Sync>>,
 
     wireguard_peers: Option<Vec<defguard_wireguard_rs::host::Peer>>,
-
-    wireguard_networks: Option<Vec<IpAddr>>,
 }
 
 impl GatewayTasksBuilder {
@@ -154,7 +152,6 @@ impl GatewayTasksBuilder {
             use_mock_ecash,
             ecash_manager: None,
             wireguard_peers: None,
-            wireguard_networks: None,
         }
     }
 
@@ -399,26 +396,25 @@ impl GatewayTasksBuilder {
         })
     }
 
-    async fn build_wireguard_peers_and_networks(
+    async fn build_wireguard_peers(
         &self,
-    ) -> Result<(Vec<defguard_wireguard_rs::host::Peer>, Vec<IpAddr>), GatewayError> {
-        let mut used_private_network_ips = vec![];
+    ) -> Result<Vec<defguard_wireguard_rs::host::Peer>, GatewayError> {
         let mut all_peers = vec![];
         for wireguard_peer in self.storage.get_all_wireguard_peers().await?.into_iter() {
-            let mut peer = defguard_wireguard_rs::host::Peer::try_from(wireguard_peer.clone())?;
-            let Some(allowed_ip) = peer.allowed_ips.pop() else {
+            let peer = defguard_wireguard_rs::host::Peer::try_from(wireguard_peer)?;
+            // the ip pool restores a peer from its ip pair; a row without one cannot be routed
+            if allocated_ip_pair(&peer.allowed_ips).is_none() {
                 let peer_identity = &peer.public_key;
-                warn!("Peer {peer_identity} has empty allowed ips. It will be removed",);
+                warn!("Peer {peer_identity} has no ip pair in its allowed ips. It will be removed");
                 self.storage
                     .remove_wireguard_peer(&peer_identity.to_string())
                     .await?;
                 continue;
-            };
-            used_private_network_ips.push(allowed_ip.address);
+            }
             all_peers.push(peer);
         }
 
-        Ok((all_peers, used_private_network_ips))
+        Ok(all_peers)
     }
 
     // only used under linux
@@ -430,11 +426,7 @@ impl GatewayTasksBuilder {
             return Ok(cached);
         }
 
-        let (peers, used_private_network_ips) = self.build_wireguard_peers_and_networks().await?;
-        // cache private networks for the other task
-
-        self.wireguard_networks = Some(used_private_network_ips);
-        Ok(peers)
+        self.build_wireguard_peers().await
     }
 
     pub async fn build_wireguard_authenticator(

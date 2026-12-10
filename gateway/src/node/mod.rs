@@ -400,13 +400,19 @@ impl GatewayTasksBuilder {
     async fn build_wireguard_peers(
         &self,
     ) -> Result<Vec<defguard_wireguard_rs::host::Peer>, GatewayError> {
-        // expired peers would be removed by their handles moments after start anyway;
-        // dropping their rows first keeps them out of the ip pool and the kernel
-        let removed = self
-            .storage
-            .remove_wireguard_peers_with_bandwidth_expired_before(ecash_today())
-            .await?;
-        info!("removed {removed} wireguard peers with expired bandwidth");
+        // the handles keep expired peers while an upgrade is on, since nobody can buy a ticket;
+        // a restart should not drop what the running node would have kept
+        if self.upgrade_mode_state.upgrade_mode_status().enabled() {
+            info!("upgrade mode is on, keeping wireguard peers with expired bandwidth");
+        } else {
+            // expired peers would be removed by their handles moments after start anyway;
+            // dropping their rows first keeps them out of the ip pool and the kernel
+            let removed = self
+                .storage
+                .remove_wireguard_peers_with_bandwidth_expired_before(ecash_today())
+                .await?;
+            info!("removed {removed} wireguard peers with expired bandwidth");
+        }
 
         let mut all_peers = vec![];
         for wireguard_peer in self.storage.get_all_wireguard_peers().await?.into_iter() {

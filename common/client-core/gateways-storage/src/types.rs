@@ -237,20 +237,17 @@ impl TryFrom<RawGatewayPublishedData> for GatewayPublishedData {
     type Error = BadGateway;
 
     fn try_from(value: RawGatewayPublishedData) -> Result<Self, Self::Error> {
-        let raw_listeners = std::iter::once(value.gateway_listener.as_str()).chain(
-            value
-                .fallback_listener
-                .as_deref()
-                .into_iter()
-                .flat_map(str::split_whitespace),
-        );
-        let listeners = raw_listeners
+        let primary = parse_listener(&value.gateway_listener)?;
+        let others = value
+            .fallback_listener
+            .as_deref()
+            .into_iter()
+            .flat_map(str::split_whitespace)
             .map(parse_listener)
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(GatewayPublishedData {
-            listeners: GatewayListeners::new(listeners)
-                .map_err(|source| BadGateway::InvalidListenerList { source })?,
+            listeners: GatewayListeners::with_others(primary, others),
             expiration_timestamp: value.expiration_timestamp,
         })
     }

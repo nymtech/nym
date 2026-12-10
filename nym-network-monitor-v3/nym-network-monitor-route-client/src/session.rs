@@ -14,7 +14,7 @@ use nym_bandwidth_controller::{
     BandwidthTicketProvider, PreparedCredential, PreparedCredentialMetadata, TicketType,
 };
 use nym_client_core::client::key_manager::ClientKeys;
-use nym_client_core::init::types::SelectedGateway;
+use nym_client_core::init::types::{SelectedGateway, listener_options};
 use nym_client_core_config_types::AddressFamily;
 use nym_client_core_config_types::GatewayConnection;
 use nym_crypto::asymmetric::ed25519;
@@ -72,9 +72,7 @@ impl SessionGateway {
             gateway_listeners, ..
         } = SelectedGateway::from_topology_node(
             node.clone(),
-            false,
-            false,
-            AddressFamily::default(),
+            listener_options(false, false, AddressFamily::default()),
         )?
         else {
             bail!("the client's gateway selection did not return a remote gateway");

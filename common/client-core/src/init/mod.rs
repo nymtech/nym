@@ -81,9 +81,8 @@ where
             address_family,
         } => {
             let options = listener_options(must_use_tls, no_hostname, address_family);
-            let gateway =
-                uniformly_random_gateway(&mut rng, &available_gateways, must_use_tls, options)?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?
+            let gateway = uniformly_random_gateway(&mut rng, &available_gateways, options)?;
+            SelectedGateway::from_topology_node(gateway, options)?
         }
         GatewaySelectionSpecification::RemoteByLatency {
             must_use_tls,
@@ -91,10 +90,8 @@ where
             address_family,
         } => {
             let options = listener_options(must_use_tls, no_hostname, address_family);
-            let gateway =
-                choose_gateway_by_latency(&mut rng, &available_gateways, must_use_tls, options)
-                    .await?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?
+            let gateway = choose_gateway_by_latency(&mut rng, &available_gateways, options).await?;
+            SelectedGateway::from_topology_node(gateway, options)?
         }
         GatewaySelectionSpecification::Specified {
             must_use_tls,
@@ -103,7 +100,8 @@ where
             identity,
         } => {
             let gateway = get_specified_gateway(&identity, &available_gateways, must_use_tls)?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?
+            let options = listener_options(must_use_tls, no_hostname, address_family);
+            SelectedGateway::from_topology_node(gateway, options)?
         }
         GatewaySelectionSpecification::Custom {
             gateway_identity,
@@ -260,8 +258,8 @@ where
     tracing::trace!("Updating gateway details : {gateway_id}");
 
     let gateway = get_specified_gateway(&gateway_id, &available_gateways, must_use_tls)?;
-    let selected_gateway =
-        SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname, address_family)?;
+    let options = listener_options(must_use_tls, no_hostname, address_family);
+    let selected_gateway = SelectedGateway::from_topology_node(gateway, options)?;
 
     let new_gateway_listeners = match selected_gateway {
         SelectedGateway::Remote {

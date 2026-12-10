@@ -6,10 +6,6 @@ Since we used a `cloud-init` image without an SSH server, we need to generate SS
 ```bash
 ssh-keygen -t rsa -f /etc/ssh/ssh_host_rsa_key
 ```
-- Generate a new DSA host key:
-```bash
-ssh-keygen -t dsa -f /etc/ssh/ssh_host_dsa_key
-```
 - Generate a new ECDSA host key:
 ```bash
 ssh-keygen -t ecdsa -f /etc/ssh/ssh_host_ecdsa_key

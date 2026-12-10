@@ -1,15 +1,19 @@
 #### Install OS for VMs [#install-os-for-vms]
 
-This is the OS on which the nodes themselves will run. You can chose any GNU/Linux of your preference. For this guide we are going to be using Ubuntu 24.04 LTS (Noble Numbat) cloud image from [cloud-images.ubuntu.com](https://cloud-images.ubuntu.com/noble/current/).
+This is the OS on which the nodes themselves will run. Use Ubuntu 26.04 LTS (Resolute Raccoon) or Debian 13 (Trixie): their OpenSSL 3.5 lets nginx on a gateway use [post-quantum key exchange](/operators/nodes/nym-node/configuration/post-quantum-tls). For this guide we are going to be using the Ubuntu 26.04 LTS cloud image from [cloud-images.ubuntu.com](https://cloud-images.ubuntu.com/resolute/current/).
 
-- Download Ubuntu Cloud image:
+- Download the Ubuntu cloud image:
 ```bash
-wget https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+wget https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img
 ```
-- Copy the image to to `/var/lib/libvirt/images/` asigning to it a name your VM
+- For Debian 13, download the image from [cloud.debian.org](https://cloud.debian.org/images/cloud/trixie/latest/) instead, and use its file name in the next step:
 ```bash
-cp noble-server-cloudimg-amd64.img /var/lib/libvirt/images/<VM_NAME>.img
+wget https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
+```
+- Copy the image to `/var/lib/libvirt/images/`, assigning to it the name of your VM:
+```bash
+cp resolute-server-cloudimg-amd64.img /var/lib/libvirt/images/<VM_NAME>.img
 
 # for example:
-# cp noble-server-cloudimg-amd64.img /var/lib/libvirt/images/ubuntu-1.img
+# cp resolute-server-cloudimg-amd64.img /var/lib/libvirt/images/ubuntu-1.img
 ```

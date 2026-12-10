@@ -348,7 +348,7 @@ Before you commit, run the three commands against a PQ test host and a classical
    - For a host whose certificate had an RSA or P-256 key, the certbot task reports `changed` once. A second run reports `Certificate not yet due for renewal`.
    - For a host where certbot failed, the other roles still run, and the play ends with `failed=1` for that host and the line `certbot failed on <INVENTORY_HOST>: ` followed by certbot's error. The host keeps its current certificate and vhosts.
    - Custom templates in `playbooks/templates/` must not set `ssl_ecdh_curve`: `nginx -t` then reports a duplicate directive and the role stops before the restart.
-3. "Ports" `[#pq-tls-upgrade-ansible-ports]`: the HTTPS site moves to `8443` on every node, with no `443` option. Open `tcp/8443` at your provider before the run. On WireGuard gateways the bridge keeps `443`.
+3. "Ports" `[#pq-tls-upgrade-ansible-ports]`: the HTTPS site moves to `8443` on every node, with no `443` option. Remove `nginx_https_port` from the inventory and `group_vars`, or the role stops with a message (the assert of step 10). Open `tcp/8443` at your provider before the run. On WireGuard gateways the bridge keeps `443`, and `-t nginx` does not run the bridge setup: those gateways follow the bridge upgrade guide, which runs `-t nginx,ntm,quic`.
 4. "Validate" `[#pq-tls-upgrade-ansible-validate]`. Pinned copy:
 
 ````mdx

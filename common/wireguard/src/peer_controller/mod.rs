@@ -25,6 +25,7 @@ use nym_gateway_requests::models::CredentialSpendingRequest;
 use nym_gateway_storage::traits::BandwidthGatewayStorage;
 use nym_node_metrics::NymNodeMetrics;
 use nym_node_metrics::prometheus_wrapper::{PROMETHEUS_METRICS, PrometheusMetric};
+use nym_task::{ShutdownToken, ShutdownTracker};
 use nym_wireguard_types::{
     DEFAULT_IP_CLEANUP_INTERVAL, DEFAULT_IP_STALE_AGE, DEFAULT_PEER_TIMEOUT_CHECK,
 };
@@ -155,7 +156,10 @@ pub struct PeerController {
     /// Flag indicating whether the system is undergoing an upgrade and thus peers shouldn't be getting
     /// their bandwidth metered.
     upgrade_mode: UpgradeModeStatus,
-    shutdown_token: nym_task::ShutdownToken,
+
+    /// Peer handles are spawned on this tracker so that shutdown waits for their final storage sync.
+    shutdown_tracker: ShutdownTracker,
+    shutdown_token: ShutdownToken,
 }
 
 impl PeerController {
@@ -170,13 +174,14 @@ impl PeerController {
         request_tx: mpsc::Sender<PeerControlRequest>,
         request_rx: mpsc::Receiver<PeerControlRequest>,
         upgrade_mode: UpgradeModeStatus,
-        shutdown_token: nym_task::ShutdownToken,
+        shutdown_tracker: ShutdownTracker,
     ) -> Self {
         let timeout_check_interval =
             IntervalStream::new(tokio::time::interval(DEFAULT_PEER_TIMEOUT_CHECK));
         let ip_cleanup_interval =
             IntervalStream::new(tokio::time::interval(DEFAULT_IP_CLEANUP_INTERVAL));
         let host_information = Arc::new(RwLock::new(initial_host_information));
+        let shutdown_token = shutdown_tracker.clone_shutdown_token();
         for (public_key, (bandwidth_storage_manager, peer)) in bw_storage_managers.iter() {
             let cached_peer_manager = CachedPeerManager::new(peer);
             let mut handle = PeerHandle::new(
@@ -189,7 +194,7 @@ impl PeerController {
                 &shutdown_token,
             );
             let public_key = public_key.clone();
-            tokio::spawn(async move {
+            shutdown_tracker.spawn(async move {
                 handle.run().await;
                 debug!("Peer handle shut down for {public_key}");
             });
@@ -211,6 +216,7 @@ impl PeerController {
             timeout_check_interval,
             ip_cleanup_interval,
             upgrade_mode,
+            shutdown_tracker,
             shutdown_token,
         }
     }
@@ -315,7 +321,7 @@ impl PeerController {
 
         self.ip_pool.confirm_allocation(ip_pair)?;
 
-        tokio::spawn(async move {
+        self.shutdown_tracker.spawn(async move {
             handle.run().await;
             debug!("Peer handle shut down for {public_key}");
         });
@@ -782,6 +788,7 @@ pub fn start_controller(
     .expect("Failed to create IP pool for testing");
 
     let shutdown_manager = nym_task::ShutdownManager::empty_mock();
+    let shutdown_tracker = shutdown_manager.shutdown_tracker_owned();
     let mut peer_controller = PeerController::new(
         ecash_manager,
         Default::default(),
@@ -792,9 +799,9 @@ pub fn start_controller(
         request_tx,
         request_rx,
         UpgradeModeStatus::default(),
-        shutdown_manager.child_shutdown_token(),
+        shutdown_tracker.clone(),
     );
-    tokio::spawn(async move { peer_controller.run().await });
+    shutdown_tracker.spawn(async move { peer_controller.run().await });
 
     (storage, shutdown_manager)
 }

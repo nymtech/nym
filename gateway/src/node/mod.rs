@@ -582,7 +582,7 @@ impl GatewayTasksBuilder {
             self.metrics.clone(),
             all_peers,
             self.upgrade_mode_state.upgrade_mode_status(),
-            self.shutdown_tracker.clone_shutdown_token(),
+            self.shutdown_tracker.clone(),
             wireguard_data,
             use_userspace,
         )

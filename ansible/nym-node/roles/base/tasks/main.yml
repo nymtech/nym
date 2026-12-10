@@ -1,8 +1,13 @@
 ---
+# Sets the machine hostname (/etc/hostname) to the node's hostname. Nothing in nym-node,
+# nginx, certbot, lego or nym-bridge needs it: nym-node takes `hostname` from its own
+# config. Off by default; set set_system_hostname=true to have the role set it.
 - name: Set hostname
   hostname:
     name: "{{ hostname }}"
-  when: hostname is defined and hostname | length > 0
+  when:
+    - set_system_hostname | default(false) | bool
+    - hostname is defined and hostname | length > 0
 
 - name: Install aptitude
   apt:

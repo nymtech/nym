@@ -221,7 +221,17 @@ cd playbooks
 ansible-playbook deploy.yml
 ```
 
-You can re-run the playbook to change node parameters or host settings without deleting essential node configuration files or keys. A re-run can update the node configuration without restarting `nym-node`. If you change a setting such as `http_bind_address`, restart `nym-node` to apply it. Re-running with a different `mode` does not remove components installed for the previous mode, such as the bridge (QUIC) and Network Tunnel Manager (NTM) configuration and their firewall rules. Check and remove them manually before switching a gateway to `mixnode`.
+You can re-run the playbook to change node parameters or host settings without deleting essential node configuration files or keys. A re-run can update the node configuration without restarting `nym-node`. The role restarts `nym-node` when its mixnet listener does not match `mixnet_bind_address`. After other changes, restart `nym-node` to apply them. Re-running with a different `mode` does not remove components installed for the previous mode, such as the bridge (QUIC) and Network Tunnel Manager (NTM) configuration and their firewall rules. Check and remove them manually before switching a gateway to `mixnode`.
+
+Before the roles run, the playbook waits for other package activity, so a node that is still installing updates does not fail the run with `Could not get lock /var/lib/dpkg/lock-frontend`:
+
+- It waits for cloud-init on a first boot, and for unattended-upgrades or apt-daily to release the package locks, up to `apt_lock_timeout` seconds (default `1800`). After that time the play fails for that host and names the held lock.
+- It finishes a dpkg run that was cut off (`dpkg --configure -a`).
+- It writes `/etc/apt/apt.conf.d/90nym-dpkg-lock-timeout`, so `apt-get` in the setup scripts waits for the lock too.
+
+`nym-node` listens on `[::]` for the mixnet (`1789`), the HTTP API (`8080`) and WireGuard (`51822`). That one socket accepts IPv4 and IPv6. On a host without IPv6, or with `net.ipv6.bindv6only=1`, it listens on `0.0.0.0`, IPv4 only. A node set up by an earlier version of the playbook listens on `0.0.0.0`: the next run of the full playbook moves it to `[::]` and restarts `nym-node`. To keep another address, set `http_bind_address`, `mixnet_bind_address` or `wireguard_bind_address` in the inventory.
+
+The playbook does not set the machine hostname (`/etc/hostname`). `nym-node` takes `hostname` from its own configuration. Set `set_system_hostname=true` to have the `base` role set it.
 
 On every gateway, the `nginx` role sets up nginx and the TLS certificates:
 
@@ -428,6 +438,51 @@ This playbook runs **one node at a time** (`serial: 1`) so the fleet is never re
 cd playbooks
 ansible-playbook upgrade.yml
 ```
+
+#### Upgrade the operating system [#upgrade-the-operating-system]
+
+A playbook to upgrade the operating system of the nodes to a release with OpenSSL 3.5, which nginx needs for [post-quantum key exchange](/operators/nodes/nym-node/configuration/post-quantum-tls). It upgrades one release per run:
+
+| Node runs | Upgrades to | With |
+| :-- | :-- | :-- |
+| Ubuntu 22.04 | Ubuntu 24.04, then 26.04 on the next run | `do-release-upgrade` |
+| Ubuntu 24.04 | Ubuntu 26.04 | `do-release-upgrade` |
+| Debian 12 | Debian 13 | apt sources moved from `bookworm` to `trixie`, then `apt-get full-upgrade` |
+
+Other releases, and containers, which run on the host's kernel, are reported and left alone.
+
+1. Report what the playbook would do. Nothing changes on the nodes:
+
+```sh
+cd playbooks
+ansible-playbook dist_upgrade.yml
+```
+
+2. Upgrade one node:
+
+```sh
+ansible-playbook dist_upgrade.yml -l <INVENTORY_HOST> -e dist_upgrade_confirm=true
+```
+
+For each node, the playbook:
+
+- Stops before any change when the node has less than 4096 MiB free on `/` (`dist_upgrade_min_free_mb`).
+- Writes a backup of `/root/.nym`, `/etc/nym`, `/etc/nginx`, `/etc/letsencrypt`, `/etc/iptables`, `/etc/wireguard`, `/etc/netplan`, `/etc/apt`, `/var/lib/nym-node` and `/var/lib/lego` to `/root/pre-dist-upgrade-*.tgz`, readable by root only.
+- Waits for the package locks, installs the updates of the current release, and reboots when they need it.
+- Upgrades the release, keeps every config file you changed (sshd, nginx and others), and reboots.
+- Checks the release, and that `nym-node`, `nginx` and `nym-bridge` run again where they are enabled. The last task prints the OpenSSL version nginx runs with.
+
+With `-e dist_upgrade_confirm=true` the nodes upgrade one at a time, and the first node that fails stops the run. Plan for up to an hour and two reboots per node. The node is offline during the reboots.
+
+3. On a node that ran Ubuntu 22.04, run step 2 again to reach Ubuntu 26.04.
+
+4. Turn on post-quantum key exchange in nginx:
+
+```sh
+ansible-playbook deploy.yml -t nginx -l <INVENTORY_HOST>
+```
+
+The run no longer prints `This host has no post-quantum key exchange` for the node.
 
 #### Move the lego pin [#move-the-lego-pin]
 

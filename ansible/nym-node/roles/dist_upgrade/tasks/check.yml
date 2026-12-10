@@ -1,0 +1,66 @@
+---
+- name: Read the release after the reboot
+  setup:
+    gather_subset:
+      - min
+
+- name: Name the release the node runs now
+  set_fact:
+    dist_upgrade_now: >-
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version
+         if ansible_facts.distribution == 'Ubuntu' else ansible_facts.distribution_major_version }}
+
+- name: Fail when the node did not reach the new release
+  fail:
+    msg: >-
+      {{ inventory_hostname }} runs {{ dist_upgrade_now }} after the upgrade, not {{ dist_upgrade_to }}.
+      Check /var/log/dist-upgrade/main.log (Ubuntu) or /var/log/apt/term.log (Debian) on the node.
+      The backup is {{ dist_upgrade_backup_file }}.
+  when: dist_upgrade_now != dist_upgrade_to
+
+- name: Read which node services are enabled
+  command: systemctl is-enabled {{ item }}
+  loop: "{{ dist_upgrade_services }}"
+  register: dist_upgrade_enabled
+  changed_when: false
+  failed_when: false
+
+# A service that does not start fails the node, which stops the rollout before the next one
+- name: Wait for the enabled services to run
+  command: systemctl is-active {{ item.item }}
+  loop: "{{ dist_upgrade_enabled.results | selectattr('stdout', 'equalto', 'enabled') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: dist_upgrade_active
+  changed_when: false
+  failed_when: false
+  retries: 12
+  delay: 10
+  until: dist_upgrade_active.stdout == 'active'
+
+- name: Stop when a service does not run after the upgrade
+  fail:
+    msg: >-
+      {{ inventory_hostname }} runs {{ dist_upgrade_now }}, but
+      {{ dist_upgrade_active.results | rejectattr('stdout', 'equalto', 'active') | map(attribute='item.item') | join(', ') }}
+      did not start. Check with: systemctl status and journalctl -u on the node.
+      The backup is {{ dist_upgrade_backup_file }}.
+  when: dist_upgrade_active.results | rejectattr('stdout', 'equalto', 'active') | list | length > 0
+
+- name: Read the OpenSSL version of nginx
+  command: nginx -V
+  register: dist_upgrade_nginx
+  changed_when: false
+  failed_when: false
+
+- name: Report the result
+  debug:
+    msg:
+      - "{{ inventory_hostname }} runs {{ dist_upgrade_now }}."
+      - "nginx: {{ (dist_upgrade_nginx.stderr | default('') | regex_search('running with OpenSSL [0-9.]+'))
+                   or (dist_upgrade_nginx.stderr | default('') | regex_search('built with OpenSSL [0-9.]+'))
+                   or 'not installed' }}"
+      - "Backup: {{ dist_upgrade_backup_file }}"
+      - >-
+        {{ 'Next: run this playbook again for Ubuntu 26.04.' if dist_upgrade_now == 'Ubuntu 24.04'
+           else 'Next: run deploy.yml -t nginx -l ' ~ inventory_hostname ~ ' to turn on ML-KEM key exchange in nginx.' }}

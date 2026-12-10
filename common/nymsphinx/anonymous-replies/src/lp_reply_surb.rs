@@ -1,7 +1,9 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use nym_sphinx_types::{HEADER_SIZE, PayloadKeySeed, SphinxError, SphinxHeader};
+use nym_sphinx_types::{
+    HEADER_SIZE, NymPacketError, PayloadKeySeed, SURB, SphinxError, SphinxHeader,
+};
 use nym_topology::NodeId;
 use std::fmt;
 use zeroize::Zeroizing;
@@ -21,6 +23,19 @@ pub struct LpReplySurb {
 impl LpReplySurb {
     /// The bytes of a SURB's header, seed and first hop.
     pub const SIZE: usize = HEADER_SIZE + size_of::<PayloadKeySeed>() + size_of::<NodeId>();
+
+    /// Take a single-seed SURB apart, dropping its first hop's address for the id an LP frame uses.
+    pub fn try_from_surb(surb: SURB, first_hop_id: NodeId) -> Result<Self, NymPacketError> {
+        let (header, _first_hop_address, seeds) = surb.into_parts();
+        let [payload_key_seed] = <[PayloadKeySeed; 1]>::try_from(seeds)
+            .map_err(|seeds| NymPacketError::NotSingleSeedSurb { seeds: seeds.len() })?;
+
+        Ok(LpReplySurb {
+            header,
+            payload_key_seed: Zeroizing::new(payload_key_seed),
+            first_hop_id,
+        })
+    }
 
     /// The header, then the seed, then the first hop's node id, big-endian.
     pub fn to_bytes(&self) -> Vec<u8> {

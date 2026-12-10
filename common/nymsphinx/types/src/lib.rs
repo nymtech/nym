@@ -34,6 +34,9 @@ pub enum NymPacketError {
 
     #[error("{0}")]
     FromSlice(#[from] TryFromSliceError),
+
+    #[error("an LP reply SURB must hold exactly one payload key seed, not {seeds}")]
+    NotSingleSeedSurb { seeds: usize },
 }
 
 // TODO: wrap that guy and add extra metadata to indicate key rotation?

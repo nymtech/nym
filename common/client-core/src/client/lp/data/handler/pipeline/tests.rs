@@ -34,6 +34,7 @@ use nym_lp_data::{AddressedTimedData, PipelineInput, PipelinePayload, TimedPaylo
 use nym_lp_gateway_client::extract_forwarded_response;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NymNodeRoutingAddress;
+use nym_sphinx::preparer::{FragmentPreparer, PreparedLpReplySurb, prepare_reply_chunk_for_lp};
 use nym_sphinx::{NodeAddressBytes, ProcessedPacketData, SphinxPacket};
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NodeId, NymTopologyMetadata, SupportedRoles};
@@ -342,6 +343,47 @@ fn a_message_survives_the_whole_client_path() {
     }
 
     assert_eq!(Some(original), recovered);
+}
+
+#[test]
+fn a_reply_through_a_surb_reaches_its_creator_and_is_recovered() {
+    let network = TestNetwork::new();
+    let mut outbound = network.outbound();
+    let topology = network.topology_accessor.current_route_provider().unwrap();
+
+    // Alice builds a SURB to herself, and Bob replies with it: his status and a full chunk
+    let PreparedLpReplySurb { surb, recovery } = outbound
+        .generate_reply_surb_for_lp(&topology, &network.recipient)
+        .unwrap();
+    let message = vec![0xab; outbound.chunk_size()];
+    let frame =
+        prepare_reply_chunk_for_lp(surb, topology.current_key_rotation(), &message).unwrap();
+
+    assert_eq!(
+        LpFrameKind::ForwardSphinxPacket,
+        frame.kind(),
+        "the gateway was asked to do something other than forward"
+    );
+
+    // the mixes and her gateway carry it to her, and she peels her own layer
+    let attributes = ForwardSphinxFrameAttributes::try_from(frame.header.frame_attributes)
+        .expect("the forwarding attributes did not parse back");
+    let arriving = network.route_to_recipient(attributes.next_hop, &frame.content);
+    let packet = SphinxPacket::from_bytes(&arriving).unwrap();
+    let ProcessedPacketData::FinalHop {
+        identifier,
+        payload,
+        ..
+    } = packet
+        .process(network.recipient_keys.private_key().as_ref())
+        .unwrap()
+        .data
+    else {
+        panic!("the reply did not end at the client that built the SURB");
+    };
+
+    assert_eq!(recovery.identifier(), &identifier);
+    assert_eq!(message, recovery.recover_plaintext(payload).unwrap());
 }
 
 #[test]

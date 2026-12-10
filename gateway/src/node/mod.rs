@@ -18,6 +18,7 @@ use nym_credential_verification::ecash::{
 use nym_credential_verification::upgrade_mode::{
     UpgradeModeCheckConfig, UpgradeModeDetails, UpgradeModeState,
 };
+use nym_credentials::ecash::utils::ecash_today;
 use nym_crypto::asymmetric::ed25519;
 use nym_ip_packet_router::IpPacketRouter;
 use nym_mixnet_client::forwarder::MixForwardingSender;
@@ -399,6 +400,14 @@ impl GatewayTasksBuilder {
     async fn build_wireguard_peers(
         &self,
     ) -> Result<Vec<defguard_wireguard_rs::host::Peer>, GatewayError> {
+        // expired peers would be removed by their handles moments after start anyway;
+        // dropping their rows first keeps them out of the ip pool and the kernel
+        let removed = self
+            .storage
+            .remove_wireguard_peers_with_bandwidth_expired_before(ecash_today())
+            .await?;
+        info!("removed {removed} wireguard peers with expired bandwidth");
+
         let mut all_peers = vec![];
         for wireguard_peer in self.storage.get_all_wireguard_peers().await?.into_iter() {
             let peer = defguard_wireguard_rs::host::Peer::try_from(wireguard_peer)?;

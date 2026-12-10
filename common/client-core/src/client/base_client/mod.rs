@@ -614,10 +614,7 @@ where
                     GatewayClientConfig::new_default()
                         .with_disabled_credentials_mode(config.client.disabled_credentials_mode)
                         .with_response_timeout(gateway_connection.gateway_response_timeout)
-                        .with_listener_connect_timeouts(
-                            gateway_connection.listener_connect_timeout,
-                            gateway_connection.ipv6_listener_connect_timeout,
-                        ),
+                        .with_listener_connect_timeout(gateway_connection.listener_connect_timeout),
                     cfg,
                     managed_keys.identity_keypair(),
                     Some(details.shared_key),

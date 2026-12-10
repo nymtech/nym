@@ -16,6 +16,7 @@ use nym_client_core::init::{
     self, setup_gateway,
     types::{GatewaySetup, InitialisationResult},
 };
+use nym_gateway_client::client::config::Connection;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_topology::node::AddressFamily;
@@ -150,6 +151,7 @@ pub async fn setup_gateway_wasm(
         GatewaySetup::New {
             specification: selection_spec,
             available_gateways: gateways,
+            listener_connect_timeout: Connection::DEFAULT_LISTENER_CONNECT_TIMEOUT,
         }
     };
 
@@ -275,6 +277,7 @@ pub async fn add_gateway(
     let gateway_setup = GatewaySetup::New {
         specification: selection_spec,
         available_gateways,
+        listener_connect_timeout: Connection::DEFAULT_LISTENER_CONNECT_TIMEOUT,
     };
 
     let init_details = setup_gateway(gateway_setup, storage, storage).await?;

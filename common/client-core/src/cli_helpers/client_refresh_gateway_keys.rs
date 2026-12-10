@@ -41,10 +41,11 @@ where
 
     // a stored list without `ws://` already keeps TLS required, and these clients store no
     // hostname rule, so only the address family setting applies
-    let address_family = config.core_config().debug.gateway_connection.address_family;
+    let gateway_connection = &config.core_config().debug.gateway_connection;
     let gateway_setup = GatewaySetup::RefreshKeys {
         gateway_id: common_args.gateway_id.map(|id| id.to_base58_string()),
-        listener_options: listener_options(false, false, address_family),
+        listener_options: listener_options(false, false, gateway_connection.address_family),
+        listener_connect_timeout: gateway_connection.listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback: None,
     };

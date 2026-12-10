@@ -410,12 +410,14 @@ pub(super) async fn register_with_gateway(
     gateway_id: ed25519::PublicKey,
     gateway_listeners: GatewayListeners,
     our_identity: Arc<ed25519::KeyPair>,
+    listener_connect_timeout: Duration,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<RegistrationResult, ClientCoreError> {
     let mut init_gateway_client = InitGatewayClient::new(
         gateway_listeners,
         gateway_id,
         our_identity.clone(),
+        listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback,
     );

@@ -41,8 +41,7 @@ const DEFAULT_MAX_STARTUP_TOPOLOGY_WAITING_PERIOD: Duration = Duration::from_sec
 // bought bandwidth tokens to not have time to be spent; Once we remove the gateway from the
 // bandwidth bridging protocol, we can come back to a smaller timeout value
 const DEFAULT_GATEWAY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const DEFAULT_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-const DEFAULT_IPV6_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+const DEFAULT_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 const DEFAULT_COVER_TRAFFIC_PRIMARY_SIZE_RATIO: f64 = 0.70;
 
@@ -531,10 +530,6 @@ pub struct GatewayConnection {
     /// upgrade. After it the client tries the next listener.
     #[serde(with = "humantime_serde")]
     pub listener_connect_timeout: Duration,
-
-    /// Time limit for an IPv6 listener when the client also dials IPv4.
-    #[serde(with = "humantime_serde")]
-    pub ipv6_listener_connect_timeout: Duration,
 }
 
 impl Default for GatewayConnection {
@@ -543,7 +538,6 @@ impl Default for GatewayConnection {
             gateway_response_timeout: DEFAULT_GATEWAY_RESPONSE_TIMEOUT,
             address_family: AddressFamily::default(),
             listener_connect_timeout: DEFAULT_LISTENER_CONNECT_TIMEOUT,
-            ipv6_listener_connect_timeout: DEFAULT_IPV6_LISTENER_CONNECT_TIMEOUT,
         }
     }
 }

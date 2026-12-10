@@ -12,6 +12,7 @@ use nym_client_core_gateways_storage::{
 };
 use nym_crypto::asymmetric::ed25519;
 use nym_gateway_client::SharedSymmetricKey;
+use nym_gateway_client::client::config::Connection;
 use nym_gateway_client::client::{GatewayListeners, InitGatewayClient, listener_ip};
 use nym_sphinx::addressing::clients::Recipient;
 use nym_topology::node::{
@@ -23,6 +24,7 @@ use std::fmt::{Debug, Display};
 #[cfg(unix)]
 use std::os::fd::RawFd;
 use std::sync::Arc;
+use std::time::Duration;
 use time::OffsetDateTime;
 use url::Url;
 
@@ -307,6 +309,9 @@ pub enum GatewaySetup {
         /// The current listener rules, applied to the stored listeners before they are dialled.
         listener_options: ListenerOptions,
 
+        /// Time limit for one listener, after which the client tries the next.
+        listener_connect_timeout: Duration,
+
         /// Callback useful for allowing initial connection to gateway
         #[cfg(unix)]
         connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
@@ -318,6 +323,9 @@ pub enum GatewaySetup {
 
         // TODO: seems to be a bit inefficient to pass them by value
         available_gateways: Vec<RoutingNode>,
+
+        /// Time limit for one listener, after which the client tries the next.
+        listener_connect_timeout: Duration,
 
         /// Callback useful for allowing initial connection to gateway
         #[cfg(unix)]
@@ -349,8 +357,7 @@ impl Debug for GatewaySetup {
             GatewaySetup::New {
                 specification,
                 available_gateways,
-                #[cfg(unix)]
-                    connection_fd_callback: _,
+                ..
             } => f
                 .debug_struct("GatewaySetup::New")
                 .field("specification", specification)
@@ -390,6 +397,7 @@ impl GatewaySetup {
                 additional_data: None,
             },
             available_gateways: vec![],
+            listener_connect_timeout: Connection::DEFAULT_LISTENER_CONNECT_TIMEOUT,
             #[cfg(unix)]
             connection_fd_callback: None,
         }

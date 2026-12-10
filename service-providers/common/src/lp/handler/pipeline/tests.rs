@@ -15,7 +15,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use nym_client_core::client::lp::data::handler::pipeline::outbound::{
+    LpDestination, LpOutboundOptions,
+};
 use nym_client_core::client::lp::message::LpMessage;
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::DebugConfig;
@@ -118,7 +120,10 @@ impl TestNetwork {
     }
 
     fn inbound(&self) -> SpInboundPipeline {
-        SpInboundPipeline::new(self.recipient_keys.clone())
+        SpInboundPipeline::new(
+            self.recipient_keys.clone(),
+            todo!("9.5: a reply SURB store for the provider's tests"),
+        )
     }
 
     /// What the gateway does with a frame its own provider handed it: read where the sphinx packet
@@ -177,7 +182,7 @@ impl TestNetwork {
                 Some(PipelineInput::new(
                     LpMessage::Plain(message).into_bytes(),
                     LpOutboundOptions {
-                        recipient: self.recipient,
+                        destination: LpDestination::Recipient(self.recipient),
                     },
                     // the provider's frames go to the gateway in its own process, so nothing reads
                     // this; it is here because the pipeline traits name destinations by address
@@ -194,7 +199,7 @@ impl TestNetwork {
             let sphinx = self.forward(frame.data.data);
             if let Some(message) = inbound.unwrap(sphinx, now).unwrap() {
                 assert!(
-                    delivered.replace(message).is_none(),
+                    delivered.replace(message.data).is_none(),
                     "one message completed twice"
                 );
             }

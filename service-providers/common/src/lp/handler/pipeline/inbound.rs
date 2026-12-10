@@ -4,18 +4,20 @@
 //! A sphinx packet arriving for a provider, taken down to the bytes it was carrying.
 //!
 //! A provider on the LP path is the last sphinx hop, exactly as a client is, so peeling is the same
-//! operation - and is the same code: [`process`] is client-core's, called rather than copied.
+//! operation - and is the same code: [`sphinx`] is client-core's, called rather than copied.
 //!
 //! The two wire stages are no-ops here for the mirror of the reason they are in
 //! [`outbound`](super::outbound): the gateway hands the packet over a channel, so there is no
 //! transport to strip and no frames to put back together. Message-level reassembly is a different
 //! thing and very much stays - a request larger than one sphinx packet arrives as several
-//! [`Fragment`](nym_sphinx::chunking::fragment::Fragment)s, and `process` holds them until the last
-//! one lands.
+//! [`Fragment`](nym_sphinx::chunking::fragment::Fragment)s, and
+//! [`process_chunk`](sphinx::process_chunk) holds them until the last one lands.
 
 use std::sync::{Arc, Mutex};
 
-use nym_client_core::client::lp::data::handler::processing;
+use nym_client_core::client::lp::data::handler::processing::sphinx;
+use nym_client_core::client::lp::message::LpReceivedMessage;
+use nym_client_core::client::lp::reply_surbs::store::SharedReplySurbStore;
 use nym_crypto::asymmetric::x25519;
 use nym_lp_data::clients::traits::ClientUnwrappingPipeline;
 use nym_lp_data::common::helpers::NoOpWireUnwrapper;
@@ -35,13 +37,21 @@ pub struct SpInboundPipeline {
 
     /// Half-assembled messages, shared across workers.
     reconstructor: Arc<Mutex<MessageReconstructor>>,
+
+    /// Where an arriving batch of reply SURBs is filed, shared with the outbound side that takes
+    /// them.
+    reply_surb_store: SharedReplySurbStore,
 }
 
 impl SpInboundPipeline {
-    pub fn new(encryption_keys: Arc<x25519::KeyPair>) -> Self {
+    pub fn new(
+        encryption_keys: Arc<x25519::KeyPair>,
+        reply_surb_store: SharedReplySurbStore,
+    ) -> Self {
         SpInboundPipeline {
             encryption_keys,
             reconstructor: Arc::new(Mutex::new(MessageReconstructor::new())),
+            reply_surb_store,
         }
     }
 }
@@ -50,15 +60,24 @@ impl SpInboundPipeline {
 impl NoOpWireUnwrapper for SpInboundPipeline {}
 
 impl ClientUnwrappingPipeline<Vec<u8>, ()> for SpInboundPipeline {
-    type Output = Vec<u8>;
+    type Output = LpReceivedMessage;
 
-    /// The plaintext of a completed message, or `None` while one is still missing fragments.
+    /// A completed request with the sender tag it carried, or `None` while one is still missing
+    /// fragments or when a batch of reply SURBs was filed.
     ///
     /// What comes out here goes straight to the provider, with none of the
     /// client's delivery machinery in between.
     // TODO : add cover traffic and reliability handling
     fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<Self::Output> {
-        processing::sphinx::process(&self.encryption_keys, &self.reconstructor, payload)
+        sphinx::recover_forward_chunk(&self.encryption_keys, &payload.data)
+            .and_then(|chunk| {
+                sphinx::process_chunk(
+                    &self.reconstructor,
+                    &self.reply_surb_store,
+                    &chunk,
+                    payload.timestamp,
+                )
+            })
             .inspect_err(|err| warn!("LP provider inbound: dropping a packet: {err}"))
             .ok()
             .flatten()

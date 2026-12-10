@@ -17,7 +17,9 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Instant;
 
-use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use nym_client_core::client::lp::data::handler::pipeline::outbound::{
+    LpDestination, LpOutboundOptions,
+};
 use nym_client_core::client::lp::message::LpMessage;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_data::packet::LpFrame;
@@ -146,7 +148,7 @@ where
                 ReplyTarget::Recipient(recipient) => Some(PipelineInput::new(
                     LpMessage::Plain(reply.data).into_bytes(),
                     LpOutboundOptions {
-                        recipient: *recipient,
+                        destination: LpDestination::Recipient(*recipient),
                     },
                     PLACEHOLDER_DESTINATION,
                 )),

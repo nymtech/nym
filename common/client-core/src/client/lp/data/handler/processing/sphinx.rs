@@ -6,57 +6,28 @@
 //! The client is the last sphinx hop on the LP path, so peeling the packet yields a bare chunk
 //! of an [`LpMessage`] - no SURB-ack and no payload wrapper. See the [outbound pipeline's module
 //! docs](crate::client::lp::data::handler::pipeline::outbound) for why.
+//!
+//! Public because a client is not the only thing that is the last sphinx hop on an LP path: a
+//! service provider running inside its gateway is too, and peels exactly the same way. One
+//! implementation, so the two cannot drift apart without somebody noticing.
 
 use std::sync::Mutex;
+use std::time::Instant;
 
-use nym_lp_data::TimedPayload;
 use nym_sphinx::chunking::reconstruction::MessageReconstructor;
-use nym_sphinx::{ProcessedPacketData, SphinxPacket};
+use nym_sphinx::{IDENTIFIER_LENGTH, ProcessedPacketData, SphinxPacket};
 use tracing::trace;
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::data::handler::pipeline::chunking;
-use crate::client::lp::message::LpMessage;
+use crate::client::lp::message::{LpMessage, LpReceivedMessage};
+use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
 use nym_crypto::asymmetric::x25519;
 
-/// Take a sphinx packet down to the message bytes it was carrying, if it completes one.
+/// Peel the sphinx layer this side is the final hop of, down to the chunk a forward packet carries.
 ///
-/// `Ok(None)` is the ordinary outcome for a packet that legitimately yields nothing: cover traffic,
-/// or a fragment that is not the last of its message.
-///
-/// Public because a client is not the only thing that is the last sphinx hop on an LP path: a
-/// service provider running inside its gateway is too, and peels exactly the same way. One
-/// implementation, so the two cannot drift apart without somebody noticing.
-pub fn process(
-    encryption_keys: &x25519::KeyPair,
-    reconstructor: &Mutex<MessageReconstructor>,
-    payload: TimedPayload,
-) -> Result<Option<Vec<u8>>, LpDataHandlerError> {
-    let plaintext = recover_plaintext(encryption_keys, &payload.data)?;
-
-    // nothing sends cover traffic on LP yet; this is the stage that would have to notice when
-    // something does
-    if nym_sphinx::cover::is_cover(&plaintext) {
-        trace!("LP inbound: dropping a cover message");
-        return Ok(None);
-    }
-
-    let Some(message) = chunking::reassemble(reconstructor, &plaintext)? else {
-        return Ok(None);
-    };
-
-    match LpMessage::try_from_bytes(message)? {
-        LpMessage::Plain(data) => Ok(Some(data)),
-        LpMessage::Conversation { .. } | LpMessage::SurbBatch { .. } => {
-            Err(LpDataHandlerError::other(
-                "received a message with a sender tag, which LP does not carry yet",
-            ))
-        }
-    }
-}
-
-/// Peel the sphinx layer this client is the final hop of.
-fn recover_plaintext(
+/// Refuses a packet with a non-zero identifier: a reply to a SURB this side did not build.
+pub fn recover_forward_chunk(
     encryption_keys: &x25519::KeyPair,
     packet: &[u8],
 ) -> Result<Vec<u8>, LpDataHandlerError> {
@@ -67,20 +38,84 @@ fn recover_plaintext(
     match processed.data {
         // the LP path ends here: a client is nobody's next hop
         ProcessedPacketData::ForwardHop { .. } => Err(LpDataHandlerError::ForwardHop),
-        ProcessedPacketData::FinalHop { payload, .. } => Ok(payload.recover_plaintext()?),
+        ProcessedPacketData::FinalHop {
+            identifier,
+            payload,
+            ..
+        } => {
+            // every forward packet carries the all-zero identifier
+            if identifier != [0; IDENTIFIER_LENGTH] {
+                return Err(LpDataHandlerError::other(
+                    "received a reply to a SURB this side did not build",
+                ));
+            }
+            Ok(payload.recover_plaintext()?)
+        }
+    }
+}
+
+/// Take a chunk to the message it completes, if any: data is handed on with the sender tag it
+/// carried, and a batch of reply SURBs is filed into `store` against the time it arrived.
+///
+/// `Ok(None)` is the ordinary outcome for a chunk that legitimately yields nothing to hand on: cover
+/// traffic, a fragment that is not the last of its message, or a batch.
+pub fn process_chunk(
+    reconstructor: &Mutex<MessageReconstructor>,
+    store: &SharedReplySurbStore,
+    chunk: &[u8],
+    arrived_at: Instant,
+) -> Result<Option<LpReceivedMessage>, LpDataHandlerError> {
+    // nothing sends cover traffic on LP yet; this is the stage that would have to notice when
+    // something does
+    if nym_sphinx::cover::is_cover(chunk) {
+        trace!("LP inbound: dropping a cover message");
+        return Ok(None);
+    }
+
+    let Some(message) = chunking::reassemble(reconstructor, chunk)? else {
+        return Ok(None);
+    };
+
+    match LpMessage::try_from_bytes(message)? {
+        LpMessage::Plain(data) => Ok(Some(LpReceivedMessage {
+            data,
+            sender_tag: None,
+        })),
+        LpMessage::Conversation { sender_tag, data } => Ok(Some(LpReceivedMessage {
+            data,
+            sender_tag: Some(sender_tag),
+        })),
+        LpMessage::SurbBatch { sender_tag, batch } => {
+            store.file_batch(sender_tag, batch, arrived_at);
+            Ok(None)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::lp::reply_surbs::test_helpers::shared_store;
     use nym_crypto::asymmetric::{ed25519, x25519};
+    use nym_lp_data::TimedPayload;
     use nym_sphinx::NymPacket;
     use nym_sphinx::addressing::clients::Recipient;
     use nym_sphinx::params::PacketSize;
     use nym_sphinx::routing::generate_hop_delays;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    /// What a pipeline does with an arriving packet: peel it, then take its chunk as far as it
+    /// goes, keeping only the data.
+    fn process(
+        encryption_keys: &x25519::KeyPair,
+        reconstructor: &Mutex<MessageReconstructor>,
+        payload: TimedPayload,
+    ) -> Result<Option<Vec<u8>>, LpDataHandlerError> {
+        let chunk = recover_forward_chunk(encryption_keys, &payload.data)?;
+        let received = process_chunk(reconstructor, &shared_store(), &chunk, payload.timestamp)?;
+        Ok(received.map(|message| message.data))
+    }
 
     /// A client, and the keys its pipeline peels packets with.
     struct TestClient {
@@ -214,7 +249,7 @@ mod tests {
         let client = TestClient::new();
         let payload = lp_payloads(vec![3u8; 128]).pop().unwrap();
 
-        let recovered = recover_plaintext(
+        let recovered = recover_forward_chunk(
             &client.encryption_keys,
             &client.packet_carrying(payload.clone()).data,
         )

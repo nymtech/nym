@@ -4,8 +4,9 @@
 //! Packets off the wire, messages into the client.
 //!
 //! Everything the client's inbound direction owns. Its counterpart is
-//! [`outbound`](super::outbound), and the two share nothing but the tick that drives them -
-//! retiring either is deleting its file and its field.
+//! [`outbound`](super::outbound); the two share the tick that drives them and state behind handles
+//! (the sessions, and the reply SURBs held for sender tags, which inbound files and outbound takes)
+//! - retiring either is deleting its file and its field.
 
 use std::sync::mpsc;
 use std::time::Instant;
@@ -19,9 +20,10 @@ use tracing::{debug, trace, warn};
 use super::pipeline::LpInboundPipeline;
 use super::worker_pool::{Worker, WorkerPool};
 use crate::client::lp::LpDataHandlerError;
+use crate::client::lp::message::LpReceivedMessage;
 
 /// A message, when the packet completed one.
-type InboundOutput = Result<Option<Vec<u8>>, LpDataHandlerError>;
+type InboundOutput = Result<Option<LpReceivedMessage>, LpDataHandlerError>;
 
 /// Takes arriving packets to finished messages and delivers them.
 pub(crate) struct ClientInbound {
@@ -68,10 +70,8 @@ impl ClientInbound {
             match processed {
                 // never waits: inbound and outbound share one loop, so a slow reader must not
                 // stall sending
-                Ok(Some(message)) => {
-                    if let Err(err) = self.output_tx.try_send(message) {
-                        debug!("dropping a received LP message: {err}");
-                    }
+                Ok(Some(_message)) => {
+                    todo!("10.5: hand the application the message with the sender tag it carried")
                 }
                 Ok(None) => trace!("LP data handler: packet completed no message"),
                 Err(err) => warn!("LP inbound worker: error processing a packet: {err}"),

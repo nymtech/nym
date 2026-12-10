@@ -1,15 +1,16 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Taking a packet off the wire and handing back the bytes it carried.
+//! Taking a packet off the wire and handing back the message it carried.
 //!
 //! The mirror of [`outbound`](super::outbound), stage for stage:
 //! transport unwrap, unframing, sphinx, reassembly.
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::data::handler::messages::ClientMessage;
-use crate::client::lp::data::handler::processing;
+use crate::client::lp::data::handler::processing::sphinx;
 use crate::client::lp::data::shared::SharedLpDataState;
+use crate::client::lp::message::LpReceivedMessage;
 use nym_crypto::asymmetric::x25519;
 
 use nym_lp_data::clients::traits::ClientUnwrappingPipeline;
@@ -24,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tracing::warn;
 
-/// Takes a packet off the wire and hands back the message bytes it was carrying.
+/// Takes a packet off the wire and hands back the message it was carrying.
 ///
 /// One of these per worker, so several run at once, each a clone of the one the client was built
 /// with. Every field is a handle, so cloning is what makes the sharing below happen: the sessions a
@@ -32,8 +33,8 @@ use tracing::warn;
 /// every worker.
 #[derive(Clone)]
 pub struct LpInboundPipeline {
-    /// The sessions a packet is decrypted on, shared with the outbound direction that encrypts on
-    /// them.
+    /// The sessions a packet is decrypted on and the store an arriving batch of reply SURBs is
+    /// filed into, both shared with the outbound direction.
     shared_state: SharedLpDataState,
 
     /// This client's own keys, which the sphinx layer is peeled with.
@@ -117,12 +118,13 @@ impl FramingUnwrap<ClientMessage> for LpInboundPipeline {
 impl WireUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPipeline {}
 
 impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPipeline {
-    type Output = Vec<u8>;
+    type Output = LpReceivedMessage;
 
     /// Hand the frame to whatever handles its kind.
     ///
     /// Every arm reports failure the same way, so a new [`ClientMessage`] variant is a new arm and a
-    /// new [`processing`] module - see that module's docs.
+    /// new [`processing`](crate::client::lp::data::handler::processing) module - see that module's
+    /// docs.
     fn process_unwrapped(
         &mut self,
         payload: TimedPayload,
@@ -131,7 +133,16 @@ impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPip
         let processed = match kind {
             ClientMessage::Sphinx(_metadata) => {
                 // the metadata only carries key rotation info, which is irrelevant to clients
-                processing::sphinx::process(&self.encryption_keys, &self.reconstructor, payload)
+                sphinx::recover_forward_chunk(&self.encryption_keys, &payload.data).and_then(
+                    |chunk| {
+                        sphinx::process_chunk(
+                            &self.reconstructor,
+                            self.shared_state.reply_surb_store(),
+                            &chunk,
+                            payload.timestamp,
+                        )
+                    },
+                )
             }
         };
 

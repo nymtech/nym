@@ -253,7 +253,8 @@ where
 /// # Required Methods
 /// - `process_unwrapped`: Called with the reassembled payload and its message kind
 ///   once a complete message is available. Returns the decoded message,
-///   or `None` if reassembly is still in progress.
+///   or `None` when there is nothing to hand on: reassembly is still in
+///   progress, or the message was one the pipeline handles itself.
 ///
 /// # Provided Methods
 /// - `unwrap`: Strips the wire layers via [`WireUnwrappingPipeline::wire_unwrap`],

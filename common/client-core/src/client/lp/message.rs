@@ -114,6 +114,15 @@ enum LpMessageType {
     SurbBatch = 2,
 }
 
+/// A complete message as the receiving side hands it on.
+#[derive(Debug)]
+pub struct LpReceivedMessage {
+    pub data: Vec<u8>,
+
+    /// What to reply to; `None` for plain data and for a reply.
+    pub sender_tag: Option<AnonymousSenderTag>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::LpMessage;

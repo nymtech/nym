@@ -150,7 +150,7 @@ One pipeline type carries both: `RoutingSecurity::OVERHEAD_SIZE` becomes a metho
 
 SURBs are taken one per emitted packet at the routing security stage, from the per-tag store, which stays correct once KCP adds retransmissions and acks. A packet with no SURB waits in a holding queue kept per tag by that stage (Decision 18), 264 packets by default. A full queue drops new packets for that tag and never pushes back on the input, which every tag shares: one conversation without SURBs must not stall every client of a provider. A held packet is also dropped once it has waited 60 s, so a vanished client's queue is gone within a minute and a returning one is never sent anything older.
 
-To hold and release, the stage becomes `encrypt(Option<payload>, timestamp) -> Vec<payload>` and is called on every tick, as the reliability and obfuscation stages are. A held packet is absent from the result and released by a later call once a batch has landed, or dropped by one against the tick's time. The stage releases and drops once per tick, on the first call of a tick that reaches the sender-tag arm, which is a call with no input or with a chunk to a sender tag; a chunk to a recipient never touches the arm, so the client's pool, which sends only to recipients, never runs it. Once per tick because `process` calls the stage once per chunk, and going through every waiting tag per chunk would let a flood of held packets slow every reply. A new packet still queues behind those waiting for its tag, so a batch that lands in the middle of a tick releases them, in order, on the next. Before KCP a drop here is a loss like any other on LP.
+To hold and release, the stage becomes `encrypt(Option<payload>, timestamp) -> Vec<payload>` and is called on every tick, as the reliability and obfuscation stages are. A held packet is absent from the result and released by a later call once a batch has landed, or dropped by one against the tick's time. The stage releases and drops once per tick, on the first call of a tick that reaches the sender-tag arm, which is a call with no input or with a chunk to a sender tag; a chunk to a recipient never touches the arm, so the client's pool, which sends only to recipients, never runs it. Once per tick because `process` calls the stage once per chunk, and going through every waiting tag per chunk would let a flood of held packets slow every reply. A new packet still queues behind those waiting for its tag, so a batch that lands in the middle of a tick releases them, in order, on the next. Before KCP a drop here is a loss like any other on LP. In client-core the sender-tag arm is `AnonymousReplyPreparer`, in the pipelines' shared `routing_security` module beside `overhead_size`, and only the pipeline the outbound tick runs holds one.
 
 ### 15. The client keeps one pipeline of its own for messages to a sender tag
 
@@ -196,7 +196,7 @@ Alice's side (recovery store, counts, levels, sender tags) is memory only. A res
 
 ### 20. Service providers on LP answer only through SURBs
 
-The explicit-address reply path goes away. A request arriving over LP reaches the provider with the sender tag it carried, and the provider replies to that tag. `LpOutboundOptions.recipient` becomes a recipient or a sender tag.
+The explicit-address reply path goes away. A request arriving over LP reaches the provider with the sender tag it carried, and the provider replies to that tag. `LpOutboundOptions` names its destination as a recipient or a sender tag (`LpDestination`).
 
 ### 21. Where the values live
 
@@ -249,7 +249,7 @@ The idle timeout is one epoch for every conversation in this change. Letting an 
 
 ### 27. The outbound tick is where the time and the epoch come from
 
-Bob's store and Alice's supply state are plain state: they are told the time and the current epoch and read neither a clock nor topology (Decision 22). In the running client and provider the outbound tick tells them. The ticked pipeline already holds the topology accessor on both: on every call that reaches its sender-tag arm it passes the tick's timestamp and the epoch the accessor shows to Bob's store, and on a client to Alice's supply state as well.
+Bob's store and Alice's supply state are plain state: they are told the time and the current epoch and read neither a clock nor topology (Decision 22). In the running client and provider the outbound tick tells them. The ticked pipeline already holds the topology accessor on both: on the first call of each tick that reaches its sender-tag arm, the arm passes the tick's timestamp and the epoch the accessor shows to Bob's store. On a client the outbound tick tells Alice's supply state as well, on every tick (task 10.8).
 
 The store keeps the latest epoch it was told and the time it first changed, which is what the backstop of rule 3 counts from (Decision 12). It is built without an epoch and refuses every batch until it is told one: a provider can start before its LP view holds anything, where a client cannot. Inbound workers file a batch against the epoch the store was last told, with the arrival time they are already given, and hold no topology of their own. On Alice's side a change of epoch seen by the tick restarts the levels and schedules the top-ups, the end of an overlap caps the counts, and recovery entries that have expired are dropped.
 

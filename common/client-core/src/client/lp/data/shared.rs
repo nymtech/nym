@@ -12,6 +12,7 @@ use nym_lp_gateway_client::{extract_forwarded_response, prepare_send_packet};
 use nym_sphinx::addressing::nodes::NodeIdentity;
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
+use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
 
 /// An established LP session with one gateway, and where its data packets go.
 ///
@@ -117,16 +118,27 @@ pub struct SharedLpDataState {
 struct SharedLpDataStateInner {
     /// The sessions this client holds with its gateways.
     sessions: LpGatewaySessions,
+
+    /// The reply SURBs held for the sender tags this client replies to: inbound files them,
+    /// outbound takes them.
+    reply_surb_store: SharedReplySurbStore,
 }
 
 impl SharedLpDataState {
-    pub fn new(sessions: LpGatewaySessions) -> Self {
+    pub fn new(sessions: LpGatewaySessions, reply_surb_store: SharedReplySurbStore) -> Self {
         SharedLpDataState {
-            inner: Arc::new(SharedLpDataStateInner { sessions }),
+            inner: Arc::new(SharedLpDataStateInner {
+                sessions,
+                reply_surb_store,
+            }),
         }
     }
 
     pub(crate) fn sessions(&self) -> &LpGatewaySessions {
         &self.inner.sessions
+    }
+
+    pub(crate) fn reply_surb_store(&self) -> &SharedReplySurbStore {
+        &self.inner.reply_surb_store
     }
 }

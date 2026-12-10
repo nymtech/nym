@@ -53,7 +53,10 @@ pub fn start_lp_data_plane(
     ))?;
 
     let (plane, channels) = SpLpDataSetup::new(
-        SpInboundPipeline::new(Arc::new(encryption_keys)),
+        SpInboundPipeline::new(
+            Arc::new(encryption_keys),
+            todo!("9.4: the provider's reply SURB store, built at start-up"),
+        ),
         SpOutboundPipeline::new(os_rng(), debug_config, lp.topology),
         lp.from_node,
         lp.to_node,

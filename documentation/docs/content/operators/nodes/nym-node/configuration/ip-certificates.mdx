@@ -4,7 +4,7 @@ sidebarTitle: "IP Address Certificates"
 description: "Why every Nym gateway can have a trusted TLS certificate for its IP addresses, how the certificate is issued and renewed, what the gateway announces, and what changes for clients."
 schemaType: "TechArticle"
 section: "Operators"
-lastUpdated: "2026-12-07"
+lastUpdated: "2026-12-10"
 diataxis: explanation
 ---
 
@@ -21,6 +21,10 @@ Let's Encrypt issues certificates for IP addresses. A gateway needs no domain na
 The certificate uses the Let's Encrypt `shortlived` profile: it is valid for 160 hours, about six days. It renews on its own. The key is ECDSA P-384.
 
 Every gateway gets the IP certificate, also a gateway with a hostname. A gateway with a hostname keeps its hostname certificate from certbot as well. nginx serves the IP certificate to a client that connects to an IP address, and the hostname certificate to a client that connects to the hostname. A Nym client that connects to an IP address sends no server name, so the IP certificate is on nginx's default server for each port.
+
+<Callout type="warning">
+Run `nym-node` on a server of its own. The Nym IP sites are nginx's default servers on ports `80`, `8443` and `9001`, and nginx allows one default server for each address and port. Another site on the same server must not use `default_server` on these ports. If one does, `nginx -t` fails after the role or the script has written the new sites. nginx then continues with its old configuration until the next restart or reboot, cannot load a renewed certificate, and does not start again: that site and the node's HTTPS and WSS go down together. The upgrade steps in the changelog have a command that finds such a site.
+</Callout>
 
 With the certificate, the gateway serves `wss://<PUBLIC_IP>:9001` and HTTPS on `8443`. Every supported distribution can do this: Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13.
 
@@ -48,9 +52,9 @@ nginx serves the challenge from `/var/www/nym-ip` on port `80`. Every other requ
 
 The tooling requests one certificate for the IPv4 address and, when `public_ipv6` (Ansible) or `PUBLIC_IPV6` (script) is set, the IPv6 address. If that request fails, for example because port `80` is closed on IPv6, it requests a certificate for the IPv4 address only. If that request fails too, the run fails.
 
-A later run requests a new certificate for all addresses while one of them is not covered, while the certificate holds an address that the node no longer has, or after the certificate has expired. If that request fails and the certificate that exists still covers the IPv4 address, the run keeps that certificate.
+A later run requests a new certificate for all addresses while one of them is not covered, while the certificate holds an address that the node no longer has, or after the certificate has expired. If that request fails and the certificate that exists still covers the IPv4 address, the run keeps that certificate. If that certificate also holds an address that the node no longer has, the run fails: lego renews for every address in the certificate, so the renewal fails once that address no longer answers on port `80`.
 
-An IPv4-only certificate does not cover the IPv6 address that the node announces. The tooling then writes the covered addresses back to the node configuration, fails with an error that names the IPv6 address, and does not announce the WSS port in that run. A WSS port from an earlier run stays in the node configuration. The node is not restarted, so it keeps announcing its current addresses until its next restart.
+An IPv4-only certificate does not cover the IPv6 address that the node announces. The tooling then fails with an error that names the IPv6 address, and does not announce the WSS port in that run. On a node with a WSS port from an earlier run, the WSS port stays in the node configuration. The tooling then writes the covered addresses back to the node configuration and restarts the node when it announces other addresses, so that the node stops announcing the IPv6 address.
 
 The rule: a gateway that announces its WSS port must have a certificate that covers every IP address it announces. A node can announce its addresses and have no certificate, or announce its addresses and have a certificate for all of them. A certificate for only some of them is an error. There are two ways to resolve an address that the certificate does not cover:
 
@@ -75,7 +79,7 @@ Monitors try HTTPS on port `8443`, then on `443` for a node that has not moved y
 
 ## What clients do [#clients]
 
-A client from a later client release that the changelog names builds an ordered list of addresses for each gateway and tries them in order. With the default setting (IPv4 only):
+A client from the next client release, which is not out yet, builds an ordered list of addresses for each gateway and tries them in order. With the default setting (IPv4 only):
 
 | Gateway | Order |
 |---|---|
@@ -87,7 +91,7 @@ A client setting can put the IPv6 address first or use IPv6 only. An IPv6 addres
 
 Any error, a certificate that does not validate included, moves the client to the next entry. The client validates the certificate against the IP address. A gateway with a hostname that has no IP certificate yet costs the client one failed TLS handshake before it uses the hostname. Run the upgrade to remove that delay. NymVPN uses the IP address only, so a gateway without a valid IP address certificate gets `ws://` from NymVPN until `ws://` is removed.
 
-Older clients without `must_use_tls` ignore the WSS port of a gateway without a hostname and connect over `ws://`, so port `9000` stays open for now. Older clients with `must_use_tls` stop with `UnsupportedWssProtocol` on a gateway without a hostname that announces a WSS port. The changelog names the minimum client versions.
+Older clients without `must_use_tls` ignore the WSS port of a gateway without a hostname and connect over `ws://`, so port `9000` stays open for now. Older clients with `must_use_tls` stop with `UnsupportedWssProtocol` on a gateway without a hostname that announces a WSS port. The changelog entry of that client release will name the minimum client versions.
 
 ## What comes next [#what-comes-next]
 

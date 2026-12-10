@@ -5,7 +5,7 @@ use crate::storage::models::{
     AssignedTestrun, AssignmentCandidate, AssignmentRequest, BondedNymNode, CompletedTestRun,
     ConfigScoreCandidate, DescribedNodeRoles, FiveHopMixnetGatewayCandidate,
     FiveHopMixnetGatewayCandidateRow, FiveHopMixnetRunRequest, FiveHopMixnetRunSubmission,
-    FiveHopMixnetSession, GatewayLivenessTestRunRow, MixnetEpochAggregate, MixnetEpochConfigScore,
+    FiveHopMixnetSession, GatewayTestRunRow, MixnetEpochAggregate, MixnetEpochConfigScore,
     MixnetEpochFiveHopLiveness, MixnodeTestRunRow, NewTestRun, NodeAwaitingCapabilityRefresh,
     NodeChainCapability, NodeDescription, NymNode, TestKind, TestRunInProgress, TestRunSubmission,
     TestRunWindow, duration_to_us, next_ip_to_test,
@@ -70,7 +70,7 @@ async fn select_candidates(
             .fetch_all(conn)
             .await?
         }
-        TestKind::GatewayLiveness => {
+        TestKind::GatewayLiveness | TestKind::GatewayStress => {
             sqlx::query_as!(
                 AssignmentCandidate,
                 r#"
@@ -324,6 +324,90 @@ async fn insert_mixnode_stress_testrun(
     Ok(id)
 }
 
+/// Writes one `gateway_stress` run into its results table, returning the id it was stored under.
+async fn insert_gateway_stress_testrun(
+    conn: &mut SqliteConnection,
+    run: &NewTestRun,
+    client_ingest: &InterfaceMeasurement,
+    client_delivery: &InterfaceMeasurement,
+) -> anyhow::Result<i64> {
+    let ingest_rtt = client_ingest.packets_statistics;
+    let delivery_rtt = client_delivery.packets_statistics;
+    let id = sqlx::query!(
+        r#"
+        INSERT INTO gateway_stress_testrun (
+            node_id,
+            tested_address,
+            test_timestamp,
+            time_taken_us,
+            error,
+            client_ingest_ingress_noise_handshake_us,
+            client_ingest_egress_noise_handshake_us,
+            client_ingest_sphinx_packet_delay_us,
+            client_ingest_packets_sent,
+            client_ingest_packets_received,
+            client_ingest_approximate_latency_us,
+            client_ingest_packets_rtt_min_us,
+            client_ingest_packets_rtt_mean_us,
+            client_ingest_packets_rtt_median_us,
+            client_ingest_packets_rtt_max_us,
+            client_ingest_packets_rtt_std_dev_us,
+            client_ingest_received_duplicates,
+            client_delivery_ingress_noise_handshake_us,
+            client_delivery_egress_noise_handshake_us,
+            client_delivery_sphinx_packet_delay_us,
+            client_delivery_packets_sent,
+            client_delivery_packets_received,
+            client_delivery_approximate_latency_us,
+            client_delivery_packets_rtt_min_us,
+            client_delivery_packets_rtt_mean_us,
+            client_delivery_packets_rtt_median_us,
+            client_delivery_packets_rtt_max_us,
+            client_delivery_packets_rtt_std_dev_us,
+            client_delivery_received_duplicates
+        ) VALUES (
+            ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
+        "#,
+        run.node_id,
+        run.tested_address,
+        run.test_timestamp,
+        run.time_taken_us,
+        run.error,
+        client_ingest.ingress_noise_handshake.map(duration_to_us),
+        client_ingest.egress_noise_handshake.map(duration_to_us),
+        duration_to_us(client_ingest.sphinx_packet_delay),
+        client_ingest.packets_sent as i64,
+        client_ingest.packets_received as i64,
+        client_ingest.approximate_latency.map(duration_to_us),
+        ingest_rtt.map(|stats| duration_to_us(stats.minimum)),
+        ingest_rtt.map(|stats| duration_to_us(stats.mean)),
+        ingest_rtt.map(|stats| duration_to_us(stats.median)),
+        ingest_rtt.map(|stats| duration_to_us(stats.maximum)),
+        ingest_rtt.map(|stats| duration_to_us(stats.standard_deviation)),
+        client_ingest.received_duplicates,
+        client_delivery.ingress_noise_handshake.map(duration_to_us),
+        client_delivery.egress_noise_handshake.map(duration_to_us),
+        duration_to_us(client_delivery.sphinx_packet_delay),
+        client_delivery.packets_sent as i64,
+        client_delivery.packets_received as i64,
+        client_delivery.approximate_latency.map(duration_to_us),
+        delivery_rtt.map(|stats| duration_to_us(stats.minimum)),
+        delivery_rtt.map(|stats| duration_to_us(stats.mean)),
+        delivery_rtt.map(|stats| duration_to_us(stats.median)),
+        delivery_rtt.map(|stats| duration_to_us(stats.maximum)),
+        delivery_rtt.map(|stats| duration_to_us(stats.standard_deviation)),
+        client_delivery.received_duplicates,
+    )
+    .execute(conn)
+    .await?
+    .last_insert_rowid();
+
+    Ok(id)
+}
+
 /// Stores `run` in its kind's results table and records it as that kind's latest test of the node,
 /// returning the id it was stored under.
 ///
@@ -348,6 +432,10 @@ async fn record_testrun(
         RunMeasurements::MixnodeStress { mix_forwarding } => {
             insert_mixnode_stress_testrun(&mut *conn, run, mix_forwarding).await?
         }
+        RunMeasurements::GatewayStress {
+            client_ingest,
+            client_delivery,
+        } => insert_gateway_stress_testrun(&mut *conn, run, client_ingest, client_delivery).await?,
     };
 
     let kind = TestKind::from(measurements.kind());
@@ -401,7 +489,7 @@ impl StorageManager {
         after_id: i64,
     ) -> anyhow::Result<Vec<CompletedTestRun>> {
         let rows = sqlx::query_as!(
-            GatewayLivenessTestRunRow,
+            GatewayTestRunRow,
             r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -415,7 +503,7 @@ impl StorageManager {
 
         Ok(rows
             .into_iter()
-            .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+            .map(GatewayTestRunRow::into_gateway_liveness)
             .collect())
     }
 
@@ -440,6 +528,30 @@ impl StorageManager {
         Ok(rows
             .into_iter()
             .map(MixnodeTestRunRow::into_mixnode_stress)
+            .collect())
+    }
+
+    /// Every `gateway_stress` run with an id above `after_id`, oldest id first.
+    async fn get_gateway_stress_testruns_after(
+        &self,
+        after_id: i64,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id > ?
+            ORDER BY id ASC
+            "#,
+            after_id
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(GatewayTestRunRow::into_gateway_stress)
             .collect())
     }
 
@@ -473,7 +585,7 @@ impl StorageManager {
         window: TestRunWindow,
     ) -> anyhow::Result<Vec<CompletedTestRun>> {
         let rows = sqlx::query_as!(
-            GatewayLivenessTestRunRow,
+            GatewayTestRunRow,
             r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -487,7 +599,7 @@ impl StorageManager {
 
         Ok(rows
             .into_iter()
-            .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+            .map(GatewayTestRunRow::into_gateway_liveness)
             .collect())
     }
 
@@ -512,6 +624,30 @@ impl StorageManager {
         Ok(rows
             .into_iter()
             .map(MixnodeTestRunRow::into_mixnode_stress)
+            .collect())
+    }
+
+    /// Every `gateway_stress` run stored within `window`.
+    async fn get_gateway_stress_testruns_in_window(
+        &self,
+        window: TestRunWindow,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE test_timestamp >= ? AND test_timestamp < ?
+            "#,
+            window.start,
+            window.end
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(GatewayTestRunRow::into_gateway_stress)
             .collect())
     }
 
@@ -541,7 +677,7 @@ impl StorageManager {
         id: i64,
     ) -> anyhow::Result<Option<CompletedTestRun>> {
         let row = sqlx::query_as!(
-            GatewayLivenessTestRunRow,
+            GatewayTestRunRow,
             r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -552,7 +688,7 @@ impl StorageManager {
         .fetch_optional(&self.connection_pool)
         .await?;
 
-        Ok(row.map(GatewayLivenessTestRunRow::into_gateway_liveness))
+        Ok(row.map(GatewayTestRunRow::into_gateway_liveness))
     }
 
     /// The `mixnode_stress` run stored under `id`, if it still exists.
@@ -573,6 +709,26 @@ impl StorageManager {
         .await?;
 
         Ok(row.map(MixnodeTestRunRow::into_mixnode_stress))
+    }
+
+    /// The `gateway_stress` run stored under `id`, if it still exists.
+    async fn get_gateway_stress_testrun_by_id(
+        &self,
+        id: i64,
+    ) -> anyhow::Result<Option<CompletedTestRun>> {
+        let row = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id = ?
+            "#,
+            id
+        )
+        .fetch_optional(&self.connection_pool)
+        .await?;
+
+        Ok(row.map(GatewayTestRunRow::into_gateway_stress))
     }
 
     /// Deletes every `mixnode_liveness` run older than `cutoff`, returning how many went.
@@ -612,6 +768,21 @@ impl StorageManager {
     ) -> anyhow::Result<u64> {
         let evicted = sqlx::query!(
             "DELETE FROM mixnode_stress_testrun WHERE test_timestamp < ?",
+            cutoff
+        )
+        .execute(&self.connection_pool)
+        .await?
+        .rows_affected();
+        Ok(evicted)
+    }
+
+    /// Deletes every `gateway_stress` run older than `cutoff`, returning how many went.
+    async fn evict_old_gateway_stress_testruns(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> anyhow::Result<u64> {
+        let evicted = sqlx::query!(
+            "DELETE FROM gateway_stress_testrun WHERE test_timestamp < ?",
             cutoff
         )
         .execute(&self.connection_pool)
@@ -659,7 +830,7 @@ async fn get_gateway_liveness_testruns_page(
     offset: i64,
 ) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
     let rows = sqlx::query_as!(
-        GatewayLivenessTestRunRow,
+        GatewayTestRunRow,
         r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -678,7 +849,7 @@ async fn get_gateway_liveness_testruns_page(
 
     let runs = rows
         .into_iter()
-        .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+        .map(GatewayTestRunRow::into_gateway_liveness)
         .collect();
     Ok((runs, total))
 }
@@ -710,6 +881,37 @@ async fn get_mixnode_stress_testruns_page(
     let runs = rows
         .into_iter()
         .map(MixnodeTestRunRow::into_mixnode_stress)
+        .collect();
+    Ok((runs, total))
+}
+
+/// A page of `gateway_stress` runs, newest first, with the table's total row count.
+async fn get_gateway_stress_testruns_page(
+    conn: &mut SqliteConnection,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
+    let rows = sqlx::query_as!(
+        GatewayTestRunRow,
+        r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            ORDER BY test_timestamp DESC
+            LIMIT ? OFFSET ?
+        "#,
+        limit,
+        offset
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let total = sqlx::query_scalar!("SELECT COUNT(*) FROM gateway_stress_testrun")
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let runs = rows
+        .into_iter()
+        .map(GatewayTestRunRow::into_gateway_stress)
         .collect();
     Ok((runs, total))
 }
@@ -761,7 +963,7 @@ async fn get_gateway_liveness_testruns_for_node_page(
     offset: i64,
 ) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
     let rows = sqlx::query_as!(
-        GatewayLivenessTestRunRow,
+        GatewayTestRunRow,
         r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -785,7 +987,7 @@ async fn get_gateway_liveness_testruns_for_node_page(
 
     let runs = rows
         .into_iter()
-        .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+        .map(GatewayTestRunRow::into_gateway_liveness)
         .collect();
     Ok((runs, total))
 }
@@ -824,6 +1026,44 @@ async fn get_mixnode_stress_testruns_for_node_page(
     let runs = rows
         .into_iter()
         .map(MixnodeTestRunRow::into_mixnode_stress)
+        .collect();
+    Ok((runs, total))
+}
+
+/// A page of the `gateway_stress` runs against `node_id`, newest first, with that node's total run
+/// count in the table.
+async fn get_gateway_stress_testruns_for_node_page(
+    conn: &mut SqliteConnection,
+    node_id: i64,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
+    let rows = sqlx::query_as!(
+        GatewayTestRunRow,
+        r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE node_id = ?
+            ORDER BY test_timestamp DESC
+            LIMIT ? OFFSET ?
+        "#,
+        node_id,
+        limit,
+        offset
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let total = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM gateway_stress_testrun WHERE node_id = ?",
+        node_id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let runs = rows
+        .into_iter()
+        .map(GatewayTestRunRow::into_gateway_stress)
         .collect();
     Ok((runs, total))
 }
@@ -1227,6 +1467,31 @@ impl StorageManager {
         Ok(count)
     }
 
+    /// The predicate of [`select_candidates`] for gateway stress, counted rather than limited.
+    pub(crate) async fn count_due_gateway_stress_candidates(
+        &self,
+        last_tested_before: OffsetDateTime,
+    ) -> anyhow::Result<i64> {
+        let count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!: i64"
+            FROM nym_node_description d
+            JOIN nym_node_bond b              ON b.node_id = d.node_id
+            LEFT JOIN testrun_in_progress tip ON tip.node_id = d.node_id
+            LEFT JOIN node_test_state s       ON s.node_id = d.node_id AND s.test_kind = ?
+            WHERE tip.node_id IS NULL
+              AND d.gateway_enabled
+              AND (s.last_tested_at IS NULL OR s.last_tested_at < ?)
+            "#,
+            TestKind::GatewayStress,
+            last_tested_before,
+        )
+        .fetch_one(&self.connection_pool)
+        .await?;
+
+        Ok(count)
+    }
+
     /// The in-flight rows whose lease has already passed `now`, counted by kind. Absent means zero,
     /// as in [`Self::count_testruns_in_progress_by_kind`].
     ///
@@ -1295,7 +1560,8 @@ impl StorageManager {
         Ok(count)
     }
 
-    /// The bonded, described nodes reporting the entry-gateway role.
+    /// The bonded, described nodes reporting the entry-gateway role, which is what the two gateway
+    /// kinds can test.
     pub(crate) async fn count_gateway_role_population(&self) -> anyhow::Result<i64> {
         let count = sqlx::query_scalar!(
             r#"
@@ -1393,6 +1659,25 @@ impl StorageManager {
         Ok(count)
     }
 
+    /// The nodes gateway stress could test but holds no result for.
+    pub(crate) async fn count_never_tested_gateway_stress(&self) -> anyhow::Result<i64> {
+        let count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!: i64"
+            FROM nym_node_description d
+            JOIN nym_node_bond b        ON b.node_id = d.node_id
+            LEFT JOIN node_test_state s ON s.node_id = d.node_id AND s.test_kind = ?
+            WHERE d.gateway_enabled
+              AND s.last_tested_at IS NULL
+            "#,
+            TestKind::GatewayStress,
+        )
+        .fetch_one(&self.connection_pool)
+        .await?;
+
+        Ok(count)
+    }
+
     /// When the oldest MEASURED node mixnode liveness would assign next was last measured, or
     /// `None` if every node it has measured is still within its cadence.
     ///
@@ -1474,6 +1759,34 @@ impl StorageManager {
             LIMIT 1
             "#,
             TestKind::MixnodeStress,
+            last_tested_before,
+        )
+        .fetch_optional(&self.connection_pool)
+        .await?;
+
+        Ok(head)
+    }
+
+    /// When the oldest measured node gateway stress would assign next was last measured.
+    pub(crate) async fn peek_measured_gateway_stress_head(
+        &self,
+        last_tested_before: OffsetDateTime,
+    ) -> anyhow::Result<Option<OffsetDateTime>> {
+        let head = sqlx::query_scalar!(
+            r#"
+            SELECT s.last_tested_at AS "last_tested_at!: OffsetDateTime"
+            FROM nym_node_description d
+            JOIN nym_node_bond b              ON b.node_id = d.node_id
+            LEFT JOIN testrun_in_progress tip ON tip.node_id = d.node_id
+            JOIN node_test_state s            ON s.node_id = d.node_id AND s.test_kind = ?
+            WHERE tip.node_id IS NULL
+              AND d.gateway_enabled
+              AND s.last_tested_at IS NOT NULL
+              AND s.last_tested_at < ?
+            ORDER BY s.last_tested_at ASC
+            LIMIT 1
+            "#,
+            TestKind::GatewayStress,
             last_tested_before,
         )
         .fetch_optional(&self.connection_pool)
@@ -1593,6 +1906,7 @@ impl StorageManager {
             TestKind::MixnodeLiveness => self.get_mixnode_liveness_testrun_by_id(id).await,
             TestKind::GatewayLiveness => self.get_gateway_liveness_testrun_by_id(id).await,
             TestKind::MixnodeStress => self.get_mixnode_stress_testrun_by_id(id).await,
+            TestKind::GatewayStress => self.get_gateway_stress_testrun_by_id(id).await,
         }
     }
 
@@ -1653,6 +1967,9 @@ impl StorageManager {
             TestKind::MixnodeStress => {
                 get_mixnode_stress_testruns_for_node_page(&mut tx, node_id, limit, offset).await?
             }
+            TestKind::GatewayStress => {
+                get_gateway_stress_testruns_for_node_page(&mut tx, node_id, limit, offset).await?
+            }
         };
         tx.commit().await?;
         Ok(page)
@@ -1683,6 +2000,9 @@ impl StorageManager {
             }
             TestKind::MixnodeStress => {
                 get_mixnode_stress_testruns_page(&mut tx, limit, offset).await?
+            }
+            TestKind::GatewayStress => {
+                get_gateway_stress_testruns_page(&mut tx, limit, offset).await?
             }
         };
         tx.commit().await?;
@@ -1798,6 +2118,7 @@ impl StorageManager {
                     self.evict_old_gateway_liveness_testruns(cutoff).await?
                 }
                 TestKind::MixnodeStress => self.evict_old_mixnode_stress_testruns(cutoff).await?,
+                TestKind::GatewayStress => self.evict_old_gateway_stress_testruns(cutoff).await?,
             };
         }
         Ok(evicted)
@@ -1856,6 +2177,7 @@ impl StorageManager {
             TestKind::MixnodeLiveness => self.get_mixnode_liveness_testruns_after(after_id).await,
             TestKind::GatewayLiveness => self.get_gateway_liveness_testruns_after(after_id).await,
             TestKind::MixnodeStress => self.get_mixnode_stress_testruns_after(after_id).await,
+            TestKind::GatewayStress => self.get_gateway_stress_testruns_after(after_id).await,
         }
     }
 
@@ -1869,6 +2191,7 @@ impl StorageManager {
             TestKind::MixnodeLiveness => self.get_mixnode_liveness_testruns_in_window(window).await,
             TestKind::GatewayLiveness => self.get_gateway_liveness_testruns_in_window(window).await,
             TestKind::MixnodeStress => self.get_mixnode_stress_testruns_in_window(window).await,
+            TestKind::GatewayStress => self.get_gateway_stress_testruns_in_window(window).await,
         }
     }
 
@@ -2185,10 +2508,12 @@ impl StorageManager {
         five_hop_mixnet_run_due(&mut conn, now, last_started_by).await
     }
 
-    /// Every gateway a five-hop mixnet run may be drawn from, with its latest gateway liveness run.
+    /// Every gateway a five-hop mixnet run may be drawn from, with its latest run of each gateway
+    /// kind.
     ///
-    /// Two reads in one transaction, paired by node id: the candidates, then their latest runs. A
-    /// gateway with no gateway liveness run has no row in the second, so it is not a candidate.
+    /// Three reads in one transaction, paired by node id: the candidates, their latest gateway
+    /// liveness runs and their latest gateway stress runs. A gateway missing a run of either kind
+    /// has no row in that kind's read, so it is not a candidate.
     pub(crate) async fn get_five_hop_mixnet_gateway_candidates(
         &self,
     ) -> anyhow::Result<Vec<FiveHopMixnetGatewayCandidate>> {
@@ -2214,8 +2539,8 @@ impl StorageManager {
         .fetch_all(&mut *tx)
         .await?;
 
-        let latest_runs = sqlx::query_as!(
-            GatewayLivenessTestRunRow,
+        let latest_liveness_runs = sqlx::query_as!(
+            GatewayTestRunRow,
             r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -2235,17 +2560,43 @@ impl StorageManager {
         .fetch_all(&mut *tx)
         .await?;
 
+        let latest_stress_runs = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM gateway_stress_testrun r
+                    WHERE r.node_id = d.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_description d
+                WHERE d.gateway_enabled
+                  AND d.enforces_zk_nyms IS FALSE
+            )
+            "#
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
         tx.commit().await?;
 
-        let mut latest_runs: HashMap<i64, CompletedTestRun> = latest_runs
+        let mut latest_liveness_runs: HashMap<i64, CompletedTestRun> = latest_liveness_runs
             .into_iter()
             .map(|row| (row.node_id, row.into_gateway_liveness()))
+            .collect();
+        let mut latest_stress_runs: HashMap<i64, CompletedTestRun> = latest_stress_runs
+            .into_iter()
+            .map(|row| (row.node_id, row.into_gateway_stress()))
             .collect();
         Ok(candidates
             .into_iter()
             .filter_map(|candidate| {
-                let latest = latest_runs.remove(&candidate.node_id)?;
-                Some(candidate.with_latest_run(latest))
+                let liveness = latest_liveness_runs.remove(&candidate.node_id)?;
+                let stress = latest_stress_runs.remove(&candidate.node_id)?;
+                Some(candidate.with_latest_runs(liveness, stress))
             })
             .collect())
     }
@@ -2486,6 +2837,35 @@ impl StorageManager {
         Ok(rows
             .into_iter()
             .map(MixnodeTestRunRow::into_mixnode_liveness)
+            .collect())
+    }
+
+    /// Every node's most recent `mixnode_stress` run.
+    pub(crate) async fn get_latest_mixnode_stress_testruns(
+        &self,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            MixnodeTestRunRow,
+            r#"
+            SELECT *
+            FROM mixnode_stress_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM mixnode_stress_testrun r
+                    WHERE r.node_id = b.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_bond b
+            )
+            "#
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(MixnodeTestRunRow::into_mixnode_stress)
             .collect())
     }
 }
@@ -2945,6 +3325,10 @@ mod tests {
                 RunMeasurements::MixnodeStress {
                     mix_forwarding: distinct_measurement(400, true),
                 },
+                RunMeasurements::GatewayStress {
+                    client_ingest: distinct_measurement(500, false),
+                    client_delivery: distinct_measurement(600, true),
+                },
             ] {
                 let kind = TestKind::from(measurements.kind());
                 let id = db
@@ -3038,6 +3422,47 @@ mod tests {
                 .unwrap();
             assert!(stored.is_empty());
             assert!(work_state(&db, 1, TestKind::MixnodeStress).await.is_none());
+        }
+
+        // the two gateway kinds share a shape, so only the in-flight row tells a stress result
+        // from a liveness one
+        #[tokio::test]
+        async fn a_gateway_stress_result_for_a_gateway_liveness_dispatch_is_rejected() {
+            let db = setup().await;
+            seed_nodes(&db, &[gateway(1)]).await;
+            db.mark_testrun_in_progress(
+                1,
+                datetime!(2025-06-01 11:00:00 UTC),
+                datetime!(2025-06-01 11:05:00 UTC),
+                TestKind::GatewayLiveness,
+            )
+            .await
+            .unwrap();
+
+            let submission = db
+                .submit_testrun(
+                    &minimal_test_run(1),
+                    &minimal_measurements(TestKind::GatewayStress),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(
+                submission,
+                TestRunSubmission::UnexpectedKind {
+                    dispatched: TestKind::GatewayLiveness
+                }
+            );
+            for kind in [TestKind::GatewayLiveness, TestKind::GatewayStress] {
+                let (_, stored) = db.get_testruns_paginated(kind, 10, 0).await.unwrap();
+                assert_eq!(stored, 0, "{kind} stored a run");
+                assert!(
+                    work_state(&db, 1, kind).await.is_none(),
+                    "{kind} work state"
+                );
+            }
+            let lock = db.get_testrun_in_progress(1).await.unwrap().unwrap();
+            assert_eq!(lock.test_kind, TestKind::GatewayLiveness);
         }
     }
 
@@ -3349,6 +3774,7 @@ mod tests {
                 (TestKind::GatewayLiveness, vec![1, 3]),
                 (TestKind::MixnodeLiveness, vec![2, 3]),
                 (TestKind::MixnodeStress, vec![2, 3]),
+                (TestKind::GatewayStress, vec![1, 3]),
             ] {
                 let db = setup().await;
                 seed_nodes(
@@ -4629,9 +5055,10 @@ mod tests {
             node
         }
 
-        /// Stores a gateway liveness run against `node_id` taken at `test_timestamp`, returning its id.
-        async fn gateway_liveness_run(
+        /// Stores a `kind` run against `node_id` taken at `test_timestamp`, returning its id.
+        async fn gateway_run(
             db: &StorageManager,
+            kind: TestKind,
             node_id: i64,
             test_timestamp: OffsetDateTime,
         ) -> i64 {
@@ -4639,11 +5066,12 @@ mod tests {
                 test_timestamp,
                 ..minimal_test_run(node_id)
             };
-            insert_run_of(db, TestKind::GatewayLiveness, &run).await
+            insert_run_of(db, kind, &run).await
         }
 
         #[tokio::test]
-        async fn a_candidate_reports_the_gateway_role_does_not_enforce_and_has_a_liveness_run() {
+        async fn a_candidate_reports_the_gateway_role_does_not_enforce_and_has_a_run_of_both_gateway_kinds()
+         {
             let db = setup().await;
             seed_nodes(
                 &db,
@@ -4654,12 +5082,16 @@ mod tests {
                     gateway_with_flag(3, None),
                     gateway(4),
                     mixnode(5),
+                    gateway(6),
                 ],
             )
             .await;
-            // every node but 4 has a gateway liveness run
-            for node_id in [1, 2, 3, 5] {
-                gateway_liveness_run(&db, node_id, T0).await;
+            // every node but 4 has a gateway liveness run, and every node but 6 a gateway stress run
+            for node_id in [1, 2, 3, 5, 6] {
+                gateway_run(&db, TestKind::GatewayLiveness, node_id, T0).await;
+            }
+            for node_id in [1, 2, 3, 4, 5] {
+                gateway_run(&db, TestKind::GatewayStress, node_id, T0).await;
             }
 
             let candidates: Vec<i64> = db
@@ -4674,19 +5106,24 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_candidate_carries_its_newest_run_and_whether_it_is_under_test() {
+        async fn a_candidate_carries_its_newest_runs_and_whether_it_is_under_test() {
             let db = setup().await;
             seed_nodes(&db, &[gateway(1), gateway(2)]).await;
-            // the newer run is stored first, so the newest by time is not the newest by id
-            let newest = gateway_liveness_run(&db, 1, T0 + time::Duration::hours(1)).await;
-            gateway_liveness_run(&db, 1, T0).await;
-            gateway_liveness_run(&db, 2, T0).await;
+            // the newer runs are stored first, so the newest by time is not the newest by id
+            let later = T0 + time::Duration::hours(1);
+            let newest_liveness = gateway_run(&db, TestKind::GatewayLiveness, 1, later).await;
+            let newest_stress = gateway_run(&db, TestKind::GatewayStress, 1, later).await;
+            for kind in [TestKind::GatewayLiveness, TestKind::GatewayStress] {
+                gateway_run(&db, kind, 1, T0).await;
+                gateway_run(&db, kind, 2, T0).await;
+            }
             mark_in_progress(&db, 2, T0).await;
 
             let candidates = db.get_five_hop_mixnet_gateway_candidates().await.unwrap();
 
             assert_eq!(candidates.len(), 2);
-            assert_eq!(candidates[0].latest_gateway_liveness.id, newest);
+            assert_eq!(candidates[0].latest_gateway_liveness.id, newest_liveness);
+            assert_eq!(candidates[0].latest_gateway_stress.id, newest_stress);
             assert!(!candidates[0].in_flight);
             assert!(candidates[1].in_flight);
         }

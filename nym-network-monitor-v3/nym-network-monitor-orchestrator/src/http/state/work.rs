@@ -29,7 +29,7 @@ fn emit_assignment_metrics(kind: TestKind, wave_size: usize) {
     // exhaustive rather than defaulting, so a new kind has to say here whether it has a wave at all
     let has_wave = match kind {
         TestKind::MixnodeLiveness | TestKind::GatewayLiveness => true,
-        TestKind::MixnodeStress => false,
+        TestKind::MixnodeStress | TestKind::GatewayStress => false,
     };
 
     if has_wave {
@@ -142,11 +142,11 @@ pub(crate) struct FiveHopMixnetRunConfig {
 }
 
 impl FiveHopMixnetRunConfig {
-    /// The score a candidate's latest gateway liveness run must reach at a draw over `candidates`.
+    /// The score both of a candidate's latest gateway runs must reach at a draw over `candidates`.
     fn bar(&self, candidates: &[FiveHopMixnetGatewayCandidate]) -> f64 {
         let at_minimum = candidates
             .iter()
-            .filter(|candidate| candidate.latest_gateway_liveness.score() >= self.min_gateway_score)
+            .filter(|candidate| candidate.reaches(self.min_gateway_score))
             .count();
 
         if at_minimum as f64 >= self.min_gateway_share * candidates.len() as f64 {
@@ -171,9 +171,7 @@ impl FiveHopMixnetRunConfig {
         let bar = self.bar(&candidates);
         let mut fit: Vec<_> = candidates
             .into_iter()
-            .filter(|candidate| {
-                !candidate.in_flight && candidate.latest_gateway_liveness.score() >= bar
-            })
+            .filter(|candidate| !candidate.in_flight && candidate.reaches(bar))
             .collect();
         PROMETHEUS_METRICS.set(
             PrometheusMetric::FiveHopLivenessFitGateways,
@@ -269,9 +267,9 @@ impl WorkManager {
     ///
     /// A node is due at its last test by a kind plus that kind's interval, and one the kind has never
     /// tested outranks every measured one. Equally overdue kinds go in declaration order, which puts
-    /// the liveness kinds ahead of stress, so a cold start begins with liveness. A kind whose nodes a
-    /// concurrent request took between the peek and the assignment yields nothing, and the request
-    /// falls through to the next most overdue.
+    /// the liveness kinds ahead of stress and mixnode stress ahead of gateway stress, so a cold start
+    /// begins with liveness. A kind whose nodes a concurrent request took between the peek and the
+    /// assignment yields nothing, and the request falls through to the next most overdue.
     ///
     /// Deliberately not fair: no kind is owed a share of requests. None can starve either, since a
     /// kind left unserved only grows more overdue until it is chosen.
@@ -338,9 +336,14 @@ impl WorkManager {
         }
 
         let assignment = match kind {
-            // the stress schedule always asks for a wave of one
+            // the stress schedules always ask for a wave of one
             TestKind::MixnodeStress => OneHopMixnetAssignment::MixnodeStress(Box::new(
                 targets[0].mixnet_probe_target().map_err(malformed_target)?,
+            )),
+            TestKind::GatewayStress => OneHopMixnetAssignment::GatewayStress(Box::new(
+                targets[0]
+                    .gateway_probe_target()
+                    .map_err(malformed_target)?,
             )),
             TestKind::MixnodeLiveness => OneHopMixnetAssignment::MixnodeLiveness(
                 targets
@@ -456,12 +459,14 @@ impl WorkManager {
 #[cfg(test)]
 mod assignment_tests {
     use super::*;
-    use crate::orchestrator::config::test_config;
+    use crate::orchestrator::config::{Config, test_config};
     use crate::storage::models::{
         FIXTURE_EPOCH, FIXTURE_SEEN_AT, NymNode, aggregate, five_hop_mixnet_batch, gateway,
-        gateway_liveness_measurements, minimal_measurements, minimal_test_run, mixnode,
+        gateway_liveness_measurements, gateway_stress_measurements, minimal_measurements,
+        minimal_test_run, mixnode,
     };
     use nym_validator_client::nyxd::nym_mixnet_contract_common::EpochId;
+    use std::collections::HashMap;
     use std::time::Duration;
     use strum::IntoEnumIterator;
     use time::OffsetDateTime;
@@ -528,9 +533,10 @@ mod assignment_tests {
         }
     }
 
-    /// Records a gateway liveness run against `node_id`, finished `ago` before now, that delivered
-    /// `delivered` of 100 packets, so it scores `delivered / 100`.
-    async fn gateway_liveness_scored(
+    /// Records a gateway liveness run and a gateway stress run against `node_id`, both finished
+    /// `ago` before now and each delivering `delivered` of 100 packets, so each scores
+    /// `delivered / 100`.
+    async fn gateway_scored(
         storage: &NetworkMonitorStorage,
         node_id: i64,
         delivered: usize,
@@ -540,11 +546,16 @@ mod assignment_tests {
             test_timestamp: OffsetDateTime::now_utc() - ago,
             ..minimal_test_run(node_id)
         };
-        storage
-            .storage_manager
-            .insert_test_run(&run, &gateway_liveness_measurements(delivered))
-            .await
-            .unwrap();
+        for measurements in [
+            gateway_liveness_measurements(delivered),
+            gateway_stress_measurements(delivered),
+        ] {
+            storage
+                .storage_manager
+                .insert_test_run(&run, &measurements)
+                .await
+                .unwrap();
+        }
     }
 
     async fn work(
@@ -599,14 +610,16 @@ mod assignment_tests {
     }
 
     // On a cold start every kind's next node reads as never tested, so the kinds tie, and ties go
-    // in declaration order: both liveness kinds are served before stress. Node 3 has a fresh mixnode
-    // liveness result, which gates it out of that kind but leaves it never tested for stress, so
-    // stress has work in each of the first two requests and is passed over both times.
+    // in declaration order: both liveness kinds, then mixnode stress, then gateway stress. Nodes 3
+    // and 4 have a fresh liveness result, which gates each out of its liveness kind but leaves it
+    // never tested for its stress kind, so both stress kinds have work from the first request and
+    // are passed over until the kinds declared before them have none.
     #[tokio::test]
     async fn equally_overdue_kinds_are_served_in_declaration_order() {
         let manager = manager();
-        let storage = storage_with(&[mixnode(1), gateway(2), mixnode(3)]).await;
+        let storage = storage_with(&[mixnode(1), gateway(2), mixnode(3), gateway(4)]).await;
         tested(&storage, TestKind::MixnodeLiveness, 3, Duration::ZERO).await;
+        tested(&storage, TestKind::GatewayLiveness, 4, Duration::ZERO).await;
 
         let mut served = Vec::new();
         while let Some(assignment) = next(&manager, &storage).await {
@@ -618,7 +631,8 @@ mod assignment_tests {
             vec![
                 TestKind::MixnodeLiveness,
                 TestKind::GatewayLiveness,
-                TestKind::MixnodeStress
+                TestKind::MixnodeStress,
+                TestKind::GatewayStress
             ]
         );
     }
@@ -666,24 +680,80 @@ mod assignment_tests {
         assert_eq!(wave[0].mixnet.node_id, 2);
     }
 
-    // a switched-off kind is not merely deprioritised but absent, so a node only it could test gets
-    // no work at all
+    // A switched-off kind is not merely deprioritised but absent, and switching one off leaves the
+    // others serving as before. Nodes 3 and 4 were just liveness-tested, so every kind has a node of
+    // its own and each kind left on is served before the population runs out.
     #[tokio::test]
-    async fn a_disabled_kind_is_never_chosen() {
+    async fn a_disabled_kind_is_never_chosen_while_the_others_still_are() {
+        for (config, disabled) in [
+            (
+                test_config(false),
+                vec![TestKind::MixnodeLiveness, TestKind::GatewayLiveness],
+            ),
+            (
+                Config {
+                    mixnode_stress_enabled: false,
+                    ..test_config(true)
+                },
+                vec![TestKind::MixnodeStress],
+            ),
+            (
+                Config {
+                    gateway_stress_enabled: false,
+                    ..test_config(true)
+                },
+                vec![TestKind::GatewayStress],
+            ),
+        ] {
+            let manager = WorkManager {
+                one_hop_mixnet_schedules: config.schedules(),
+                five_hop_mixnet: None,
+            };
+            let storage = storage_with(&[mixnode(1), gateway(2), mixnode(3), gateway(4)]).await;
+            tested(&storage, TestKind::MixnodeLiveness, 3, Duration::ZERO).await;
+            tested(&storage, TestKind::GatewayLiveness, 4, Duration::ZERO).await;
+
+            let mut served = HashSet::new();
+            while let Some(assignment) = next(&manager, &storage).await {
+                served.insert(TestKind::from(assignment.kind()));
+            }
+
+            let expected: HashSet<_> = TestKind::iter()
+                .filter(|kind| !disabled.contains(kind))
+                .collect();
+            assert_eq!(served, expected, "with {disabled:?} switched off");
+        }
+    }
+
+    // A stress assignment carries one target by its type, so the schedule must lock only that one:
+    // a wider wave would hold nodes no agent was sent.
+    #[tokio::test]
+    async fn a_gateway_stress_assignment_carries_and_locks_one_target() {
         let manager = WorkManager {
             one_hop_mixnet_schedules: test_config(false).schedules(),
             five_hop_mixnet: None,
         };
-        let storage = storage_with(&[mixnode(1), gateway(2)]).await;
+        let storage = storage_with(&[gateway(1), gateway(2), gateway(3)]).await;
 
         let assignment = next(&manager, &storage).await.unwrap();
-        assert!(matches!(
-            assignment,
-            OneHopMixnetAssignment::MixnodeStress(_)
-        ));
+        let OneHopMixnetAssignment::GatewayStress(target) = assignment else {
+            panic!("a gateway-only population with liveness off produced {assignment:?}");
+        };
 
-        // the gateway, which only gateway liveness could test, is left alone
-        assert!(next(&manager, &storage).await.is_none());
+        let in_flight = storage
+            .storage_manager
+            .count_testruns_in_progress_by_kind()
+            .await
+            .unwrap();
+        assert_eq!(in_flight, HashMap::from([(TestKind::GatewayStress, 1)]));
+        assert!(
+            storage
+                .storage_manager
+                .get_testrun_in_progress(target.mixnet.node_id as i64)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     // A kind with nothing eligible must not waste the request: here only a gateway is bonded, so
@@ -791,7 +861,7 @@ mod assignment_tests {
     async fn a_due_five_hop_mixnet_run_goes_before_an_overdue_kind() {
         let manager = manager_with_five_hop_mixnet_runs();
         let storage = storage_with(&[gateway(1), mixnode(2)]).await;
-        gateway_liveness_scored(&storage, 1, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 1, 100, Duration::ZERO).await;
 
         let assignment = work(&manager, &storage).await;
         let Some(WorkAssignment::FiveHopMixnet(run)) = assignment else {
@@ -819,7 +889,7 @@ mod assignment_tests {
         let manager = manager_with_five_hop_mixnet_runs();
         let storage = storage_with(&[gateway(1), mixnode(2)]).await;
         // below either bar
-        gateway_liveness_scored(&storage, 1, 0, minutes(1)).await;
+        gateway_scored(&storage, 1, 0, minutes(1)).await;
 
         let assignment = work(&manager, &storage).await;
         assert!(
@@ -827,7 +897,7 @@ mod assignment_tests {
             "a request without a fit gateway was not given a kind: {assignment:?}"
         );
 
-        gateway_liveness_scored(&storage, 1, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 1, 100, Duration::ZERO).await;
         let assignment = work(&manager, &storage).await;
         assert!(
             matches!(assignment, Some(WorkAssignment::FiveHopMixnet(_))),
@@ -841,8 +911,8 @@ mod assignment_tests {
     async fn a_refused_five_hop_mixnet_run_submission_is_answered_as_an_error() {
         let manager = manager_with_five_hop_mixnet_runs();
         let storage = storage_with(&[gateway(1), gateway(2)]).await;
-        gateway_liveness_scored(&storage, 1, 100, Duration::ZERO).await;
-        gateway_liveness_scored(&storage, 2, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 1, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 2, 100, Duration::ZERO).await;
         let assignment = work(&manager, &storage).await;
         let Some(WorkAssignment::FiveHopMixnet(run)) = assignment else {
             panic!("no five-hop mixnet run was handed out: {assignment:?}");
@@ -873,8 +943,8 @@ mod assignment_tests {
     async fn a_failed_session_is_not_stored_and_its_run_is_still_submitted() {
         let manager = manager_with_five_hop_mixnet_runs();
         let storage = storage_with(&[gateway(1), gateway(2)]).await;
-        gateway_liveness_scored(&storage, 1, 100, Duration::ZERO).await;
-        gateway_liveness_scored(&storage, 2, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 1, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 2, 100, Duration::ZERO).await;
         let Some(WorkAssignment::FiveHopMixnet(run)) = work(&manager, &storage).await else {
             panic!("no five-hop mixnet run was handed out");
         };
@@ -911,7 +981,7 @@ mod assignment_tests {
         };
         let storage = storage_with(&[gateway(1), gateway(2), gateway(3)]).await;
         for node_id in 1..=3 {
-            gateway_liveness_scored(&storage, node_id, 100, Duration::ZERO).await;
+            gateway_scored(&storage, node_id, 100, Duration::ZERO).await;
         }
         let Some(WorkAssignment::FiveHopMixnet(run)) = work(&manager, &storage).await else {
             panic!("no five-hop mixnet run was handed out");
@@ -943,8 +1013,8 @@ mod assignment_tests {
     async fn a_run_whose_epoch_was_scored_is_refused() {
         let manager = manager_with_five_hop_mixnet_runs();
         let storage = storage_with(&[gateway(1), gateway(2)]).await;
-        gateway_liveness_scored(&storage, 1, 100, Duration::ZERO).await;
-        gateway_liveness_scored(&storage, 2, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 1, 100, Duration::ZERO).await;
+        gateway_scored(&storage, 2, 100, Duration::ZERO).await;
         storage
             .batch_insert_mixnet_epoch_aggregates(&[aggregate(1, TestKind::GatewayLiveness, 1.0)])
             .await
@@ -980,27 +1050,41 @@ mod five_hop_mixnet_draw {
     use super::*;
     use crate::orchestrator::config::test_config;
     use crate::storage::models::{
-        CompletedTestRun, gateway_liveness_measurements, minimal_test_run,
+        CompletedTestRun, gateway_liveness_measurements, gateway_stress_measurements,
+        minimal_test_run,
     };
+    use nym_network_monitor_orchestrator_requests::models::RunMeasurements;
 
     /// The shipped five-hop mixnet run settings.
     fn shipped() -> FiveHopMixnetRunConfig {
         test_config(true).five_hop_mixnet_run_config().unwrap()
     }
 
-    /// A candidate whose latest gateway liveness run scored `delivered / 100`.
-    fn candidate(node_id: i64, delivered: usize, in_flight: bool) -> FiveHopMixnetGatewayCandidate {
+    /// A candidate whose latest gateway liveness run scored `liveness / 100` and whose latest
+    /// gateway stress run scored `stress / 100`.
+    fn candidate_scoring(
+        node_id: i64,
+        liveness: usize,
+        stress: usize,
+        in_flight: bool,
+    ) -> FiveHopMixnetGatewayCandidate {
+        let run = |measurements: RunMeasurements| CompletedTestRun {
+            id: node_id,
+            run: minimal_test_run(node_id),
+            measurements,
+        };
         FiveHopMixnetGatewayCandidate {
             node_id,
             identity_key: String::new(),
             in_flight,
-            latest_gateway_liveness: CompletedTestRun {
-                id: node_id,
-                run: minimal_test_run(node_id),
-                measurements: gateway_liveness_measurements(delivered),
-            },
-            latest_gateway_stress: None,
+            latest_gateway_liveness: run(gateway_liveness_measurements(liveness)),
+            latest_gateway_stress: run(gateway_stress_measurements(stress)),
         }
+    }
+
+    /// A candidate whose latest runs of both gateway kinds scored `delivered / 100`.
+    fn candidate(node_id: i64, delivered: usize, in_flight: bool) -> FiveHopMixnetGatewayCandidate {
+        candidate_scoring(node_id, delivered, delivered, in_flight)
     }
 
     /// The node ids `config` draws from `candidates`, sorted.
@@ -1037,7 +1121,7 @@ mod five_hop_mixnet_draw {
         assert_eq!(config.bar(&candidates(3)), 0.98);
     }
 
-    // Only a gateway whose latest run reached the bar in use, and which is not under test, is drawn.
+    // Only a gateway whose latest runs reached the bar in use, and which is not under test, is drawn.
     // Each run carries more gateways than there are candidates, so what is drawn is what is fit.
     #[test]
     fn only_gateways_fit_at_the_bar_in_use_are_drawn() {
@@ -1065,5 +1149,37 @@ mod five_hop_mixnet_draw {
             candidate(5, 99, true),
         ];
         assert_eq!(drawn(&config, few_at_minimum), vec![1, 2, 3]);
+    }
+
+    // A gateway reaches a bar only when both its latest runs do, which decides both whether it is
+    // drawn and whether it counts towards the share that picks the bar.
+    #[test]
+    fn a_gateway_is_fit_only_when_both_its_latest_runs_reach_the_bar() {
+        let config = FiveHopMixnetRunConfig {
+            gateways_per_run: 10,
+            ..shipped()
+        };
+
+        // two of four reach 1.0 on both runs, so the bar is the minimum, and neither gateway with
+        // one run at 0.99 is drawn, whichever of its runs that is
+        let half_at_minimum = vec![
+            candidate(1, 100, false),
+            candidate(2, 100, false),
+            candidate_scoring(3, 100, 99, false),
+            candidate_scoring(4, 99, 100, false),
+        ];
+        assert_eq!(config.bar(&half_at_minimum), 1.0);
+        assert_eq!(drawn(&config, half_at_minimum), vec![1, 2]);
+
+        // three of four reach 1.0 on liveness but only one on both runs, so the bar is the
+        // fallback; 3 is not drawn, its stress run below even that
+        let one_at_minimum = vec![
+            candidate(1, 100, false),
+            candidate_scoring(2, 100, 98, false),
+            candidate_scoring(3, 100, 97, false),
+            candidate(4, 98, false),
+        ];
+        assert_eq!(config.bar(&one_at_minimum), 0.98);
+        assert_eq!(drawn(&config, one_at_minimum), vec![1, 2, 4]);
     }
 }

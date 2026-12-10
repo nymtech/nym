@@ -4,7 +4,7 @@
 use crate::orchestrator::prometheus::{PROMETHEUS_METRICS, PrometheusMetric};
 use crate::storage::NetworkMonitorStorage;
 use crate::storage::models::{FiveHopMixnetSession, MixnetEpochFiveHopLiveness};
-use nym_network_monitor_route_records::scoring::ScoringStrategy;
+use nym_network_monitor_route_records::scoring::{OneHopScores, ScoringStrategy};
 use nym_network_monitor_route_records::test_message::{SessionTestMessages, merge_in_send_order};
 use nym_validator_client::client::NodeId;
 use nym_validator_client::nyxd::nym_mixnet_contract_common::EpochId;
@@ -143,14 +143,24 @@ impl FiveHopLivenessMaterialiser {
             .collect())
     }
 
-    /// Each mixnode's most recent one-hop liveness score, from its latest mixnode liveness run.
-    async fn one_hop_scores(&self) -> anyhow::Result<HashMap<NodeId, f64>> {
-        let runs = self.storage.get_latest_mixnode_liveness_testruns().await?;
-        Ok(runs
-            .into_iter()
-            // stored from a `NodeId`, so it fits
-            .map(|run| (run.run.node_id as NodeId, run.score()))
-            .collect())
+    /// Each mixnode's most recent one-hop scores, from its latest mixnode liveness run and its
+    /// latest mixnode stress run; a mixnode with neither has none.
+    async fn one_hop_scores(&self) -> anyhow::Result<HashMap<NodeId, OneHopScores>> {
+        let liveness_runs = self.storage.get_latest_mixnode_liveness_testruns().await?;
+        let stress_runs = self.storage.get_latest_mixnode_stress_testruns().await?;
+
+        let mut scores: HashMap<NodeId, OneHopScores> = HashMap::new();
+        // stored from a `NodeId`, so it fits
+        for run in liveness_runs {
+            scores
+                .entry(run.run.node_id as NodeId)
+                .or_default()
+                .liveness = Some(run.score());
+        }
+        for run in stress_runs {
+            scores.entry(run.run.node_id as NodeId).or_default().stress = Some(run.score());
+        }
+        Ok(scores)
     }
 }
 
@@ -176,7 +186,7 @@ mod tests {
     /// What a [`RecordingStrategy`] was given at one scoring.
     struct Given {
         test_messages: Vec<TestMessage>,
-        one_hop_scores: HashMap<NodeId, f64>,
+        one_hop_scores: HashMap<NodeId, OneHopScores>,
     }
 
     /// Remembers what it is given and scores no node.
@@ -189,7 +199,7 @@ mod tests {
         fn score(
             &self,
             test_messages: &[TestMessage],
-            one_hop_scores: &HashMap<NodeId, f64>,
+            one_hop_scores: &HashMap<NodeId, OneHopScores>,
         ) -> BTreeMap<NodeId, f64> {
             self.given.lock().unwrap().push(Given {
                 test_messages: test_messages.to_vec(),
@@ -212,7 +222,11 @@ mod tests {
     struct FixedStrategy(BTreeMap<NodeId, f64>);
 
     impl ScoringStrategy for FixedStrategy {
-        fn score(&self, _: &[TestMessage], _: &HashMap<NodeId, f64>) -> BTreeMap<NodeId, f64> {
+        fn score(
+            &self,
+            _: &[TestMessage],
+            _: &HashMap<NodeId, OneHopScores>,
+        ) -> BTreeMap<NodeId, f64> {
             self.0.clone()
         }
     }
@@ -244,6 +258,33 @@ mod tests {
             .collect()
     }
 
+    /// `received` of 10 packets through mix forwarding, scoring `received / 10`.
+    fn mix_forwarding(received: usize) -> InterfaceMeasurement {
+        InterfaceMeasurement {
+            packets_sent: 10,
+            packets_received: received,
+            ..minimal_measurement()
+        }
+    }
+
+    /// Stores a run of `measurements` against `node_id` finished `ago` before now.
+    async fn stored_run(
+        storage: &NetworkMonitorStorage,
+        node_id: i64,
+        measurements: RunMeasurements,
+        ago: Duration,
+    ) {
+        let run = NewTestRun {
+            test_timestamp: OffsetDateTime::now_utc() - ago,
+            ..minimal_test_run(node_id)
+        };
+        storage
+            .storage_manager
+            .insert_test_run(&run, &measurements)
+            .await
+            .unwrap();
+    }
+
     /// Stores a mixnode liveness run against `node_id` finished `ago` before now, scoring `received / 10`.
     async fn mixnode_liveness_scored(
         storage: &NetworkMonitorStorage,
@@ -251,22 +292,21 @@ mod tests {
         received: usize,
         ago: Duration,
     ) {
-        let run = NewTestRun {
-            test_timestamp: OffsetDateTime::now_utc() - ago,
-            ..minimal_test_run(node_id)
-        };
-        let measurements = RunMeasurements::MixnodeLiveness {
-            mix_forwarding: InterfaceMeasurement {
-                packets_sent: 10,
-                packets_received: received,
-                ..minimal_measurement()
-            },
-        };
-        storage
-            .storage_manager
-            .insert_test_run(&run, &measurements)
-            .await
-            .unwrap();
+        let mix_forwarding = mix_forwarding(received);
+        let measurements = RunMeasurements::MixnodeLiveness { mix_forwarding };
+        stored_run(storage, node_id, measurements, ago).await;
+    }
+
+    /// Stores a mixnode stress run against `node_id` finished `ago` before now, scoring `received / 10`.
+    async fn mixnode_stress_scored(
+        storage: &NetworkMonitorStorage,
+        node_id: i64,
+        received: usize,
+        ago: Duration,
+    ) {
+        let mix_forwarding = mix_forwarding(received);
+        let measurements = RunMeasurements::MixnodeStress { mix_forwarding };
+        stored_run(storage, node_id, measurements, ago).await;
     }
 
     // The value filed under an epoch is scored from the sessions of the epoch before and no others,
@@ -305,24 +345,43 @@ mod tests {
         assert_eq!(strategy.only_given().test_messages, expected);
     }
 
-    // A mixnode's most recent one-hop score is that of its latest mixnode liveness run, and a
-    // mixnode without one has none.
+    // A mixnode's most recent one-hop scores are those of its latest mixnode liveness run and its
+    // latest mixnode stress run, each where it has one, and a mixnode with neither has none.
     #[tokio::test]
-    async fn the_strategy_is_given_each_mixnodes_latest_one_hop_score() {
+    async fn the_strategy_is_given_each_mixnodes_latest_one_hop_scores() {
+        let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
         let storage = NetworkMonitorStorage::in_memory().await;
         storage
-            .store_refresh(&[mixnode(1), mixnode(2)], FIXTURE_SEEN_AT)
+            .store_refresh(&[mixnode(1), mixnode(2), mixnode(3)], FIXTURE_SEEN_AT)
             .await
             .unwrap();
-        mixnode_liveness_scored(&storage, 1, 5, Duration::from_secs(30 * 60)).await;
-        mixnode_liveness_scored(&storage, 1, 10, Duration::from_secs(10 * 60)).await;
+        mixnode_liveness_scored(&storage, 1, 5, minutes(30)).await;
+        mixnode_liveness_scored(&storage, 1, 10, minutes(10)).await;
+        mixnode_stress_scored(&storage, 1, 10, minutes(180)).await;
+        mixnode_stress_scored(&storage, 1, 8, minutes(60)).await;
+        mixnode_stress_scored(&storage, 2, 6, minutes(60)).await;
 
         let strategy = RecordingStrategy::default();
         materialise(&storage, Box::new(strategy.clone())).await;
 
         assert_eq!(
             strategy.only_given().one_hop_scores,
-            HashMap::from([(1, 1.0)])
+            HashMap::from([
+                (
+                    1,
+                    OneHopScores {
+                        liveness: Some(1.0),
+                        stress: Some(0.8),
+                    }
+                ),
+                (
+                    2,
+                    OneHopScores {
+                        liveness: None,
+                        stress: Some(0.6),
+                    }
+                ),
+            ])
         );
     }
 

@@ -7,12 +7,19 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Turns test messages into each node's five-hop liveness.
 pub trait ScoringStrategy {
-    /// Scores test messages given in send order, with each node's most recent one-hop score where it has one; a node it cannot score is absent.
+    /// Scores test messages given in send order, with each node's most recent one-hop scores where it has any; a node it cannot score is absent.
     fn score(
         &self,
         test_messages: &[TestMessage],
-        one_hop_scores: &HashMap<NodeId, f64>,
+        one_hop_scores: &HashMap<NodeId, OneHopScores>,
     ) -> BTreeMap<NodeId, f64>;
+}
+
+/// A node's most recent one-hop scores, each where it has one.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OneHopScores {
+    pub liveness: Option<f64>,
+    pub stress: Option<f64>,
 }
 
 /// The performance monitor specification's rule: a lost message's blame goes to the nodes on it with the longest fail sequence.
@@ -24,7 +31,7 @@ impl ScoringStrategy for FailSequenceRule {
     fn score(
         &self,
         test_messages: &[TestMessage],
-        _one_hop_scores: &HashMap<NodeId, f64>,
+        _one_hop_scores: &HashMap<NodeId, OneHopScores>,
     ) -> BTreeMap<NodeId, f64> {
         FailSequenceCounts::over(test_messages).into_scores()
     }
@@ -156,7 +163,22 @@ mod tests {
 
     #[test]
     fn the_one_hop_scores_do_not_change_the_result() {
-        let one_hop_scores = HashMap::from([(1, 1.0), (5, 0.0)]);
+        let one_hop_scores = HashMap::from([
+            (
+                1,
+                OneHopScores {
+                    liveness: Some(1.0),
+                    stress: Some(1.0),
+                },
+            ),
+            (
+                5,
+                OneHopScores {
+                    liveness: Some(0.0),
+                    stress: None,
+                },
+            ),
+        ]);
         assert_eq!(
             FailSequenceRule.score(&worked_example(), &HashMap::new()),
             FailSequenceRule.score(&worked_example(), &one_hop_scores),

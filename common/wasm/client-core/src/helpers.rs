@@ -9,6 +9,7 @@ use nym_client_core::client::base_client::storage::helpers::set_active_gateway;
 use nym_client_core::client::base_client::storage::GatewaysDetailsStore;
 use nym_client_core::client::replies::reply_storage::browser_backend;
 use nym_client_core::config;
+use nym_client_core::config::AddressFamily;
 use nym_client_core::error::ClientCoreError;
 use nym_client_core::init::helpers::gateways_for_init;
 use nym_client_core::init::types::GatewaySelectionSpecification;
@@ -19,7 +20,6 @@ use nym_client_core::init::{
 use nym_gateway_client::client::config::Connection;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
-use nym_topology::node::AddressFamily;
 use nym_topology::wasm_helpers::WasmFriendlyNymTopology;
 use nym_topology::{EpochRewardedSet, NymTopology, RoutingNode};
 use nym_validator_client::client::IdentityKey;

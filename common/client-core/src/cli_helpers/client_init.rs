@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::cli_helpers::traits::{CliClient, CliClientConfig};
+use crate::config::AddressFamily;
 use crate::error::ClientCoreError;
 use crate::{
     client::{
@@ -17,9 +18,9 @@ use nym_crypto::asymmetric::ed25519;
 use nym_crypto::rng::os_rng;
 use nym_sphinx::addressing::Recipient;
 use nym_topology::NymTopology;
-use nym_topology::node::AddressFamily;
 use nym_validator_client::UserAgent;
 use std::path::PathBuf;
+use strum::VariantNames;
 use tracing::info;
 
 // we can suppress this warning (as suggested by linter itself) since we're only using it in our own code
@@ -32,6 +33,14 @@ pub trait InitialisableClient: CliClient {
     fn default_config_path(id: &str) -> PathBuf;
 
     fn construct_config(init_args: &Self::InitArgs) -> Self::Config;
+}
+
+/// Parses an address family; the help and the error list the permitted values.
+pub(crate) fn address_family_parser() -> impl clap::builder::TypedValueParser<Value = AddressFamily>
+{
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(AddressFamily::VARIANTS)
+        .try_map(|value| value.parse::<AddressFamily>())
 }
 
 #[derive(clap::Args, Debug, Clone)]
@@ -50,7 +59,7 @@ pub struct CommonClientInitArgs {
 
     /// IP address families to dial on the gateway: ipv4-only (the default), ipv4-and-ipv6 (IPv6
     /// first) or ipv6-only. Saved in the client configuration.
-    #[clap(long)]
+    #[clap(long, value_parser = address_family_parser())]
     pub address_family: Option<AddressFamily>,
 
     /// Specifies whether the new gateway should be determined based by latency as opposed to being chosen
@@ -243,4 +252,28 @@ where
         config,
         init_results,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[clap(long, value_parser = address_family_parser())]
+        address_family: Option<AddressFamily>,
+    }
+
+    #[test]
+    fn the_address_family_argument_lists_the_permitted_values() {
+        let parsed = Cli::try_parse_from(["cli", "--address-family", "ipv4-and-ipv6"]).unwrap();
+        assert_eq!(parsed.address_family, Some(AddressFamily::Ipv4AndIpv6));
+
+        let Err(err) = Cli::try_parse_from(["cli", "--address-family", "ipv6"]) else {
+            panic!("expected an error")
+        };
+        let err = err.to_string();
+        assert!(err.contains("ipv4-only, ipv4-and-ipv6, ipv6-only"), "{err}");
+    }
 }

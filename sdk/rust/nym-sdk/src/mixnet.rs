@@ -98,10 +98,10 @@ pub use native_client::MixnetClientSender;
 /// Secrets for [`StoragePaths::with_key_secret`].
 #[cfg(feature = "fs-storage")]
 pub use nym_client_core::client::key_manager::persistence::{KeySecret, Passphrase, RawKey};
+pub use nym_client_core::config::AddressFamily;
 /// Database key for [`StoragePaths::with_database_key`].
 #[cfg(feature = "fs-storage")]
 pub use nym_sqlcipher::DatabaseKey;
-pub use nym_topology::node::AddressFamily;
 #[cfg(feature = "fs-storage")]
 pub use paths::StoragePaths;
 pub use sink::{MixnetMessageSink, MixnetMessageSinkTranslator};

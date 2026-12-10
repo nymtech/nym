@@ -6835,6 +6835,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "si-scale",
+ "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -6861,8 +6862,9 @@ dependencies = [
  "nym-sphinx-addressing",
  "nym-sphinx-params",
  "nym-statistics-common",
- "nym-topology",
  "serde",
+ "serde_json",
+ "strum 0.28.0",
  "thiserror 2.0.21",
  "url",
 ]

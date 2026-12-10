@@ -1,0 +1,59 @@
+---
+# Runs first in every playbook that installs packages. A node that is still installing
+# updates (unattended-upgrades, apt-daily, or cloud-init on a first boot) holds the dpkg
+# lock, and apt then fails with "Could not get lock /var/lib/dpkg/lock-frontend".
+# This role waits for those processes, finishes a dpkg run that was interrupted, and makes
+# apt-get itself wait for the lock, which covers the setup scripts the roles run.
+
+- name: Wait for cloud-init to finish on a first boot
+  shell: |
+    command -v cloud-init >/dev/null 2>&1 || exit 0
+    timeout {{ apt_lock_timeout | int }} cloud-init status --wait >/dev/null 2>&1 || true
+  changed_when: false
+  check_mode: false
+  async: "{{ apt_lock_timeout | int + 60 }}"
+  poll: 10
+
+- name: Create the directory for the apt lock check
+  file:
+    path: /usr/local/lib/nym-ansible
+    state: directory
+    mode: "0755"
+
+- name: Copy the apt lock check
+  copy:
+    src: wait_for_apt_locks.py
+    dest: /usr/local/lib/nym-ansible/wait_for_apt_locks.py
+    mode: "0755"
+
+- name: Wait for other apt and dpkg processes to release the locks
+  command:
+    argv:
+      - "{{ ansible_facts.python.executable | default('/usr/bin/python3') }}"
+      - /usr/local/lib/nym-ansible/wait_for_apt_locks.py
+      - "{{ apt_lock_timeout | int }}"
+  register: apt_ready_locks
+  changed_when: false
+  async: "{{ apt_lock_timeout | int + 60 }}"
+  poll: 10
+  when: not ansible_check_mode
+
+# A dpkg run that was cut off (a reboot or a lost connection during an upgrade) leaves
+# packages unconfigured, and every later apt call fails with "dpkg was interrupted, you
+# must manually run 'dpkg --configure -a'". This is a no-op on a clean system.
+- name: Finish an interrupted dpkg run
+  command: dpkg --force-confdef --force-confold --configure -a
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: apt_ready_dpkg
+  changed_when: apt_ready_dpkg.stdout | length > 0
+  when: not ansible_check_mode
+
+- name: Make apt-get wait for the dpkg lock instead of failing
+  copy:
+    dest: /etc/apt/apt.conf.d/90nym-dpkg-lock-timeout
+    content: |
+      // Managed by the nym-node Ansible playbooks (roles/apt_ready).
+      // apt-get waits this many seconds for another apt or dpkg process instead of failing.
+      DPkg::Lock::Timeout "{{ apt_lock_timeout | int }}";
+    mode: "0644"

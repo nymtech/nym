@@ -15,6 +15,12 @@
   # restarting nym-node and running fstrim at the same moment.
   serial: "{{ maintenance_serial | default('25%') }}"
 
+  # The apt_cleanup role waits for the dpkg lock instead of failing on a node that is
+  # installing updates
+  module_defaults:
+    ansible.builtin.apt:
+      lock_timeout: "{{ apt_lock_timeout | default(1800) }}"
+
   pre_tasks:
     - name: Record disk usage before maintenance
       ansible.builtin.command: df -hP /

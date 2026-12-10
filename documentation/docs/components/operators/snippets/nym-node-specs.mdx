@@ -10,6 +10,10 @@ Tor community created a very helpful table called [*Good Bad ISPs*](https://comm
 
 **Update:** Nym community initiated an ISP table called [*Where to host your nym node?*](https://nym.com/docs/operators/community-counsel/isp-list), check it out and add your findings!
 
+**Operating system:** Install Ubuntu 26.04 LTS or Debian 13. Their OpenSSL 3.5 lets nginx on a gateway use [post-quantum key exchange](/operators/nodes/nym-node/configuration/post-quantum-tls). `nym-node` also runs on Ubuntu 22.04 and 24.04 and on Debian 12, without post-quantum key exchange. To move a node to a newer release, use the [operating system upgrade playbook](/operators/orchestration/ansible#upgrade-the-operating-system).
+
+**One node per server:** Run `nym-node` on a server or VM of its own. On a gateway, nginx serves the node's IP address certificate as the default site on port `80`, the HTTPS port (`8443` by default) and `9001`, so no other site on the same server can be the default there.
+
 <div>
   <Tabs items={[
     <><code>nym-node --mode entry-gateway</code> and <code>exit-gateway</code></>,
@@ -27,6 +31,7 @@ Tor community created a very helpful table called [*Good Bad ISPs*](https://comm
 | **Hardware**   | **Minimum Specification**          |
 | :---           | ---:                               |
 | Type of server | Dedicated or bare metal            |
+| Operating system | Ubuntu 26.04 LTS or Debian 13 |
 | CPU Cores      | 4                                  |
 | Memory         | 4-8 GB RAM                        |
 | Storage        | 80 GB NVMe                         |
@@ -40,6 +45,7 @@ Tor community created a very helpful table called [*Good Bad ISPs*](https://comm
 | **Hardware**   | **Minimum Specification**          |
 | :---           | ---:                               |
 | Type of server | VPS                                |
+| Operating system | Ubuntu 26.04 LTS or Debian 13 |
 | CPU Cores      | 4                                  |
 | Memory         | 8-16 GB RAM                        |
 | Storage        | 80 GB NVMe                         |
@@ -73,6 +79,7 @@ A model name like `QEMU Virtual CPU` or `Intel Xeon Processor (Skylake, IBRS, no
 | **Hardware**   | **Minimum Specification**                                    |
 | :---           | ---:                                                         |
 | Type of server | Dedicated or bare metal                                      |
+| Operating system | Ubuntu 26.04 LTS or Debian 13 |
 | CPU            | 2+ cores, **2.8 GHz base clock or above**, real CPU exposed  |
 | Memory         | 4 GB RAM                                                     |
 | Storage        | 20 GB                                                        |
@@ -86,6 +93,7 @@ A model name like `QEMU Virtual CPU` or `Intel Xeon Processor (Skylake, IBRS, no
 | **Hardware**   | **Minimum Specification**                                    |
 | :---           | ---:                                                         |
 | Type of server | VPS with **dedicated vCPU** (not shared)                     |
+| Operating system | Ubuntu 26.04 LTS or Debian 13 |
 | CPU            | 2+ cores, **2.8 GHz base clock or above**, real CPU exposed  |
 | Memory         | 4 GB RAM                                                     |
 | Storage        | 20 GB                                                        |

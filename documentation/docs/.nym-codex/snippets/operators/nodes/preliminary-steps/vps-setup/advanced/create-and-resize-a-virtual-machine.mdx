@@ -19,6 +19,11 @@ qemu-img resize /var/lib/libvirt/images/<VM_NAME>.img +<SIZE_IN_GB>G
 # qemu-img resize /var/lib/libvirt/images/ubuntu-1.img +100G
 ```
 
+- Find the OS name for `virt-install`. Use `ubuntu26.04` or `debian13` when the list shows it. A host's list can be older than the release: then use the newest Ubuntu entry it shows, for example `ubuntu25.10`:
+```bash
+virt-install --osinfo list | grep -E '^(ubuntu|debian)' | head -5
+```
+
 - Resize it from within it after `virt-install` command:
 ```bash
 virt-install \
@@ -49,7 +54,7 @@ virt-install \
 --network bridge=br0 \
 --graphics none \
 --console pty,target_type=serial \
---osinfo ubuntunoble \
+--osinfo ubuntu25.10 \
 --import
 ```
 </AccordionTemplate>

@@ -35,17 +35,16 @@ The coverage level is no longer a placeholder: the docs state the N1 condition (
 ## Review Focus
 
 1. During the transition, a TLS failure on `wss://` moves the client to its next entry, which can be `ws://`. Expected: the warning of Task 2 is logged for the `ws://` connection. This is the accepted downgrade risk of the transition (the design, phase 5, item 1).
-2. After Task 4, step 6, a TLS failure on `wss://<ip>` moves to `wss://<hostname>` when the client permits hostnames, and never to `ws://`. Test in Task 4 (`ws_entries_are_dropped_when_plain_ws_is_off`).
-3. A gateway registration stored before Task 4, with a `ws://` primary listener. Expected after Task 4: the client refuses it with a clear error and does not connect in plain text. Test in Task 4 (`stored_ws_listener_is_refused_when_plain_ws_is_off`).
+2. After Task 4, step 6, a TLS failure on `wss://<ip>` moves to `wss://<hostname>` when the client permits hostnames, and never to `ws://`. Test in Task 4 (`no_plain_ws_keeps_the_hostname_after_the_ip`).
+3. A gateway registration stored before Task 4, with a `ws://` primary listener. Expected after Task 4: the start and key refresh build their lists without `ws://` entries; when the gateway now announces WSS the client uses it, and otherwise it stops with `NoUsableListener` and does not connect in plain text. Test in Task 4 (`the_connect_list_has_no_ws_entry_when_plain_ws_is_off`, `a_stored_ws_only_registration_has_no_usable_listener`, `key_refresh_drops_stored_ws_entries_when_plain_ws_is_off`).
 4. A local or test network that has only `ws://` gateways. Expected: an explicit setting keeps it working after Task 4. Test in Task 4 (`plain_ws_can_be_enabled_explicitly`).
 5. A network where no gateway announces WSS. Expected: selection still returns a gateway while `allow_plain_ws` is true. Test in Task 3 (`selection_falls_back_to_all_gateways_without_any_wss`).
 
 ## File Structure
 
-- `common/client-libs/gateway-client/src/client/websockets.rs`: the warning, and skipping `ws://` entries when `allow_plain_ws` is false. Tests in `client/tests.rs`.
-- `common/client-libs/gateway-client/src/client/config.rs`, `common/client-libs/gateway-client/src/error.rs`: `allow_plain_ws`, the new error.
-- `common/client-core/config-types/src/lib.rs:512-525`: the user-facing setting.
-- `common/client-core/src/init/helpers.rs:316-343`: selection preference. `common/client-core/src/init/types.rs:39-89`: listener choice.
+- `common/client-libs/gateway-client/src/client/websockets.rs`: the warning (Task 2).
+- `common/client-core/config-types/src/lib.rs` (`GatewayConnection`): the user-facing setting `allow_plain_ws`.
+- `common/client-core/src/init/helpers.rs`: selection preference. `common/client-core/src/init/types.rs` (`listener_options`, `connect_listeners`) and `common/client-core/src/init/mod.rs` (registration and key refresh): listener choice.
 - `ansible/nym-node/roles/nym/defaults/main.yml`, `scripts/nym-node-setup/*`.
 - `documentation/docs/content/operators/changelog.mdx`: the advance notice (Task 8) and the upgrade guide (Task 6).
 - `documentation/docs/components/operators/snippets/ws-removal-*.mdx`: `ws-removal-changelog.mdx`, `ws-removal-upgrade-manual.mdx`, `ws-removal-upgrade-ansible.mdx` (Task 6), `ws-removal-timeline.mdx` (Task 7), `ws-removal-advance-notice.mdx` (Task 8).
@@ -111,49 +110,49 @@ git commit -m "client-core: prefer gateways that announce WSS"
 
 ### Task 4: Clients stop using `ws://`
 
+Changed on 2026-12-10: the first version of this task added a constant default, a `GatewayClientConfig` field, a new `nym-gateway-client` error and a parameter of the connect function. The phase 2 client builds and filters its listener lists in `nym-client-core` (`ListenerOptions`), and `nym-gateway-client` dials the list it gets, so this task changes only the place that builds `ListenerOptions`. It also reaches registration and key refresh, which the first version did not.
+
 **Files:**
-- Modify: `common/client-libs/gateway-client/src/client/config.rs:10-60`, `common/client-libs/gateway-client/src/error.rs:44-53`, `common/client-libs/gateway-client/src/client/websockets.rs`, `common/client-libs/gateway-client/src/client/mod.rs:200-212`
-- Modify: `common/client-core/config-types/src/lib.rs:512-525`, `common/client-core/src/client/base_client/mod.rs:575`, `common/client-core/src/init/types.rs:39-89`, `common/client-core/src/init/helpers.rs:316-343`
+- Modify: `common/client-core/config-types/src/lib.rs` (`GatewayConnection`), `common/client-core/src/init/types.rs` (`listener_options`, `connect_listeners`), `common/client-core/src/init/mod.rs` (gateway selection for a new registration, `refresh_gateway_keys`), `common/client-core/src/init/helpers.rs` (`filter_by_tls`), `common/client-core/src/client/base_client/mod.rs` (the connect list at start)
+- Modify: `common/client-core/src/cli_helpers/client_refresh_gateway_keys.rs`, `sdk/rust/nym-sdk/src/mixnet/client.rs`, `wasm/client/src/client.rs`, `nym-registration-client/src/builder/config.rs`
 
 **Interfaces:**
 - Produces:
-  - `pub const DEFAULT_ALLOW_PLAIN_WS: bool` in `nym_gateway_client::client::config`. This task adds it as `true` and the last step sets it to `false`.
-  - `Connection::allow_plain_ws: bool` on `GatewayClientConfig`, and `pub fn with_plain_ws(mut self, allow_plain_ws: bool) -> Self`.
-  - `GatewayClientError::PlainWsDisabled { address: String }`, message `the only listener of this gateway is ws:// ({address}), and ws:// is disabled. Choose a gateway that announces wss://`.
-  - `GatewayConnection::allow_plain_ws: bool` in `nym-client-core-config-types` (`#[serde(default = ...)]` returning `DEFAULT_ALLOW_PLAIN_WS`), passed to `with_plain_ws` at `base_client/mod.rs:575`.
-  - `connect_async_with_fallback` gains `allow_plain_ws: bool`. When false it skips list entries with scheme `ws`, also in a list read from storage; if none is left it returns `PlainWsDisabled`.
-  - `SelectedGateway::from_topology_node` gains `allow_plain_ws: bool`; when false it builds the phase 2 list without `ws://` entries, as for `must_use_tls`. `filter_by_tls` does the same, so a gateway without a WSS port is not selected as an entry gateway.
+  - `GatewayConnection::allow_plain_ws: bool` in `nym-client-core-config-types` (`debug.gateway_connection`). `Default` gives `true` in this task, and step 6 changes it to `false`. The struct has `#[serde(default)]`, so a config file without the field takes the default.
+  - `listener_options(must_use_tls, no_hostname, address_family, allow_plain_ws)`: `plain_ws` becomes `allow_plain_ws && !must_use_tls`. This is the one place that decides whether a list has `ws://` entries. Every path that builds `ListenerOptions` passes the setting: gateway selection for a new registration (`uniformly_random_gateway`, `choose_gateway_by_latency`, `filter_by_listeners`, `from_topology_node`), so registration dials no `ws://` entry; the connect list at start (`connect_listeners`); key refresh (`refresh_gateway_keys` through `apply_listener_rules`, and `cli_helpers/client_refresh_gateway_keys.rs`); the SDK, the wasm client and `nym-registration-client`. A stored list with `ws://` entries therefore loses them at start and at key refresh.
+  - `connect_listeners` gains `allow_plain_ws` next to `force_tls`.
+  - No new error type. A stored gateway that has no `wss://` entry left ends with `ClientCoreError::NoUsableListener` at start and at key refresh. Gateway selection ends with `NoWssGateways` or `UnsupportedWssProtocol`, as for `must_use_tls`. `filter_by_tls` uses `plain_ws` of the options, so a gateway without a WSS port is not selected as an entry gateway.
+  - `nym-gateway-client` does not change: it dials the list it gets. The network monitor route sessions (`nym-network-monitor-v3/nym-network-monitor-route-client/src/session.rs`) use the default value, as a default client does.
 
 - [ ] **Step 1: Confirm the coverage condition.** Step 6 needs N1: the coverage share of phase 4 shows 80% or more of entry gateways passing the IP address certificate check for 4 weeks in a row. The release date is not set; the changelog announces it before the release. Steps 2 to 5 can merge earlier: they add the setting with the default still `true`.
 
 - [ ] **Step 2: Write the failing tests.**
 
-`gateway-client/src/client/tests.rs`:
-- `stored_ws_listener_is_refused_when_plain_ws_is_off`: `primary` is a `ws://` counting gateway, config `.with_plain_ws(false)`; assert `Err(GatewayClientError::PlainWsDisabled { .. })` and counter 0.
-- `ws_entries_are_dropped_when_plain_ws_is_off`: list `wss://127.0.0.1:<closed>`, then a counting `ws://` gateway, `.with_plain_ws(false)`; assert `Err(NetworkConnectionFailed { .. })` and counter 0.
-- `wss_hostname_entry_still_follows_a_failed_wss_ip`: list `wss://127.0.0.1:<self-signed>`, then `wss://localhost:<fake gateway with a trusted test certificate>`, `.with_plain_ws(false)`; assert `Ok`. If the client has no hook to trust a test certificate, use a counting TLS server and assert its counter instead.
-- `plain_ws_can_be_enabled_explicitly`: `primary` `ws://` fake gateway, `.with_plain_ws(true)`; assert `Ok`.
-
 `client-core/src/init/types.rs`:
 - `no_plain_ws_drops_the_ws_entries`: hostless gateway that announces `wss_port`, default `address family`, `allow_plain_ws = false`; assert the list is exactly `wss://1.2.3.4:9001/`.
 - `no_plain_ws_rejects_a_ws_only_gateway`: assert `Err(ClientCoreError::UnsupportedWssProtocol { .. })`.
+- `no_plain_ws_keeps_the_hostname_after_the_ip`: gateway with a hostname, `allow_plain_ws = false`; assert the list is `wss://1.2.3.4:9001/`, `wss://gateway.example:9001/`.
+- `the_connect_list_has_no_ws_entry_when_plain_ws_is_off`: a stored list with `ws://` entries and a topology entry with a WSS port; assert `connect_listeners` returns only `wss://` entries.
+- `a_stored_ws_only_registration_has_no_usable_listener`: a stored list `ws://1.2.3.4:9000` and a topology entry without a WSS port; assert `connect_listeners` returns `None`, and the start maps it to `NoUsableListener`.
+- `key_refresh_drops_stored_ws_entries_when_plain_ws_is_off`: `apply_listener_rules` on a stored `wss://`, `ws://` list with `allow_plain_ws = false`; assert only the `wss://` entry is left.
+- `plain_ws_can_be_enabled_explicitly`: the same stored list and a topology entry without a WSS port, `allow_plain_ws = true`; assert the `ws://` entry is kept.
 
-`client-core/config-types/src/lib.rs`: `gateway_connection_without_allow_plain_ws_uses_the_default` (a TOML section with only `gateway_response_timeout` parses, and the field equals `DEFAULT_ALLOW_PLAIN_WS`).
+`client-core/config-types/src/lib.rs`: `gateway_connection_without_allow_plain_ws_uses_the_default` (a TOML section with only `gateway_response_timeout` parses, and the field equals the `Default` value).
 
-- [ ] **Step 3: Run them.** `cargo test -p nym-gateway-client -- plain_ws && cargo test -p nym-client-core -- no_plain_ws && cargo test -p nym-client-core-config-types -- allow_plain_ws`. Expected: compile errors.
+- [ ] **Step 3: Run them.** `cargo test -p nym-client-core -- plain_ws && cargo test -p nym-client-core-config-types -- allow_plain_ws`. Expected: compile errors.
 
-- [ ] **Step 4: Implement** with `DEFAULT_ALLOW_PLAIN_WS = true`. Update every caller of `from_topology_node` and `connect_async_with_fallback` the compiler reports (among them `nym-network-monitor-v3/nym-network-monitor-route-client/src/session.rs:70`, which passes the value from its own config).
+- [ ] **Step 4: Implement** with the default `true`. Update every caller of `listener_options` and `connect_listeners` that the compiler reports.
 
 - [ ] **Step 5: Run the tests, fmt, clippy, commit**
 
 ```bash
-cargo test -p nym-gateway-client -p nym-client-core -p nym-client-core-config-types
+cargo test -p nym-client-core -p nym-client-core-config-types
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
-git add common nym-network-monitor-v3 sdk
+git add common sdk wasm nym-registration-client
 git commit -m "clients: a setting that turns ws:// listeners off, on by default for now"
 ```
 
-- [ ] **Step 6: Flip the default,** in the release that the changelog announces, after the coverage condition of step 1 holds. Set `DEFAULT_ALLOW_PLAIN_WS` to `false`. Run `cargo test --workspace`; tests that use `ws://` fake gateways must set `.with_plain_ws(true)` explicitly, so fix each one the run reports. Local network configurations (`envs/local.env` users, the localnet orchestrator in `tools/internal/localnet-orchestrator`) set `allow_plain_ws = true` in the client config they generate.
+- [ ] **Step 6: Flip the default,** in the release that the changelog announces, after the coverage condition of step 1 holds. Set the `Default` of `allow_plain_ws` to `false`. Run `cargo test --workspace`; tests that build a list with `ws://` entries through `listener_options` must pass `allow_plain_ws = true` explicitly, so fix each one the run reports. Local network configurations (`envs/local.env` users, the localnet orchestrator in `tools/internal/localnet-orchestrator`) set `allow_plain_ws = true` in the client config they generate.
 
 ```bash
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace

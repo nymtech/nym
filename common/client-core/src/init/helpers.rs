@@ -193,18 +193,16 @@ async fn connect(endpoint: &str) -> Result<WsConn, ClientCoreError> {
 
 #[cfg(target_arch = "wasm32")]
 async fn connect(endpoint: &str) -> Result<WsConn, ClientCoreError> {
-    let mut stream =
-        JSWebsocket::new(endpoint).map_err(|_| ClientCoreError::GatewayJsConnectionFailure)?;
-    let failure = match wasmtimer::tokio::timeout(CONN_TIMEOUT, stream.wait_until_open()).await {
-        Ok(Ok(())) => return Ok(stream),
-        Ok(Err(_)) => ClientCoreError::GatewayJsConnectionFailure,
-        Err(_elapsed) => ClientCoreError::GatewayConnectionTimeout,
-    };
-    // dropping the socket does not close it, so a late open would leave it orphaned
-    if let Err(err) = stream.close(None, None).await {
-        debug!("could not close the websocket to {endpoint}: {err}");
-    }
-    Err(failure)
+    use nym_wasm_utils::websocket::OpenError;
+
+    JSWebsocket::open_with_timeout(endpoint, CONN_TIMEOUT)
+        .await
+        .map_err(|err| match err {
+            OpenError::TimedOut(_) => ClientCoreError::GatewayConnectionTimeout,
+            OpenError::Create(_) | OpenError::Failed(_) => {
+                ClientCoreError::GatewayJsConnectionFailure
+            }
+        })
 }
 
 /// Connects to the first listener of the list that answers.

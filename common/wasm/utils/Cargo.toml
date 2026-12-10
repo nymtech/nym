@@ -24,6 +24,8 @@ getrandom = { workspace = true, features = ["wasm_js"], optional = true }
 gloo-utils = { workspace = true }
 gloo-net = { workspace = true, features = ["websocket"], optional = true }
 #gloo-net = { workspace = truepath = "../../../../gloo/crates/net", features = ["websocket"], optional = true }
+thiserror = { workspace = true, optional = true }
+wasmtimer = { workspace = true, features = ["tokio"], optional = true }
 
 console_error_panic_hook = { workspace = true, optional = true }
 
@@ -40,7 +42,7 @@ optional = true
 [features]
 default = ["sleep"]
 sleep = ["web-sys", "web-sys/Window"]
-websocket = ["getrandom02", "getrandom", "tungstenite", "gloo-net"]
+websocket = ["getrandom02", "getrandom", "tungstenite", "gloo-net", "thiserror", "wasmtimer"]
 crypto = [
     "web-sys",
     "web-sys/Crypto",

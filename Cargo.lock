@@ -10087,9 +10087,11 @@ dependencies = [
  "gloo-net",
  "gloo-utils 0.3.0",
  "js-sys",
+ "thiserror 2.0.21",
  "tungstenite 0.30.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasmtimer",
  "web-sys",
 ]
 

@@ -10,6 +10,7 @@ use std::fmt::{self, Formatter};
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 use tungstenite::{Error as WsError, Message as WsMessage}; // use tungstenite Message and Error types for easier compatibility with `ClientHandshake`
 
 // Unfortunately this can't be cleanly done with TryFrom/TryInto traits as both are foreign types
@@ -38,15 +39,17 @@ fn try_from_tungstenite_message(msg: WsMessage) -> Result<gloo_net::websocket::M
     }
 }
 
-/// Whether the page or worker that runs this code was loaded over HTTPS. A browser blocks a plain
-/// `ws://` connection from such a page. Outside a browser (no `location`) this is `false`.
-pub fn page_is_https() -> bool {
-    let global = js_sys::global();
-    js_sys::Reflect::get(&global, &"location".into())
-        .and_then(|location| js_sys::Reflect::get(&location, &"protocol".into()))
-        .ok()
-        .and_then(|protocol| protocol.as_string())
-        .is_some_and(|protocol| protocol == "https:")
+/// Why a socket did not open.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error("could not create the websocket: {0}")]
+    Create(JsError),
+
+    #[error("the websocket did not open: {0}")]
+    Failed(WsError),
+
+    #[error("timed out after {0:?}")]
+    TimedOut(Duration),
 }
 
 // Safety: when compiled to wasm32 everything is going to be running on a single thread and so there
@@ -70,6 +73,22 @@ impl JSWebsocket {
         let inner = WebSocket::open(url)?;
         console_log!("Opening websocket to {:?}", url);
         Ok(JSWebsocket { inner })
+    }
+
+    /// Opens a socket to `url` and waits at most `limit` for it to open. A browser has no connect
+    /// limit for a WebSocket, so without the wait a silent host would never count as failed.
+    pub async fn open_with_timeout(url: &str, limit: Duration) -> Result<Self, OpenError> {
+        let mut socket = Self::new(url).map_err(OpenError::Create)?;
+        let failure = match wasmtimer::tokio::timeout(limit, socket.wait_until_open()).await {
+            Ok(Ok(())) => return Ok(socket),
+            Ok(Err(err)) => OpenError::Failed(err),
+            Err(_elapsed) => OpenError::TimedOut(limit),
+        };
+        // dropping the socket does not close it, so a late open would leave it orphaned
+        if let Err(err) = socket.close(None, None).await {
+            console_log!("could not close the websocket to {url}: {err}");
+        }
+        Err(failure)
     }
 
     /// Waits for the open event or the error event of the socket.

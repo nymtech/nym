@@ -14,8 +14,11 @@
   assert:
     that: nginx_https_port | int == 8443
     fail_msg: >-
-      nginx_https_port is {{ nginx_https_port }}. The node HTTPS site is on 8443 on every node;
-      remove nginx_https_port from the inventory and group_vars.
+      nginx_https_port is {{ nginx_https_port }}, but the node HTTPS site is on 8443 on every node.
+      Remove the nginx_https_port line from playbooks/group_vars/all.yml (earlier versions of that
+      file set it to 443 on most nodes), and any nginx_https_port value in your inventory, host_vars
+      or -e options. See "Post-Quantum TLS Upgrade Guide" at
+      https://nym.com/docs/operators/changelog#post-quantum-tls-upgrade-guide
     quiet: true
 
 # the nym role opens the same port, but an upgrade with -t nginx does not run it. Only on the

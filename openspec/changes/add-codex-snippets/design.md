@@ -155,7 +155,7 @@ No committed file and no record holds the source commit. The push job writes it 
 
 The push job runs the extractor at the merged commit, builds the records, and writes the commit to `snippets/<repo>/manifest.json`. It replaces `snippets/<repo>/` in codex with the snippet files, the records, and the link map, and `openspec/<repo>/specs/` with the repository's OpenSpec specifications as they are. It writes no other path: codex holds no pages (D20). Git computes the diff. An append-only push leaves deleted and renamed snippets behind.
 
-Records in codex are JSON Lines: `prose.jsonl`, `code.jsonl`, `diagram.jsonl`, `model.jsonl`, one record on each line, sorted by id. A changed snippet is a one-line diff, and `JSON.parse` on each line is the whole loader. Limit: one file holds all prose for a repository, a few megabytes at the present size. Split by top-level directory if a file passes about 20 MB.
+Records in codex are JSON Lines: `prose.jsonl`, `code.jsonl`, `diagram.jsonl`, `model.jsonl`, one record on each line, sorted by id. The push writes no requirement records: codex derives them from the pushed specifications (D20). A changed snippet is a one-line diff, and `JSON.parse` on each line is the whole loader. Limit: one file holds all prose for a repository, a few megabytes at the present size. Split by top-level directory if a file passes about 20 MB.
 
 Before it pushes, the job reads `.github/snippet-owners.json` from the codex default branch. It stops with no push when its repository is not on that file as public (D11). So records of a repository that is not public never reach codex, not even on a branch. The job then pushes a branch in codex and merges it when the codex checks pass (D20). It opens no pull request, because GitHub keeps the `refs/pull/*` ref of a pull request after its branch is deleted. When the checks fail, the job deletes the branch. A record with a wrong id prefix, an edge to an id that no repository provides, or a path outside the pusher's directory fails the checks, so a broken push does not reach the default branch.
 
@@ -217,7 +217,11 @@ The Nym network pages name 1,085 distinct source paths in 2,300 places. The reco
 
 A statement is one normative unit with a stable id: an OpenSpec requirement block, or one cell of the threat-model comparison matrix. Its record carries `level` (the strongest RFC 2119 keyword) and `status` (`approved` or `enforced`) in `meta`. Each statement starts as `approved`. A person promotes one to `enforced` with an explicit list in `.nym-codex/manifest.json`. This follows the Cloudflare engineering-standards system, which extracts MUST and SHOULD statements with stable slugs and blocks merges only on enforced ones.
 
-The unit is the requirement block and not each sentence. An OpenSpec requirement block already has a title, which gives a stable slug, and scenarios that test it. A split at each sentence needs an id for each sentence. A new sentence then moves the ids of the sentences after it.
+The unit is the requirement block and not each sentence. An OpenSpec requirement block already has a title and scenarios that test it. A split at each sentence needs an id for each sentence. A new sentence then moves the ids of the sentences after it.
+
+Each requirement title starts with a number: `NYM-REQ-NNNNN` in this repository, `NYM-VPN-REQ-NNNNN` in `nym-vpn-client`. The record id is `<repo>/openspec/<number>`, so a title edit or a move to another spec keeps the id. A lock file in each producer (`openspec/ids.lock.json`) holds the highest number given. A number is given once: a deleted requirement retires its number, and no requirement takes it again. A check fails on a number that two requirements share, or that is above the lock. The scheme and its check come from the NymVPN specifications (`openspec/scripts/check_ids.py`). The design rejects the slug of the title as the id, because a wording change then changes the id.
+
+Each block states one claim: one condition and the behaviour it requires. Several MUST clauses that describe one action are one claim. The author splits a block that states more than one claim in the producer's `spec.md`, through an OpenSpec change: `MODIFIED` for the part that keeps the number, `ADDED` for the rest, each with the next number from the lock file. No tool splits a block, because a split by sentence moves the ids, and a tool cannot count claims. The codex check on a push branch warns on a block whose body holds 4 or more RFC 2119 keywords, or whose title holds " and ". The warning names the block id and the producer path. It does not fail the push. The enforced list stays in the producer's `.nym-codex/manifest.json`, and the push job copies it into `snippets/<repo>/manifest.json`.
 
 Agents read statements before full text: a search returns statement records, and `get_section` returns the full requirement. This needs no new MCP tool.
 
@@ -231,7 +235,7 @@ The generator writes the pages of each view as Markdown files under `views/<view
 
 The generator uses three levels of text, and each level only where the one before it cannot do the job: deterministic selection and rendering, template sentences from record fields, and prompted prose. Prompted prose has four rules. The prompt is in the viewpoint, in git. The output is a prose record with `meta.generated` (the viewpoint, the hash of its prompt, the input ids, and their hashes). The generator makes it again when an input hash or the prompt hash changes, and the archive keeps the records in git so that a person reviews each new version once. A section with no input states that the corpus has no evidence, and the generator writes no text for it.
 
-Each input of a view in codex is a public record. The codex checks fail on a view or a generated record whose `meta.generated` names an input id that no public `snippets/*/` provides. The first viewpoint is TBD(Max) (P27). Who runs the generator, and where its code lives, is decided with it. Its measure is a regeneration test: generate a view that matches one hand-made audit page, and compare the claims, specs, and links in each, and the share that levels 0 and 1 make.
+Each input of a view in codex is a public record. The codex checks fail on a view or a generated record whose `meta.generated` names an input id that no public `snippets/*/` provides. The first viewpoint is the per-spec face (decided 2026-12-10): one page for each OpenSpec specification, for an engineer, a reviewer, or an agent that explains code. A page holds a prompted introduction, the requirements in order with their scenarios, the code that realises each requirement, and the linked specifications. An assurance viewpoint for auditors comes after requirement linkage (task 6e.3). Who runs the generator, where its code lives, and the site that renders it are TBD(Max) (P27). Its measure is a regeneration test: generate the page of a specification whose component has a hand-made narrative page (the network monitor, the Node Status API, the gateway probe), and compare the claims, specs, and links in each, and the share that levels 0 and 1 make.
 
 The design rejects views written by an agent from a free prompt at each build. Such text has no provenance, changes with no input change, and needs a new review each time.
 
@@ -358,7 +362,7 @@ These are the ones that change this design when an owner fills them.
 | TBD(stage 0 owner): the baseline numbers | D4e and D13. |
 | TBD(Max): the facet vocabulary (P10), apart from the Diataxis type, which D17 decides | D16. Candidates come from the hand-made audit blocks. |
 | TBD(Max): the first-section `title` check against a second site (P26) | D4. The check blocks reuse of a first-section snippet on a page with a different title. |
-| TBD(Max): the first viewpoint, the site that renders it, and who runs the generator (P27) | D16. |
+| TBD(Max): the site that renders the first viewpoint, and who runs the generator (P27). The viewpoint is the per-spec face | D16. |
 | TBD(Max): the owner of the placeholder list (P28). Task 9.4 chooses the name for each value with more than one. The rest of P28 is decided | D17. |
 
 ## Risks
@@ -410,11 +414,12 @@ codex holds data that producers push to and readers read from. It has no site bu
 
 ```
 snippets/<repo>/
-  manifest.json                                  repo, github, the source commit
+  manifest.json                                  repo, github, the source commit, the enforced list
   prose.jsonl code.jsonl diagram.jsonl model.jsonl   the records; the edges are in refs
   pages.json                                     snippet id to page path and anchor on the producer's site
   **/<name>.mdx | <name>.mmd                     the snippet files, for a site that imports them
 openspec/<repo>/specs/<spec>/spec.md             the producer's OpenSpec specifications, as they are
+records/<repo>/openspec.jsonl                    derived in codex: one record for each requirement block
 viewpoints/<viewpoint>.json                      stakeholder, concerns, selections, template (D16)
 views/<viewpoint>/**/<page>.md                   generated views (D16)
 .github/snippet-owners.json                      each owned path, its owner, and visibility: public
@@ -426,18 +431,22 @@ codex holds no pages. A split page is part of the site that shows it: the pages 
 
 The two kinds of specification take different forms. An OpenSpec specification is normative, and each requirement is already a named unit, so the specification stays one file and an adapter derives one record for each requirement (task 7.1). A specification page is descriptive prose, so it becomes snippets, with citations in place of its code fences. The rule is the same for each producer.
 
+codex derives the requirement records. A codex job reads `openspec/<repo>/specs/` and writes `records/<repo>/openspec.jsonl` with the extractor in the retrieval-indexer package, so codex and the readers run one copy. It reads `enforced` from `snippets/<repo>/manifest.json`. No producer writes under `records/`. The push stops writing requirement records into `prose.jsonl` once this job runs (task 7.8).
+
 Checks replace the site build. On each push branch and on the default branch, codex CI checks that:
 
 | Check | Fails on |
 |---|---|
 | Owned paths | A push that changes a path that `snippet-owners.json` does not give to the pusher |
 | Public repository | A push from a repository that is not on `snippet-owners.json` as public, or a branch, path, or manifest that names a repository other than the credential's (D11) |
-| View inputs | A view or a generated record with an input id that no public `snippets/*/` provides (D16) |
+| View inputs | A view or a generated record with an input id that no public `snippets/*/` or `records/*/` provides (D16) |
 | Records | A line that is not a record of its file's kind, or an id that does not start with `<repo>/` |
-| Edges | An edge to an id that no `snippets/*/` provides (task 6c.3) |
+| Edges | An edge to an id that no `snippets/*/` or `records/*/` provides (task 6c.3) |
 | Link map | A `pages.json` entry for an id with no record |
 | Manifest | A manifest with no source commit |
 | Specifications | An `openspec/<repo>/specs/<spec>/spec.md` with no `## Requirements` section or no `### Requirement:` block |
+| Derived records | A `records/<repo>/openspec.jsonl` that differs from a fresh run of the extractor on `openspec/<repo>/specs/` |
+| Claim count (warning) | A requirement block with 4 or more RFC 2119 keywords, or " and " in its title (D15). It reports and does not fail |
 
 The checks are a small toolchain with no app. The design rejects a codex site next to the archive. Such a site is a second rendering of content that the docs site already shows, and a site build is a weak check of data: it fails on a missing import, but it passes a record with a wrong id prefix or an edge to nothing.
 

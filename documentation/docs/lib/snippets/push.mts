@@ -5,8 +5,8 @@
 //
 // Writes `snippets/<repo>/`: the snippet files, {prose,code,diagram,model}.jsonl,
 // pages.json (each snippet id to its page and anchor on the docs site) and
-// manifest.json with the source commit. Writes `openspec/<repo>/specs/`: each
-// `openspec/specs/<spec>/spec.md` as it is. Each target is replaced in full, so
+// manifest.json with the source commit and the enforced list. Writes
+// `openspec/<repo>/specs/`: each `openspec/specs/<spec>/spec.md` as it is. Each target is replaced in full, so
 // a deleted or renamed snippet or specification leaves codex. codex holds no
 // pages, so the push writes nothing else.
 
@@ -85,7 +85,7 @@ async function main(argv: string[]): Promise<void> {
   const links = Object.fromEntries([...pageLinks(repo, 'docs')].sort(([a], [b]) => (a < b ? -1 : 1)));
   fs.writeFileSync(path.join(snippetsOut, 'pages.json'), `${JSON.stringify(links, null, 2)}\n`);
   const commit = git(repo.root, 'rev-parse', 'HEAD');
-  fs.writeFileSync(path.join(snippetsOut, 'manifest.json'), `${JSON.stringify({ repo: repo.repo, github: repo.manifest.github, commit }, null, 2)}\n`);
+  fs.writeFileSync(path.join(snippetsOut, 'manifest.json'), `${JSON.stringify({ repo: repo.repo, github: repo.manifest.github, commit, enforced: repo.manifest.enforced ?? [] }, null, 2)}\n`);
 
   // openspec/<repo>/specs/: replaced in full.
   const specsOut = path.join(target, 'openspec', repo.repo, 'specs');

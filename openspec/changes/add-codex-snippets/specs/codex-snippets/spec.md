@@ -242,7 +242,7 @@ The source repository SHALL commit no extracted code body and no other generated
 
 ### Requirement: The push replaces the repository's paths in codex
 
-On merge to the branch that the push follows (`develop` for the pilot; P18 can change it to release tags), a job SHALL build the records at the merged commit. The job SHALL write that commit to `snippets/<repo>/manifest.json`. The job SHALL replace `snippets/<repo>/` in codex in full, with the snippet files, the records, and a link map, `snippets/<repo>/pages.json`, from snippet id to page path and anchor, from the import lines of the pages of the repository's docs site. The job SHALL replace `openspec/<repo>/specs/` in codex in full, with each `openspec/specs/<spec>/spec.md` of the repository as it is. The job SHALL write no other path in codex. Before it pushes, the job SHALL read `.github/snippet-owners.json` from the codex default branch, and SHALL stop with no push when its repository is not on it as public. The job SHALL open no pull request in codex. The job SHALL merge its branch only when the codex checks pass, and SHALL delete the branch when they fail. Two runs SHALL NOT overlap. A run SHALL stop when the commit in the codex manifest is not an ancestor of the commit it pushes.
+On merge to the branch that the push follows (`develop` for the pilot; P18 can change it to release tags), a job SHALL build the records at the merged commit. The job SHALL write that commit, and the enforced list of `.nym-codex/manifest.json`, to `snippets/<repo>/manifest.json`. The job SHALL replace `snippets/<repo>/` in codex in full, with the snippet files, the records, and a link map, `snippets/<repo>/pages.json`, from snippet id to page path and anchor, from the import lines of the pages of the repository's docs site. The job SHALL replace `openspec/<repo>/specs/` in codex in full, with each `openspec/specs/<spec>/spec.md` of the repository as it is. The job SHALL write no other path in codex. Before it pushes, the job SHALL read `.github/snippet-owners.json` from the codex default branch, and SHALL stop with no push when its repository is not on it as public. The job SHALL open no pull request in codex. The job SHALL merge its branch only when the codex checks pass, and SHALL delete the branch when they fail. Two runs SHALL NOT overlap. A run SHALL stop when the commit in the codex manifest is not an ancestor of the commit it pushes.
 
 #### Scenario: A deleted snippet leaves codex
 
@@ -351,7 +351,7 @@ The tools SHALL check that each repository path in inline code in a prose body e
 
 ### Requirement: A statement has a level and a status
 
-The OpenSpec adapter SHALL emit one record for each requirement block, with the id `<repo>/openspec/<spec>/<slug of the requirement title>`. The threat-model adapter SHALL emit one record for each cell of the comparison matrix. Each such statement record SHALL have `meta.level` and `meta.status`. `meta.level` SHALL be the strongest RFC 2119 keyword in the statement, or absent for a threat-model claim. `meta.status` SHALL be `enforced` when the id is on the enforced list in `.nym-codex/manifest.json`, and `approved` in all other cases. The adapter SHALL fail when two requirements in one spec give one slug.
+The OpenSpec adapter SHALL emit one record for each requirement block, with the id `<repo>/openspec/<number>`, where the number is the requirement number at the start of its title. The threat-model adapter SHALL emit one record for each cell of the comparison matrix. Each such statement record SHALL have `meta.level` and `meta.status`. `meta.level` SHALL be the strongest RFC 2119 keyword in the statement, or absent for a threat-model claim. `meta.status` SHALL be `enforced` when the id is on the enforced list in `.nym-codex/manifest.json`, and `approved` in all other cases. The adapter SHALL fail on a requirement title with no number, and on a number that two requirements share.
 
 #### Scenario: A new requirement
 
@@ -362,6 +362,47 @@ The OpenSpec adapter SHALL emit one record for each requirement block, with the 
 
 - **WHEN** a person adds a statement id to the enforced list
 - **THEN** the record of that statement has `status` `enforced`, and no other record changes
+
+### Requirement: Each requirement block states one claim
+
+An author SHALL write each OpenSpec requirement block as one claim: one condition and the behaviour it requires. An author SHALL split a block that states more than one claim in the producer's `spec.md`, through an OpenSpec change that keeps the number on one part (`MODIFIED`) and adds the others (`ADDED`), each with the next number from the lock file. No tool SHALL split a block.
+
+#### Scenario: A block with two claims is split
+
+- **WHEN** an author splits a requirement block that states two claims
+- **THEN** the OpenSpec change holds the block that keeps the number as `MODIFIED`, and the second claim as `ADDED` with a new number, its own title and its own scenarios
+
+### Requirement: A requirement number is given once
+
+Each producer SHALL keep the highest requirement number it has given in `openspec/ids.lock.json`. A new requirement SHALL take the next number. A number SHALL NOT be given again after its requirement is deleted. A check SHALL fail on a number that two requirements share, and on a number above the lock.
+
+#### Scenario: A deleted requirement
+
+- **WHEN** a change deletes requirement `NYM-REQ-00042`
+- **THEN** no later requirement takes `NYM-REQ-00042`
+
+### Requirement: codex derives the requirement records
+
+A codex job SHALL derive `records/<repo>/openspec.jsonl` from `openspec/<repo>/specs/` with the OpenSpec extractor of the retrieval-indexer package. It SHALL read `meta.status` from the enforced list in `snippets/<repo>/manifest.json`. A codex check SHALL fail when the committed file differs from a fresh run of the extractor.
+
+#### Scenario: A push changes a specification
+
+- **WHEN** a push changes `openspec/<repo>/specs/<spec>/spec.md`
+- **THEN** `records/<repo>/openspec.jsonl` holds one record for each requirement block of the new file
+
+#### Scenario: A hand edit of the derived file
+
+- **WHEN** a commit changes `records/<repo>/openspec.jsonl` and no specification
+- **THEN** the derived-records check fails
+
+### Requirement: codex warns on a requirement block that may state more than one claim
+
+A codex check SHALL report each requirement block whose body, scenarios left out, holds 4 or more RFC 2119 keywords, or whose title holds " and ". The report SHALL name the block id and the producer path. The check SHALL NOT fail the push.
+
+#### Scenario: A long block
+
+- **WHEN** a push holds a requirement block with 6 RFC 2119 keywords
+- **THEN** the check reports the block id and its spec path, and the push merges
 
 ### Requirement: A link names a snippet id
 

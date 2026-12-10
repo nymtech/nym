@@ -145,7 +145,7 @@ Task sections and the stages in `design.md` do not share numbers. Task ids stay 
 ## 8. First viewpoint
 
 - [ ] 8.1 Decide the facet vocabulary (P10) as closed lists. Start from the facets of the hand-made audit blocks. TBD(Max)
-- [ ] 8.2 Decide the first viewpoint, its owner, the site that renders it, and who runs the generator (P27). TBD(Max)
+- [ ] 8.2 Decide the first viewpoint, its owner, the site that renders it, and who runs the generator (P27). Status 2026-12-10: the first viewpoint is the per-spec face (D16). The owner, the site and who runs the generator: TBD(Max)
 - [ ] 8.3 Write the viewpoint file format and its validation: stakeholder, concerns, pages with selections, edge traversals, coverage sections, and generated sections
 - [ ] 8.4 Write the generator: read viewpoint files, records, and the link map. Write the pages of each view as Markdown files under `views/<viewpoint>/` in the archive (D16). Set each heading from the template
 - [ ] 8.5 Generated prose: store each output as a prose record with `meta.generated` (viewpoint, prompt hash, input ids, input hashes). Generate again on an input hash change or a prompt hash change. Write "no evidence in the corpus" for a section with no input
@@ -205,6 +205,12 @@ D18 gives the design. Step 1 is `content/network/` and `content/developers/`. St
 - [ ] 7.3 Remove the untracked copy of the codex site at `nym/codex/` after the user confirms that nobody needs it
 - [ ] 7.4 Update the codex README "Structure" section with the archive layout of D20, the owned paths, the checks, and how a reader pins a commit (D21)
 - [ ] 7.5 Remove the aspect and aspect_review fields (descoped 2026-10-21): dropped from the record type, the adapters, split, the 1161 snippet frontmatters, and the specs.
+- [ ] 7.6 Move the OpenSpec extractor (`lib/snippets/openspec.mts`) into the retrieval-indexer package, so codex and the readers run one copy (D20)
+- [ ] 7.7 In codex: a job that derives `records/<repo>/openspec.jsonl` from `openspec/<repo>/specs/` with the package extractor, the derived-records check, and the claim-count warning (D15, D20)
+- [ ] 7.8 After 7.7 runs in codex: the push stops writing requirement records into `snippets/<repo>/prose.jsonl` (D8)
+- [x] 7.9 The push copies the enforced list of `.nym-codex/manifest.json` into `snippets/<repo>/manifest.json` (D15). The codex manifest check accepts extra keys
+- [ ] 7.10 Number the requirements of this repository: `NYM-REQ-NNNNN` at the start of each title, in spec order, once, with `openspec/ids.lock.json` and the id check from the NymVPN specifications (`openspec/scripts/check_ids.py`) (D15)
+- [ ] 7.11 The extractor takes the number as the id (`<repo>/openspec/<number>`), and fails on a title with no number. Rekey the edges and the enforced list that name slug ids
 
 
 ## 11. Tools in TypeScript (design D19)

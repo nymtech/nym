@@ -217,6 +217,7 @@ pub struct MixnetV14 {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct NyxV14 {
     pub nyxd_websocket_url: Url,
 

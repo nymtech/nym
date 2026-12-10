@@ -25,7 +25,7 @@
 
 - name: Set the nginx sites
   set_fact:
-    ip_cert_addresses: "{{ [public_ip] + ([public_ipv6] if (public_ipv6 | default('') | length > 0) else []) }}"
+    ip_cert_addresses: "{{ [public_ip] + ([public_ipv6_canonical | default(public_ipv6)] if (public_ipv6 | default('') | length > 0) else []) }}"
     nginx_ip_site:
       name: nym-ip
       ssl_name: nym-ip-ssl

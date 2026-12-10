@@ -8,7 +8,9 @@
       lock_timeout: 300
 
   # lego compares addresses as strings with the certificate, which holds the canonical form.
-  # Another notation of the same IPv6 address makes each timer run order a new certificate
+  # Another notation of the same IPv6 address makes each timer run order a new certificate.
+  # The roles read public_ipv6_canonical: a value from -e has the highest precedence, so
+  # set_fact cannot replace public_ipv6 itself
   pre_tasks:
     - name: Write the public IPv6 address in canonical form
       command:
@@ -17,7 +19,7 @@
           - -c
           - "import ipaddress, sys; print(ipaddress.ip_address(sys.argv[1]))"
           - "{{ public_ipv6 }}"
-      register: public_ipv6_canonical
+      register: public_ipv6_parsed
       changed_when: false
       check_mode: false
       when: public_ipv6 | default('') | length > 0
@@ -25,7 +27,7 @@
 
     - name: Set the public IPv6 address
       set_fact:
-        public_ipv6: "{{ public_ipv6_canonical.stdout }}"
+        public_ipv6_canonical: "{{ public_ipv6_parsed.stdout }}"
       when: public_ipv6 | default('') | length > 0
       tags: always
 

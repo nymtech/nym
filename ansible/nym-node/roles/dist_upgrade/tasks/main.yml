@@ -1,0 +1,108 @@
+---
+# Upgrades the operating system by one release per run:
+#   Ubuntu 22.04 -> 24.04 -> 26.04 (do-release-upgrade, LTS to LTS)
+#   Debian 12 -> 13 (sources moved from bookworm to trixie, then apt full-upgrade)
+# Ubuntu 26.04 and Debian 13 ship OpenSSL 3.5, which nginx needs for ML-KEM key exchange.
+
+- name: Choose the upgrade for this node
+  set_fact:
+    dist_upgrade_from: "{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+    dist_upgrade_path: >-
+      {%- if ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version is version('26.04', '>=') -%}done
+      {%- elif ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version in ['22.04', '24.04'] -%}ubuntu
+      {%- elif ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version | int >= 13 -%}done
+      {%- elif ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version == '12' -%}debian
+      {%- else -%}unsupported{%- endif -%}
+    dist_upgrade_to: >-
+      {{ {'22.04': 'Ubuntu 24.04', '24.04': 'Ubuntu 26.04'}.get(ansible_facts.distribution_version, '')
+         if ansible_facts.distribution == 'Ubuntu' else 'Debian 13' }}
+    dist_upgrade_root_free_mb: >-
+      {{ ((ansible_facts.mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first | default(0)) / 1048576) | int }}
+    dist_upgrade_container: >-
+      {{ ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['lxc', 'openvz', 'docker', 'podman', 'container', 'systemd-nspawn', 'containerd'] }}
+
+# Why this node can't be upgraded, or an empty string
+- name: Check whether the node can be upgraded
+  set_fact:
+    dist_upgrade_blocker: >-
+      {%- if dist_upgrade_path == 'unsupported' -%}
+      it runs {{ dist_upgrade_from }}. This playbook upgrades Ubuntu 22.04 and 24.04 LTS (to 26.04, one release per run) and Debian 12 (to 13). Upgrade it by hand, or reinstall it with Ubuntu 26.04 or Debian 13.
+      {%- elif dist_upgrade_container | bool and not (dist_upgrade_allow_container | bool) -%}
+      it is a container ({{ ansible_facts.virtualization_type }}). It runs on the host's kernel, which this upgrade does not replace and which can be too old for {{ dist_upgrade_to }}. Set dist_upgrade_allow_container=true for this node only if the host kernel is recent enough.
+      {%- elif dist_upgrade_root_free_mb | int < dist_upgrade_min_free_mb | int -%}
+      it has {{ dist_upgrade_root_free_mb }} MiB free on /, and the upgrade needs {{ dist_upgrade_min_free_mb }} MiB. Free space first, for example with system-maintenance.yml.
+      {%- endif -%}
+
+- name: Report the plan
+  debug:
+    msg: >-
+      {%- if dist_upgrade_path == 'done' -%}
+      {{ inventory_hostname }} runs {{ dist_upgrade_from }}: no upgrade needed.
+      {%- elif dist_upgrade_blocker | default("", true) | length > 0 -%}
+      {{ inventory_hostname }} can't be upgraded: {{ dist_upgrade_blocker }}
+      {%- else -%}
+      {{ inventory_hostname }}: {{ dist_upgrade_from }} -> {{ dist_upgrade_to }} ({{ dist_upgrade_root_free_mb }} MiB free on /).
+      {{ 'Starting.' if (dist_upgrade_confirm | bool) else 'Nothing changed. Run again with -e dist_upgrade_confirm=true to upgrade.' }}
+      {%- endif -%}
+
+- name: Stop when the node can't be upgraded
+  fail:
+    msg: "{{ inventory_hostname }} can't be upgraded: {{ dist_upgrade_blocker }}"
+  when:
+    - dist_upgrade_confirm | bool
+    - dist_upgrade_path != 'done'
+    - dist_upgrade_blocker | default("", true) | length > 0
+
+- name: End here without confirmation, or when there is nothing to upgrade
+  meta: end_host
+  when: >-
+    not (dist_upgrade_confirm | bool)
+    or dist_upgrade_path == 'done'
+    or dist_upgrade_blocker | default("", true) | length > 0
+
+- name: Back up the node configuration and keys
+  import_tasks: backup.yml
+
+- name: Wait for the package locks and finish an interrupted dpkg run
+  include_role:
+    name: apt_ready
+
+# Both distributions upgrade from a current system: do-release-upgrade refuses to start
+# with pending updates or a pending reboot, and Debian's release notes ask for it
+- name: Bring the current release up to date
+  apt:
+    update_cache: true
+    upgrade: dist
+  environment: "{{ dist_upgrade_env }}"
+  async: "{{ dist_upgrade_timeout | int }}"
+  poll: 30
+
+- name: Check whether the updates need a reboot
+  stat:
+    path: /var/run/reboot-required
+  register: dist_upgrade_reboot_required
+
+- name: Reboot to finish the updates
+  reboot:
+    msg: "Rebooting to finish the updates before the upgrade to {{ dist_upgrade_to }}"
+    reboot_timeout: "{{ dist_upgrade_reboot_timeout | int }}"
+  when: dist_upgrade_reboot_required.stat.exists
+  tags: reboot
+
+- name: Upgrade the Ubuntu release
+  include_tasks: ubuntu.yml
+  when: dist_upgrade_path == 'ubuntu'
+
+- name: Upgrade the Debian release
+  include_tasks: debian.yml
+  when: dist_upgrade_path == 'debian'
+
+- name: Reboot into the new release
+  reboot:
+    msg: "Rebooting into {{ dist_upgrade_to }}"
+    reboot_timeout: "{{ dist_upgrade_reboot_timeout | int }}"
+  tags: reboot
+
+- name: Check the result
+  import_tasks: check.yml

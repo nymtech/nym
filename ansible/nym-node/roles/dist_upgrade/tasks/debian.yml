@@ -1,0 +1,49 @@
+---
+# Debian 12 (bookworm) -> 13 (trixie), as in the Debian release notes: point every apt
+# source to trixie, upgrade without new packages, then a full upgrade. Changed config
+# files (sshd, nginx, ...) are kept. /etc/apt is in the backup.
+
+- name: Find the apt sources
+  find:
+    paths:
+      - /etc/apt
+      - /etc/apt/sources.list.d
+    patterns:
+      - sources.list
+      - "*.list"
+      - "*.sources"
+  register: dist_upgrade_sources
+
+- name: Point the apt sources from bookworm to trixie
+  replace:
+    path: "{{ item.path }}"
+    regexp: '\bbookworm\b'
+    replace: trixie
+  loop: "{{ dist_upgrade_sources.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+# A source that names "stable" instead of a codename changed its release information
+# with the trixie release; apt-get update refuses that without this option
+- name: Read the trixie package lists
+  command: apt-get update --allow-releaseinfo-change
+  environment: "{{ dist_upgrade_env }}"
+  changed_when: false
+
+- name: Upgrade the installed packages without new ones
+  command: >-
+    apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+    upgrade --without-new-pkgs
+  environment: "{{ dist_upgrade_env }}"
+  changed_when: true
+  async: "{{ dist_upgrade_timeout | int }}"
+  poll: 30
+
+- name: Upgrade to Debian 13
+  command: >-
+    apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+    full-upgrade
+  environment: "{{ dist_upgrade_env }}"
+  changed_when: true
+  async: "{{ dist_upgrade_timeout | int }}"
+  poll: 30

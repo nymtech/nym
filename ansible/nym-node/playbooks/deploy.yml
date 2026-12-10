@@ -3,9 +3,11 @@
   hosts: all    # or a specific host/group
   become: true
 
+  # Every apt task waits for the dpkg lock instead of failing. The apt_ready role below
+  # waits for the locks once before any role runs (see roles/apt_ready)
   module_defaults:
     ansible.builtin.apt:
-      lock_timeout: 300
+      lock_timeout: "{{ apt_lock_timeout | default(1800) }}"
 
   # lego compares addresses as strings with the certificate, which holds the canonical form.
   # Another notation of the same IPv6 address makes each timer run order a new certificate
@@ -30,6 +32,9 @@
       tags: always
 
   roles:
+    # Tagged always: a run with -t nginx installs packages too
+    - role: apt_ready
+      tags: always
     - base
     - nym
 

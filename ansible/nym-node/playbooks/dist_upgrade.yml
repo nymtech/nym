@@ -1,0 +1,24 @@
+---
+# Upgrades the operating system of the nodes, one release per run:
+#   Ubuntu 22.04 -> 24.04 -> 26.04, Debian 12 -> 13
+# Ubuntu 26.04 and Debian 13 ship OpenSSL 3.5, which nginx needs for ML-KEM key exchange.
+#
+# Without -e dist_upgrade_confirm=true it changes nothing and reports, for each node, the
+# release it runs and the release it would upgrade to. With it, the nodes upgrade one at a
+# time, and the first node that fails stops the rollout. Tunables: roles/dist_upgrade/defaults/main.yml
+#
+#   ansible-playbook dist_upgrade.yml                                         # report
+#   ansible-playbook dist_upgrade.yml -l node1 -e dist_upgrade_confirm=true   # upgrade node1
+
+- name: "Upgrade the operating system"
+  hosts: all
+  become: true
+  serial: "{{ dist_upgrade_serial | default(1 if (dist_upgrade_confirm | default(false) | bool) else '100%') }}"
+  max_fail_percentage: 0
+
+  module_defaults:
+    ansible.builtin.apt:
+      lock_timeout: "{{ apt_lock_timeout | default(1800) }}"
+
+  roles:
+    - dist_upgrade

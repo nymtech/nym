@@ -10,6 +10,20 @@
   set_fact:
     public_ip: "{{ ipv4.stdout | default(ansible_default_ipv4.address, true) }}"
 
+# One [::] socket accepts IPv4 and IPv6 only while the kernel has IPv6 and
+# net.ipv6.bindv6only is 0, the default. Without IPv6 the file does not exist and nym-node
+# could not open a [::] socket at all, so the bind addresses stay on 0.0.0.0 (IPv4 only)
+- name: Check whether nym-node can listen on IPv4 and IPv6 with one socket
+  command: cat /proc/sys/net/ipv6/bindv6only
+  register: nym_bindv6only
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Choose the bind addresses
+  set_fact:
+    nym_dual_stack: "{{ nym_bindv6only.rc == 0 and nym_bindv6only.stdout | trim == '0' }}"
+
 - name: Initialize nym node
   # --hostname is passed whenever one is set. --landing-page-assets-path follows
   # the nginx role (every gateway, or a mixnode with nginx_enabled=true), and points at
@@ -33,12 +47,48 @@
 
       {% if hostname | default('') | length > 0 %}--hostname {{ hostname }}{% endif %}
       --wireguard-enabled {{ (mode != 'mixnode' and (wireguard_enabled | default(false) | bool)) | ternary('true','false') }}
+      {% if mode != 'mixnode' and (wireguard_enabled | default(false) | bool) %}--wireguard-bind-address {{ wireguard_bind_address }}{% endif %}
+
       {% if nginx_enabled | default(mode != 'mixnode') | bool %}--landing-page-assets-path
       {{ landing_page_assets_base_dir }}/{{ hostname if (hostname | default('') | length > 0) else 'nym-ip' }}/{% endif %}
       {% if nym_write_flag %}-w{% endif %}
       {% if nym_init_only_flag %}--init-only{% endif %}
       {% if mode != 'mixnode' and (announce_wss | default(false) | bool) %}--announce-wss-port {{ wss_port }}{% endif %}
 
+
+# The init writes the bind addresses to the config, and the running node keeps its old
+# sockets until it restarts. The decision comes from the running node's mixnet listener,
+# not from the config file, so a run that fails later still restarts it on the next run.
+# ss shows a [::] socket that also accepts IPv4 as *:<port>
+- name: Read the mixnet listener of the running node
+  command:
+    argv: [ss, -Hltn, "sport = :{{ mixnet_bind_address.split(':') | last }}"]
+  register: nym_mixnet_listener
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: nym_write_flag | bool
+
+- name: Restart nym-node to listen on the configured addresses
+  systemd:
+    name: nym-node
+    state: restarted
+  register: nym_restart_for_bind
+  vars:
+    nym_mixnet_port: "{{ mixnet_bind_address.split(':') | last }}"
+    nym_mixnet_expected: "{{ ['*:' ~ nym_mixnet_port, '[::]:' ~ nym_mixnet_port] if mixnet_bind_address.startswith('[::]:') else [mixnet_bind_address] }}"
+    nym_mixnet_running: "{{ nym_mixnet_listener.stdout_lines | default([]) | map('split') | map(attribute=3) | list }}"
+  when:
+    - nym_write_flag | bool
+    - nym_mixnet_running | length > 0
+    - nym_mixnet_running | intersect(nym_mixnet_expected) | length == 0
+
+- name: Wait for the node API after the restart
+  wait_for:
+    host: 127.0.0.1
+    port: "{{ http_bind_address.split(':') | last | int }}"
+    timeout: 120
+  when: nym_restart_for_bind is defined and nym_restart_for_bind is changed
 
 - name: Update nym description
   template:

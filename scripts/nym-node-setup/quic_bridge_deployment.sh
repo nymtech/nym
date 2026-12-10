@@ -200,7 +200,7 @@ rollback() {
   cp -a "$BAK"/. "$NYM_ETC_DIR"/ 2>/dev/null || true
   local b
   for b in nym-bridge bridge-cfg; do
-    # restore the packaged binaries dpkg -i overwrote (can't write over a running exe in place)
+    # restore the packaged binaries the package install overwrote (can't write over a running exe in place)
     if [[ -n "${BIN_BAK:-}" && -f "$BIN_BAK/$b" ]]; then
       cp -a "$BIN_BAK/$b" "/usr/bin/$b.restore" 2>/dev/null \
         && mv -f "/usr/bin/$b.restore" "/usr/bin/$b" 2>/dev/null || true
@@ -266,7 +266,11 @@ install_bridge_binary() {
     fi
   done
 
-  dpkg -i "$tmp/nym-bridge.deb"
+  # apt-get instead of dpkg -i: it waits for a dpkg lock held by unattended-upgrades or
+  # apt-daily instead of failing. --reinstall and --allow-downgrades keep dpkg -i's
+  # behaviour for the same or an older version
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall --allow-downgrades \
+    -o DPkg::Lock::Timeout=600 "$tmp/nym-bridge.deb"
 
   for b in nym-bridge bridge-cfg; do
     [[ -e "/usr/local/bin/$b.old" ]] && ln -sf "/usr/bin/$b" "/usr/local/bin/$b"
@@ -634,7 +638,7 @@ full_bridge_setup() {
     mkdir "$BAK" || { err "backup dir $BAK already exists; aborting before any change"; exit 1; }
     cp -a "$NYM_ETC_DIR"/. "$BAK"/
     LAST_BACKUP_FILE="$BAK"
-    # also back up the packaged binaries that dpkg -i will overwrite
+    # also back up the packaged binaries that the package install will overwrite
     BIN_BAK="$BAK.bin"; mkdir -p "$BIN_BAK"
     for b in nym-bridge bridge-cfg; do
       [[ -f "/usr/bin/$b" ]] && cp -a "/usr/bin/$b" "$BIN_BAK/$b"

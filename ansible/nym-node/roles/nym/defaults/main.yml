@@ -3,8 +3,13 @@
 nym_install_dir: /root/nym-binaries
 
 # nym-node run arguments (defaults, can be overridden per host/group)
-http_bind_address: "0.0.0.0:8080"        # maps to --http-bind-address
-mixnet_bind_address: "0.0.0.0:1789"      # maps to --mixnet-bind-address
+# [::] listens on IPv4 and IPv6 with one socket. config.yml sets nym_dual_stack from the
+# host: false when the kernel has no IPv6 or net.ipv6.bindv6only=1, and then 0.0.0.0
+# (IPv4 only) is used. Set nym_bind_host or the addresses below to override.
+nym_bind_host: "{{ '[::]' if (nym_dual_stack | default(false) | bool) else '0.0.0.0' }}"
+http_bind_address: "{{ nym_bind_host }}:8080"        # maps to --http-bind-address
+mixnet_bind_address: "{{ nym_bind_host }}:1789"      # maps to --mixnet-bind-address
+wireguard_bind_address: "{{ nym_bind_host }}:51822"  # maps to --wireguard-bind-address (WireGuard gateways)
 
 # Landing page base dir, hostname is appended in the task
 landing_page_assets_base_dir: "/var/www"

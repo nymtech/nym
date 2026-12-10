@@ -15,6 +15,7 @@ use nym_bandwidth_controller::{
 };
 use nym_client_core::client::key_manager::ClientKeys;
 use nym_client_core::init::types::SelectedGateway;
+use nym_client_core_config_types::AddressFamily;
 use nym_client_core_config_types::GatewayConnection;
 use nym_crypto::asymmetric::ed25519;
 use nym_gateway_client::client::config::GatewayClientConfig;
@@ -34,7 +35,6 @@ use nym_sphinx::params::SphinxKeyRotation;
 use nym_sphinx::receiver::{MessageReceiver, SphinxMessageReceiver};
 use nym_statistics_common::clients::ClientStatsSender;
 use nym_task::ShutdownToken;
-use nym_topology::node::AddressFamily;
 use nym_topology::{NodeId, NymRouteProvider, Role, RoutingNode};
 use rand::CryptoRng;
 use rand::seq::IndexedRandom;

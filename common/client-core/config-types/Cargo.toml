@@ -16,6 +16,7 @@ publish = true
 [dependencies]
 humantime-serde = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
+strum = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 url = { workspace = true, features = ["serde"] }
 
@@ -27,8 +28,9 @@ nym-pemstore = { workspace = true, optional = true }
 nym-sphinx-params = { workspace = true }
 nym-sphinx-addressing = { workspace = true }
 nym-statistics-common = { workspace = true }
-nym-topology = { workspace = true }
 
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [features]
 disk-persistence = ["nym-pemstore"]

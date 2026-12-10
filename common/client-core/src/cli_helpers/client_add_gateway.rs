@@ -1,9 +1,11 @@
 // Copyright 2024 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::cli_helpers::client_init::address_family_parser;
 use crate::cli_helpers::types::GatewayInfo;
 use crate::cli_helpers::{CliClient, CliClientConfig};
 use crate::client::base_client::non_wasm_helpers::setup_fs_gateways_storage;
+use crate::config::AddressFamily;
 use crate::{
     client::{
         base_client::storage::helpers::{get_all_registered_identities, set_active_gateway},
@@ -15,7 +17,6 @@ use crate::{
 use nym_client_core_gateways_storage::GatewayDetails;
 use nym_crypto::asymmetric::ed25519;
 use nym_topology::NymTopology;
-use nym_topology::node::AddressFamily;
 use nym_validator_client::UserAgent;
 use std::path::PathBuf;
 use tracing::info;
@@ -37,7 +38,7 @@ pub struct CommonClientAddGatewayArgs {
 
     /// IP address families to dial on the gateway: ipv4-only, ipv4-and-ipv6 (IPv6 first) or
     /// ipv6-only. Defaults to the value in the client configuration.
-    #[clap(long)]
+    #[clap(long, value_parser = address_family_parser())]
     pub address_family: Option<AddressFamily>,
 
     /// Specifies whether the new gateway should be determined based by latency as opposed to being chosen

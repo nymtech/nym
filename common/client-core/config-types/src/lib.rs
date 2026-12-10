@@ -6,18 +6,19 @@ use nym_config::serde_helpers::{de_maybe_stringified, ser_maybe_stringified};
 use nym_sphinx_addressing::Recipient;
 use nym_sphinx_params::{PacketSize, PacketType};
 use nym_statistics_common::types::SessionType;
-use nym_topology::node::AddressFamily;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::num::{NonZero, NonZeroUsize};
 use std::time::Duration;
 use url::Url;
 
+pub mod address_family;
 #[cfg(feature = "disk-persistence")]
 pub mod disk_persistence;
 pub mod error;
 pub mod old;
 
+pub use address_family::{AddressFamily, IpFamily};
 pub use error::ConfigUpgradeFailure;
 
 // 'DEBUG'

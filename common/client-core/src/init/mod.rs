@@ -10,19 +10,20 @@ use crate::client::base_client::storage::helpers::{
 use crate::client::key_manager::ClientKeys;
 use crate::client::key_manager::gateway_keys::GatewayClientKeys;
 use crate::client::key_manager::persistence::KeyStore;
+use crate::config::AddressFamily;
 use crate::error::ClientCoreError;
 use crate::init::helpers::{
     choose_gateway_by_latency, get_specified_gateway, uniformly_random_gateway,
 };
 use crate::init::types::{
-    GatewaySelectionSpecification, GatewaySetup, InitialisationResult, SelectedGateway,
-    apply_listener_rules, listener_options,
+    GatewaySelectionSpecification, GatewaySetup, InitialisationResult, ListenerOptions,
+    SelectedGateway, apply_listener_rules, listener_options,
 };
 use nym_client_core_gateways_storage::{GatewayDetails, GatewayRegistration};
 use nym_client_core_gateways_storage::{GatewayPublishedData, GatewaysDetailsStore, GenerationId};
 use nym_crypto::rng::os_rng;
 use nym_gateway_client::client::InitGatewayClient;
-use nym_topology::node::{AddressFamily, ListenerOptions, RoutingNode};
+use nym_topology::node::RoutingNode;
 use rand::CryptoRng;
 use serde::Serialize;
 use std::time::Duration;

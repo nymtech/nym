@@ -3,10 +3,11 @@
 
 use crate::error::ClientCoreError;
 use crate::init::types::RegistrationResult;
+use crate::init::types::{ListenerOptions, entry_listeners};
 use futures::{SinkExt, StreamExt};
 use nym_crypto::asymmetric::ed25519;
 use nym_gateway_client::client::{GatewayListeners, InitGatewayClient};
-use nym_topology::node::{ListenerOptions, RoutingNode};
+use nym_topology::node::RoutingNode;
 use nym_validator_client::UserAgent;
 use nym_validator_client::client::{IdentityKeyRef, NymApiClientExt};
 use nym_validator_client::nym_nodes::SkimmedNodesWithMetadata;
@@ -68,7 +69,7 @@ impl ConnectableGateway for RoutingNode {
     }
 
     fn clients_addresses(&self, options: ListenerOptions) -> Vec<String> {
-        self.entry_listeners(options)
+        entry_listeners(self, options)
     }
 }
 

@@ -19,6 +19,9 @@ const MAX_FAILURES: usize = 10;
 const MAX_RECONNECTION_ATTEMPTS: usize = 8;
 const SOCKET_FAILURE_RESET: Duration = Duration::minutes(15);
 
+/// An endpoint can accept the connection and never answer the handshake, for example when its process is frozen.
+const WEBSOCKET_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub struct ChainSubscriber {
     cancel: CancellationToken,
     task_tracker: TaskTracker,
@@ -39,21 +42,7 @@ impl ChainSubscriber {
     ) -> Result<Self, ScraperError> {
         // sure, we could have just used websocket client entirely, but let's keep the logic for
         // getting current blocks and historical blocks completely separate with the dual connection
-        let websocket_url = websocket_endpoint.as_str().try_into().map_err(|source| {
-            ScraperError::WebSocketConnectionFailure {
-                url: websocket_endpoint.to_string(),
-                source: Box::new(source),
-            }
-        })?;
-
-        let (client, driver) = WebSocketClient::builder(websocket_url)
-            .compat_mode(CompatMode::V0_37)
-            .build()
-            .await
-            .map_err(|source| ScraperError::WebSocketConnectionFailure {
-                url: websocket_endpoint.to_string(),
-                source: Box::new(source),
-            })?;
+        let (client, driver) = Self::connect(websocket_endpoint, CompatMode::V0_37).await?;
 
         Ok(ChainSubscriber {
             cancel,
@@ -63,6 +52,26 @@ impl ChainSubscriber {
             websocket_client: client,
             websocket_driver: Some(driver),
         })
+    }
+
+    async fn connect(
+        endpoint: &Url,
+        compat: CompatMode,
+    ) -> Result<(WebSocketClient, WebSocketClientDriver), ScraperError> {
+        let connection_failure =
+            |source: tendermint_rpc::Error| ScraperError::WebSocketConnectionFailure {
+                url: endpoint.to_string(),
+                source: Box::new(source),
+            };
+
+        let url = endpoint.as_str().try_into().map_err(connection_failure)?;
+        let handshake = WebSocketClient::builder(url).compat_mode(compat).build();
+        tokio::time::timeout(WEBSOCKET_HANDSHAKE_TIMEOUT, handshake)
+            .await
+            .map_err(|_| ScraperError::WebSocketHandshakeTimeout {
+                url: endpoint.to_string(),
+            })?
+            .map_err(connection_failure)
     }
 
     fn handle_new_event(&mut self, event: Event) -> Result<(), ScraperError> {
@@ -79,12 +88,8 @@ impl ChainSubscriber {
             self.websocket_endpoint
         );
 
-        let (client, driver) = WebSocketClient::new(self.websocket_endpoint.as_str())
-            .await
-            .map_err(|source| ScraperError::WebSocketConnectionFailure {
-                url: self.websocket_endpoint.to_string(),
-                source: Box::new(source),
-            })?;
+        let (client, driver) =
+            Self::connect(&self.websocket_endpoint, CompatMode::latest()).await?;
         self.websocket_client = client;
         self.websocket_driver = Some(driver);
 
@@ -232,8 +237,18 @@ impl ChainSubscriber {
                 return Ok(());
             }
 
-            if let Err(err) = self.remake_connection().await {
-                error!("failed to re-establish the websocket connection: {err}");
+            // a stop must not wait for the handshake's time limit
+            let cancel = self.cancel.clone();
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    info!("received cancellation token");
+                    return Ok(());
+                }
+                reconnected = self.remake_connection() => {
+                    if let Err(err) = reconnected {
+                        error!("failed to re-establish the websocket connection: {err}");
+                    }
+                }
             }
         }
     }
@@ -253,5 +268,46 @@ pub async fn run_websocket_driver(driver: WebSocketClientDriver, driver_cancel: 
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    // A listener that never accepts stands in for a frozen endpoint process: the kernel still
+    // completes the TCP handshake, but nothing ever answers the websocket one.
+    #[tokio::test(start_paused = true)]
+    async fn a_websocket_handshake_that_is_never_answered_is_given_up_on() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a local port is free");
+        let address = listener.local_addr().expect("the listener has an address");
+        let endpoint: Url = format!("ws://{address}/websocket")
+            .parse()
+            .expect("the url is valid");
+        let (block_sender, _block_receiver) = unbounded_channel();
+
+        let created = tokio::time::timeout(
+            2 * WEBSOCKET_HANDSHAKE_TIMEOUT,
+            ChainSubscriber::new(
+                &endpoint,
+                CancellationToken::new(),
+                TaskTracker::new(),
+                block_sender,
+            ),
+        )
+        .await
+        .expect("the handshake must be given up on rather than awaited for good");
+
+        let Err(err) = created else {
+            panic!("a handshake that is never answered must not succeed");
+        };
+        assert!(
+            matches!(err, ScraperError::WebSocketHandshakeTimeout { .. }),
+            "unexpected error: {err}"
+        );
     }
 }

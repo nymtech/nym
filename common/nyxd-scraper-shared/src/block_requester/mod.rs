@@ -11,7 +11,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, instrument, warn};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum BlockRequest {
     Range(Range<u32>),
 

@@ -98,7 +98,7 @@ impl ServerCertVerifier for AcceptAll {
 
 /// A bare `quinn` handshake with the given ALPN and cert verification disabled.
 async fn raw_handshake(addr: SocketAddr, sni: &str, alpn: &[u8]) -> Result<(), BoxError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut crypto = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAll))

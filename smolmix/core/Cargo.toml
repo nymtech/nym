@@ -25,7 +25,7 @@ futures = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "time", "net"] }
 tokio-tungstenite.workspace = true
 webpki-roots.workspace = true
-rustls = { workspace = true, features = ["std", "ring"] }
+rustls = { workspace = true, features = ["std", "aws-lc-rs"] }
 tokio-rustls = { workspace = true }
 nym-bin-common = { workspace = true, features = ["basic_tracing"] }
 hickory-resolver = { workspace = true, features = ["tokio", "system-config"] }

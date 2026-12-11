@@ -5,7 +5,8 @@
 //!
 //! Everything the client's inbound direction owns. Its counterpart is
 //! [`outbound`](super::outbound); the two share the tick that drives them and state behind handles
-//! (the sessions, and the reply SURBs held for sender tags, which inbound files and outbound takes)
+//! (the sessions, the reply SURBs held for sender tags, which inbound files and outbound takes, and
+//! the recovery material of the SURBs this client sent, which outbound enters and inbound takes)
 //! - retiring either is deleting its file and its field.
 
 use std::sync::mpsc;
@@ -33,14 +34,15 @@ pub(crate) struct ClientInbound {
     /// Where a packet is decrypted, unframed, unwrapped and reassembled.
     pool: WorkerPool<TimedData<EncryptedLpPacket>, InboundOutput>,
 
-    output_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    /// Where finished messages go to the application, each with the sender tag it carried, if any.
+    output_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
 }
 
 impl ClientInbound {
     pub(crate) fn new(
         pipeline: LpInboundPipeline,
         input_rx: mpsc::Receiver<EncryptedLpPacket>,
-        output_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+        output_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
         worker_count: usize,
         shutdown_tracker: &ShutdownTracker,
     ) -> Self {
@@ -70,8 +72,10 @@ impl ClientInbound {
             match processed {
                 // never waits: inbound and outbound share one loop, so a slow reader must not
                 // stall sending
-                Ok(Some(_message)) => {
-                    todo!("10.5: hand the application the message with the sender tag it carried")
+                Ok(Some(message)) => {
+                    if let Err(err) = self.output_tx.try_send(message) {
+                        debug!("dropping a received LP message: {err}");
+                    }
                 }
                 Ok(None) => trace!("LP data handler: packet completed no message"),
                 Err(err) => warn!("LP inbound worker: error processing a packet: {err}"),
@@ -82,7 +86,8 @@ impl ClientInbound {
     /// Hand arriving packets to a worker, which takes them the whole way.
     fn dispatch_arrived(&mut self, now: Instant) {
         while let Ok(packet) = self.input_rx.try_recv() {
-            self.pool.dispatch(TimedData::new(now, packet));
+            self.pool
+                .dispatch_normal_priority(TimedData::new(now, packet));
         }
     }
 }

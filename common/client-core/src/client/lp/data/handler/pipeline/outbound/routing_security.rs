@@ -14,6 +14,9 @@
 //! A chunk to a sender tag draws no route: it takes a reply SURB through the
 //! [`AnonymousReplyPreparer`](super::super::routing_security::AnonymousReplyPreparer) it shares with
 //! a provider's pipeline.
+//!
+//! As that [`FragmentPreparer`] the pipeline also builds the reply SURBs of the batches this client
+//! sends.
 
 use std::time::{Duration, Instant};
 
@@ -25,7 +28,10 @@ use rand::{CryptoRng, Rng};
 use tracing::warn;
 
 use super::{LpDestination, LpOutboundOptions, LpOutboundPipeline};
+use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::data::handler::pipeline::routing_security::{self, SphinxPacketKind};
+use crate::client::lp::reply_surbs::SurbBatch;
+use crate::client::lp::reply_surbs::supply::BatchOrder;
 
 impl<R> RoutingSecurity<LpOutboundOptions> for LpOutboundPipeline<R>
 where
@@ -142,5 +148,47 @@ where
     /// [module docs](super).
     fn average_ack_delay(&self) -> Duration {
         self.debug_config.acknowledgements.average_ack_delay
+    }
+}
+
+impl<R> LpOutboundPipeline<R>
+where
+    R: CryptoRng + Rng,
+{
+    /// The batch `order` asks for, its SURBs built from one topology snapshot, so that all of them
+    /// build or none does, and their recovery material entered before the batch can be sent.
+    pub(super) fn build_surb_batch(
+        &mut self,
+        order: &BatchOrder,
+    ) -> Result<SurbBatch, LpDataHandlerError> {
+        let topology = self
+            .topology_accessor
+            .current_route_provider()
+            .ok_or_else(|| LpDataHandlerError::other("no topology to build reply SURBs against"))?;
+        let metadata = topology.metadata();
+        let self_address = self.self_address;
+
+        let (surbs, recoveries): (Vec<_>, Vec<_>) = (0..order.size)
+            .map(|_| {
+                self.generate_reply_surb_for_lp(&topology, &self_address)
+                    .map(|prepared| (prepared.surb, prepared.recovery))
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|err| {
+                LpDataHandlerError::other(format!("could not build reply SURBs: {err}"))
+            })?;
+
+        self.recovery_store.insert_batch(
+            &order.conversation,
+            metadata.absolute_epoch_id,
+            recoveries,
+        );
+
+        Ok(SurbBatch {
+            epoch_id: metadata.absolute_epoch_id,
+            key_rotation_id: metadata.key_rotation_id,
+            batch_number: order.batch_number,
+            surbs,
+        })
     }
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
 use crate::client::lp::constants::{PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP};
 use crate::client::lp::data::handler::LpDataHandler;
@@ -14,9 +15,11 @@ use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPi
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
-use crate::client::lp::message::LpMessage;
+use crate::client::lp::message::{LpMessage, LpReceivedMessage};
 use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
+use crate::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
 use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
+use crate::client::lp::reply_surbs::supply::ReplySurbSupply;
 use crate::client::topology_control::LpTopologyAccessor;
 use crate::config::Config;
 use crate::error::ClientCoreError;
@@ -28,6 +31,7 @@ use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
 use nym_lp_gateway_client::LpGatewayDataClient;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_task::ShutdownTracker;
+use nym_topology::NymTopologyError;
 use tokio::net::UdpSocket;
 use tracing::info;
 
@@ -63,7 +67,7 @@ where
         encryption_keys: Arc<x25519::KeyPair>,
         gateway_sessions: LpGatewaySessions,
         topology_accessor: LpTopologyAccessor,
-        received_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+        received_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
         outbound_input_rx: LpOutboundMessageReceiver,
         self_address: Recipient,
         shutdown: ShutdownTracker,
@@ -73,6 +77,9 @@ where
 
         info!("LP data socket bound on {}", socket.local_address()?);
 
+        // needs no config, so it can go into the outbound pipeline the configs follow from
+        let reply_surb_recovery_store = SharedReplySurbRecoveryStore::default();
+
         // the workers get one of each pipeline, cloned from them. The outbound one is built first:
         // the reply SURB defaults follow from what it chunks a batch at
         let outbound_pipeline = LpOutboundPipeline::new(
@@ -80,6 +87,8 @@ where
             config.debug,
             topology_accessor.clone(),
             gateway_sessions.clone(),
+            reply_surb_recovery_store.clone(),
+            self_address,
         );
 
         // a batch travels to its recipient in one forward packet
@@ -92,7 +101,18 @@ where
 
         // what both directions need; anything only one of them touches stays with that one
         let reply_surb_store = SharedReplySurbStore::new(reply_surb_configs.store);
-        let shared_state = SharedLpDataState::new(gateway_sessions, reply_surb_store);
+        let shared_state = SharedLpDataState::new(
+            gateway_sessions,
+            reply_surb_store,
+            reply_surb_recovery_store,
+        );
+
+        // Alice's supply starts in the epoch her LP view shows; with none there is nothing to build
+        // SURBs against, so the client does not start
+        let epoch = topology_accessor
+            .current_epoch_id()
+            .ok_or(NymTopologyError::EmptyNetworkTopology)?;
+        let supply = ReplySurbSupply::new(reply_surb_configs.supply, epoch, Instant::now());
 
         let anonymous_reply_preparer = AnonymousReplyPreparer::new(
             shared_state.reply_surb_store().clone(),
@@ -128,7 +148,7 @@ where
             outbound_input_rx,
             outbound_output_tx,
             shared_state,
-            self_address.gateway(),
+            supply,
             worker_count,
             &shutdown,
         );

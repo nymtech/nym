@@ -5,8 +5,9 @@
 //!
 //! The handler owns both directions - [`inbound`] and [`outbound`] - and does nothing but tick them.
 //! Everything else is theirs: their channels, their worker pools, their buffers. Neither calls the
-//! other; what they share is state behind handles: the sessions, and the reply SURBs held for sender
-//! tags, which inbound files and outbound takes.
+//! other; what they share is state behind handles: the sessions, the reply SURBs held for sender
+//! tags, which inbound files and outbound takes, and the recovery material of the SURBs this client
+//! sent, which outbound enters and inbound takes.
 
 use std::time::Instant;
 
@@ -23,8 +24,14 @@ pub mod inbound;
 pub mod messages;
 pub mod outbound;
 pub mod pipeline;
+mod priority_channel;
 pub mod processing;
 mod worker_pool;
+
+#[cfg(test)]
+mod test_network;
+#[cfg(test)]
+mod tests;
 
 /// Drives the LP data plane, one millisecond at a time.
 ///

@@ -23,6 +23,9 @@ use crate::client::lp::data::handler::pipeline::routing_security::{
     AnonymousReplyPreparer, SphinxPacketKind,
 };
 use crate::client::lp::data::shared::LpGatewaySessions;
+use crate::client::lp::message::LpMessage;
+use crate::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
+use crate::client::lp::reply_surbs::supply::BatchOrder;
 use crate::client::topology_control::LpTopologyAccessor;
 use nym_client_core_config_types::DebugConfig;
 use nym_crypto::rng::OsRng;
@@ -33,7 +36,8 @@ use nym_lp_data::common::traits::{Framing, Transport, WireWrappingPipeline};
 use nym_lp_data::fragmentation::fragment::fragment_lp_message;
 use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame, MAX_UDP_PAYLOAD_SIZE};
-use nym_lp_data::{AddressedTimedData, PipelinePayload, TimedData};
+use nym_lp_data::{AddressedTimedData, PipelineInput, PipelinePayload, TimedData};
+use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use rand::{CryptoRng, Rng, RngExt};
@@ -73,10 +77,11 @@ impl LpDestination {
 
 /// Wraps outbound messages for the LP path.
 ///
-/// Runs on a blocking worker, or on the outbound tick for replies to sender tags. Its stages are
+/// Runs on a blocking worker, or on the outbound tick for replies to sender tags. A worker also
+/// builds the reply SURB batches the tick orders, and sends each as it sends data. Its stages are
 /// synchronous, which the topology accessor is fine with: reads there are wait-free, so they need
-/// neither the runtime nor a lock. The one lock taken is the reply SURB store's, by the pipeline the
-/// tick runs.
+/// neither the runtime nor a lock. The locks taken are the reply SURB store's, by the pipeline the
+/// tick runs, and the recovery store's, by a worker entering a batch.
 pub struct LpOutboundPipeline<R> {
     /// Draws routes, sphinx delays, and the split points of both fragmentations.
     rng: R,
@@ -87,12 +92,20 @@ pub struct LpOutboundPipeline<R> {
     /// What the sphinx layer is built with; read through [`FragmentPreparer`](nym_sphinx::preparer::FragmentPreparer).
     debug_config: DebugConfig,
 
-    /// Where routes come from. Read per fragment, so each takes its own path.
+    /// Where routes and the epoch come from. Read per fragment, so each takes its own path, and
+    /// once per batch, so its SURBs are built against one snapshot.
     topology_accessor: LpTopologyAccessor,
 
     /// The sessions frames are encrypted on, shared with the inbound direction that decrypts on
     /// them.
     sessions: LpGatewaySessions,
+
+    /// Where a batch's recovery material goes, shared with the inbound direction that recovers
+    /// replies with it.
+    recovery_store: SharedReplySurbRecoveryStore,
+
+    /// This client's address, where the reply SURBs it builds lead.
+    self_address: Recipient,
 
     /// Where a chunk to a sender tag takes its SURB. Only the pipeline the outbound tick runs has
     /// one.
@@ -108,6 +121,8 @@ where
         debug_config: DebugConfig,
         topology_accessor: LpTopologyAccessor,
         sessions: LpGatewaySessions,
+        recovery_store: SharedReplySurbRecoveryStore,
+        self_address: Recipient,
     ) -> Self {
         LpOutboundPipeline {
             nonce: rng.random(),
@@ -115,6 +130,8 @@ where
             debug_config,
             topology_accessor,
             sessions,
+            recovery_store,
+            self_address,
             anonymous_reply_preparer: None,
         }
     }
@@ -124,6 +141,16 @@ where
     pub fn with_anonymous_reply_preparer(mut self, preparer: AnonymousReplyPreparer) -> Self {
         self.anonymous_reply_preparer = Some(preparer);
         self
+    }
+
+    /// This client's address, which also names the gateway it is reached through.
+    pub(crate) fn self_address(&self) -> &Recipient {
+        &self.self_address
+    }
+
+    /// The epoch the topology shows; none while the LP view is empty.
+    pub(crate) fn current_epoch(&self) -> Option<EpochId> {
+        self.topology_accessor.current_epoch_id()
     }
 }
 
@@ -140,6 +167,8 @@ impl Clone for LpOutboundPipeline<OsRng> {
             debug_config: self.debug_config,
             topology_accessor: self.topology_accessor.clone(),
             sessions: self.sessions.clone(),
+            recovery_store: self.recovery_store.clone(),
+            self_address: self.self_address,
             anonymous_reply_preparer: None,
         }
     }
@@ -242,4 +271,37 @@ where
 impl<R> ClientWrappingPipeline<EncryptedLpPacket, LpOutboundOptions> for LpOutboundPipeline<R> where
     R: CryptoRng + Rng
 {
+}
+
+// The other way into `process`, kept out of `ClientWrappingPipeline`: of the trait's implementors
+// only this client builds reply SURBs (a provider never does), the trait names no sphinx concept,
+// and a batch's encoding and recovery material are client-core's, so the trait could hold no more
+// than the SURB building.
+//
+// Note: I specifically put it in separate impl block to keep it next to `ClientWrappingPipeline` that does `process`
+impl<R> LpOutboundPipeline<R>
+where
+    R: CryptoRng + Rng,
+{
+    /// Build the batch `order` asks for and send it to the conversation's recipient as a message of
+    /// its own, through every stage data takes and the gateway the order is addressed to.
+    pub(crate) fn process_batch_order(
+        &mut self,
+        order: AddressedTimedData<BatchOrder>,
+    ) -> Result<Vec<AddressedTimedData<EncryptedLpPacket>>, LpDataHandlerError> {
+        let batch = self.build_surb_batch(&order.data.data)?;
+
+        let conversation = &order.data.data.conversation;
+        let message = LpMessage::SurbBatch {
+            sender_tag: conversation.sender_tag(),
+            batch,
+        };
+        let options = LpOutboundOptions {
+            destination: LpDestination::Recipient(conversation.recipient()),
+        };
+        self.process(
+            Some(PipelineInput::new(message.into_bytes(), options, order.dst)),
+            order.data.timestamp,
+        )
+    }
 }

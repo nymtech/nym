@@ -25,6 +25,7 @@ use nym_client_core::client::lp::data::handler::pipeline::outbound::{
 use nym_client_core::client::lp::data::handler::pipeline::routing_security::SphinxPacketKind;
 use nym_client_core::client::lp::data::shared::LpGatewaySessions;
 use nym_client_core::client::lp::message::{LpMessage, LpReceivedMessage};
+use nym_client_core::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
 use nym_client_core::client::lp::reply_surbs::{ReplySurbStatus, SurbBatch};
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::DebugConfig;
@@ -171,12 +172,15 @@ impl TestNetwork {
         // one gateway is a whole route, which is all this test needs to reach a final hop
         debug_config.traffic.disable_mix_hops = true;
 
-        // nothing here encrypts for a gateway, so Alice holds no session
+        // nothing here encrypts for a gateway or recovers a reply through her pipelines, so Alice
+        // holds no session and her recovery store stays empty
         LpOutboundPipeline::new(
             os_rng(),
             debug_config,
             self.topology_accessor.clone(),
             LpGatewaySessions::default(),
+            SharedReplySurbRecoveryStore::default(),
+            self.alice_address,
         )
     }
 

@@ -68,7 +68,7 @@ One batch per packet is the default because LP does not retransmit: a batch spre
 
 ### Requirement: LP has its own message types, and a reply is plain data
 
-On the LP path a message SHALL be one of three types: plain data; Alice's data, carrying her sender tag; or a batch, carrying her sender tag so that Bob can file it. The types MUST encode themselves, with no version byte and no flag bits. A message travels as its own bytes and MUST NOT be wrapped in a classic message. It is encoded before the chunking stage and decoded after reassembly; how that stage splits, frames and pads the bytes is not part of the message format, and nothing outside the stage MUST depend on it. The classic message formats (`NymMessage`, `RepliableMessageContent`, `ReplyMessageContent`) MUST NOT change.
+On the LP path a message SHALL be one of three types: plain data; Alice's data, carrying her sender tag; or a batch, carrying her sender tag so that Bob can file it. The types MUST encode themselves, with no version byte and no flag bits. A message travels as its own bytes and MUST NOT be wrapped in a classic message. It is encoded before the chunking stage and decoded after reassembly; how that stage splits, frames and pads the bytes is not part of the message format, and nothing this change adds outside the stage MUST depend on it. The forward path's routing security already reads each chunk back as a nym-sphinx fragment, for its route seed and its monitoring, which a replacement of the stage has to provide another way. The classic message formats (`NymMessage`, `RepliableMessageContent`, `ReplyMessageContent`) MUST NOT change.
 
 A reply that Bob sends with a SURB SHALL be plain data. It carries no sender tag, because Alice finds the conversation from the SURB's identifier, and his status is not part of the message.
 
@@ -175,7 +175,7 @@ A batch has no count field: it is the whole of its message, so its SURBs are wha
 
 A SURB belongs to the epoch its batch names. After an epoch change, SURBs of the old epoch SHALL stay usable for an overlap: one hard-coded value of about 10 minutes that Alice and Bob both use and that MUST NOT be configurable, since the two have to agree on it.
 
-"Epoch end" is, for each side, the moment it first sees the newer epoch: Alice when her own topology shows it, Bob when a batch from that Alice names it or when his own topology shows it, whichever comes first. Alice's expiry of recovery material is specified in `lp-reply-surb-supply` and Bob's rules for his piles in `lp-reply-surb-store`; both are measured from that side's epoch end with the same overlap.
+"Epoch end" is, for each side, the moment it first sees the newer epoch: Alice when her own topology shows it, Bob when a batch from that Alice names it or when his own topology shows it, whichever comes first. Alice's expiry of recovery material is specified in `lp-reply-surb-supply` and Bob's rules for his piles in `lp-reply-surb-store`; both are measured from that side's epoch end: Alice keeps her material for the overlap and one minute more, for replies still in transit, and Bob keeps an old pile for at most the overlap, giving it up sooner by those rules. An epoch a side skipped entirely, having seen no topology for more than an epoch, gets no overlap: its SURBs and recovery material go at once.
 
 SURBs are not built ahead of an epoch change.
 

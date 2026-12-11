@@ -157,7 +157,7 @@ where
 {
     /// The batch `order` asks for, its SURBs built from one topology snapshot, so that all of them
     /// build or none does, and their recovery material entered before the batch can be sent.
-    pub(super) fn build_surb_batch(
+    pub fn build_surb_batch(
         &mut self,
         order: &BatchOrder,
     ) -> Result<SurbBatch, LpDataHandlerError> {

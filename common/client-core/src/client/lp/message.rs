@@ -8,6 +8,7 @@ use crate::client::lp::LpDataHandlerError;
 use crate::client::lp::reply_surbs::SurbBatch;
 use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::{AnonymousSenderTag, SENDER_TAG_SIZE};
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::iter;
 use strum::FromRepr;
 
@@ -121,6 +122,16 @@ pub struct LpReceivedMessage {
 
     /// What to reply to; `None` for plain data and for a reply.
     pub sender_tag: Option<AnonymousSenderTag>,
+}
+
+// Temporary: for receivers that still take the classic type; it goes once everything is pure LP.
+impl From<LpReceivedMessage> for ReconstructedMessage {
+    fn from(received: LpReceivedMessage) -> Self {
+        ReconstructedMessage {
+            message: received.data,
+            sender_tag: received.sender_tag,
+        }
+    }
 }
 
 #[cfg(test)]

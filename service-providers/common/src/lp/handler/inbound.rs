@@ -99,12 +99,7 @@ impl SpInboundWorker {
                 continue;
             };
 
-            let message = ReconstructedMessage {
-                message: received.data,
-                sender_tag: received.sender_tag,
-            };
-
-            if self.to_provider.blocking_send(message).is_err() {
+            if self.to_provider.blocking_send(received.into()).is_err() {
                 debug!("LP provider inbound: the provider stopped listening");
                 return;
             }

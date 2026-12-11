@@ -67,7 +67,7 @@ A pile these rules no longer let him use SHALL be dropped when its tag next file
 
 ### Requirement: One SURB is taken per emitted reply packet, where the packet is built
 
-Bob SHALL take SURBs one per reply packet at the stage that builds the sphinx packet, not per message when it is handed in. The reply is framed with the SURB's stored node id as the next hop and with the key rotation named by the batch the SURB came in; Bob holds no rotation schedule.
+Bob SHALL take SURBs one per reply packet at the stage that builds the sphinx packet, not per message when it is handed in. The reply is framed with the SURB's stored node id as the next hop and with the key rotation of the SURB's pile, taken from the batch that started it, which is the rotation every batch of that epoch names; Bob holds no rotation schedule.
 
 Taking the SURB where the packet is emitted keeps the count right for anything a later reliability layer emits by itself.
 

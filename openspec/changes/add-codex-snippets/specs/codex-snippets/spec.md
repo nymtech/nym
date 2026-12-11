@@ -397,12 +397,17 @@ A codex job SHALL derive `records/<repo>/openspec.jsonl` from `openspec/<repo>/s
 
 ### Requirement: codex warns on a requirement block that may state more than one claim
 
-A codex check SHALL report each requirement block whose body, scenarios left out, holds 4 or more RFC 2119 keywords, or whose title holds " and ". The report SHALL name the block id and the producer path. The check SHALL NOT fail the push.
+A codex check SHALL report each requirement block in which 4 or more sentences between the title and the first scenario hold an RFC 2119 keyword. Code spans SHALL NOT count. The report SHALL name the spec path and the requirement title. The check SHALL NOT fail the push.
 
 #### Scenario: A long block
 
-- **WHEN** a push holds a requirement block with 6 RFC 2119 keywords
-- **THEN** the check reports the block id and its spec path, and the push merges
+- **WHEN** a push holds a requirement block with 4 sentences that each hold an RFC 2119 keyword
+- **THEN** the check reports the spec path and the requirement title, and the push merges
+
+#### Scenario: One sentence with several keywords
+
+- **WHEN** a push holds a requirement block with one sentence that holds 4 RFC 2119 keywords
+- **THEN** the check reports nothing for that block
 
 ### Requirement: A link names a snippet id
 

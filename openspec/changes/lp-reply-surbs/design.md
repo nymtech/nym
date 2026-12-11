@@ -144,7 +144,9 @@ The chunk size is the frame budget less the routing security overhead, and from 
 
 How much of a chunk is left for the message is the chunking stage's to say, since its own framing takes part of it: the stage reports, for a chunk size, the largest message that travels as one chunk, and the per-batch maximum is computed from that answer when the client starts. Nothing is derived as a constant from one chunker's header and padding, and nothing re-derives the pipeline's chunk size beside it, so a replaced chunker or a reliability overhead carries through by itself. Rejected: a constant chunk size with the fragment header and padding marker subtracted in the batch code, which would have gone stale silently on either change.
 
-One pipeline type carries both: `RoutingSecurity::OVERHEAD_SIZE` becomes a method, `overhead_size(&options)`, and `chunk_size` is computed once `process` has the message. A message is wholly to a recipient or wholly to a sender tag, and that is known before chunking. Rejected: a second pipeline type for messages to a sender tag, and a special case in the chunker.
+One pipeline type carries both: `RoutingSecurity::OVERHEAD_SIZE` becomes a method, `overhead_size`, and `chunk_size` is computed once `process` has the message. A message is wholly to a recipient or wholly to a sender tag, and that is known before chunking. Rejected: a second pipeline type for messages to a sender tag, and a special case in the chunker.
+
+The two size methods are asked with what the overhead depends on and nothing more. The stage names that as a type of its own (`OverheadKind`) and reads it off a message's options, which is what `process` does for each message. On LP it is the sphinx packet a chunk becomes, forward or reply (`SphinxPacketKind`): a message to a recipient leaves as forward packets and one to a sender tag as reply packets. So the size of a chunk can be asked with no message and no address in hand, which is how a client and a provider compute their defaults when they start (Decision 21). Rejected: asking with a message's whole options, which made start-up build a recipient only to ask, on a provider one it has no use for.
 
 ### 14. Bob takes a SURB per emitted packet, and a packet without one waits
 
@@ -196,7 +198,7 @@ Alice's side (recovery store, counts, levels, sender tags) is memory only. A res
 
 ### 20. Service providers on LP answer only through SURBs
 
-The explicit-address reply path goes away. A request arriving over LP reaches the provider with the sender tag it carried, and the provider replies to that tag. `LpOutboundOptions` names its destination as a recipient or a sender tag (`LpDestination`).
+The explicit-address reply path goes away. A request arriving over LP reaches the provider with the sender tag it carried, and the provider replies to that tag. `LpOutboundOptions` names its destination as a recipient or a sender tag (`LpDestination`). A provider's outbound pipeline wraps only messages to a sender tag: what a provider hands over names the tag, and the route selection the explicit-address path used is gone from it.
 
 ### 21. Where the values live
 
@@ -249,7 +251,7 @@ The idle timeout is one epoch for every conversation in this change. Letting an 
 
 ### 27. The outbound tick is where the time and the epoch come from
 
-Bob's store and Alice's supply state are plain state: they are told the time and the current epoch and read neither a clock nor topology (Decision 22). In the running client and provider the outbound tick tells them. The ticked pipeline already holds the topology accessor on both: on the first call of each tick that reaches its sender-tag arm, the arm passes the tick's timestamp and the epoch the accessor shows to Bob's store. On a client the outbound tick tells Alice's supply state as well, on every tick (task 10.8).
+Bob's store and Alice's supply state are plain state: they are told the time and the current epoch and read neither a clock nor topology (Decision 22). In the running client and provider the outbound tick tells them. The sender-tag arm of the ticked pipeline holds a topology accessor on both: on the first call of each tick that reaches the arm, it passes the tick's timestamp and the epoch the accessor shows to Bob's store. On a client the outbound tick tells Alice's supply state as well, on every tick (task 10.8).
 
 The store keeps the latest epoch it was told and the time it first changed, which is what the backstop of rule 3 counts from (Decision 12). It is built without an epoch and refuses every batch until it is told one: a provider can start before its LP view holds anything, where a client cannot. Inbound workers file a batch against the epoch the store was last told, with the arrival time they are already given, and hold no topology of their own. On Alice's side a change of epoch seen by the tick restarts the levels and schedules the top-ups, the end of an overlap caps the counts, and recovery entries that have expired are dropped.
 

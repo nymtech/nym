@@ -695,8 +695,8 @@ impl NymNode {
             gateway_tasks_builder.set_network_requester_opts(config.nr_opts);
             gateway_tasks_builder.set_ip_packet_router_opts(config.ipr_opts);
 
-            // the view both providers route their LP replies against. Built here beside the
-            // provider that feeds it because the two go together: that provider belongs to the
+            // the view both providers' reply SURB stores learn the epoch from. Built here beside
+            // the provider that feeds it because the two go together: that provider belongs to the
             // embedded mixnet clients, and both leave when those do
             let lp_topology =
                 start_lp_topology(self.shutdown_tracker(), topology_provider.clone()).await;

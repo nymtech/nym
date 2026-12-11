@@ -7,11 +7,10 @@ use crate::client::lp::constants::{PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP};
 use crate::client::lp::data::handler::LpDataHandler;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
-use crate::client::lp::data::handler::pipeline::outbound::LpDestination;
-use crate::client::lp::data::handler::pipeline::routing_security::AnonymousReplyPreparer;
-use crate::client::lp::data::handler::pipeline::{
-    LpInboundPipeline, LpOutboundOptions, LpOutboundPipeline,
+use crate::client::lp::data::handler::pipeline::routing_security::{
+    AnonymousReplyPreparer, SphinxPacketKind,
 };
+use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPipeline};
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
@@ -83,12 +82,9 @@ where
             gateway_sessions.clone(),
         );
 
-        // a batch goes to a recipient in one chunk; any recipient gives the same answer
-        let to_recipient = LpOutboundOptions {
-            destination: LpDestination::Recipient(self_address),
-        };
-        let capacity =
-            outbound_pipeline.single_chunk_capacity(outbound_pipeline.chunk_size(&to_recipient));
+        // a batch travels to its recipient in one forward packet
+        let capacity = outbound_pipeline
+            .single_chunk_capacity(outbound_pipeline.chunk_size(SphinxPacketKind::Forward));
         let reply_surb_configs = ReplySurbConfigs::new(
             LpMessage::max_surbs_in_one_chunk(capacity),
             REPLY_SURB_BYTE_CAP,

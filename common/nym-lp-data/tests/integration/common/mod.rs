@@ -71,7 +71,11 @@ impl MockSphinxSecurity {
 }
 
 impl RoutingSecurity<()> for MockSphinxSecurity {
-    fn overhead_size(&self, _: &()) -> usize {
+    type OverheadKind = ();
+
+    fn overhead_kind(&self, _: &()) -> Self::OverheadKind {}
+
+    fn overhead_size(&self, _: Self::OverheadKind) -> usize {
         Self::HEADER.len()
     }
 

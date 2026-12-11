@@ -63,6 +63,7 @@ nym-exit-policy = { workspace = true, features = ["client"] }
 nym-id = { workspace = true }
 
 [dev-dependencies]
+nym-test-utils = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

@@ -19,7 +19,9 @@
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::data::handler::pipeline::chunking;
-use crate::client::lp::data::handler::pipeline::routing_security::AnonymousReplyPreparer;
+use crate::client::lp::data::handler::pipeline::routing_security::{
+    AnonymousReplyPreparer, SphinxPacketKind,
+};
 use crate::client::lp::data::shared::LpGatewaySessions;
 use crate::client::topology_control::LpTopologyAccessor;
 use nym_client_core_config_types::DebugConfig;
@@ -57,6 +59,16 @@ pub enum LpDestination {
 
     /// Whoever sent a message with this tag, answered through the reply SURBs held for it.
     SenderTag(AnonymousSenderTag),
+}
+
+impl LpDestination {
+    /// The packets a message to this destination leaves as.
+    pub fn sphinx_packet_kind(&self) -> SphinxPacketKind {
+        match self {
+            LpDestination::Recipient(_) => SphinxPacketKind::Forward,
+            LpDestination::SenderTag(_) => SphinxPacketKind::Reply,
+        }
+    }
 }
 
 /// Wraps outbound messages for the LP path.

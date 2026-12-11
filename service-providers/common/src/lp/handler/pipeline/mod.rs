@@ -4,8 +4,8 @@
 //! The two ends of a provider's data plane: bytes in, bytes out.
 //!
 //! Both are built from the trait stacks in [`nym_lp_data`], so both are plain synchronous state
-//! machines. Neither knows about channels or ticks - that is the handler's, and it is what keeps
-//! these testable on their own, which [`tests`] does.
+//! machines. Neither knows about channels or scheduling - that is the handler's, and it is what
+//! keeps these testable on their own; the timestamp a call is handed is all they see of a tick.
 //!
 //! ```text
 //! outbound   bytes -> chunk -> reliability -> obfuscation -> routing security -> frame -> transport

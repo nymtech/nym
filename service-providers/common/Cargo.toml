@@ -46,5 +46,6 @@ serde_json = { workspace = true }
 # to stamp a topology with an epoch, for the pipeline round-trip tests
 time = { workspace = true }
 nym-lp = { workspace = true }
+nym-test-utils = { workspace = true }
 
 [lints]

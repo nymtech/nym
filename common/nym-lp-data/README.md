@@ -76,7 +76,7 @@ The outbound client pipeline has six stages, each its own trait:
 
 [`ClientWrappingPipeline`] ties them together. Its provided `process()` runs every stage on every call; a pipeline that does not want a stage plugs in a no-op implementation (see [Helpers](#helpers)) whose overhead is zero. `process()` returns an error only when `Transport` fails, for example because there is no session for the destination.
 
-The chunk size is derived rather than configured: `frame_size() * nb_frames()` minus the routing-security overhead for the message's options and the reliability overhead, where `frame_size()` is `packet_size()` minus the transport and framing overheads.
+The chunk size is derived rather than configured: `frame_size() * nb_frames()` minus the routing-security overhead for the message's `OverheadKind` and the reliability overhead, where `frame_size()` is `packet_size()` minus the transport and framing overheads.
 
 [`DynClientWrappingPipeline`] is a dyn-compatible mirror of `ClientWrappingPipeline` with the transport error boxed. Every `ClientWrappingPipeline` gets it through a blanket impl.
 

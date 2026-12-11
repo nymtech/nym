@@ -85,16 +85,23 @@ pub trait Obfuscation<Opts> {
 /// # Type Parameters
 /// - `Opts`: Opaque per-message metadata carried by the [`PipelinePayload`].
 ///
+/// # Associated Types
+/// - `OverheadKind`: What of a message's options the overhead depends on.
+///
 /// # Required Methods
+/// - `overhead_kind`: The `OverheadKind` of a message with these options.
 /// - `overhead_size`: Number of additional bytes the encryption scheme adds to a
-///   payload with these options.
+///   payload of this kind.
 /// - `nb_frames`: Number of transport frames one encrypted payload expands into,
 ///   e.g. 2 for Sphinx.
 /// - `encrypt`: Encrypt `input`, returning the payloads ready to leave at this tick.
 ///   Called on every tick, with `None` when there is no input, so a payload held
 ///   by an earlier call can be released.
 pub trait RoutingSecurity<Opts> {
-    fn overhead_size(&self, options: &Opts) -> usize;
+    type OverheadKind;
+
+    fn overhead_kind(&self, options: &Opts) -> Self::OverheadKind;
+    fn overhead_size(&self, kind: Self::OverheadKind) -> usize;
     fn nb_frames(&self) -> usize;
     fn encrypt(
         &mut self,
@@ -119,9 +126,9 @@ pub trait RoutingSecurity<Opts> {
 /// - `Opts`: Opaque per-message metadata threaded through the pipeline.
 ///
 /// # Provided Methods
-/// - `chunk_size`: The chunk size for a message with these options, derived from
+/// - `chunk_size`: The chunk size for a message of this kind, derived from
 ///   `frame_size` (via [`WireWrappingPipeline`]) minus the routing-security overhead
-///   for those options and the reliability overhead, accounting for `nb_frames` expansion.
+///   for that kind and the reliability overhead, accounting for `nb_frames` expansion.
 /// - `process`: Runs the full pipeline in order:
 ///   chunk → reliability encode → obfuscate → encrypt → frame → transport.
 pub trait ClientWrappingPipeline<Pkt, Opts>:
@@ -131,12 +138,12 @@ pub trait ClientWrappingPipeline<Pkt, Opts>:
     + RoutingSecurity<Opts>
     + WireWrappingPipeline<Pkt, Opts>
 {
-    fn chunk_size(&self, options: &Opts) -> usize {
+    fn chunk_size(&self, kind: <Self as RoutingSecurity<Opts>>::OverheadKind) -> usize {
         // Frame size comes from WireWrappingPipeline
         // SAFETY : While this CAN technically fail, it means that something is wrong in the code and it's pointless to continue anyway
         #[expect(clippy::expect_used)]
         (self.frame_payload_size() * self.nb_frames())
-            .checked_sub(self.overhead_size(options))
+            .checked_sub(self.overhead_size(kind))
             .expect("not enough room in a packet for routing security overhead")
             .checked_sub(<Self as Reliability<_>>::OVERHEAD_SIZE)
             .expect("not enough room in a packet for reliability overhead")
@@ -148,7 +155,7 @@ pub trait ClientWrappingPipeline<Pkt, Opts>:
         timestamp: Instant,
     ) -> Result<Vec<AddressedTimedData<Pkt>>, <Self as Transport<Pkt>>::Error> {
         let mut chunks = if let Some(input) = input {
-            let chunk_size = self.chunk_size(&input.options);
+            let chunk_size = self.chunk_size(self.overhead_kind(&input.options));
             self.chunked(input.into_payload(timestamp), chunk_size, timestamp)
         } else {
             Vec::new()

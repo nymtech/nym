@@ -78,7 +78,7 @@ pub struct EmbeddedLp {
     /// Finished frames, for the node to forward. Shared with every other provider it hosts.
     pub to_node: ProviderOutputSender,
 
-    /// The node's view of the network, for routing what this provider sends.
+    /// The node's view of the network, where this provider's reply SURB store learns the epoch.
     pub topology: LpTopologyAccessor,
 
     /// How many threads peel what arrives for this provider.

@@ -51,7 +51,7 @@ use time::OffsetDateTime;
 
 use super::chunking;
 use super::outbound::LpDestination;
-use super::routing_security::AnonymousReplyPreparer;
+use super::routing_security::{AnonymousReplyPreparer, SphinxPacketKind};
 use super::{LpInboundPipeline, LpOutboundOptions, LpOutboundPipeline};
 use crate::client::lp::data::handler::messages::ClientMessage;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
@@ -504,10 +504,7 @@ fn a_reply_through_a_surb_reaches_its_creator_and_is_recovered() {
     let prepared = outbound
         .generate_reply_surb_for_lp(&topology, &network.recipient)
         .unwrap();
-    let to_recipient = LpOutboundOptions {
-        destination: LpDestination::Recipient(network.recipient),
-    };
-    let message = vec![0xab; outbound.chunk_size(&to_recipient)];
+    let message = vec![0xab; outbound.chunk_size(SphinxPacketKind::Forward)];
     let frame =
         prepare_reply_chunk_for_lp(prepared.surb, topology.current_key_rotation(), &message)
             .unwrap();
@@ -529,7 +526,7 @@ fn a_batch_of_the_reported_size_is_one_chunk_and_one_surb_more_makes_two() {
     let options = LpOutboundOptions {
         destination: LpDestination::Recipient(network.recipient),
     };
-    let chunk_size = outbound.chunk_size(&options);
+    let chunk_size = outbound.chunk_size(SphinxPacketKind::Forward);
     let capacity = outbound.single_chunk_capacity(chunk_size);
     let batch_size = LpMessage::max_surbs_in_one_chunk(capacity);
 
@@ -570,10 +567,8 @@ fn a_reply_of_several_chunks_takes_a_surb_for_each_with_the_status_of_its_take()
         .reply_surb_store()
         .file_batch(tag(1), alice.batch, now);
 
-    let to_alice = LpOutboundOptions {
-        destination: LpDestination::SenderTag(tag(1)),
-    };
-    let message = vec![0xcd; 2 * bob.single_chunk_capacity(bob.chunk_size(&to_alice))];
+    let reply_chunk_size = bob.chunk_size(SphinxPacketKind::Reply);
+    let message = vec![0xcd; 2 * bob.single_chunk_capacity(reply_chunk_size)];
     let packets = bob
         .process(Some(network.reply(tag(1), message.clone())), now)
         .unwrap();
@@ -726,7 +721,8 @@ fn a_reply_packet_is_the_size_of_a_forward_packet() {
     };
 
     let mut sphinx_packet_size = |options: LpOutboundOptions| {
-        let full_chunk = vec![0; bob.single_chunk_capacity(bob.chunk_size(&options))];
+        let chunk_size = bob.chunk_size(options.destination.sphinx_packet_kind());
+        let full_chunk = vec![0; bob.single_chunk_capacity(chunk_size)];
         let packets = bob
             .process(
                 Some(PipelineInput::new(

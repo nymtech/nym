@@ -81,8 +81,14 @@ impl<Opts, C, R, O, Rs, F, T> RoutingSecurity<Opts> for Pipeline<C, R, O, Rs, F,
 where
     Rs: RoutingSecurity<Opts>,
 {
-    fn overhead_size(&self, options: &Opts) -> usize {
-        self.security.overhead_size(options)
+    type OverheadKind = Rs::OverheadKind;
+
+    fn overhead_kind(&self, options: &Opts) -> Self::OverheadKind {
+        self.security.overhead_kind(options)
+    }
+
+    fn overhead_size(&self, kind: Self::OverheadKind) -> usize {
+        self.security.overhead_size(kind)
     }
 
     fn nb_frames(&self) -> usize {

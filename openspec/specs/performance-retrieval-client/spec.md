@@ -3,7 +3,7 @@
 ## Purpose
 Verified retrieval of the performance contract's committed entries at a pinned height, through the chain RPC under any trust anchor or with no chain connection against a quorum-attested snapshot, together with the bond set at that height, and the routing view derived from both: every node bonded at that height with its newest committed score and source epoch.
 ## Requirements
-### Requirement: Verified whole-set performance retrieval
+### Requirement: NYM-REQ-00508 — Verified whole-set performance retrieval
 
 The client SHALL retrieve every entry the performance contract's `LatestPerformancePaged` query returns at a single block height `H` and, before returning anything, fold each entry's leaf into an empty `LtHash16` accumulator and compare the result to the accumulator a `TrustAnchor` trusts for `H`. On a mismatch it MUST return an error and MUST NOT return partial or unverified entries. It SHALL work unchanged under any `TrustAnchor` implementation: proven, light-client or attested. Entries SHALL be folded exactly as served, because the leaf commits the score itself, so verification reads neither the contract's weights nor its per-kind medians, and an entry without a score SHALL verify like any other.
 
@@ -31,7 +31,7 @@ The client SHALL retrieve every entry the performance contract's `LatestPerforma
 - **WHEN** the digest key is proven absent at `H` and the enumeration at `H` is empty
 - **THEN** the client returns an empty verified set, because a proven-absent digest is the empty accumulator
 
-### Requirement: Single-block-height read consistency
+### Requirement: NYM-REQ-00509 — Single-block-height read consistency
 
 The digest read and every page of the enumeration MUST be executed at the same block height `H`. `PagedPerformanceQueryClient::get_all_latest_performance` pages without pinning a height, so the validator client SHALL provide `PinnedPerformanceQueryClient::get_all_latest_performance_at_height`, which requests every page at `H`, follows `start_next_after` until it is `None`, fails when a page's cursor does not advance past the one it was requested with, and fails once the read exceeds the bound shared by the other height-pinned reads. The client SHALL enumerate only through that path.
 
@@ -43,7 +43,7 @@ The digest read and every page of the enumeration MUST be executed at the same b
 - **WHEN** a monitor's submission lands at a height after `H` while pagination is in progress
 - **THEN** the returned set still matches the accumulator committed at `H`, rather than failing verification because pages straddled the write
 
-### Requirement: The verified set carries the bond set at the verified height
+### Requirement: NYM-REQ-00510 — The verified set carries the bond set at the verified height
 
 A verified result SHALL carry the `NodeId -> ed25519 identity` map of the mixnet contract's node bonds at `H`, including bonded nodes without a committed entry. Through the chain RPC it SHALL be read at `H`, with every page pinned to `H`, by the same shared read the directory and geolocation clients use. Offline it SHALL be the map served with the entries, accepted only if it hashes to the attested snapshot's `node_identities_hash`.
 
@@ -51,7 +51,7 @@ A verified result SHALL carry the `NodeId -> ed25519 identity` map of the mixnet
 - **WHEN** nodes 7 and 8 are bonded at `H` and only node 7 has a committed entry
 - **THEN** the verified result carries both identities and only node 7's entry
 
-### Requirement: The routing view lists every node bonded at the verified height
+### Requirement: NYM-REQ-00511 — The routing view lists every node bonded at the verified height
 
 The client SHALL derive a routing view from a verified result: every node in the bond set at `H`, each with its committed entry, which carries its score and source epoch, or with no entry when it has never been measured. A committed entry for a node absent from the bond set at `H` SHALL be left out of the view and SHALL remain in the verified result. The view SHALL carry `H`, and SHALL be a pure function of the verified result.
 
@@ -71,7 +71,7 @@ The client SHALL derive a routing view from a verified result: every node in the
 - **WHEN** bonded node 7's committed entry has `score: None`
 - **THEN** the view holds node 7 with that entry and no score
 
-### Requirement: Staleness in the routing view is unbounded
+### Requirement: NYM-REQ-00512 — Staleness in the routing view is unbounded
 
 The routing view SHALL NOT drop, discount or flag an entry for the age of its source epoch. During a measurement outage the network keeps operating on last known values, and unbonded nodes leave the committed set through the mixnet contract's unbond callback, so only a bonded node that stopped being measured can carry an old entry. Each entry carries its source epoch, so a consumer that needs a bound applies its own to the view.
 
@@ -79,7 +79,7 @@ The routing view SHALL NOT drop, discount or flag an entry for the age of its so
 - **WHEN** bonded node 7's committed entry is from an epoch arbitrarily far behind the current one
 - **THEN** the view holds node 7 with that entry and its source epoch, unchanged
 
-### Requirement: Attested retrieval without a chain RPC connection
+### Requirement: NYM-REQ-00513 — Attested retrieval without a chain RPC connection
 
 The crate SHALL verify a served entry set and node-identity map against a quorum-attested `DigestSnapshot` for `H` by local recompute alone, with no chain RPC connection, through the anchor crate's shared offline read: the entries against the snapshot's accumulator and the identity map against its `node_identities_hash`. A mismatch in either SHALL fail closed. Through an `AttestedTrustAnchor` whose sources serve performance entries, the verified data at `H` SHALL come from the anchor's shared read from its sources. From either, the crate SHALL build the same verified result as the RPC path.
 
@@ -99,7 +99,7 @@ The crate SHALL verify a served entry set and node-identity map against a quorum
 - **WHEN** the attested read through an `AttestedTrustAnchor` verifies the data of a source at `H`
 - **THEN** it returns a verified result carrying `H`, the attested accumulator, the entries keyed by node id and the identity map, from which the same routing view is derived
 
-### Requirement: Height alignment with the directory
+### Requirement: NYM-REQ-00514 — Height alignment with the directory
 
 Every read SHALL take `H` from the caller, and the verified result and the routing view SHALL carry it, so a consumer can join the routing view with the directory and the mixnet bonds at one height rather than joining views taken at different heights.
 
@@ -107,7 +107,7 @@ Every read SHALL take `H` from the caller, and the verified result and the routi
 - **WHEN** a consumer holds a verified directory at `H`
 - **THEN** it can request the verified performance set at the same `H`, and both results carry `H`
 
-### Requirement: Proven single-entry reads are out of scope
+### Requirement: NYM-REQ-00515 — Proven single-entry reads are out of scope
 
 A node's committed score depends on the weights in force at its source epoch, which the contract resolves by a range over a sparse map, and ICS23 proves the presence or absence of a key rather than the absence of keys within a range. The crate SHALL NOT offer a proven read of one node's score, and a node's entry SHALL be established only through the whole-set recompute.
 
@@ -115,7 +115,7 @@ A node's committed score depends on the weights in force at its source epoch, wh
 - **WHEN** a caller needs one node's verified score
 - **THEN** the whole-set verified read is the only path that provides it
 
-### Requirement: HTTP attestation source for performance
+### Requirement: NYM-REQ-00516 — HTTP attestation source for performance
 
 The crate SHALL provide a concrete HTTP `AttestationSource` whose record type is `LatestPerformance`, fetching from a nym-api producer, so that an `AttestedTrustAnchor` can reach quorum over real producers' performance snapshots. It SHALL hold a nym-api client and the signer identity expected from that producer, SHALL fetch the producer's latest signed performance snapshot and its signed performance snapshot at a height from the `/v1/performance` routes, and SHALL assemble the snapshot data at a height from every page of the performance records at that height and the node-identity map the producer's directory tree serves at the same height, which is the map the performance snapshot hashes. Its nym-api client methods SHALL be provided by the validator client's nym-api client trait, beside the directory's. Transport or decode failures SHALL surface as a typed transport error, never as an absent or empty answer, and so SHALL records pages that add nothing before the announced total is reached or overrun it, so that no producer can keep the source paging forever.
 

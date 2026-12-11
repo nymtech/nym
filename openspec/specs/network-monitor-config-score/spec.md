@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change network-monitor-config-score. Update Purpose after archive.
 ## Requirements
-### Requirement: Config score is computed by logic shared with nym-api
+### Requirement: NYM-REQ-00224 — Config score is computed by logic shared with nym-api
 
 The orchestrator SHALL compute a node's config score using scoring logic shared with nym-api, such that the same inputs produce the same score in both systems. Neither system MAY carry an independent copy of the formula, the gates, or the token-sufficiency rule.
 
@@ -17,7 +17,7 @@ The value produced in the orchestrator exists to be compared against nym-api's f
 - **WHEN** the shared scoring logic changes
 - **THEN** both nym-api and the orchestrator score with the change, with no separate orchestrator copy left to update
 
-### Requirement: The config score is a version-freshness score, gated and penalised
+### Requirement: NYM-REQ-00225 — The config score is a version-freshness score, gated and penalised
 
 The config score SHALL be `penalty ^ (versions_behind ^ penalty_scaling)`, where `versions_behind` is the weighted distance of the node's reported version from the on-chain version history. The score MUST be zero when the node does not run the `nym-node` binary, when the operator has not accepted the terms and conditions, or when the reported version is missing or does not parse as semver. When the node cannot transact on chain the score MUST be multiplied by `(1 - chain_interactions_penalty)`.
 
@@ -43,7 +43,7 @@ This is nym-api's existing definition, relocated rather than revised. The gates 
 - **WHEN** a node reports a version several releases behind the on-chain head
 - **THEN** its `versions_behind` is greater than zero and its config score is below 1.0
 
-### Requirement: A node can transact when it has sufficient tokens or a feegrant
+### Requirement: NYM-REQ-00226 — A node can transact when it has sufficient tokens or a feegrant
 
 The orchestrator SHALL treat a node as able to transact when its on-chain balance is at least the configured minimum OR it is a feegrant grantee, and MUST apply the chain-interaction penalty only when neither holds.
 
@@ -59,7 +59,7 @@ The orchestrator SHALL treat a node as able to transact when its on-chain balanc
 - **WHEN** a node's balance is below the minimum and it holds no feegrant
 - **THEN** its score is multiplied by `(1 - chain_interactions_penalty)`
 
-### Requirement: On-chain standing is cached and the token threshold is applied at score time
+### Requirement: NYM-REQ-00227 — On-chain standing is cached and the token threshold is applied at score time
 
 The orchestrator SHALL cache the RAW on-chain balance and feegrant status of each described node, kept warm by a background sweep on its own interval independent of the describe refresh and with bounded concurrency, so that materialisation reads the cache rather than querying the chain. It MUST derive token sufficiency by comparing the cached balance against the minimum in force at score time, rather than caching a sufficiency decision. It SHOULD spread refresh due-times across nodes so that a population cached together does not all fall due at once.
 
@@ -81,7 +81,7 @@ Per-node balance and feegrant are chain queries that do not scale to the whole f
 - **WHEN** the sweep looks for nodes whose standing is missing or due
 - **THEN** it considers only nodes that currently have a description, so a bonded node never described and a node no longer bonded are not queried
 
-### Requirement: Config-score inputs are sourced from self-description and the mixnet contract
+### Requirement: NYM-REQ-00228 — Config-score inputs are sourced from self-description and the mixnet contract
 
 The orchestrator SHALL read the reported version, binary name, terms acceptance and on-chain address from each node's self-description on its existing refresh sweep, as part of the same complete reading as the rest of the description, and MUST obtain the version history and formula params from the mixnet contract rather than a pinned local copy. A node that cannot report these inputs, or that reports an on-chain address that is empty or does not parse, MUST NOT be described from that reading.
 
@@ -99,7 +99,7 @@ Sourcing the version history and formula params from the contract means the orch
 - **WHEN** the mixnet contract's config-score params or version history change
 - **THEN** the orchestrator scores against the new values on its next materialisation
 
-### Requirement: Config score is materialised once per epoch as a snapshot
+### Requirement: NYM-REQ-00229 — Config score is materialised once per epoch as a snapshot
 
 The orchestrator SHALL compute and persist the config score of each described node as an epoch begins, from the description and cached on-chain standing current at that moment, and MUST serve the persisted value thereafter rather than recomputing it per request. A described node whose on-chain standing is not cached yet MUST be left without a config score for that epoch rather than scored from a guess. Config score MUST be filed only under the epoch in progress, never under an epoch being backfilled. Re-running materialisation for an epoch that already has values MUST NOT alter them.
 
@@ -125,7 +125,7 @@ Config score has no sample window to replay, so its value is a snapshot of state
 - **WHEN** materialisation runs again for an epoch that already has config scores
 - **THEN** the stored values are unchanged
 
-### Requirement: Config score has its own decomposed shape and storage
+### Requirement: NYM-REQ-00230 — Config score has its own decomposed shape and storage
 
 The orchestrator SHALL store config score in its own table keyed `(mixnet_epoch, node_id)`, holding the score together with when the epoch began and the subcomponents that produced it: versions behind, terms acceptance, whether it runs the `nym-node` binary, whether it has sufficient tokens, and whether it is a feegrant grantee. It MUST NOT model config score as a probe test kind, nor force it into the score-and-count shape the probe aggregates share.
 
@@ -139,7 +139,7 @@ A node scores zero for several distinct reasons, and the decomposition is what l
 - **WHEN** config score is stored for an epoch
 - **THEN** it is not recorded as a stress or liveness aggregate, and the probe aggregate table's kind set is unchanged
 
-### Requirement: Config scores are evicted with the aggregates
+### Requirement: NYM-REQ-00231 — Config scores are evicted with the aggregates
 
 The orchestrator SHALL delete a config score once its epoch began longer ago than the aggregate retention, in the same sweep and under the same setting that evicts the aggregates.
 
@@ -149,7 +149,7 @@ Config scores accrue one row per described node per epoch, so without eviction t
 - **WHEN** a config score's epoch began longer ago than the aggregate retention
 - **THEN** the eviction sweep deletes it, while config scores of later epochs are kept
 
-### Requirement: Config score is served as an optional field on the epoch aggregates
+### Requirement: NYM-REQ-00232 — Config score is served as an optional field on the epoch aggregates
 
 The orchestrator SHALL serve config score as an optional field of the per-node epoch aggregates, beside the optional liveness and stress entries, and absent whenever no config score is stored for that node and epoch. A node with a config score but no probe aggregate for the epoch, or with a probe aggregate but no config score, MUST still be represented in the epoch's response.
 

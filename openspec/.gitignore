@@ -1,0 +1,2 @@
+# check_ids.py assign takes a file lock here.
+ids.lock.json.lock

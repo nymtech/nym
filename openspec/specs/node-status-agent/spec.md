@@ -9,7 +9,7 @@
 
 ## Requirements
 
-### Requirement: The agent SHALL provide run-probe, run-ports-check, and generate-keypair subcommands
+### Requirement: NYM-REQ-00328 — The agent SHALL provide run-probe, run-ports-check, and generate-keypair subcommands
 
 The CLI MUST expose three subcommands:
 
@@ -28,7 +28,7 @@ The `run-probe` and `run-ports-check` subcommands MUST require the `NODE_STATUS_
 - **WHEN** `--server` is given a value that is not `address|port` with a valid `u16` port
 - **THEN** parsing fails with an error
 
-### Requirement: The first server SHALL be the primary and testruns SHALL be requested only from it
+### Requirement: NYM-REQ-00329 — The first server SHALL be the primary and testruns SHALL be requested only from it
 
 When multiple `--server` values are given, the agent MUST treat the first as the "primary" and request a test-run assignment only from the primary. A fresh signing client MUST be built per server (cloning the private key). Result submissions MUST fan out to all configured servers concurrently.
 
@@ -37,7 +37,7 @@ When multiple `--server` values are given, the agent MUST treat the first as the
 - **WHEN** the agent requests a test run
 - **THEN** it queries only the first (primary) server for the assignment, but submits the result to all three
 
-### Requirement: The run-probe workflow SHALL request, run in-process, capture logs, and submit signed results
+### Requirement: NYM-REQ-00330 — The run-probe workflow SHALL request, run in-process, capture logs, and submit signed results
 
 For `run-probe` the agent MUST: request a test run from the primary; on `None` (no work available) log and exit `Ok` without probing; on a valid assignment parse the base58 gateway identity key, read the network from env, build the probe via `Probe::new_for_agent`, convert attached ticket materials into credential args, start log capture, run `probe_run_agent` in-process, stop and drain the captured logs, and submit the `ProbeResult` plus captured log to all servers. Log capture MUST only buffer tracing output emitted between `start()` and `stop_and_drain()` (i.e. during the probe run).
 
@@ -51,7 +51,7 @@ For `run-probe` the agent MUST: request a test run from the primary; on `None` (
 - **WHEN** the agent brackets the probe run with `log_capture.start()` / `stop_and_drain()`
 - **THEN** only tracing output emitted during the run is captured and submitted with the result
 
-### Requirement: The run-probe submission SHALL use v1 for the primary and v2-with-context for secondaries
+### Requirement: NYM-REQ-00331 — The run-probe submission SHALL use v1 for the primary and v2-with-context for secondaries
 
 When submitting probe results, the agent MUST send the primary server (index 0) a v1 `submit_results` (probe log truncated to 1024 bytes, `POST /internal/testruns/{id}`), and each secondary server (index > 0) a v2 `submit_results_with_context` (`POST /internal/testruns/{id}/v2`, including the gateway identity key, log not truncated). Per-server submission failures MUST be logged as warnings and MUST NOT abort submission to the other servers.
 
@@ -65,7 +65,7 @@ When submitting probe results, the agent MUST send the primary server (index 0) 
 - **WHEN** results are fanned out
 - **THEN** the failure is logged as a warning and the other server still receives its submission
 
-### Requirement: The run-ports-check workflow SHALL force the exit-policy port set and enforce a hard timeout
+### Requirement: NYM-REQ-00332 — The run-ports-check workflow SHALL force the exit-policy port set and enforce a hard timeout
 
 For `run-ports-check` the agent MUST request a ports-check assignment (treating both "no testruns available" and HTTP 404 as "no work"), force the netstack port list to the full `EXIT_POLICY_PORTS`, and run the scan under a 90-minute (5400s) hard timeout. On timeout it MUST log an error with gateway/testrun context and return an error without submitting. On success it MUST submit the `PortCheckResult` with context to **every** server (including the primary) via `POST /internal/testruns/{id}/ports-check/v2`.
 
@@ -79,7 +79,7 @@ For `run-ports-check` the agent MUST request a ports-check assignment (treating 
 - **WHEN** the timeout elapses
 - **THEN** the agent logs an error and returns without submitting results
 
-### Requirement: generate-keypair SHALL emit base58 keys and prompt whitelisting
+### Requirement: NYM-REQ-00333 — generate-keypair SHALL emit base58 keys and prompt whitelisting
 
 The `generate-keypair` subcommand MUST create a fresh ed25519 keypair, write the base58-encoded private key to the given path, and write the base58-encoded public key to a sibling file named `public-key`. It MUST log that the public key needs to be whitelisted with the node status API.
 
@@ -87,7 +87,7 @@ The `generate-keypair` subcommand MUST create a fresh ed25519 keypair, write the
 - **WHEN** `generate-keypair --path keys/private` runs
 - **THEN** the base58 private key is written to `keys/private`, the base58 public key to `keys/public-key`, and a whitelisting reminder is logged
 
-### Requirement: All API requests SHALL be ed25519-signed over a bincode canonicalization
+### Requirement: NYM-REQ-00334 — All API requests SHALL be ed25519-signed over a bincode canonicalization
 
 The client MUST sign every request payload by bincode-serializing it and signing the bytes with the agent's private key, embedding the agent public key inside the signed payload so the server can verify the signature and check the key against its whitelist. There MUST be no bearer-token or TLS-client-cert auth. Request bodies MUST be sent as JSON while the signed portion uses bincode as the canonical form; request timestamps MUST use the current unix time.
 

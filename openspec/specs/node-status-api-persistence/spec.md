@@ -10,7 +10,7 @@ Defines the PostgreSQL persistence layer of the node status service: pool setup 
 
 ## Requirements
 
-### Requirement: Storage SHALL initialise a PostgreSQL pool and run the embedded migrations
+### Requirement: NYM-REQ-00370 — Storage SHALL initialise a PostgreSQL pool and run the embedded migrations
 
 `Storage::init` MUST build a `sqlx` PostgreSQL pool from `DATABASE_URL` with `sqlx_max_connections` (default 20), `sqlx_min_connections` (default 5) and `sqlx_busy_timeout_s` acquire timeout (default 5s), and MUST disable statement logging. When `PG_CERT` is set it MUST switch the connection to `sslmode=require` with that file as the root certificate. It MUST then run the migrations embedded at compile time from `./migrations_pg` unless `SKIP_MIGRATIONS` is set to exactly the string `true` (any other value, including `1` or `TRUE`, still runs them). Postgres MUST be the only supported engine: all queries are compile-time-checked `sqlx` macros against it.
 
@@ -24,7 +24,7 @@ Defines the PostgreSQL persistence layer of the node status service: pool setup 
 - **WHEN** `Storage::init` runs
 - **THEN** migrations still run, because only the literal `true` disables them
 
-### Requirement: Each table SHALL have documented writers, column ownership, and these type choices
+### Requirement: NYM-REQ-00371 — Each table SHALL have documented writers, column ownership, and these type choices
 
 The store MUST consist of these tables with these writers. Most tables have a single writer; `gateways` has three, and their ownership MUST be understood at column level rather than table level, because they interleave without any cross-writer coordination:
 
@@ -66,7 +66,7 @@ Uniqueness MUST be: `gateways.gateway_identity_key` unique; `nym_nodes.node_id` 
 - **WHEN** the row is read back into a skimmed node
 - **THEN** the string parses back into the same percent, and an unparsable value makes that node's conversion fail and be skipped
 
-### Requirement: Directory snapshots SHALL be refreshed with a null-then-upsert pattern inside one transaction
+### Requirement: NYM-REQ-00372 — Directory snapshots SHALL be refreshed with a null-then-upsert pattern inside one transaction
 
 Refreshing `nym_nodes` MUST, in one transaction, first set `self_described = NULL` and `bond_info = NULL` on **all** rows and then upsert the present nodes, so a node absent from the latest directory keeps its row but is excluded from every "described and bonded" read. Refreshing `gateways` MUST, in one transaction, first set `bonded = false` on all rows and then upsert the present gateways. It MUST NOT clear a departed gateway's `self_described`, `explorer_pretty_bond`, `last_probe_result` or `ports_check`, so those keep serving their last known values alongside `bonded=false`. Node families MUST be refreshed by deleting `node_families` (cascading to members) and re-inserting both tables via two `UNNEST` batch inserts in the same transaction, so reads never observe a partial snapshot.
 
@@ -84,7 +84,7 @@ Refreshing `nym_nodes` MUST, in one transaction, first set `self_described = NUL
 - **WHEN** the families snapshot is replaced
 - **THEN** concurrent readers see either the whole previous snapshot or the whole new one
 
-### Requirement: Daily packet deltas SHALL be derived from the previous scrape read inside the same transaction
+### Requirement: NYM-REQ-00373 — Daily packet deltas SHALL be derived from the previous scrape read inside the same transaction
 
 Per scraped node, the batch store MUST insert the raw counter row **before** computing the daily delta, and the delta baseline MUST be read as the second-most-recent raw row for that node (`ORDER BY timestamp_utc DESC LIMIT 1 OFFSET 1`) within the same transaction - the just-inserted row being the most recent is what makes `OFFSET 1` mean "the previous scrape". This ordering MUST be preserved. When no baseline row exists the deltas MUST be zero. When a counter has decreased since the baseline (a node restart) the current value MUST be used instead of a negative delta. The daily row MUST be upserted on `(node_id, date_utc)` accumulating the three packet counters and overwriting `total_stake`, where `total_stake` is read from `nym_nodes` with `fetch_one` (so a node missing from `nym_nodes` aborts the whole batch transaction). Raw counter rows MUST be append-only, with no deduplication and no upsert.
 
@@ -103,7 +103,7 @@ Per scraped node, the batch store MUST insert the raw counter row **before** com
 - **WHEN** the delta is computed
 - **THEN** the current value is used as the delta
 
-### Requirement: Session stats SHALL be immutable per node-day and read without an order
+### Requirement: NYM-REQ-00374 — Session stats SHALL be immutable per node-day and read without an order
 
 Session rows MUST be inserted with `ON CONFLICT DO NOTHING` against the `(node_id, day)` uniqueness constraint, so the first successful write for a node-day is final and later data for that day is silently dropped. The duration arrays and user hashes MUST be stored as JSON **text** columns (`NULL` when empty) and MUST be parsed back leniently on read, with an unparsable value becoming `null` rather than failing the request. The read query MUST NOT impose an `ORDER BY`, so the order of `/v2/metrics/sessions` items - and therefore its pagination - is whatever Postgres returns and is not stable across cache refills.
 
@@ -117,7 +117,7 @@ Session rows MUST be inserted with `ON CONFLICT DO NOTHING` against the `(node_i
 - **WHEN** the same `page`/`size` is requested against each
 - **THEN** the returned items may differ, because the underlying query defines no order
 
-### Requirement: Retention SHALL be limited to two deletions, leaving the remaining tables unbounded
+### Requirement: NYM-REQ-00375 — Retention SHALL be limited to two deletions, leaving the remaining tables unbounded
 
 The only rows the service ever deletes at runtime MUST be the `node_families`/`node_family_members` snapshot (replaced each monitor cycle) and `gateway_session_stats` rows whose `day` is at or before one year ago. Every other table MUST grow without bound: `nym_nodes_packet_stats_raw` gains a row per node per hourly scrape, `nym_node_daily_mixing_stats` gains a row per node per day, `testruns` retains every completed run, and `gateways`, `mixnodes` and `nym_nodes` retain rows for nodes that have left the network. The all-time size of `gateways` and `mixnodes` MUST remain observable through the `gateways.historical.count` and `mixnodes.historical.count` summary keys, which are literal `count(id)` reads over those tables.
 
@@ -131,7 +131,7 @@ The only rows the service ever deletes at runtime MUST be the `node_families`/`n
 - **WHEN** a metrics-scraper cycle finishes storing
 - **THEN** those rows are deleted
 
-### Requirement: Concurrent claims SHALL use row locking, with different strategies per resource
+### Requirement: NYM-REQ-00376 — Concurrent claims SHALL use row locking, with different strategies per resource
 
 Test-run assignment MUST claim work with a CTE that selects the oldest queued run of the requested kind joined to a bonded gateway with performance > 0 `FOR UPDATE ... SKIP LOCKED`, and MUST flip its status to in-progress and stamp `last_assigned_utc` in the same statement, so concurrent agents never receive the same run. Spending a ticketbook MUST be a single `UPDATE ... SET used_tickets = used_tickets + 1 WHERE id = (SELECT ... ORDER BY expiration_date ASC LIMIT 1 FOR UPDATE)` statement that returns the claimed book, taking the soonest-expiring usable one; unlike test-run assignment it MUST NOT use `SKIP LOCKED`, so simultaneous claimants queue on the same candidate row instead of moving to the next.
 
@@ -145,7 +145,7 @@ Test-run assignment MUST claim work with a CTE that selects the oldest queued ru
 - **WHEN** both execute
 - **THEN** they serialize on the same soonest-expiring row rather than skipping it, and each ends up with a distinct usable index
 
-### Requirement: Summary reads SHALL require the full set of summary keys
+### Requirement: NYM-REQ-00377 — Summary reads SHALL require the full set of summary keys
 
 `get_summary` MUST validate that all eight summary keys are present and MUST return an internal-error result if any is missing, rather than a partial `NetworkSummary`. Counts MUST be parsed from the stored text with a `0` fallback, and each block's `last_updated_utc` MUST be rendered from the `last_updated_utc` column of its own source row.
 
@@ -154,7 +154,7 @@ Test-run assignment MUST claim work with a CTE that selects the oldest queued ru
 - **WHEN** `get_summary` runs
 - **THEN** it returns an internal error and logs which keys were missing
 
-### Requirement: The scraping work queue SHALL classify nodes by bonded-gateway identity
+### Requirement: NYM-REQ-00378 — The scraping work queue SHALL classify nodes by bonded-gateway identity
 
 `get_nodes_for_scraping` MUST return only nodes whose `nym_nodes` row has both `self_described` and `bond_info` set, MUST convert each to a skimmed node (skipping and logging rows that fail conversion), and MUST classify a node as an entry/exit nym-node when its base58 ed25519 identity appears among the identities of `bonded = true` gateways, otherwise as a mixing nym-node. Descriptions for entry/exit nodes MUST be written to both `nym_node_descriptions` and `gateway_description`; because the latter has a foreign key to `gateways.gateway_identity_key`, the gateway row must already exist for that write to succeed.
 
@@ -168,7 +168,7 @@ Test-run assignment MUST claim work with a CTE that selects the oldest queued ru
 - **WHEN** the scraping queue is built
 - **THEN** the node is absent from it
 
-### Requirement: Stored ports-check payloads SHALL be normalised on read and were migrated out of the probe result
+### Requirement: NYM-REQ-00379 — Stored ports-check payloads SHALL be normalised on read and were migrated out of the probe result
 
 The `gateways.ports_check` JSONB column MUST be served in the canonical four-key form `{ all_pass, error, port_check_target, failed_ports }`, normalising on read both the legacy dedicated shape `{ can_register, port_check_target, ports, error }` (deriving `all_pass` as "can register, at least one port tested, and no failed port") and the intermediate shape carrying `ports_tested`. A `null` JSON value MUST be treated as absent. This column MUST be understood as historically extracted out of `last_probe_result` by migration: the extraction is row-by-row and skips rows whose stored probe text is not valid JSON, so some gateways legitimately have `ports_check = NULL` with ports data still embedded in their raw probe text.
 

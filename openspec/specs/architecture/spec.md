@@ -9,7 +9,7 @@ Describes the runtime structure, process model, and cross-component contracts of
 
 ## Requirements
 
-### Requirement: The node status API SHALL run as a single process hosting an HTTP server and multiple background workers
+### Requirement: NYM-REQ-00001 — The node status API SHALL run as a single process hosting an HTTP server and multiple background workers
 
 On startup the service MUST set up tracing, parse CLI/env configuration, initialise the PostgreSQL pool and run migrations, build shared caches, connect a `nyxd` client, and then spawn its background workers under a `nym_task` shutdown manager before starting the axum HTTP server and running until shutdown.
 
@@ -24,7 +24,7 @@ The workers spawned MUST include: the description scraper, the packet-stats node
 - **WHEN** the service is invoked as `ScrapeNode { node_id }`
 - **THEN** it scrapes that single node's description and exits without spawning the long-running workers or HTTP server
 
-### Requirement: Background workers SHALL use independent timed loops with per-loop failure retry
+### Requirement: NYM-REQ-00002 — Background workers SHALL use independent timed loops with per-loop failure retry
 
 Each background worker MUST run its own `tokio` timed loop rather than a shared scheduler. On a failed cycle a worker MUST sleep a short retry delay (e.g. 60s for the monitor and metrics scraper) and retry; on success it MUST sleep its configured refresh interval. All loops MUST honour graceful shutdown via the shutdown manager.
 
@@ -33,7 +33,7 @@ Each background worker MUST run its own `tokio` timed loop rather than a shared 
 - **WHEN** a monitor cycle returns an error
 - **THEN** the loop sleeps the failure-retry delay (60s) and retries, rather than aborting the process
 
-### Requirement: The agent SHALL run as a one-shot CLI, looped externally
+### Requirement: NYM-REQ-00003 — The agent SHALL run as a one-shot CLI, looped externally
 
 The agent process MUST parse its arguments once, execute a single subcommand, and exit. Continuous operation is currently achieved by an external loop (the container `entrypoint.sh` runs it in a `while true` loop with a `SLEEP_TIME` interval), and the agent as built implements no daemon loop and no retry across invocations. That is a description of the current deployment shape rather than a constraint on future ones: nothing in the API contract requires one-shot execution, so a replacement MAY run as a long-lived process provided each cycle still requests, probes and submits independently.
 
@@ -41,7 +41,7 @@ The agent process MUST parse its arguments once, execute a single subcommand, an
 - **WHEN** the agent is invoked with `run-probe`
 - **THEN** it executes exactly one probe cycle (request → run → submit) and exits, relying on the external loop to schedule the next run
 
-### Requirement: The gateway probe SHALL be usable both as an embedded library and as a standalone binary
+### Requirement: NYM-REQ-00004 — The gateway probe SHALL be usable both as an embedded library and as a standalone binary
 
 The probe MUST expose a `Probe` API that the agent links and calls in-process (`Probe::new_for_agent`, `probe_run_agent`, `run_ports_for_agent`) — it is NOT spawned as a subprocess by the agent. The same crate MUST also provide a standalone CLI binary that prints results as JSON to stdout. The binary MUST only build/run on Unix; on non-Unix targets it MUST exit with an error.
 

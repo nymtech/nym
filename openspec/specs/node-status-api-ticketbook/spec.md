@@ -9,7 +9,7 @@ Defines the ecash ticketbook subsystem that keeps a buffer of pre-issued ticketb
 
 ## Requirements
 
-### Requirement: The ticketbook manager SHALL maintain a buffer per ticket type on a timed loop
+### Requirement: NYM-REQ-00388 — The ticketbook manager SHALL maintain a buffer per ticket type on a timed loop
 
 The manager MUST run on an interval (default 60s), prioritizing shutdown in a `biased` select. Each tick it MUST ensure credentials are issuable, check that the ecash quorum is available, and for each buffered ticket type refill the buffer: if available tickets ≥ the buffer size it is a no-op; otherwise it MUST compute the number of ticketbooks needed (ceil division), deposit on chain in chunks bounded by `max_concurrent_deposits`, obtain aggregated wallets from the signing quorum, and persist the issued ticketbooks.
 
@@ -23,7 +23,7 @@ The manager MUST run on an interval (default 60s), prioritizing shutdown in a `b
 - **WHEN** the manager ticks
 - **THEN** it deposits the needed ticketbooks on chain (in bounded chunks) and persists the threshold-signed ticketbooks
 
-### Requirement: Refill SHALL respect shutdown between chunks
+### Requirement: NYM-REQ-00389 — Refill SHALL respect shutdown between chunks
 
 Deposits MUST be made in chunks bounded by `max_concurrent_deposits`, checking for shutdown *between* chunks so that an in-flight chain operation is not abandoned mid-deposit. Within a chunk, all deposits MUST be made first and the corresponding ticketbooks obtained afterwards, one deposit at a time.
 
@@ -32,7 +32,7 @@ Deposits MUST be made in chunks bounded by `max_concurrent_deposits`, checking f
 - **WHEN** shutdown is signalled between chunks
 - **THEN** the current in-flight chain operation completes and no new chunk is started
 
-### Requirement: Aggregation failure SHALL record forensic data only, and the deposit is lost
+### Requirement: NYM-REQ-00390 — Aggregation failure SHALL record forensic data only, and the deposit is lost
 
 On a quorum wallet-aggregation failure the manager MUST insert a pending-ticketbook row (serialized issuance data, deposit id, expiration date, epoch, failure message) and MUST then abort the whole refill for that ticket type. This row is **write-only**: no component reads the pending-ticketbook table, nothing retries the aggregation, there is no transition to an issued state, and no idempotency key ties a later attempt back to the paid deposit. The already-paid deposit is therefore stranded and its funds are lost, and the row exists only for manual/forensic recovery. Aborting the chunk MUST also abandon the remaining deposits of that same chunk: they have been paid for on chain but no ticketbook is requested for them and no pending row is written for them at all, so they are lost without any record. The next tick MUST simply observe the buffer as still short and deposit again.
 
@@ -53,7 +53,7 @@ A replacement MUST NOT be read as inheriting a recovery contract here: implement
 - **WHEN** the next tick runs with the quorum available
 - **THEN** it recomputes the shortfall from the available ticket count and makes new deposits, without reusing the stranded ones
 
-### Requirement: The manager SHALL warm a startup cache of ecash state
+### Requirement: NYM-REQ-00391 — The manager SHALL warm a startup cache of ecash state
 
 At startup `build_initial_cache` MUST warm the epoch, deposit amount, master verification keys, threshold, and signatures so subsequent refills and material assignment do not re-fetch them each cycle.
 
@@ -61,7 +61,7 @@ At startup `build_initial_cache` MUST warm the epoch, deposit amount, master ver
 - **WHEN** the ticketbook manager state is built at startup
 - **THEN** epoch, deposit amount, keys, threshold, and signatures are pre-loaded
 
-### Requirement: Ticket materials SHALL be atomically assigned to a test run
+### Requirement: NYM-REQ-00392 — Ticket materials SHALL be atomically assigned to a test run
 
 `has_enough_ticketbooks` MUST require the (duplicate-aware) buffered count per type before assignment is allowed. `attempt_assign_ticket_materials(testrun_id)` MUST pull one next-ticket per buffered type, atomically incrementing the spent count and linking the ticket to the test run, and collect the per-epoch verification key plus coin-index and expiration-date signatures into an `AttachedTicketMaterials`. Reading the next unspent ticketbook MUST be an atomic update (`UPDATE ... used_tickets+1 WHERE id = (SELECT ... FOR UPDATE)`), and the retrieved usable index MUST be `spent - 1` (erroring when spent is 0).
 

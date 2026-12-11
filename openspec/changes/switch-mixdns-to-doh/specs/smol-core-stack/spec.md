@@ -2,7 +2,7 @@
 
 ## REMOVED Requirements
 
-### Requirement: Tunnel-scoped DNS resolver
+### Requirement: NYM-REQ-00543 — Tunnel-scoped DNS resolver
 
 **Reason**: The transport changes from plain UDP:53 to DoH, which removes the
 UDP-specific off-path datagram concern (source-address and transaction-id matching,

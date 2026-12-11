@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change geolocation-retrieval-client. Update Purpose after archive.
 ## Requirements
-### Requirement: Domain-neutral trust-anchor trait
+### Requirement: NYM-REQ-00018 — Domain-neutral trust-anchor trait
 
 The crate SHALL define two traits, naming no directory-specific or geolocation-specific type in their signatures or in the types they return: `ChainAnchor`, exposing `trusted_app_hash(height)`, which concerns the chain only and names no contract; and `TrustAnchor: ChainAnchor`, exposing `trusted_digest(height)`, the digest of one contract. A `TrustedDigest` SHALL carry the height and the full `LtHash16` accumulator rather than its 32-byte collapse, so a verifying client compares accumulators directly.
 
@@ -22,7 +22,7 @@ The crate SHALL define two traits, naming no directory-specific or geolocation-s
 - **WHEN** code needs only the trusted `app_hash` at a height, such as a single-entry proof or a producer signing the app hash
 - **THEN** it can take any `ChainAnchor`, and every `TrustAnchor` qualifies
 
-### Requirement: Digest location is a parameter, not a constant
+### Requirement: NYM-REQ-00019 — Digest location is a parameter, not a constant
 
 The trusted-digest fetch SHALL take the contract address and the raw digest storage key as arguments rather than reading either from a compiled-in per-domain constant. The raw key SHALL be reconstructed locally by the verifier and never taken from the response of the RPC serving the proof, so a malicious RPC cannot substitute a different key for the one the proof is checked against.
 
@@ -36,7 +36,7 @@ The trusted-digest fetch SHALL take the contract address and the raw digest stor
 - **WHEN** an RPC returns a proof whose key differs from the one the verifier reconstructed
 - **THEN** verification is performed against the locally reconstructed key and fails, rather than adopting the key the RPC supplied
 
-### Requirement: Two-layer ICS23 wasm-store proof verification
+### Requirement: NYM-REQ-00020 — Two-layer ICS23 wasm-store proof verification
 
 The crate SHALL verify a raw contract-storage read against a trusted block `app_hash` by chaining the two proof operations a CosmWasm store produces: an `ics23:iavl` existence or non-existence proof binding the key to the wasm-store root, then an `ics23:simple` proof binding the wasm store to the `app_hash`. It SHALL expose membership, non-membership, and a presence check that discriminates the two by proof shape rather than by whether the read value is empty.
 
@@ -55,7 +55,7 @@ The crate SHALL verify a raw contract-storage read against a trusted block `app_
 - **WHEN** a raw read returns an empty value under a valid membership proof
 - **THEN** it is reported as present with an empty value, not as absent
 
-### Requirement: Proven absence of the digest item is the empty accumulator
+### Requirement: NYM-REQ-00021 — Proven absence of the digest item is the empty accumulator
 
 A contract writes its digest item only on its first entry mutation, so a contract with no entries has no digest item at all. A verified non-existence proof of the digest key SHALL be treated as the empty accumulator, mirroring the contract's own load-time default, rather than as a verification failure.
 
@@ -64,7 +64,7 @@ A contract writes its digest item only on its first entry mutation, so a contrac
 - **WHEN** the digest key is proven absent at height `H` against the trusted `app_hash`
 - **THEN** the anchor returns a `TrustedDigest` at `H` carrying the empty accumulator
 
-### Requirement: The trusted app hash never comes from the RPC serving the proof
+### Requirement: NYM-REQ-00022 — The trusted app hash never comes from the RPC serving the proof
 
 Every single-key verified read SHALL take the `app_hash` it checks against from the anchor's `trusted_app_hash`, never from a header re-fetched from the RPC that served the proof. Otherwise a malicious RPC could supply a self-consistent forged pair of header and proof. A `ContractAnchor`'s digest fetch SHALL route through its chain anchor's `trusted_app_hash` for the same reason, so there is exactly one trust seam.
 
@@ -78,7 +78,7 @@ Every single-key verified read SHALL take the `app_hash` it checks against from 
 - **WHEN** an anchor establishes the `app_hash` committing state at height `H`
 - **THEN** it reads it from the header at `H + 1`
 
-### Requirement: Extraction is behaviour-preserving
+### Requirement: NYM-REQ-00023 — Extraction is behaviour-preserving
 
 The move of the proof machinery and the anchors out of `nym-directory-client` SHALL preserve behaviour. Every test that existed in `nym-directory-client` before the move SHALL still pass, unedited except for import paths and renamed identifiers.
 
@@ -87,7 +87,7 @@ The move of the proof machinery and the anchors out of `nym-directory-client` SH
 - **WHEN** the extraction is complete and the workspace test suite runs
 - **THEN** every pre-existing `nym-directory-client` test passes with no change to its assertions, fixtures, or expected values
 
-### Requirement: Core error taxonomy
+### Requirement: NYM-REQ-00024 — Core error taxonomy
 
 The crate SHALL own the error variants that belong to anchoring and proving: proof failures, quorum failures, light-client verification failures, checkpoint failures, and unavailable chain state. Client crates SHALL wrap this error rather than redefining its variants, and no path SHALL return a success value carrying unverified data.
 
@@ -101,7 +101,7 @@ The crate SHALL own the error variants that belong to anchoring and proving: pro
 - **WHEN** any verification step fails
 - **THEN** the call returns an error and no data, rather than returning data flagged as unverified
 
-### Requirement: Whole-set verification is shared across contract clients
+### Requirement: NYM-REQ-00025 — Whole-set verification is shared across contract clients
 
 A contract's record type SHALL expose the leaf its contract folds into the accumulator through one `DigestLeaf` trait in `nym-contracts-common`, implemented in the record type's own common crate with that contract's frozen encoding. The anchor crate SHALL provide, generic over any `DigestLeaf` record type:
 - recomputing the accumulator over a record set;
@@ -135,7 +135,7 @@ Every contract client SHALL use these rather than its own copies. Each check SHA
 - **WHEN** attested records recompute correctly but the served identity map does not hash to the snapshot's `node_identities_hash`
 - **THEN** the check returns an identities-mismatch error
 
-### Requirement: Every whole-set read path yields one verified record set
+### Requirement: NYM-REQ-00026 — Every whole-set read path yields one verified record set
 
 The anchor crate SHALL provide each way of reading a contract's whole record set at a height `H`, generic over any `DigestLeaf` record type, and each SHALL yield the same verified record set: the records, the bond set's identity map at `H` and the accumulator they matched, labelled with `H`. The paths are:
 - through the chain RPC under any trust anchor: the anchor's trusted digest at `H`, then the records from a read pinned to `H`, run only once the digest is established, then the check of the records against the digest, with the node-identity map the caller supplies. A contract client supplies the bond set it reads at `H` through its own query client; a producer attesting several contracts supplies the map it read once at `H` for all of them;
@@ -164,7 +164,7 @@ A contract client SHALL build its own result from this record set rather than im
 - **WHEN** a producer supplies the identity map it read at `H` to the chain reads of several contracts
 - **THEN** each read yields its records with that map, and makes no bond read of its own
 
-### Requirement: The attested anchor returns verified whole-set data from its sources
+### Requirement: NYM-REQ-00027 — The attested anchor returns verified whole-set data from its sources
 
 `AttestedTrustAnchor` SHALL provide a read of the whole record set at a height `H`, available whenever its sources' record type implements `DigestLeaf`. It SHALL take the quorum-agreed snapshot for `H`, then ask its sources for their data at `H` one at a time, returning the first set that passes the attested-data check. It SHALL skip a source that fails to answer or whose data fails the check, return the last failure when no source passes, and fail when no quorum-agreed snapshot exists for `H`. Only the structural check SHALL decide whether a source's data is accepted: the anchor does not interpret records, and checks a client applies afterwards SHALL NOT cause a source to be skipped.
 
@@ -184,7 +184,7 @@ A contract client SHALL build its own result from this record set rather than im
 - **WHEN** no quorum-agreed snapshot exists for `H`
 - **THEN** the anchor returns that error without fetching any data
 
-### Requirement: Moving the existing clients onto the shared verification preserves their behaviour
+### Requirement: NYM-REQ-00028 — Moving the existing clients onto the shared verification preserves their behaviour
 
 Moving `nym-directory-client` and `nym-geolocation-client` onto the shared verification, the shared read paths, the shared bond read and the shared height-pinned paging SHALL preserve what they verify and return. Their client types, their RPC reads' signatures, their verified result types and their key helpers SHALL remain; their own verify, offline and attested functions SHALL give way to the shared read paths, each result type being built from the shared verified record set. Every contract client SHALL return the anchor crate's shared verification error rather than an error type of its own, so that each cause of failure, including a failure to establish trust and a contract address that is not configured, has exactly one variant. Every scenario the pre-existing tests in both crates covered SHALL stay covered: a domain property by a test in the client crate, with its expected values unchanged, and a shared check by the anchor crate's test of that check.
 
@@ -200,7 +200,7 @@ Moving `nym-directory-client` and `nym-geolocation-client` onto the shared verif
 - **WHEN** nym-api, nym-node-status-api and the checkpoint updater are built against the moved clients
 - **THEN** they compile, naming the shared error in place of a client's own, with no other source change
 
-### Requirement: One chain anchor serves every contract
+### Requirement: NYM-REQ-00029 — One chain anchor serves every contract
 
 The crate SHALL provide its proven and light-client anchors as chain anchors (`ProvenChainAnchor`, `LightClientAnchor`), which take no contract address or digest key, and a `ContractAnchor` that pairs any chain anchor with one contract's address and bare digest item key and implements `TrustAnchor` by proving that contract's digest item against the chain anchor's `app_hash`. One chain anchor instance SHALL be shareable by the contract anchors of several contracts. `AttestedTrustAnchor` SHALL implement both traits itself, since its `app_hash` and digest come from one contract's quorum-agreed snapshot.
 

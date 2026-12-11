@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change node-families-contract-spec. Update Purpose after archive.
 ## Requirements
-### Requirement: Contract instantiation persists the runtime config, mixnet contract address, and admin
+### Requirement: NYM-REQ-00276 — Contract instantiation persists the runtime config, mixnet contract address, and admin
 
 The contract SHALL be instantiable exactly once via the standard CosmWasm `instantiate` entry point. The instantiation message SHALL carry a `Config` (creation fee, family-name length limit, family-description length limit, default invitation validity in seconds) and a string-form `mixnet_contract_address`. The handler MUST:
 
@@ -21,7 +21,7 @@ The contract SHALL be instantiable exactly once via the standard CosmWasm `insta
 - **WHEN** `instantiate` is called with a `mixnet_contract_address` string that fails `Addr::validate`
 - **THEN** the call returns an error and no state is persisted
 
-### Requirement: Migration entry point forbids version downgrades
+### Requirement: NYM-REQ-00277 — Migration entry point forbids version downgrades
 
 The contract SHALL expose a `migrate` entry point that refreshes recorded build information and uses `cw2::ensure_from_older_version` to guarantee the on-chain contract version is at most the current `CARGO_PKG_VERSION`. Downgrade attempts MUST be rejected.
 
@@ -33,7 +33,7 @@ The contract SHALL expose a `migrate` entry point that refreshes recorded build 
 - **WHEN** `migrate` is called against an on-chain `cw2` version strictly greater than `CARGO_PKG_VERSION`
 - **THEN** the call returns an error and storage is unchanged
 
-### Requirement: Only the contract admin can replace the runtime config
+### Requirement: NYM-REQ-00278 — Only the contract admin can replace the runtime config
 
 The `ExecuteMsg::UpdateConfig` handler SHALL overwrite the stored `Config` with the value supplied by the caller. The handler MUST call `Admin::assert_admin` and return the underlying `AdminError` (wrapped in `NodeFamiliesContractError::Admin`) when the sender is not the admin.
 
@@ -45,7 +45,7 @@ The `ExecuteMsg::UpdateConfig` handler SHALL overwrite the stored `Config` with 
 - **WHEN** a non-admin sender sends `ExecuteMsg::UpdateConfig`
 - **THEN** the call returns an `Admin` error and the stored `Config` is unchanged
 
-### Requirement: Family names are normalised and globally unique under their normalised form
+### Requirement: NYM-REQ-00279 — Family names are normalised and globally unique under their normalised form
 
 Family names SHALL be normalised to a canonical form by lowercasing ASCII letters, preserving ASCII digits, and dropping every other character (whitespace, punctuation, non-ASCII letters). The normalised form SHALL be stored alongside the user-supplied `name` and SHALL be the key of the `families.normalised_name` unique index. Inputs whose normalised form is the empty string SHALL be rejected with `EmptyFamilyName`. Inputs whose original length exceeds `Config::family_name_length_limit` (measured in **bytes**, via `String::len`) SHALL be rejected with `FamilyNameTooLong { length, limit }`. Creation of a family whose normalised name collides with an existing family SHALL fail with `FamilyNameAlreadyTaken { name, family_id }`.
 
@@ -72,7 +72,7 @@ Family names SHALL be normalised to a canonical form by lowercasing ASCII letter
 - **WHEN** family `A` is created with `name = "Shared"` and `B` later tries to create with `name = "$$shared$$"`
 - **THEN** the second call fails with `FamilyNameAlreadyTaken { name: "shared", family_id: A.id }`
 
-### Requirement: An address may own at most one family at a time
+### Requirement: NYM-REQ-00280 — An address may own at most one family at a time
 
 A given owner address SHALL own at most one family at any time, enforced by the `families.owner` unique index. `CreateFamily` SHALL pre-check this and fail with `SenderAlreadyOwnsAFamily { address, family_id }` for better error context. The pre-check is in addition to (not instead of) the unique-index defence-in-depth check. Owner-gated handlers (`DisbandFamily`, `InviteToFamily`, `RevokeFamilyInvitation`, `KickFromFamily`) SHALL look up the family by owner and fail with `SenderDoesntOwnAFamily { address }` when none exists.
 
@@ -88,7 +88,7 @@ A given owner address SHALL own at most one family at any time, enforced by the 
 - **WHEN** any of `DisbandFamily`, `InviteToFamily`, `RevokeFamilyInvitation`, or `KickFromFamily` is sent by an address that owns no family
 - **THEN** the call fails with `SenderDoesntOwnAFamily { address }`
 
-### Requirement: Family creation requires the configured fee, enrols the owner's bonded node as the founding member, and is rejected if that node is already in a family
+### Requirement: NYM-REQ-00281 — Family creation requires the configured fee, enrols the owner's bonded node as the founding member, and is rejected if that node is already in a family
 
 `ExecuteMsg::CreateFamily` SHALL require the sender to attach exactly one coin matching `Config::create_family_fee` in both denom and amount. Payment validation MUST go through `cw_utils::must_pay`; mismatches in amount MUST surface as `InvalidFamilyCreationFee { expected, received }`. The handler MUST additionally check that any bonded node the sender controls (as reported by the mixnet contract via `query_nymnode_ownership`) is not currently a member of any family, failing with `AlreadyInFamily { address, node_id, family_id }` otherwise. The handler MUST validate the description length against `Config::family_description_length_limit` and reject overlong descriptions with `FamilyDescriptionTooLong { length, limit }`. When the sender controls a bonded, not-unbonding node that is not already in a family, the handler MUST enrol that node as the new family's founding member; writing its `FamilyMembership { family_id, joined_at = env.block.time.seconds() }` and persisting the family with `members = 1`. A sender that controls no bonded node, or whose controlled node has entered the unbonding state, leaves the family at `members = 0`. On success the handler SHALL emit a `family_creation` event with attributes `family_name`, `owner_address`, `family_id`, `paid_fee`.
 
@@ -122,7 +122,7 @@ A given owner address SHALL own at most one family at any time, enforced by the 
 - **WHEN** `CreateFamily` is sent with a `description` whose byte length exceeds `Config::family_description_length_limit`
 - **THEN** the call fails with `FamilyDescriptionTooLong { length, limit }`
 
-### Requirement: A family's name and/or description can be updated by its owner
+### Requirement: NYM-REQ-00282 — A family's name and/or description can be updated by its owner
 
 `ExecuteMsg::UpdateFamily { updated_name: Option<String>, updated_description: Option<String> }` SHALL allow the owner of an existing family to replace either or both fields independently. Each argument follows `None = keep` / `Some(_) = replace` semantics; a call carrying `None` for both fields SHALL be a silent no-op (empty `Response`, no event, no state change) and SHALL short-circuit BEFORE the owner-ownership check (so a sender that owns no family can also no-op without error). Otherwise the handler MUST look up the sender's family via the `owner` unique index and fail with `SenderDoesntOwnAFamily { address }` if none exists. Updated values MUST be validated against the same rules as `CreateFamily`: a `Some(name)` MUST satisfy `Config::family_name_length_limit` (else `FamilyNameTooLong { length, limit }`) and MUST normalise to a non-empty string (else `EmptyFamilyName`); a `Some(description)` MUST satisfy `Config::family_description_length_limit` (else `FamilyDescriptionTooLong { length, limit }`). The new normalised name MUST be globally unique against OTHER families (else `FamilyNameAlreadyTaken { name, family_id }`); a name change whose normalised form matches the family's own existing `normalised_name` (a case-only or punctuation-only rename) MUST be allowed. The handler MUST preserve `id`, `owner`, `paid_fee`, `members`, and `created_at`. On a state-changing success the response SHALL include a `family_update` event with `family_id` and `owner_address` attributes plus conditional `updated_name` / `updated_description` attributes for each field actually changed by the call.
 
@@ -168,7 +168,7 @@ A given owner address SHALL own at most one family at any time, enforced by the 
 - **WHEN** `UpdateFamily { updated_description: Some(d), .. }` is sent with `d.len() > Config::family_description_length_limit`
 - **THEN** the call fails with `FamilyDescriptionTooLong { length, limit }` and storage is unchanged
 
-### Requirement: Family ids are monotonic, never recycled, and start at 1
+### Requirement: NYM-REQ-00283 — Family ids are monotonic, never recycled, and start at 1
 
 The contract SHALL assign family ids sequentially starting at `1`. The id counter SHALL be persisted as an `Item<NodeFamilyId>` and incremented on each successful family creation. Disbanding a family MUST NOT free or recycle its id. `0` SHALL be reserved as a "no family" sentinel and never assigned.
 
@@ -180,7 +180,7 @@ The contract SHALL assign family ids sequentially starting at `1`. The id counte
 - **WHEN** family with id `N` is disbanded and a new family is then created
 - **THEN** the new family's id is strictly greater than `N` (it is `N+1` if no other families were created in between)
 
-### Requirement: A family can only be disbanded by its owner, must be empty, and refunds the creation fee
+### Requirement: NYM-REQ-00284 — A family can only be disbanded by its owner, must be empty, and refunds the creation fee
 
 `ExecuteMsg::DisbandFamily` SHALL look up the sender's family via the `owner` unique index and fail with `SenderDoesntOwnAFamily` when none exists. The handler MUST reject disbanding while `NodeFamily.members > 0`, failing with `FamilyNotEmpty { family_id, members }`. On success the handler SHALL sweep every still-pending invitation issued by the family (archiving each as `FamilyInvitationStatus::Revoked { at: now }` with status timestamp = `env.block.time.seconds()`), remove the family record, and attach a `BankMsg::Send { to_address: owner, amount: vec![family.paid_fee] }` to the response as a CosmWasm sub-message. The response SHALL include a `family_disband` event with `family_id`, `owner_address`, `refunded_fee` attributes.
 
@@ -203,7 +203,7 @@ The contract SHALL assign family ids sequentially starting at `1`. The id counte
 - **WHEN** family `F` has pending invitations to nodes `n1`, `n2` and the owner sends `DisbandFamily`
 - **THEN** the pending entries for `(F.id, n1)` and `(F.id, n2)` are removed from `pending_family_invitations` and archived under `past_family_invitations` with `status = Revoked { at: env.block.time.seconds() }`
 
-### Requirement: A node belongs to at most one family at any time
+### Requirement: NYM-REQ-00285 — A node belongs to at most one family at any time
 
 The `family_members` map SHALL be keyed by `NodeId` alone; the value SHALL carry the `family_id` so the storage layer enforces the one-family-per-node invariant by construction. Handlers that add a membership (`AcceptFamilyInvitation`) and handlers that issue an invitation (`InviteToFamily`) SHALL pre-check the absence of any existing membership for the node and fail with `NodeAlreadyInFamily { node_id, family_id }` otherwise.
 
@@ -215,7 +215,7 @@ The `family_members` map SHALL be keyed by `NodeId` alone; the value SHALL carry
 - **WHEN** node `n` is a member of family `F` and `AcceptFamilyInvitation { family_id: G, node_id: n }` is sent (for a different family `G`)
 - **THEN** the call fails with `NodeAlreadyInFamily { node_id: n, family_id: F.id }`
 
-### Requirement: Invitations require an existing family, a bonded target node, and strictly positive validity
+### Requirement: NYM-REQ-00286 — Invitations require an existing family, a bonded target node, and strictly positive validity
 
 `ExecuteMsg::InviteToFamily` SHALL be owner-gated (the family acted on is the sender's owned family, never an argument). The handler MUST:
 
@@ -253,7 +253,7 @@ The `family_members` map SHALL be keyed by `NodeId` alone; the value SHALL carry
 - **WHEN** family `F` has a pending invitation for node `n` whose `expires_at <= env.block.time.seconds()` and `InviteToFamily { node_id: n }` is sent again by `F`'s owner
 - **THEN** the call succeeds: the stale invitation is archived under `past_family_invitations` with `status = Expired { at: env.block.time.seconds() }`, and a fresh `FamilyInvitation` for `(F.id, n)` is persisted with the newly computed `expires_at`
 
-### Requirement: Acceptance and rejection of an invitation are gated on node control
+### Requirement: NYM-REQ-00287 — Acceptance and rejection of an invitation are gated on node control
 
 `ExecuteMsg::AcceptFamilyInvitation` and `ExecuteMsg::RejectFamilyInvitation` SHALL each verify that the sender is the controller of the bonded node `node_id` per the mixnet contract (`query_nymnode_ownership` returns a `nym_node` with `node_id == node_id` and `is_unbonding == false`). Failures MUST surface as `SenderDoesntControlNode { address, node_id }`. This single error covers the cases of: sender owns no bonded node, sender owns a different node id, and sender owns the node but it has entered unbonding.
 
@@ -269,7 +269,7 @@ The `family_members` map SHALL be keyed by `NodeId` alone; the value SHALL carry
 - **WHEN** `RejectFamilyInvitation { family_id, node_id }` is sent by an address that does not control `node_id`
 - **THEN** the call fails with `SenderDoesntControlNode { address, node_id }`
 
-### Requirement: Accepting an invitation moves it from pending to archived and increments the family member count
+### Requirement: NYM-REQ-00288 — Accepting an invitation moves it from pending to archived and increments the family member count
 
 A successful `AcceptFamilyInvitation` SHALL:
 
@@ -293,7 +293,7 @@ A successful `AcceptFamilyInvitation` SHALL:
 - **WHEN** `AcceptFamilyInvitation { family_id, node_id }` is called with no pending invitation stored for that pair
 - **THEN** the call fails with `InvitationNotFound { family_id, node_id }`
 
-### Requirement: Rejection and revocation work on expired invitations and archive them with terminal status
+### Requirement: NYM-REQ-00289 — Rejection and revocation work on expired invitations and archive them with terminal status
 
 `RejectFamilyInvitation` (sent by the node controller) and `RevokeFamilyInvitation` (sent by the family owner) SHALL each:
 
@@ -316,7 +316,7 @@ The contract performs no background sweep of expired entries. Reject and revoke 
 - **WHEN** an invitation's `expires_at` is at or before `env.block.time.seconds()` and either `RejectFamilyInvitation` or `RevokeFamilyInvitation` is sent for it
 - **THEN** the call succeeds, the pending entry is removed, and the archive records the appropriate terminal status
 
-### Requirement: Leave and kick remove the membership and archive a past-member record
+### Requirement: NYM-REQ-00290 — Leave and kick remove the membership and archive a past-member record
 
 `ExecuteMsg::LeaveFamily { node_id }` SHALL require the sender to be the controller of `node_id` (failing with `SenderDoesntControlNode` otherwise). `ExecuteMsg::KickFromFamily { node_id }` SHALL require the sender to be the current owner of a family, and the node MUST be a member of *that* family — kicking a node belonging to a different family fails with `NodeNotMemberOfFamily { node_id, family_id }`; kicking a node that has no membership at all fails with `NodeNotInFamily { node_id }`. Both handlers SHALL share the same storage operation: remove `family_members[node_id]`, decrement `NodeFamily::members`, and archive a `PastFamilyMember { family_id, node_id, removed_at: env.block.time.seconds() }` under `((family_id, node_id), counter)` using the next free per-`(family, node)` slot. The respective events are `family_member_left` (carrying the leaver's `family_id` and `node_id`) and `family_member_kicked` (carrying the owner's `family_id` and the kicked `node_id`).
 
@@ -336,7 +336,7 @@ The contract performs no background sweep of expired entries. Reject and revoke 
 - **WHEN** node `n` joins, leaves, joins again, and leaves again the same family `F`
 - **THEN** the archive contains `past_family_members[((F.id, n), 0)]` and `past_family_members[((F.id, n), 1)]` with the respective `removed_at` timestamps
 
-### Requirement: Only the configured mixnet contract may invoke the unbonding callback
+### Requirement: NYM-REQ-00291 — Only the configured mixnet contract may invoke the unbonding callback
 
 `ExecuteMsg::OnNymNodeUnbond { node_id }` SHALL be authorised solely by checking `info.sender == stored mixnet_contract_address`, failing with `UnauthorisedMixnetCallback { sender }` otherwise. There is no node-side or admin override.
 
@@ -348,7 +348,7 @@ The contract performs no background sweep of expired entries. Reject and revoke 
 - **WHEN** any address other than the stored mixnet contract sends `OnNymNodeUnbond`
 - **THEN** the call fails with `UnauthorisedMixnetCallback { sender }`
 
-### Requirement: The unbonding callback is idempotent over membership and sweeps every pending invitation addressed to the node
+### Requirement: NYM-REQ-00292 — The unbonding callback is idempotent over membership and sweeps every pending invitation addressed to the node
 
 A successful `OnNymNodeUnbond { node_id }` SHALL:
 
@@ -373,7 +373,7 @@ The auto-cleared invitations share the `Rejected` terminal state with invitation
 - **WHEN** node `n` has pending invitations from families `F1` and `F2` and `OnNymNodeUnbond { node_id: n }` is invoked
 - **THEN** both pending entries are removed and `past_family_invitations[((F1.id, n), …)]` and `past_family_invitations[((F2.id, n), …)]` each carry `status = Rejected { at: env.block.time.seconds() }`
 
-### Requirement: Expired pending invitations remain in storage until explicitly cleared
+### Requirement: NYM-REQ-00293 — Expired pending invitations remain in storage until explicitly cleared
 
 The contract SHALL NOT run any background sweep of expired pending invitations. A `FamilyInvitation` whose `expires_at <= env.block.time.seconds()` SHALL remain in `pending_family_invitations` until either the family owner revokes it, the node controller rejects it, the family owner re-invites the same node (which archives the stale entry as `Expired { at: now }` and replaces it), or the family is disbanded. Accept attempts against such entries MUST fail with `InvitationExpired`. Read queries SHALL surface a boolean `expired` flag (`now >= invitation.expires_at`) on each returned `PendingFamilyInvitationDetails` so callers can filter without doing the comparison themselves.
 
@@ -385,7 +385,7 @@ The contract SHALL NOT run any background sweep of expired pending invitations. 
 - **WHEN** an expired invitation exists for `(F.id, n)`
 - **THEN** `AcceptFamilyInvitation` fails with `InvitationExpired`, but `RevokeFamilyInvitation` (by `F`'s owner) and `RejectFamilyInvitation` (by `n`'s controller) both succeed and archive the invitation with the corresponding terminal status
 
-### Requirement: Per-`(family, node)` archive slots use sequential counters starting at 0
+### Requirement: NYM-REQ-00294 — Per-`(family, node)` archive slots use sequential counters starting at 0
 
 Both `past_family_invitations` and `past_family_members` SHALL be keyed by `((family_id, node_id), counter: u64)`. The contract SHALL maintain explicit per-`(family, node)` counter maps (`past_family_invitation_counter`, `past_family_member_counter`), starting at `0` for each new pair and incrementing by `1` on each archival write. Counters MUST be independent across distinct `(family, node)` pairs and across the two archive types.
 
@@ -397,7 +397,7 @@ Both `past_family_invitations` and `past_family_members` SHALL be keyed by `((fa
 - **WHEN** archive entries are written under keys `(F1, n)` and `(F2, n)` in any order
 - **THEN** each pair's counter starts independently at `0`
 
-### Requirement: GetFamilyMembership returns the family id a node belongs to, or None
+### Requirement: NYM-REQ-00295 — GetFamilyMembership returns the family id a node belongs to, or None
 
 `QueryMsg::GetFamilyMembership { node_id }` SHALL return `NodeFamilyMembershipResponse { node_id, family_id }` where `family_id` is `Some(NodeFamilyId)` iff `family_members[node_id]` is populated, and `None` otherwise. The query MUST NOT fail when `node_id` is unknown — it returns `family_id: None`. The query is the canonical way for route-selection consumers to check whether two node ids belong to the same family without scanning members.
 
@@ -409,7 +409,7 @@ Both `past_family_invitations` and `past_family_members` SHALL be keyed by `((fa
 - **WHEN** `GetFamilyMembership { node_id }` is queried for a node that has no membership record (never joined, or has since left/been kicked/unbonded)
 - **THEN** the response carries `family_id = None` and `node_id` echoed back
 
-### Requirement: Single-family-by-id, by-name, and by-owner queries return an `Option<NodeFamily>`
+### Requirement: NYM-REQ-00296 — Single-family-by-id, by-name, and by-owner queries return an `Option<NodeFamily>`
 
 The contract SHALL expose three single-family lookups via `QueryMsg::GetFamilyById`, `GetFamilyByName`, and `GetFamilyByOwner`, each returning a response that echoes the queried key back to the caller for correlation and a `family: Option<NodeFamily>` field that is `None` when no match exists. `GetFamilyByName` MUST normalise the input via the same `normalise_family_name` function the create path uses before consulting the unique index. `GetFamilyByOwner` MUST bech32-validate the input.
 
@@ -425,7 +425,7 @@ The contract SHALL expose three single-family lookups via `QueryMsg::GetFamilyBy
 - **WHEN** `GetFamilyByOwner { owner }` is called with a non-bech32 string
 - **THEN** the call returns an error sourced from `Addr::validate`
 
-### Requirement: Paginated queries use exclusive `start_after`, default limit 50, max limit 100
+### Requirement: NYM-REQ-00297 — Paginated queries use exclusive `start_after`, default limit 50, max limit 100
 
 Every paginated query (`GetFamiliesPaged`, `GetFamilyMembersPaged`, `GetAllFamilyMembersPaged`, `GetPendingInvitationsForFamilyPaged`, `GetPendingInvitationsForNodePaged`, `GetAllPendingInvitationsPaged`, `GetPastInvitationsForFamilyPaged`, `GetPastInvitationsForNodePaged`, `GetAllPastInvitationsPaged`, `GetPastMembersForFamilyPaged`, `GetPastMembersForNodePaged`) SHALL accept `start_after: Option<Cursor>` (exclusive) and `limit: Option<u32>`. The default `limit` SHALL be `50` and SHALL be clamped to `100` as a hard cap. Results SHALL be in ascending cursor order. Each response SHALL include a `start_next_after: Option<Cursor>` derived from the last entry of the page, with `None` indicating the page is empty (the caller treats this as end-of-list).
 
@@ -444,7 +444,7 @@ Per-family / per-node paginated queries SHALL NOT verify that the supplied `fami
 - **WHEN** `GetFamilyMembersPaged { family_id: 999_999, .. }` is queried for a non-existent family id
 - **THEN** the response carries an empty `members` list and `start_next_after = None` (no error is returned)
 
-### Requirement: Pending-invitation queries stamp each entry with its expiry flag
+### Requirement: NYM-REQ-00298 — Pending-invitation queries stamp each entry with its expiry flag
 
 Queries returning pending invitations (`GetPendingInvitation`, `GetPendingInvitationsForFamilyPaged`, `GetPendingInvitationsForNodePaged`, `GetAllPendingInvitationsPaged`) SHALL wrap each invitation in `PendingFamilyInvitationDetails { invitation, expired }` where `expired = env.block.time.seconds() >= invitation.expires_at`. Past-invitation and past-member queries do not carry this flag (they are terminal-state archives).
 
@@ -456,7 +456,7 @@ Queries returning pending invitations (`GetPendingInvitation`, `GetPendingInvita
 - **WHEN** a pending invitation has `expires_at = env.block.time.seconds() - 1`
 - **THEN** any pending-invitation query that returns it sets `expired = true`
 
-### Requirement: Storage-key constants are part of the public contract
+### Requirement: NYM-REQ-00299 — Storage-key constants are part of the public contract
 
 Every constant exported under `nym_node_families_contract_common::constants::storage_keys` SHALL be treated as part of the public contract surface. Off-chain indexers and migration tooling may depend on these exact byte strings. Changing the value of any existing constant — including renaming a namespace — SHALL be considered a breaking change for already-deployed contracts and SHALL be accompanied by a data migration via `queued_migrations`. Adding new constants for new storage maps is non-breaking. The current set covers the contract-level items (admin, config, mixnet contract address, family id counter), the primary maps (`families`, `node-family-members`, `invitations`, `past-invitations`, `past-family-member`), every secondary index (`__owner`, `__name`, `__family`, `__node`), and the per-`(family, node)` archive counters — refer to `constants.rs` for the authoritative list.
 
@@ -464,7 +464,7 @@ Every constant exported under `nym_node_families_contract_common::constants::sto
 - **WHEN** an off-chain consumer imports `nym_node_families_contract_common::constants::storage_keys`
 - **THEN** it observes the full set of storage-key constants the contract uses, without taking a dependency on the contract crate itself
 
-### Requirement: Emitted events form a stable public surface
+### Requirement: NYM-REQ-00300 — Emitted events form a stable public surface
 
 Every event name and attribute key exported under `nym_node_families_contract_common::constants::events` SHALL be treated as part of the public contract surface. Each successful **state-mutating user-facing execute path** (every variant of `ExecuteMsg` except `UpdateConfig`, which is an admin handler that returns `Response::default()` without an event, and the no-op `UpdateFamily { updated_name: None, updated_description: None }` short-circuit, which also returns `Response::default()` because nothing changed) SHALL emit exactly one event whose name and attribute keys come from these constants. Renaming an event name constant, renaming an attribute-key constant, or changing the set of attributes a given event always carries SHALL be treated as breaking changes. Adding new constants for new events / attributes is non-breaking, as is making a previously-always-emitted attribute conditional only by extending the variant set that triggers it (see `family_update` below).
 

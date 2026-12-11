@@ -4,7 +4,7 @@
 
 Defines nym-api's producer of attested geolocation snapshots: on every nym-api, at the directory's cadence and retained window, it verifies the geolocation contract's whole committed set, the location entries and the whitelisted agents alike, through the shared whole-set read, together with every other contract it attests at that height, under the chain anchor it shares across them, signs a `DigestSnapshot` for it and serves it with the records exactly as committed under `/v1/geolocation`, so that a client without a chain connection can verify every node's geolocation entries, and which of them were authorised, against a quorum of producers. Nothing is held beside the records, since every geolocation payload is inside the digest, and it persists what it retains across restarts.
 ## Requirements
-### Requirement: Every nym-api produces attested geolocation snapshots
+### Requirement: NYM-REQ-00182 — Every nym-api produces attested geolocation snapshots
 
 nym-api SHALL produce signed snapshots of the geolocation contract's committed set on every instance, whatever its configuration. No setting SHALL turn the producer off. The geolocation contract's address SHALL be assumed present in the network details, and network details that do not carry it MUST fail startup, as a missing directory or performance contract address does.
 
@@ -16,7 +16,7 @@ nym-api SHALL produce signed snapshots of the geolocation contract's committed s
 - **WHEN** the network details carry no geolocation contract address
 - **THEN** startup fails, whatever the configuration
 
-### Requirement: Geolocation snapshots follow the directory's cadence and retained window
+### Requirement: NYM-REQ-00183 — Geolocation snapshots follow the directory's cadence and retained window
 
 The producer SHALL take geolocation snapshots at the cadence heights of the directory contract's snapshot interval, and SHALL retain and promote them with the same retention count, settle lag and polling interval as the directory and performance snapshots, read from `[directory.debug]`, so that every retained height serves every attested contract, as `directory-attestation-provider` requires. Geolocation snapshots SHALL be produced together with every other attested contract's, as `directory-attestation-provider` requires: during startup the newest `retention_count` cadence heights strictly below the chain tip are tried, oldest first, logging and skipping any that cannot be produced for every contract, and at each poll the newest cadence height strictly below the chain tip is produced unless it is already retained. The latest snapshot SHALL be the newest retained one at least `settle_lag` blocks behind the tip last polled.
 
@@ -32,7 +32,7 @@ The producer SHALL take geolocation snapshots at the cadence heights of the dire
 - **WHEN** a geolocation snapshot has just been produced for cadence height H and the tip has not reached `H + settle_lag`
 - **THEN** `/v1/geolocation/snapshot/H` returns it while `/v1/geolocation/snapshot/latest` still returns the previous one
 
-### Requirement: The producer signs only what it verified
+### Requirement: NYM-REQ-00184 — The producer signs only what it verified
 
 Before signing a geolocation snapshot for height H, the producer SHALL retrieve and verify the geolocation contract's whole committed set, the location entries and the whitelisted-agent entries alike, through the shared whole-set read under the geolocation contract's anchor, with the mixnet bond set at H read once for every attested contract and supplied to it as the node-identity map, under the chain anchor nym-api shares across its attested contracts, with the geolocation contract's digest proven under its digest key. It SHALL sign a `DigestSnapshot` naming the geolocation contract and carrying the app hash that anchor trusts for H, the accumulator the verification established, and the hash of the bond set at H, and SHALL retain the records exactly as served together with the bond set. Nothing SHALL be read or held beside the records: every geolocation payload is inside the digest. When verification fails, it MUST NOT sign or retain anything for H, for this or any other attested contract, and MUST log the failure; the next poll tries the newest cadence height again. A contract that holds no entry SHALL be attested as the empty set its absent digest commits.
 
@@ -48,7 +48,7 @@ Before signing a geolocation snapshot for height H, the producer SHALL retrieve 
 - **WHEN** a nym-api signs a directory snapshot, a performance snapshot and a geolocation snapshot at the same height
 - **THEN** all three are `DigestSnapshot`s, distinguished by the contract address each binds into its signing payload
 
-### Requirement: Geolocation snapshots are served under their own route tree
+### Requirement: NYM-REQ-00185 — Geolocation snapshots are served under their own route tree
 
 nym-api SHALL serve its geolocation snapshots under `/v1/geolocation`, mirroring `/v1/performance`: `/snapshot/latest`, the latest snapshot, answering 503 while none has settled; `/snapshot/{height}`, the snapshot at a retained height; and `/entries/{height}/records`, the retained records at a height as `GeolocationRecord`s exactly as committed, the whitelisted-agent records among the location records, paged with a default of 200 and a maximum of 500 per page. A height outside the retained window MUST answer 404. The tree SHALL NOT serve a node-identity map of its own: the map at a height is the mixnet bond set at that height, identical to the directory's and hashed identically into every attested contract's snapshot, and is served by the directory tree.
 
@@ -72,7 +72,7 @@ nym-api SHALL serve its geolocation snapshots under `/v1/geolocation`, mirroring
 - **WHEN** a client requests `/v1/geolocation/entries/H/records` with no page size, or with a page size above 500
 - **THEN** it receives at most 200, respectively 500, records, with the total count of the retained set
 
-### Requirement: The geolocation snapshot cache persists across restarts
+### Requirement: NYM-REQ-00186 — The geolocation snapshot cache persists across restarts
 
 The producer SHALL persist its retained snapshots in the one file every attested contract's snapshots share (`directory-attestation-provider`), and SHALL load it at startup. A file that fails to load SHALL be treated as an empty cache, which the startup production refills. Retained heights that are no longer among the newest `retention_count` cadence heights at startup SHALL be dropped.
 

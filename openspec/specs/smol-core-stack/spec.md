@@ -3,7 +3,7 @@
 ## Purpose
 Defines nym-smol-core, the transport-agnostic userspace TCP/IP stack, its TCP/UDP/DNS socket surfaces, and the smolmix refactor onto it.
 ## Requirements
-### Requirement: Transport-agnostic userspace TCP/IP stack
+### Requirement: NYM-REQ-00540 — Transport-agnostic userspace TCP/IP stack
 
 `nym-smol-core` SHALL provide a pure-Rust, `tokio`-async userspace TCP/IP stack driven by
 a caller-supplied bidirectional transport of raw IP packets (`Vec<u8>`), with no OS
@@ -21,7 +21,7 @@ or any FFI network stack.
 - **THEN** the smoltcp interface is configured with those addresses and outbound
   packets carry them as source
 
-### Requirement: TCP socket surface
+### Requirement: NYM-REQ-00541 — TCP socket surface
 
 The stack SHALL expose a `tcp_connect(addr)` API returning a stream that implements
 `tokio::io::AsyncRead + AsyncWrite`, usable as a drop-in for `tokio::net::TcpStream`.
@@ -35,7 +35,7 @@ The stack SHALL expose a `tcp_connect(addr)` API returning a stream that impleme
 - **WHEN** the TCP handshake fails (refused/timeout) or the stack has shut down
 - **THEN** `tcp_connect` returns an I/O error rather than a stream
 
-### Requirement: UDP socket surface
+### Requirement: NYM-REQ-00542 — UDP socket surface
 
 The stack SHALL expose UDP sockets bound to an ephemeral or specified port that send
 and receive datagrams through the transport.
@@ -46,7 +46,7 @@ and receive datagrams through the transport.
 - **THEN** the datagram is emitted through the transport and replies are delivered to
   the socket
 
-### Requirement: Tunnel-scoped DNS resolver
+### Requirement: NYM-REQ-00543 — Tunnel-scoped DNS resolver
 
 The stack SHALL provide a DNS resolver that performs lookups over a stack UDP
 socket, so name resolution occurs through the transport rather than the host
@@ -77,7 +77,7 @@ IPv6 addresses (the AAAA query is skipped).
 - **WHEN** a name with both A and AAAA records is resolved on an IPv4-only stack
 - **THEN** only IPv4 addresses are returned
 
-### Requirement: smolmix refactored onto smol-core
+### Requirement: NYM-REQ-00544 — smolmix refactored onto smol-core
 
 The existing `smolmix` crate SHALL be refactored to consume `nym-smol-core` for its
 stack, while preserving its existing public API.
@@ -87,7 +87,7 @@ stack, while preserving its existing public API.
 - **THEN** existing `smolmix` public items (e.g. `Tunnel`, `tcp_connect`,
   `udp_socket`) continue to compile and behave as before
 
-### Requirement: IP-literal hosts bypass resolution
+### Requirement: NYM-REQ-00545 — IP-literal hosts bypass resolution
 
 `tcp_connect_host` (and the resolver path behind it) SHALL detect a host string
 that parses as an IP address and connect to it directly without issuing any DNS
@@ -98,7 +98,7 @@ query.
 - **THEN** the TCP connection is opened to `10.0.0.1:50051` with no DNS query
   emitted
 
-### Requirement: Truncated DNS responses are rejected
+### Requirement: NYM-REQ-00546 — Truncated DNS responses are rejected
 
 The DNS resolver SHALL reject a response whose truncation (`TC`) bit is set rather
 than returning the partial set of answers it happens to carry. A truncated response

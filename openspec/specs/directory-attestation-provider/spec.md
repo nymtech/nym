@@ -4,7 +4,7 @@
 
 Defines how a signer (a nym-api today, a nym-node later) produces the data an `AttestedTrustAnchor` needs: signed, K-of-N-quorum-verifiable directory snapshots at a contract-dictated cadence, served over HTTP, plus a generic mechanism for signing and quorum-verifying arbitrary canonical "subsets" of directory/node data. The producer logic is a signer-agnostic library (`nym-contract-attestation`) shared by producers and the verifying client, so the trust tier is purely the client's choice of which signer set it accepts, not a property of the format. This capability covers the producer side and the shared protocol; the anchor and the retrieval client are separate capabilities.
 ## Requirements
-### Requirement: Contract-dictated snapshot cadence
+### Requirement: NYM-REQ-00030 — Contract-dictated snapshot cadence
 
 A producer SHALL read the snapshot interval from the directory contract and produce snapshots only at cadence heights (heights that are exact multiples of the interval), so that independent producers converge on identical snapshot heights without coordination. The producer SHALL NOT invent its own cadence. The interval SHALL be treated as configuration read from on-chain state, not as data committed into the directory digest or the signed snapshot.
 
@@ -18,7 +18,7 @@ A producer SHALL read the snapshot interval from the directory contract and prod
 - **WHEN** two independently operated producers read the same interval `Δ` from the contract
 - **THEN** both produce snapshots at the identical set of cadence heights, so a quorum can compare like-for-like
 
-### Requirement: Deterministic production, retained window, and settle-lagged latest
+### Requirement: NYM-REQ-00031 — Deterministic production, retained window, and settle-lagged latest
 
 A producer SHALL retain its snapshots at the most recent `N` cadence heights strictly below the chain tip it last polled (`N` a local configuration value), pruning by height rather than by count, so that producers retain the same heights whichever of them they failed to produce, and SHALL answer an explicit request for any retained cadence height immediately once that height is produced. The producer SHALL advertise as "latest" the greatest cadence height `H` such that the current chain tip is at least `H + settle_lag` blocks, where `settle_lag` is a small local configuration value in blocks. A freshly produced cadence height SHALL be explicitly queryable before it is advertised as latest.
 
@@ -49,7 +49,7 @@ In nym-api, `N` SHALL be `[directory.debug].retention_count` and `settle_lag` SH
 - **WHEN** nym-api runs with `retention_count` 3 and `settle_lag` 10, and the tip is 5 blocks past the newest retained cadence height `H`
 - **THEN** "latest" is still the cadence height before `H`, because the settle lag, not the retention count, decides it
 
-### Requirement: Produce only what was verified
+### Requirement: NYM-REQ-00032 — Produce only what was verified
 
 Before signing a snapshot for height `H`, a producer SHALL fetch and verify the whole directory at `H` through a `TrustAnchor`-backed retrieval, and SHALL sign only the `app_hash`, digest `accumulator`, and node-identity hash that verification established. The source anchor SHALL be configurable (defaulting to a proven-RPC anchor against the producer's own chain connection, and permitting a light-client anchor), and SHALL NOT be an attested anchor (which would make the producer trust another attestation to make its own). When the light-client source anchor is selected, the producer SHALL obtain its seed checkpoint from the checkpoint-bootstrap layer rather than from an unimplemented path, and SHALL persist the anchor's light-client-verified head so a restart within the trusting period reseeds from that head without needing a fresh checkpoint.
 
@@ -80,7 +80,7 @@ In nym-api the source anchor's chain part SHALL be one chain anchor shared by ev
 - **WHEN** a nym-api produces snapshots of two or more of its attested contracts at the same cadence height `H`
 - **THEN** every one of them is verified against the `app_hash` the one shared chain anchor trusts at `H`, and every one signs the same chain id
 
-### Requirement: Canonical, replay-resistant attestation payloads
+### Requirement: NYM-REQ-00033 — Canonical, replay-resistant attestation payloads
 
 The bytes a producer signs SHALL be produced by the shared canonical encoders in `nym-contract-attestation`, identical to what the verifying client recomputes: the snapshot signing payload binds a domain tag, chain-id, contract, height, `app_hash`, `accumulator`, and `node_identities_hash`; a subset digest binds a distinct domain tag, chain-id, height, subset identifier, and a hash over the subset's canonical bytes. Distinct domain tags SHALL keep snapshot signatures, subset-digest signatures, and node-entry signatures mutually non-interchangeable. A signature SHALL bind chain-id (and, for snapshots, contract) so it cannot be replayed across chains or contract instances.
 
@@ -101,7 +101,7 @@ The signing-payload bytes SHALL NOT change with the crate rename or with the ren
 - **WHEN** a snapshot signed before the crate and field renames is verified afterwards
 - **THEN** it still verifies, because the signing payload is byte-for-byte unchanged
 
-### Requirement: Generic subset attestation
+### Requirement: NYM-REQ-00034 — Generic subset attestation
 
 The library SHALL provide a generic mechanism for attesting canonical subsets of directory/node data, independent of and alongside the fixed `DigestSnapshot`: a `DirectorySubset` trait (a stable subset identifier plus a canonical byte encoding), a small signed `SignedSubsetDigest` committing a hash over those canonical bytes at a height, and an `AttestedSubset<T>` carrying that signed digest together with the subset data itself. Trust in subset data SHALL flow from a K-of-N quorum agreeing on the committed hash, and the data itself SHALL be verified by local recompute against that hash. The `node_identities_hash` carried inside `DigestSnapshot` SHALL remain part of the snapshot and SHALL NOT be moved into this mechanism. This mechanism SHALL live in `nym-contract-attestation`, the crate formerly named `nym-directory-attestation`.
 
@@ -120,7 +120,7 @@ The library SHALL provide a generic mechanism for attesting canonical subsets of
 - **WHEN** only one trusted signer's `SignedSubsetDigest` is available for a subset (including the one embedded in a fetched `AttestedSubset<T>`)
 - **THEN** it counts as at most one quorum candidate and, below K distinct signers, the subset is not trusted
 
-### Requirement: Signer-agnostic library, tier decided by the client
+### Requirement: NYM-REQ-00035 — Signer-agnostic library, tier decided by the client
 
 The producer core SHALL be signer-agnostic: it signs with whatever ed25519 identity keypair it is given, with no notion of "nym-api" versus "nym-node" baked into the format or the library. The trust tier SHALL be determined entirely by the verifying client's choice of which signer set (and quorum threshold) to accept.
 
@@ -129,7 +129,7 @@ The producer core SHALL be signer-agnostic: it signs with whatever ed25519 ident
 - **WHEN** a nym-api and a nym-node each build and sign a snapshot or subset with their own identity keypair using the same library
 - **THEN** the produced structures are identical in shape, and only the `signer` field (and which client-side signer set accepts it) distinguishes their trust tier
 
-### Requirement: Whole-directory serving at retained heights
+### Requirement: NYM-REQ-00036 — Whole-directory serving at retained heights
 
 A producer SHALL be able to serve the whole verified contract record set (entries and the node-identity mapping) at a retained cadence height, so a client with no chain RPC connection can retrieve and verify it against that height's quorum-attested `accumulator` and `node_identities_hash`. This serving path SHALL use the values already committed by `DigestSnapshot` and SHALL NOT require the generic subset mechanism. The transfer payload SHALL be generic over the record type, so one type serves directory records and geolocation records rather than one struct per domain.
 
@@ -150,7 +150,7 @@ The node-identity mapping is the mixnet bond set at the height, the same for eve
 - **WHEN** a producer has signed snapshots of every contract it attests at the same cadence height `H`
 - **THEN** all of them carry the same `node_identities_hash`, and the map served by the directory tree's node-identity route at `H` verifies against each
 
-### Requirement: HTTP exposure of produced attestations
+### Requirement: NYM-REQ-00037 — HTTP exposure of produced attestations
 
 A producer SHALL expose its produced data over HTTP: the settle-lagged latest signed snapshot, a signed snapshot at a specific retained height, and the full verified record set at a retained height. Responses SHALL carry the canonical signed structures defined by `nym-contract-attestation` so a client can verify signatures and recompute hashes. Each attested contract SHALL be served under its own route tree rather than through a domain-parameterised path, so the existing directory routes are not reshaped and each tree's schema stays specific to its record type.
 
@@ -164,7 +164,7 @@ A producer SHALL expose its produced data over HTTP: the settle-lagged latest si
 - **WHEN** a geolocation producer is added
 - **THEN** it exposes its own route tree mirroring the directory's shape, and the directory routes are unchanged
 
-### Requirement: The snapshot names its contract domain-neutrally
+### Requirement: NYM-REQ-00038 — The snapshot names its contract domain-neutrally
 
 `DigestSnapshot` SHALL carry the attested contract under a domain-neutral field name rather than a directory-specific one, since the same type attests every contract. No per-domain signing-payload domain tag is required, because the contract address is already bound into the payload and therefore prevents a snapshot for one contract being accepted for another.
 
@@ -178,7 +178,7 @@ A producer SHALL expose its produced data over HTTP: the settle-lagged latest si
 - **WHEN** a verifier expecting a geolocation snapshot is given a validly signed directory snapshot at the same height from a trusted signer
 - **THEN** it rejects it on the contract mismatch, before counting it towards quorum
 
-### Requirement: Attested contracts share a retained-height window
+### Requirement: NYM-REQ-00039 — Attested contracts share a retained-height window
 
 Every attested contract served by one producer SHALL use the same snapshot cadence and the same retained-height window, so a single height serves all of them and a consumer joining two contracts' data can pin both to one height.
 
@@ -192,7 +192,7 @@ Every attested contract served by one producer SHALL use the same snapshot caden
 - **WHEN** a producer is configured with a snapshot cadence
 - **THEN** that cadence and its retained window apply to every contract it attests, rather than being set per contract
 
-### Requirement: Every attested contract is produced together
+### Requirement: NYM-REQ-00040 — Every attested contract is produced together
 
 nym-api SHALL produce the snapshots of every contract it attests together: one production per cadence height `H` covering every attested contract, in which the mixnet bond set at `H` is read once and supplied to every contract's verified read at `H` as its node-identity map. It SHALL sign and retain the snapshots at `H` only when the bond read, the `app_hash` the shared chain anchor trusts for `H`, and every contract's verified read at `H` all succeeded, and SHALL retain them as one entry holding every contract's snapshot at `H`. When any of them fails, it SHALL retain nothing for `H`, MUST log each failure naming its contract, and the next poll SHALL try the newest cadence height again. The startup production SHALL follow the same rule height by height, oldest first, logging and skipping a height it cannot produce for every contract.
 

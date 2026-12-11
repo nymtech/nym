@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change dvpn-signer-fault-http-harness. Update Purpose after archive.
 ## Requirements
-### Requirement: HTTP-level ecash fault-injection harness
+### Requirement: NYM-REQ-00118 — HTTP-level ecash fault-injection harness
 
 The test suite SHALL provide a local, offline fault-injection harness that
 stands up mock nym-api servers serving the ecash routes
@@ -45,7 +45,7 @@ the suite never hangs even when reproducing hang faults.
 - **THEN** the fetch returns a timeout error within the configured bound,
   measured end-to-end through the real HTTP stack
 
-### Requirement: Multi-API fallback characterization
+### Requirement: NYM-REQ-00119 — Multi-API fallback characterization
 
 The harness SHALL support multiple simultaneously discovered mock APIs with
 independent per-server fault modes, so the fetcher's try-each-API loop is
@@ -62,7 +62,7 @@ succeeds within a bounded total time.
   latency is bounded by the per-call budget times the number of failed
   attempts
 
-### Requirement: Partial-availability threshold probe
+### Requirement: NYM-REQ-00120 — Partial-availability threshold probe
 
 The harness SHALL support a K-of-N signer scenario — N discovered mock
 signers of which only K serve valid partial expiration-date signatures, the

@@ -10,7 +10,7 @@ Defines gateway test-run orchestration: a background queuer that enqueues probe 
 
 ## Requirements
 
-### Requirement: The background queuer SHALL enqueue idempotent probe test runs and re-queue stale ones
+### Requirement: NYM-REQ-00380 — The background queuer SHALL enqueue idempotent probe test runs and re-queue stale ones
 
 The test-run queuer MUST loop: re-queue stale in-progress test runs (those assigned before the stale window, default 7200s), then iterate all gateways ordered by last-testrun time, filter to bonded gateways, and queue a probe run per gateway, then sleep the refresh interval (default 450s). Enqueue MUST be idempotent — if a non-complete Probe run already exists for a gateway it MUST be reused rather than duplicated; otherwise a new `Queued`/`Probe` row is inserted. Unknown gateways MUST be rejected.
 
@@ -24,7 +24,7 @@ The test-run queuer MUST loop: re-queue stale in-progress test runs (those assig
 - **WHEN** the queuer refreshes stale runs
 - **THEN** it is set back to Queued so it can be reassigned
 
-### Requirement: A scheduler SHALL periodically enqueue due ports-check test runs
+### Requirement: NYM-REQ-00381 — A scheduler SHALL periodically enqueue due ports-check test runs
 
 A ports-check scheduler MUST run every 10 minutes and enqueue `Queued`/`PortsCheck` rows for bonded gateways whose last ports check is null or older than 14 days, deduplicating against any pending PortsCheck run. It MUST be enabled when `PORTS_CHECK_SCHEDULER_ENABLED` is unset or set to one of `1`, `true`, `TRUE`, `yes`, `YES`, and disabled for any other value (so `PORTS_CHECK_SCHEDULER_ENABLED=0` and typos both disable it). Its first tick MUST fire one period after startup, and missed ticks MUST be skipped rather than burst.
 
@@ -33,7 +33,7 @@ A ports-check scheduler MUST run every 10 minutes and enqueue `Queued`/`PortsChe
 - **WHEN** the scheduler runs
 - **THEN** a `Queued`/`PortsCheck` test run is inserted for it
 
-### Requirement: Testrun assignment SHALL require agent authentication, freshness, capacity, and ticketbooks
+### Requirement: NYM-REQ-00382 — Testrun assignment SHALL require agent authentication, freshness, capacity, and ticketbooks
 
 `GET /internal/testruns` and `GET /internal/testruns/ports-check` MUST: authenticate the request (agent public key registered in the configured `agent_key_list` and a valid ed25519 signature); enforce request freshness (reject requests whose timestamp is older than the freshness window, default 120s); reject when the in-progress count is at or above `agent_max_count` (503); take the assignment mutex to serialize assignment; require enough ticketbooks of all buffered types; then atomically claim the oldest queued run (by `created_utc`) of the matching kind for a bonded gateway with performance > 0 using `FOR UPDATE ... SKIP LOCKED`; attach ticket materials; and return a `TestrunAssignmentWithTickets`.
 
@@ -85,7 +85,7 @@ Claiming the run and allocating its ticket materials MUST NOT be assumed to shar
 - **WHEN** each claims a test run
 - **THEN** the oldest queued run for a bonded gateway is claimed exactly once via `SKIP LOCKED`, with ticket materials attached
 
-### Requirement: The internal agent endpoints SHALL keep this exact request and response wire format
+### Requirement: NYM-REQ-00383 — The internal agent endpoints SHALL keep this exact request and response wire format
 
 Both request endpoints MUST be `GET` with a JSON request body (unusual, but the shipped agent client sends `GET` with `Content-Type: application/json`), and the body MUST be `{ "payload": { "agent_public_key": [<32 numbers>], "timestamp": <unix seconds> }, "signature": [<64 numbers>] }` - on this surface ed25519 public keys and signatures are serialized as byte sequences (JSON arrays of numbers), NOT as base58 strings. The signature MUST be verified as ed25519 over `bincode::serialize(payload)`, so the payload's field order and types are part of the signing contract and cannot be reordered or extended without breaking existing agents.
 
@@ -131,7 +131,7 @@ All ticket blobs MUST be JSON arrays of byte values, which makes these responses
 - **WHEN** an agent polls `GET /internal/testruns/ports-check`
 - **THEN** the 404 is treated by the agent as "endpoint unavailable, skip this iteration", so a replacement MUST NOT repurpose 404 on that path for other conditions
 
-### Requirement: Probe result submission SHALL validate assignment identity and timestamp before completing
+### Requirement: NYM-REQ-00384 — Probe result submission SHALL validate assignment identity and timestamp before completing
 
 `POST /internal/testruns/{id}` (v1) MUST validate that the test run is in-progress and its `assigned_at_utc` matches the stored assignment timestamp, resolve the gateway, serialize the probe result, mark that run Complete, and update the gateway's last probe log and probe result plus its `last_testrun_utc`/`last_updated_utc` stamps, returning 201. It MUST NOT be read as writing any score: the helper still named `update_gateway_score` only stamps those two timestamps, and the score columns are dead (see [[node-status-api-persistence]]). Its rejection bodies MUST be `Testrun {id} not found in progress state (may be already completed or expired)` when no in-progress row matches, `Testrun {id} timestamp mismatch: expected {expected:?}, got {submitted}` on mismatch (with the expected value rendered as a Rust `Option` debug string, e.g. `Some(1751894748)`), and `Invalid probe_result` when the probe result cannot be re-serialized; a failure resolving the gateway MUST be 500.
 
@@ -164,7 +164,7 @@ Submission writes MUST NOT be assumed atomic: every path issues its updates as s
 - **WHEN** a v2 submission for one of them succeeds
 - **THEN** both rows are marked Complete
 
-### Requirement: Submissions SHALL be authenticated but are not replay-protected on the v2 endpoints
+### Requirement: NYM-REQ-00385 — Submissions SHALL be authenticated but are not replay-protected on the v2 endpoints
 
 Submission authentication MUST consist only of the agent-key registration check plus signature verification over the bincode payload. The freshness check MUST apply to the two request endpoints alone - no submission endpoint bounds how old a submitted payload may be, and no payload carries a nonce or single-use assignment token. Completing a run MUST NOT clear its `last_assigned_utc`, so the stored value a submission is checked against survives completion.
 
@@ -185,7 +185,7 @@ The consequences MUST be understood as part of the current contract. `POST /inte
 - **WHEN** it is posted again
 - **THEN** the in-progress lookup fails and the API returns 400
 
-### Requirement: A re-queued run SHALL invalidate the original agent's in-flight result
+### Requirement: NYM-REQ-00386 — A re-queued run SHALL invalidate the original agent's in-flight result
 
 The stale-run sweep and the timestamp check together mean a slow test run is silently discarded rather than late-recorded. When a run has been in progress longer than the stale window (default 7200s) the queuer MUST set it back to `Queued`; a second agent may then claim it, which overwrites `last_assigned_utc` with the new assignment time. If the original agent finishes afterwards and submits, its `assigned_at_utc` no longer matches the stored value, so the v1 endpoint MUST reject it with 400 and the probe result MUST be dropped - the work is lost even though the probe succeeded, and the agent surfaces it as a submission error. Any replacement that lengthens probe duration (more transports, slower networks) or shortens the stale window makes this happen more often, so the interaction MUST be considered when tuning either value.
 
@@ -199,7 +199,7 @@ The stale-run sweep and the timestamp check together mean a slow test run is sil
 - **WHEN** both agents are running
 - **THEN** the gateway is probed twice concurrently and only the submission whose `assigned_at_utc` matches the latest assignment is recorded
 
-### Requirement: Ports-check submission SHALL validate kind and persist only the compact result
+### Requirement: NYM-REQ-00387 — Ports-check submission SHALL validate kind and persist only the compact result
 
 `POST /internal/testruns/{id}/ports-check/v2` MUST, for a known test-run id, validate the kind, the gateway identity and the assignment timestamp in that order, rejecting with 400 and the bodies `Testrun {id} is not a ports-check run`, `Gateway identity mismatch` and `Ports-check testrun {id} timestamp mismatch: expected {expected:?}, got {submitted}` respectively. For an unknown id it MUST create the gateway if needed, insert an external `InProgress`/`PortsCheck` run, and process the submission without those checks. Processing MUST write the compact summary `{ all_pass, error, port_check_target, failed_ports }` plus `last_ports_check_utc` (server clock, not the submitted time) onto the gateway row, MUST mark only the submitted run Complete (by id, unlike the probe v2 path), and MUST NOT persist the probe log. It MUST return 201.
 

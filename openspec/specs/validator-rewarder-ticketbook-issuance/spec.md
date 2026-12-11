@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change validator-rewarder-spec. Update Purpose after archive.
 ## Requirements
-### Requirement: Issuers are discovered from the DKG contract, and contract inconsistency fails the whole run
+### Requirement: NYM-REQ-00585 — Issuers are discovered from the DKG contract, and contract inconsistency fails the whole run
 
 The set of ticketbook issuers SHALL be derived from chain state, never from configuration: the module MUST read the current DKG epoch, take all current dealers, take all verification key shares for that epoch, and keep only those entries whose dealer is still current and whose share is marked `verified`. For each kept entry it MUST resolve the issuer's partial verification key, its `n1…` operator account, its announced API URL and its ed25519 identity, producing one issuer record carrying also the dealer's assigned index. An unverified share MUST be skipped with a warning. An unparseable announce URL, an unparseable ed25519 identity or an HTTP client that cannot be constructed MUST skip that issuer with a warning. A verification key share that cannot be decoded MUST instead fail the entire run with `MalformedPartialVerificationKey`, because contract data is expected to be correct for every signer and no one should be rewarded while it is not.
 
@@ -19,7 +19,7 @@ The set of ticketbook issuers SHALL be derived from chain state, never from conf
 - **WHEN** an issuer's announced API URL does not parse
 - **THEN** that issuer is skipped with a warning and the remaining issuers are audited normally
 
-### Requirement: Each daily run audits the cohort of a single expiration date, the day after it expired
+### Requirement: NYM-REQ-00586 — Each daily run audits the cohort of a single expiration date, the day after it expired
 
 The module SHALL measure issuance per expiration-date cohort and MUST audit the cohort whose expiration date is the day before the current ecash day. The choice is load-bearing and is constrained from both sides: a cohort keyed by expiration date is closed once that date has passed, so the committed set cannot grow between the commitment and the challenge, and nym-api retains issued ticketbooks for only `issued_ticketbooks_retention_period_days` (default 2) days beyond their expiration date, so a cohort audited later than one day after expiry can become legitimately unanswerable. With `TICKETBOOK_VALIDITY_DAYS` of 7 and clients requesting the default expiration date of `today + 6`, the audited work was therefore performed approximately a week before the audit. The signers MUST also reject a requested expiration date earlier than their retention cutoff or later than their default expiration date, so requesting any other cohort is not available to the rewarder.
 
@@ -31,7 +31,7 @@ The module SHALL measure issuance per expiration-date cohort and MUST audit the 
 - **WHEN** a daily run is missed and the same cohort would be audited two days after expiry
 - **THEN** the signers are entitled to have deleted the data and the cohort cannot be audited at all
 
-### Requirement: Previously banned issuers are skipped without being tested
+### Requirement: NYM-REQ-00587 — Previously banned issuers are skipped without being tested
 
 Before auditing, the module SHALL load the persisted ban list and MUST skip any issuer on it, recording it as pre-banned with a zero reward, a zero sample size and a zero issued count, without making any request to it. The ban is matched by operator account: the ban row records the issuer's operator account in the `operator_account` column, and the load reads that column and compares it against each issuer's operator account, so a ban persists across days. The `dry-run-check-issuer` command refuses to test a banned issuer on the same match. The evidence is stored intact, so the ban record remains usable by a human reading the database.
 
@@ -43,7 +43,7 @@ Before auditing, the module SHALL load the persisted ban list and MUST skip any 
 - **WHEN** an issuer was banned with evidence during the previous day's run
 - **THEN** today's run matches it against the ban list by operator account and skips it as pre-banned without testing it again
 
-### Requirement: An issuer that claims no issuance is dropped from the run entirely
+### Requirement: NYM-REQ-00588 — An issuer that claims no issuance is dropped from the run entirely
 
 The module SHALL first ask each issuer for its issued-ticketbook count for the cohort. An issuer that reports zero, or whose count query fails for any reason, MUST be excluded from the run completely: it MUST NOT be challenged, MUST NOT be rewarded, and MUST NOT have a row written for it. A failed count query MUST be logged as the issuer not supporting the queries required for rewarding, so an unreachable issuer and a genuinely idle one are indistinguishable in the record. The count query doubles as the version probe that decides whether the remaining audit endpoints can be expected at all.
 
@@ -55,7 +55,7 @@ The module SHALL first ask each issuer for its issued-ticketbook count for the c
 - **WHEN** an issuer's count endpoint returns an error or is not implemented
 - **THEN** a warning is logged, the issuer is dropped from the run, and no ban is recorded
 
-### Requirement: The issued-set commitment is obtained and signature-checked before any challenge is issued
+### Requirement: NYM-REQ-00589 — The issued-set commitment is obtained and signature-checked before any challenge is issued
 
 For each remaining issuer the module SHALL request a signed commitment for the cohort consisting of the full list of `(deposit_id, merkle_index)` pairs and the merkle root over the issued ticketbooks, and MUST store the response as evidence material whether or not it is valid. A transport failure MUST leave the issuer unrewarded without a ban, on the explicit grounds that every issuer is asked every day and refusing carries no element of chance. A response whose signature does not verify against the issuer's ed25519 identity MUST be a ban. A response whose expiration date does not match the requested one MUST be dropped: nothing is retained from it, so the issuer's claimed count becomes zero, it is not challenged, and it earns nothing. It is not banned, since a commitment for another date proves nothing about this one either way.
 
@@ -71,7 +71,7 @@ For each remaining issuer the module SHALL request a signed commitment for the c
 - **WHEN** an issuer returns a commitment for an expiration date other than the requested one
 - **THEN** the commitment is dropped, the issuer's claimed count becomes zero, nothing is sampled, and no ban is created
 
-### Requirement: A weighted coin toss decides whether an issuer is audited at all
+### Requirement: NYM-REQ-00590 — A weighted coin toss decides whether an issuer is audited at all
 
 After obtaining the commitment the module SHALL draw a weighted boolean with probability `full_verification_ratio` (default 1.0, so every issuer is audited by default) and, when it comes up false, MUST mark the issuer `skipped_verification` and stop its audit there. A skipped issuer MUST still be rewarded, on the strength of its unverified commitment, and MUST NOT contribute its deposits to the observed deposit union. The toss MUST be drawn independently per issuer. `dry-run-check-issuer` MUST pin the ratio to 1.0 so a manual check always audits.
 
@@ -87,7 +87,7 @@ After obtaining the commitment the module SHALL draw a weighted boolean with pro
 - **WHEN** the default `full_verification_ratio` of 1.0 is in force
 - **THEN** every issuer is audited every day, and lowering the ratio below 1.0 skips a proportional fraction of issuers unaudited
 
-### Requirement: The challenge sample is drawn uniformly from the committed deposit ids
+### Requirement: NYM-REQ-00591 — The challenge sample is drawn uniformly from the committed deposit ids
 
 For an audited issuer the module SHALL compute a desired sample size of `max(min_validate_per_issuer, floor(claimed_issued * sampling_rate))` (defaults 100 and 0.05) and MUST draw that many deposit ids uniformly without replacement from the committed list, or take the entire committed list when the desired size is greater than or equal to it. The sample MUST be drawn only after the commitment has been received, so the issuer cannot know which deposits will be challenged when it commits.
 
@@ -103,7 +103,7 @@ For an audited issuer the module SHALL compute a desired sample size of `max(min
 - **WHEN** an issuer produces its commitment
 - **THEN** the deposit ids to be challenged have not yet been chosen, so the commitment must be correct for every deposit in it
 
-### Requirement: The challenge commitment must carry a merkle proof for the sampled deposits, verified against the committed cohort
+### Requirement: NYM-REQ-00592 — The challenge commitment must carry a merkle proof for the sampled deposits, verified against the committed cohort
 
 The module SHALL send a signed challenge naming the cohort and the sampled deposit ids, ordered by ascending merkle index, and MUST require the response to satisfy all of: a valid signature by the issuer, a self-declared `max_data_response_size` of at least `MINIMUM_TICKETBOOK_DATA_REQUEST_SIZE` (50), an intact rewarder signature on the echoed original request, the requested expiration date, a merkle proof that verifies against the root committed earlier, and a proof whose `total_leaves()` equals the number of deposits the issuer committed to for the cohort. Each failure MUST be a ban.
 
@@ -127,7 +127,7 @@ The leaf count is checked against the number of committed deposits, not the samp
 - **WHEN** the echoed original request no longer verifies against the rewarder's public key
 - **THEN** the issuer is banned for tampering with the request, and the tampered request is included in the evidence
 
-### Requirement: Ticketbook data is retrieved over signed requests in issuer-declared batches, and must be complete
+### Requirement: NYM-REQ-00593 — Ticketbook data is retrieved over signed requests in issuer-declared batches, and must be complete
 
 The module SHALL retrieve the raw issued-ticketbook data for the sampled deposits in batches of the issuer's declared `max_data_response_size`, each batch requested with a rewarder-signed body naming the cohort and that batch's deposit ids. For each batch response it MUST require a valid issuer signature, an intact rewarder signature on the echoed request, a returned map whose length equals the requested batch length, and the presence of every requested deposit id. Each failure MUST be a ban, including a transport failure, on the grounds that by this point the issuer knows which deposits were sampled and silence is indistinguishable from evading an unfavourable draw.
 
@@ -143,7 +143,7 @@ The module SHALL retrieve the raw issued-ticketbook data for the sampled deposit
 - **WHEN** a data request fails at the transport level
 - **THEN** the issuer is banned for not responding for the cohort, with the error text recorded in the evidence
 
-### Requirement: Every returned partial ticketbook is verified four ways
+### Requirement: NYM-REQ-00594 — Every returned partial ticketbook is verified four ways
 
 For each returned partial ticketbook the module SHALL verify, in order: that its `deposit_id` matches the key it was returned under; that its `expiration_date` equals the audited cohort; that the leaf recomputed from it as `sha256(deposit_id || epoch_id || blinded_partial_credential || private_attribute_commitments || expiration_julian_day || ticketbook_type)` is present in the merkle proof at exactly the `merkle_index` the issuer committed to for that deposit; and that the blinded signature cryptographically verifies under `verify_partial_blind_signature` against the issuer's partial verification key, with public attributes consisting of the expiration date scalar and the ticketbook type scalar. Any failure MUST be a ban. Success MUST be logged with the number of ticketbooks verified.
 
@@ -163,7 +163,7 @@ For each returned partial ticketbook the module SHALL verify, in order: that its
 - **WHEN** a returned ticketbook's expiration date differs from the audited cohort
 - **THEN** the issuer is banned for an inconsistent partial ticketbook expiration date, recording both the claimed and actual values
 
-### Requirement: A ban carries a reason and self-contained evidence, and zeroes that day's reward
+### Requirement: NYM-REQ-00595 — A ban carries a reason and self-contained evidence, and zeroes that day's reward
 
 Every ban SHALL record a human-readable reason and a serialised evidence package containing the rewarder's public key, the issuer's public key, the issued-set commitment, the requested challenge deposit ids, the challenge commitment response and every ticketbook data response received, plus a per-case context object (a requested/received mismatch, a tampered original request, a claimed/actual mismatch, an expected merkle leaf, or an error string). Because every request is signed by the rewarder and every response by the issuer, the package MUST be verifiable by a third party without trusting the rewarder. A banned issuer MUST receive a zero reward for that day regardless of its claimed count or whitelist status, MUST stop being probed as soon as it is banned, and MUST NOT contribute its deposits to the observed deposit union.
 
@@ -179,7 +179,7 @@ Every ban SHALL record a human-readable reason and a serialised evidence package
 - **WHEN** a whitelisted issuer is banned during the run
 - **THEN** its recorded amount is zero and it is not a recipient of the day's transaction
 
-### Requirement: A commitment listing deposits without a merkle root is a ban
+### Requirement: NYM-REQ-00596 — A commitment listing deposits without a merkle root is a ban
 
 When an issuer's commitment lists deposits but carries no merkle root the module MUST ban it, because the root is what binds the deposit list and a list without one has committed to nothing. The module only reaches this point after the issuer reported a non-zero count and its commitment listed a non-empty deposit set, so a null root is self-inconsistent and is treated as cheating. The ban carries basic evidence, its reason names the number of committed deposits, and its deposits do not widen the observed deposit union.
 
@@ -187,7 +187,7 @@ When an issuer's commitment lists deposits but carries no merkle root the module
 - **WHEN** an issuer reports a non-zero count and then returns a signed commitment listing 5 deposits with a null merkle root
 - **THEN** it is banned with reason "no merkle root for {expiration_date} despite 5 committed deposits", no challenge or data request is made, and its deposits do not widen the observed deposit union
 
-### Requirement: An issuer's reward is its per-operator budget times its share of the observed deposit union
+### Requirement: NYM-REQ-00597 — An issuer's reward is its per-operator budget times its share of the observed deposit union
 
 For each recorded issuer the module SHALL compute `issued_ratio = min(claimed_issued / |observed_deposit_union|, 1.0)`, where the union is the set of distinct deposit ids collected from the commitments of issuers that completed their audit without being caught cheating, and `reward = floor(per_operator_budget * issued_ratio)`, zero if the issuer is not whitelisted or is banned. The union size MUST also be recorded for the day as `approximate_deposits`, and a union of size zero MUST yield a ratio of zero for everyone.
 
@@ -209,7 +209,7 @@ The observed deposit union MUST be completed over all audited issuers before any
 - **WHEN** the audited issuers contribute 800 deposits to the union and another issuer's audit is skipped while it claims 1000
 - **THEN** the skipped issuer's uncapped ratio of 1.25 is clamped to 1.0 and its reward is exactly the per-operator budget, never more
 
-### Requirement: The day's settlement is withheld unless the observed deposit union reaches the configured minimum
+### Requirement: NYM-REQ-00598 — The day's settlement is withheld unless the observed deposit union reaches the configured minimum
 
 Before sending the day's transaction the module SHALL compare `approximate_deposits` against `ticketbook_issuance.minimum_daily_ticketbooks` (default 200) and MUST NOT send any transaction when the union is smaller, or when the day's results could not be computed. Reward amounts MUST still be computed, recorded per issuer, and the day MUST still be recorded; the withheld settlement MUST be recorded with a zero spend and no transaction hash, which the storage layer currently represents with the same `monitor_only` flag used for a configured monitoring-only deployment.
 
@@ -221,7 +221,7 @@ Before sending the day's transaction the module SHALL compare `approximate_depos
 - **WHEN** a day's settlement is withheld by the minimum-deposit gate
 - **THEN** the day's details row is flagged `monitor_only`, the same flag a deliberately monitoring-only deployment writes
 
-### Requirement: Every recorded issuer carries the full working, and bans carry their evidence
+### Requirement: NYM-REQ-00599 — Every recorded issuer carries the full working, and bans carry their evidence
 
 For each day the module SHALL persist, per recorded issuer, its API endpoint, operator account, whitelist flag, banned flag (set when the issuer was pre-banned or banned during the run), reward amount, claimed issued count, issued share as a float, `skipped_verification` flag and sample size, and MUST log per issuer its endpoint, account, amount, whitelist flag and issued count at computation time. Issuers dropped for claiming no issuance MUST be absent from these rows. Each ban MUST additionally write a row carrying the endpoint, account, the time of the ban, the audited expiration date, the reason and the serialised evidence blob.
 

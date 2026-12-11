@@ -8,7 +8,7 @@ Zcash-specific traffic-shaping built on nym-swizzle: quantized sync-range emissi
 
 ## Requirements
 
-### Requirement: Quantized sync-range emission
+### Requirement: NYM-REQ-00452 — Quantized sync-range emission
 
 The crate SHALL provide a pure quantization function that maps a queued half-open scan range `[a, b)` and the public chain tip to an emitted range `[a', b')` on a network-wide grid: the spacing `S` MUST be the smallest rung of the ladder `S_j = 144 * 2^j` that is `>= b - a`, clamped to a minimum of `S_floor = 1152`; the emitted start MUST be `a' = S * floor(a / S)`; the emitted end MUST be `b' = min(S * ceil(b / S), tip + 1)` (the tip itself is always includable since it is public). The constants (shard size 144, floor 1152) MUST be exposed as named public constants and MUST NOT be configurable knobs on the standard path (a custom floor is a fingerprint). Because the quantization rule is network-wide by construction, the range-reading convention MUST be pinned: ranges are half-open and the ladder is selected by half-open length, with tests fixing the boundary cases at rung multiples (a 1152-block range takes `S = 1152`, a 1153-block range takes `S = 2304`); and `S_floor` MUST be verified (at compile time or by test) to sit on the `144 * 2^j` ladder — shard divisibility alone does not guarantee the nesting.
 
@@ -32,7 +32,7 @@ The crate SHALL provide a pure quantization function that maps a queued half-ope
 - **WHEN** the crate is compiled
 - **THEN** `S_floor` is asserted to be a power-of-two multiple of the shard, so the doubling ladder keeps nesting with the ZIP 318 anchor grid
 
-### Requirement: Verify-window handling
+### Requirement: NYM-REQ-00453 — Verify-window handling
 
 Quantization SHALL accept a range kind distinguishing normal scan ranges from the reorg-verify range. For a sync with a resume point `a`, the crate MUST NOT emit any separate request for the verify range (the `VERIFY_LOOKAHEAD = 10` blocks below `a`); instead it MUST enforce `a - a' >= VERIFY_LOOKAHEAD` on the emitted catch-up range, widening the start by exactly one grid cell (`a' = a' - S`) when the condition fails. The sync driver MUST run the wallet's hash comparison on the verify-window blocks as their request arrives and MUST NOT report the sync as committable until the comparison passes.
 
@@ -48,7 +48,7 @@ Quantization SHALL accept a range kind distinguishing normal scan ranges from th
 - **WHEN** the wallet's verify-window comparison reports a mismatch
 - **THEN** the sync resolves with a reorg-detected outcome so the wallet can rewind and requeue exactly as its SDK does today
 
-### Requirement: Cover-block classification
+### Requirement: NYM-REQ-00454 — Cover-block classification
 
 The crate SHALL classify every delivered block height relative to the quantized range so the wallet applies the correct rule: heights below the requested start (outside the verify window) are cover and MUST be marked for discard without re-scanning or duplicate note insertion; heights in the verify window are marked for hash comparison; heights inside the requested range are marked for normal scanning; heights above the requested end (grid cover) are marked for dedupe-then-scan since they may be new.
 
@@ -60,7 +60,7 @@ The crate SHALL classify every delivered block height relative to the quantized 
 - **WHEN** a delivered height is at or above the wallet's queued end but inside the emitted range
 - **THEN** it is classified as cover-above, signalling dedupe against scan state and scanning of what is new
 
-### Requirement: Deterministic sync execution with a transport slot
+### Requirement: NYM-REQ-00455 — Deterministic sync execution with a transport slot
 
 The crate SHALL define a `BlockSource` trait as the wallet author's slot for their own lightwalletd transport, taking a half-open height range and returning height-tagged, otherwise-opaque blocks (the block type is generic; the crate performs no network I/O). The sync driver SHALL put the emitted range on the wire deterministically: split at network-uniform, `S_floor`-aligned boundaries, issued in ascending order, disjoint and gapless, with no random sizes, no overlap, and no shuffling — randomization among wallets that already emit an identical union buys nothing against the lightwalletd adversary, costs bandwidth, and per-wallet variation would itself be a distinguishing dimension. Every block SHALL be delivered to the wallet together with its classification.
 
@@ -76,7 +76,7 @@ The crate SHALL define a `BlockSource` trait as the wallet author's slot for the
 - **WHEN** two syncs run from the same queued range and tip
 - **THEN** they issue byte-identical requests in identical order, with no randomness involved
 
-### Requirement: Decoupled broadcast scheduling with persistable plans
+### Requirement: NYM-REQ-00456 — Decoupled broadcast scheduling with persistable plans
 
 The crate SHALL provide a broadcast scheduler that samples a delay from an exponential distribution with mean 144 blocks, rejection-resampled (never clamped) above 576 blocks (standard profile), or mean 24 blocks with a proportional cap (fast profile). Scheduling SHALL be two-phase: `schedule()` samples the delay exactly once and returns a plain-old-data plan with public primitive fields that the wallet can persist; resuming a plan waits only the remaining delay (the wallet supplies elapsed time) and MUST NOT resample. Serde-derived serialization SHALL be available by default via a `serde` cargo feature that is on by default and can be disabled (`default-features = false`); persistence MUST NOT require it — the plan's fields remain public primitives.
 
@@ -92,7 +92,7 @@ The crate SHALL provide a broadcast scheduler that samples a delay from an expon
 - **WHEN** a wallet builds the crate with default features
 - **THEN** the plan (and the stored form coupling it with the scheduling moment) derives `Serialize`/`Deserialize`, and disabling default features still compiles for `wasm32-unknown-unknown`
 
-### Requirement: Transaction building deferred to fire time
+### Requirement: NYM-REQ-00457 — Transaction building deferred to fire time
 
 The broadcast API SHALL accept the transaction builder as a callback invoked only after the delay elapses, so expiry is derived from a tip fetched at fire time (expiry = fresh tip + 40). The API MUST make it impossible for the crate itself to use a pre-delay tip for expiry, and documentation MUST warn that stale-tip expiry reveals the last sync height on-chain.
 
@@ -100,7 +100,7 @@ The broadcast API SHALL accept the transaction builder as a callback invoked onl
 - **WHEN** a scheduled broadcast fires
 - **THEN** the wallet's build callback executes at fire time and the built transaction is then handed to the broadcaster slot
 
-### Requirement: Broadcast transport slot separate from sync
+### Requirement: NYM-REQ-00458 — Broadcast transport slot separate from sync
 
 The crate SHALL define a `TxBroadcaster` trait, distinct from `BlockSource`, as the slot for the wallet author's send transport; the scheduler SHALL accept only a `TxBroadcaster`, and the sync driver only a `BlockSource`, so no crate API ever couples one session object to both roles. Documentation MUST state that sync and broadcast should use different sessions and preferably different servers.
 
@@ -108,7 +108,7 @@ The crate SHALL define a `TxBroadcaster` trait, distinct from `BlockSource`, as 
 - **WHEN** a developer implements `TxBroadcaster` with a mock that records the raw transaction instead of sending it
 - **THEN** the full schedule–persist–resume–build–broadcast path runs without a funded wallet
 
-### Requirement: Anchor-age refresh decision
+### Requirement: NYM-REQ-00459 — Anchor-age refresh decision
 
 The crate SHALL provide a pure helper deciding whether a broadcast may proceed without a preceding sync: given the last-synced height and the current tip, it returns that no refresh is needed while the gap is within the ZIP 318 anchor-retention bound, and that a refresh sync (on its own session, with the broadcast on a later timer) is needed otherwise.
 
@@ -116,7 +116,7 @@ The crate SHALL provide a pure helper deciding whether a broadcast may proceed w
 - **WHEN** the last sync is younger than the anchor-retention bound
 - **THEN** the helper approves building and sending with no preceding sync request
 
-### Requirement: Block-denominated time conversion
+### Requirement: NYM-REQ-00460 — Block-denominated time conversion
 
 The crate SHALL expose the Zcash target block time as a named constant (75 seconds) and a conversion function from a block count to a `Duration`, so delay parameters are written in blocks as in the protocol literature and no caller hardcodes the block time.
 
@@ -124,7 +124,7 @@ The crate SHALL expose the Zcash target block time as a named constant (75 secon
 - **WHEN** a developer configures the standard profile
 - **THEN** the parameters read as block counts (mean 144, cap 576) and convert via the exposed constant
 
-### Requirement: Dependency discipline and wasm compatibility
+### Requirement: NYM-REQ-00461 — Dependency discipline and wasm compatibility
 
 The library's mandatory dependencies SHALL be limited to `nym-swizzle` and `futures` (plus optional `serde` behind the off-by-default feature). It MUST NOT depend on librustzcash or any Zcash consensus/wallet crate (the crate targets upstreaming into librustzcash; a dependency would be circular). Every non-dev dependency MUST compile for `wasm32-unknown-unknown`, and the check MUST be wired into CI alongside `nym-swizzle`'s. Network stacks (tonic, TLS) are confined to dev-dependencies.
 
@@ -132,7 +132,7 @@ The library's mandatory dependencies SHALL be limited to `nym-swizzle` and `futu
 - **WHEN** `cargo check -p nym-swizzle-zcash --target wasm32-unknown-unknown` runs in CI
 - **THEN** it succeeds, with no tokio or gRPC/TLS stack in the resolved wasm dependency graph
 
-### Requirement: Live example with real sync and mocked send
+### Requirement: NYM-REQ-00462 — Live example with real sync and mocked send
 
 The crate SHALL ship a runnable example that connects to a real public lightwalletd (default `zec.rocks`, overridable) to fetch compact blocks through the quantized, deterministic sync path using a `BlockSource` implementation included with the example, and demonstrates the broadcast path end-to-end — schedule, persist through the plan-storage slot, simulate a restart, resume, build at fire time, and deliver to a mock `TxBroadcaster` — without requiring a wallet seed or funds. Example inputs MUST fail loudly: a malformed or out-of-range knob (e.g. a gap exceeding the tip) aborts with a clear message rather than silently substituting a default. The example's support client MUST return errors for invalid requests rather than relying on debug assertions, and MUST name its half-open-to-inclusive wire conversion explicitly.
 
@@ -148,7 +148,7 @@ The crate SHALL ship a runnable example that connects to a real public lightwall
 - **WHEN** the example runs with an unparseable or tip-exceeding gap setting
 - **THEN** it exits with an explanatory error instead of proceeding with a silent default
 
-### Requirement: Opt-in integration tests on real chain data
+### Requirement: NYM-REQ-00463 — Opt-in integration tests on real chain data
 
 The crate SHALL include integration tests that exercise the verify-window rule against real chain data (stored hashes match ⇒ committed; a corrupted stored hash ⇒ reorg detected), assert that every emitted range lands on grid boundaries, and measure quantization overhead for the two practical regimes (daily incremental sync and long catch-up). The live tests MUST be gated behind an explicit environment variable and skip cleanly (with a message) when it is unset — they MUST NOT rely on `#[ignore]`, because this repository's CI runs ignored tests as its expensive-test step. Asserted overhead bounds MUST be derived from the quantization arithmetic (`emitted length <= requested length + spacing + VERIFY_LOOKAHEAD`), not fixed ratios that boundary widening can exceed. Tests MUST keep block counts modest and the server overridable.
 
@@ -164,7 +164,7 @@ The crate SHALL include integration tests that exercise the verify-window rule a
 - **WHEN** `cargo test` runs without the gating environment variable — including with `-- --ignored`
 - **THEN** no network connection is attempted and the live tests report themselves skipped
 
-### Requirement: Documentation written for Zcash wallet developers
+### Requirement: NYM-REQ-00464 — Documentation written for Zcash wallet developers
 
 The README and example documentation SHALL address Zcash wallet developers as the sole audience: they MUST be standalone, with no references to internal process artifacts (issue trackers, internal documents, proposal/spec files, PR numbers); the tone SHALL be conversational and positive about Nym while avoiding overpromised anonymity claims (unvalidated tuning is labelled as such); and every substantive privacy claim MUST be paired with a concrete way for the reader to verify it themselves (runnable tests, inspecting emitted ranges, wire-level observation).
 
@@ -176,7 +176,7 @@ The README and example documentation SHALL address Zcash wallet developers as th
 - **WHEN** the README asserts a privacy property (e.g. grid-aligned requests, restart-safe delays)
 - **THEN** it points to a command or procedure the reader can run to check the property locally
 
-### Requirement: Complete delivery enforcement
+### Requirement: NYM-REQ-00465 — Complete delivery enforcement
 
 The sync driver SHALL verify that every wire request's response delivers exactly the heights of the requested half-open range: no missing heights, no duplicates, no heights outside the range. Any violation MUST resolve a delivery error — a sync whose responses were censored or padded MUST NOT resolve `Committed`, regardless of whether the verify window itself passed. Order of delivery within a response is not constrained.
 
@@ -187,7 +187,7 @@ The sync driver SHALL verify that every wire request's response delivers exactly
 #### Scenario: Well-behaved server is unaffected
 - **WHEN** every response delivers exactly its requested range
 - **THEN** the sync completes as before, with no additional network traffic or per-block allocation proportional to the range
-### Requirement: Plan storage slot
+### Requirement: NYM-REQ-00466 — Plan storage slot
 
 The crate SHALL define a plan-storage trait as the wallet author's persistence slot: saving, loading, and clearing a stored plan that couples the broadcast plan with the caller-supplied scheduling moment. Scheduling and resumption SHALL offer store-integrated helpers so the persist–restart–resume–clear lifecycle is a single obvious path; the raw two-phase API (schedule, then resume with elapsed time) SHALL remain for wallets with their own storage discipline. Firing a stored broadcast SHALL clear the stored plan through the same slot.
 

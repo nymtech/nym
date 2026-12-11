@@ -4,7 +4,7 @@
 
 TBD - created by archiving change node-directory-publishing. Update Purpose after archive.
 ## Requirements
-### Requirement: Opt-in activation gate
+### Requirement: NYM-REQ-00073 — Opt-in activation gate
 
 The nym-node directory publisher SHALL run only when the operator-set `enabled` flag is true and a directory contract address is configured for the network. When `enabled` is false (the default) the publisher SHALL NOT start and SHALL NOT emit errors, so the subsystem is inert wherever the directory is not opted into. When `enabled` is true but no directory contract address is configured, the node SHALL fail startup with a clear error: an enabled publisher with no contract to write to is an operator misconfiguration, not a silent no-op.
 
@@ -20,7 +20,7 @@ The nym-node directory publisher SHALL run only when the operator-set `enabled` 
 - **WHEN** the `enabled` flag is true and a directory contract address is configured
 - **THEN** the publisher task is spawned during node startup
 
-### Requirement: Publisher never gates node operation
+### Requirement: NYM-REQ-00074 — Publisher never gates node operation
 
 Once activated, the directory publisher SHALL be spawned as a fire-and-forget background task and SHALL isolate all its operational failures. No query or write error, contract rejection, chain outage, or panic-free failure in the publisher SHALL prevent the node from starting or continuing to operate. The sole startup-blocking condition is the deliberate opt-in misconfiguration defined in "Opt-in activation gate" (`enabled` with no configured contract address), which fails fast before the publisher task is built.
 
@@ -32,7 +32,7 @@ Once activated, the directory publisher SHALL be spawned as a fire-and-forget ba
 - **WHEN** a write or query fails while the node is running
 - **THEN** the failure is logged and retried per the publisher's own policy, and node operation is unaffected
 
-### Requirement: Startup preflight confirms the node can write
+### Requirement: NYM-REQ-00075 — Startup preflight confirms the node can write
 
 Before attempting any write, the publisher SHALL run a preflight that (a) resolves the node's `node_id` and confirms the node is bonded (and not unbonding) via the mixnet contract, and (b) confirms the relayer account can pay for writes by querying the chain directly for its on-chain balance (against a minimum threshold), falling back to an active feegrant allowance. If either check does not pass, the publisher SHALL log a clear, operator-actionable error naming what to fix (bond the node / fund the account / set up a feegrant) and SHALL NOT attempt any write.
 
@@ -48,7 +48,7 @@ Before attempting any write, the publisher SHALL run a preflight that (a) resolv
 - **WHEN** the node is bonded and its relayer account can fund writes (sufficient balance or a feegrant)
 - **THEN** the publisher proceeds to seed its cache and process update events
 
-### Requirement: Dormant back-off with automatic recovery
+### Requirement: NYM-REQ-00076 — Dormant back-off with automatic recovery
 
 When preflight fails, the publisher SHALL enter a dormant state and re-run preflight on a long back-off interval rather than exiting or spamming writes. When a later preflight passes (e.g. after the operator bonds the node or funds the account), the publisher SHALL resume publishing without requiring a node restart. Preflight state changes SHALL be logged, and the publisher SHALL NOT emit a repeated error on every re-check while the state is unchanged.
 
@@ -60,7 +60,7 @@ When preflight fails, the publisher SHALL enter a dormant state and re-run prefl
 - **WHEN** preflight keeps failing across many back-off re-checks with no change in cause
 - **THEN** the failure is logged when the state is first entered, not on every re-check
 
-### Requirement: Single serialized writer owning the sequence
+### Requirement: NYM-REQ-00077 — Single serialized writer owning the sequence
 
 All directory writes for the node SHALL flow through a single publisher task that is the sole consumer of the update channel. Because the node is the only legitimate writer for its `node_id`, this single-writer design SHALL be the means by which the contract's gap-free per-node sequence is respected without cross-task races. The publisher SHALL sign the exact `node_signing_payload(node_id, label, sequence, data)` with the node's ed25519 identity key and relay the transaction from the node's own chain account.
 
@@ -72,7 +72,7 @@ All directory writes for the node SHALL flow through a single publisher task tha
 - **WHEN** the publisher starts, and whenever a write is rejected for a sequence mismatch
 - **THEN** it (re)reads the node's expected next sequence from the contract before signing, and retries the write with the corrected sequence
 
-### Requirement: Reconcile-before-write
+### Requirement: NYM-REQ-00078 — Reconcile-before-write
 
 The publisher SHALL seed a cache of the node's current on-chain entries once at startup (via a single query for all of the node's entries) and SHALL, for each update event, compare the payload's derived canonical bytes against the cached on-chain value and issue a write only when the value is absent or differs. A payload whose bytes match what is already published SHALL NOT produce a transaction.
 
@@ -88,7 +88,7 @@ The publisher SHALL seed a cache of the node's current on-chain entries once at 
 - **WHEN** a node restarts and a prior instance already published a payload that is still current
 - **THEN** the startup reconcile finds the cached value equal and issues no write for it
 
-### Requirement: Periodic reconciliation and deletion of no-longer-desired entries
+### Requirement: NYM-REQ-00079 — Periodic reconciliation and deletion of no-longer-desired entries
 
 The publisher SHALL run a periodic reconcile sweep that computes the node's desired snapshot (the current payload every producer would publish), fetches the node's on-chain entries and the label whitelist, and drives the on-chain state toward the desired snapshot. In addition to setting stale or missing payloads, the sweep SHALL delete any published entry whose label the node recognises (`KnownLabel`) but that is not present in the desired snapshot - cleaning up entries orphaned by a label removed from the whitelist or by a payload that is no longer applicable. The sweep SHALL NOT delete entries under labels the node does not recognise. All deletes SHALL go through the single writer (correct signature and sequence).
 
@@ -104,7 +104,7 @@ The publisher SHALL run a periodic reconcile sweep that computes the node's desi
 - **WHEN** a sweep finds a desired payload that is not published on chain
 - **THEN** the publisher writes it, independent of any event wakeup
 
-### Requirement: Payloads are a closed set keyed to the contract label whitelist
+### Requirement: NYM-REQ-00080 — Payloads are a closed set keyed to the contract label whitelist
 
 Publishable data SHALL be modelled as a closed `DirectoryPayload` enum in which each variant maps to exactly one `KnownLabel` from the directory contract's whitelist. Each payload SHALL have a single canonical byte encoding, defined once and shared with the retrieval client's decode side, so the bytes the node writes are exactly the bytes a client decodes. The encoding SHALL be deterministic (identical inputs produce identical bytes) and SHALL be forward-compatible, such that a later payload version that adds a field remains decodable by an older reader that ignores the unknown field.
 
@@ -120,7 +120,7 @@ Publishable data SHALL be modelled as a closed `DirectoryPayload` enum in which 
 - **WHEN** a payload is extended with a new field and encoded
 - **THEN** a reader built against the older payload definition still decodes the bytes, ignoring the unknown field
 
-### Requirement: Update events are emitted by independent producers
+### Requirement: NYM-REQ-00081 — Update events are emitted by independent producers
 
 The publisher's correctness backbone is a reconcile sweep (see "Periodic reconciliation and deletion"); on top of it, the publisher SHALL consume update wakeups from a channel written to by independent producers for low-latency updates between sweeps. The startup snapshot (the first sweep) SHALL cover every derivable payload, including the sphinx key. The sphinx key rotation producer SHALL emit the current sphinx payload after each pre-announce (when a new key is generated ahead of use); it need not emit on swap or purge, because a swap does not change the published key set (only which key is primary) and a purged key belongs to a previous rotation a correct client never selects, both of which the periodic sweep reconciles. Adding a future runtime-updatable payload SHALL require only a new producer holding a sender handle, not a change to the publisher's core loop.
 
@@ -136,7 +136,7 @@ The publisher's correctness backbone is a reconcile sweep (see "Periodic reconci
 - **WHEN** a future runtime-updatable payload is added
 - **THEN** it is introduced as a new producer with its own sender handle, without changing the publisher's consumer loop
 
-### Requirement: Label-whitelist reconciliation across version skew
+### Requirement: NYM-REQ-00082 — Label-whitelist reconciliation across version skew
 
 The node's known labels (`KnownLabel::ALL`, fixed at compile time) and the contract's admin-governed label whitelist (`get_allowed_labels()`) can diverge when the node binary and the deployed contract are at different versions. The publisher SHALL reconcile against the contract's current whitelist and SHALL NOT attempt to write a payload whose label is not currently whitelisted (whether never added, or removed by admin governance), logging a warning instead of issuing a doomed transaction. When the contract advertises a label the node does not recognise, the publisher SHALL log a warning indicating the node binary may be behind the deployed contract.
 
@@ -152,7 +152,7 @@ The node's known labels (`KnownLabel::ALL`, fixed at compile time) and the contr
 - **WHEN** a label the node publishes is removed from (or added to) the contract whitelist while the node is running
 - **THEN** a subsequent whitelist refresh causes the publisher to stop (or resume) writing that label accordingly
 
-### Requirement: Sphinx key entry is published and kept current
+### Requirement: NYM-REQ-00083 — Sphinx key entry is published and kept current
 
 As the concrete example that exercises the runtime-republish path, the node SHALL reconcile its sphinx key payload under the contract's `sphinx_key` label on startup and SHALL keep it current across key rotations, in both cases writing only when the payload differs from what is already published (reconcile-before-write) - so an unchanged sphinx key across a restart produces no write.
 

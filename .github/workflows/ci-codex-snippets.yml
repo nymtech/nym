@@ -1,7 +1,7 @@
 name: ci-codex-snippets
 
 # The snippet check on each PR.
-# It builds every record (snippets, extracted code, threat model, OpenSpec
+# It checks the OpenSpec requirement ids, builds every record (snippets, extracted code, threat model, OpenSpec
 # requirements), runs the page check and link resolution, and compiles each
 # snippet alone. It fails on an error. It also posts one PR comment with each
 # cited code excerpt that the PR changes, as a diff, and the pages that show it.
@@ -21,6 +21,8 @@ on:
       - "documentation/docs/components/**"
       - "documentation/docs/mdx-components.jsx"
       - "openspec/specs/**"
+      - "openspec/scripts/check_ids.py"
+      - "openspec/ids.lock.json"
       - "**/*.rs"
       - ".github/workflows/ci-codex-snippets.yml"
 
@@ -40,6 +42,8 @@ jobs:
         working-directory: documentation/docs
     steps:
       - uses: actions/checkout@v6
+      - name: Requirement ids
+        run: python3 ../../openspec/scripts/check_ids.py check
       - uses: pnpm/action-setup@v5.0.0
         with:
           version: 11.1.2

@@ -3,7 +3,7 @@
 ## Purpose
 Defines the nym-smoldvpn userspace WireGuard tunnel: boringtun datapath, single/two-hop modes, tokio traffic surfaces, lifecycle, DNS, MTU, and bandwidth top-up.
 ## Requirements
-### Requirement: Userspace WireGuard datapath with boringtun
+### Requirement: NYM-REQ-00127 — Userspace WireGuard datapath with boringtun
 
 `nym-smoldvpn` SHALL implement the WireGuard datapath using `boringtun` in userspace,
 with no OS `tun` device and no root. It MUST NOT use `defguard_wireguard_rs`,
@@ -20,7 +20,7 @@ key SHALL be taken from the session's registration output.
 - **THEN** its public key and preshared key are those returned by gateway
   registration
 
-### Requirement: Single-hop and two-hop modes
+### Requirement: NYM-REQ-00128 — Single-hop and two-hop modes
 
 The tunnel SHALL support a single-hop mode selected by one gateway (`gateway=…`) and a
 two-hop mode selected by distinct entry and exit gateways (`entry=…`/`exit=…`).
@@ -35,7 +35,7 @@ two-hop mode selected by distinct entry and exit gateways (`entry=…`/`exit=…
 - **THEN** application packets are encapsulated by the exit tunnel, framed as IP/UDP to
   the exit endpoint, and re-encapsulated by the entry tunnel to the entry gateway
 
-### Requirement: tokio traffic surfaces
+### Requirement: NYM-REQ-00129 — tokio traffic surfaces
 
 The tunnel SHALL expose `tcp_connect` (`AsyncRead+AsyncWrite`), UDP sockets, and
 connector adapters usable by `tonic`, `hyper`, and `reqwest`, so application traffic —
@@ -49,7 +49,7 @@ including `tonic` gRPC — flows inside the tunnel.
 - **WHEN** the caller uses `tcp_connect` or a UDP socket from the tunnel
 - **THEN** the bytes/datagrams traverse the tunnel
 
-### Requirement: Cancellation-driven lifecycle
+### Requirement: NYM-REQ-00130 — Cancellation-driven lifecycle
 
 The tunnel SHALL accept a `CancellationToken` that aborts the setup phase before the
 tunnel is up and tears down the long-lived tunnel once connected; an explicit
@@ -64,7 +64,7 @@ store after teardown.
 - **WHEN** the token is cancelled (or `shutdown()` is called) on a running tunnel
 - **THEN** background tasks stop, the tunnel closes, and stored tickets are retained
 
-### Requirement: DNS in-tunnel by default
+### Requirement: NYM-REQ-00131 — DNS in-tunnel by default
 
 The tunnel SHALL resolve DNS through the tunnel by default and allow this to be
 configured (disabled or pointed at a specific resolver).
@@ -77,7 +77,7 @@ configured (disabled or pointed at a specific resolver).
 - **WHEN** the caller disables in-tunnel DNS or sets a specific resolver
 - **THEN** resolution follows the configured behavior
 
-### Requirement: Configurable and dynamically adjustable MTU
+### Requirement: NYM-REQ-00132 — Configurable and dynamically adjustable MTU
 
 The tunnel MTU SHALL be configurable and changeable at runtime while the tunnel is up,
 defaulting to the reference values (overhead 80 B/hop; desktop entry 1420 / exit 1340;
@@ -101,7 +101,7 @@ channels referring to different stacks.
 - **THEN** the datapath observes the channel swap (not the old channel's closure)
   and continues passing traffic
 
-### Requirement: Bandwidth top-up for a long-lived tunnel
+### Requirement: NYM-REQ-00133 — Bandwidth top-up for a long-lived tunnel
 
 While connected, the tunnel SHALL top up bandwidth by spending stored tickets via
 the gateway `metadata` endpoint before the registered bandwidth is exhausted.
@@ -125,7 +125,7 @@ spends) MUST travel through the tunnel itself, never the host network.
 - **THEN** the HTTP request is carried through the tunnel datapath and the
   client's real IP is never exposed to the metadata endpoint
 
-### Requirement: boringtun timer maintenance
+### Requirement: NYM-REQ-00134 — boringtun timer maintenance
 
 The tunnel SHALL drive `boringtun` timers from a dedicated cancellable background task,
 routing timer-generated output (keepalive, handshake, rekey) through the active
@@ -139,7 +139,7 @@ transport.
 - **WHEN** the tunnel is torn down
 - **THEN** the timer task is cancelled
 
-### Requirement: Bandwidth event stream
+### Requirement: NYM-REQ-00135 — Bandwidth event stream
 
 The tunnel SHALL expose a subscribable bandwidth event stream reporting at least:
 bandwidth low (with available amount and threshold), top-up succeeded (with new
@@ -157,7 +157,7 @@ prompt their users to obtain ticketbooks manually.
 - **WHEN** an automatic top-up succeeds or fails
 - **THEN** a corresponding event (with new balance or failure reason) is delivered
 
-### Requirement: Transport failure handling
+### Requirement: NYM-REQ-00136 — Transport failure handling
 
 The datapath SHALL classify transport receive errors: fatal errors (e.g. a closed
 QUIC bridge stream) SHALL terminate the datapath observably; transient errors
@@ -169,7 +169,7 @@ failed transport.
 - **THEN** the datapath exits (observable to the caller) instead of logging the
   same error in a tight loop
 
-### Requirement: IP-literal destinations bypass DNS
+### Requirement: NYM-REQ-00137 — IP-literal destinations bypass DNS
 
 Tunnel connect-by-host surfaces (including the tower connector) SHALL detect
 IP-literal hosts (including bracketed IPv6 forms from URIs) and connect directly
@@ -180,7 +180,7 @@ without a DNS query.
 - **THEN** the TCP connection is opened to `10.0.0.1:50051` directly with no DNS
   lookup
 
-### Requirement: IPv4 bridge address preference
+### Requirement: NYM-REQ-00138 — IPv4 bridge address preference
 
 The tunnel SHALL dial an IPv4 bridge address when bridge parameters list
 multiple addresses and the client transport is IPv4-only (the directory lists
@@ -190,7 +190,7 @@ IPv6 first, and the bridge client dials only the first address given).
 - **WHEN** bridge params list an IPv6 address before an IPv4 address
 - **THEN** the QUIC bridge connection is attempted against the IPv4 address
 
-### Requirement: QUIC bridge connect is fully bounded by timeout and cancellation
+### Requirement: NYM-REQ-00139 — QUIC bridge connect is fully bounded by timeout and cancellation
 
 Establishing the QUIC bridge transport SHALL apply the connect timeout and the
 caller's cancellation token to the entire connect sequence — both the QUIC handshake
@@ -202,7 +202,7 @@ bridge cannot leave `connect` waiting indefinitely.
   (e.g. withholds stream credit)
 - **THEN** the connect attempt fails on timeout or cancellation rather than hanging
 
-### Requirement: Awaitable per-hop session establishment
+### Requirement: NYM-REQ-00140 — Awaitable per-hop session establishment
 
 The tunnel SHALL expose an awaitable operation that resolves once the
 WireGuard session(s) required by the tunnel shape are established (the

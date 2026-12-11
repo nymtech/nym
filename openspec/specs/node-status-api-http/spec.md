@@ -10,7 +10,7 @@ Defines the HTTP surface of the node status service: an axum 0.8 server that ser
 
 ## Requirements
 
-### Requirement: The API SHALL serve exactly this route table
+### Requirement: NYM-REQ-00335 — The API SHALL serve exactly this route table
 
 The server MUST bind `0.0.0.0:{http_port}` (default 8000) and serve the following routes and no others. All `/v2`, `/explorer/v3` and `/dvpn/v1` routes MUST be unauthenticated; only `/internal/testruns*` requires agent authentication. Nested routers register their root handler such that the bare path (no trailing slash) is served, e.g. `GET /v2/gateways` and `GET /internal/testruns`.
 
@@ -70,7 +70,7 @@ CORS MUST allow any origin, any request headers, methods `POST, GET, PATCH, OPTI
 - **WHEN** it issues a preflight and then `GET /v2/summary`
 - **THEN** the response carries `access-control-allow-origin: *` and no credentials are allowed
 
-### Requirement: Successful responses SHALL be bare serde-serialized JSON with no envelope
+### Requirement: NYM-REQ-00336 — Successful responses SHALL be bare serde-serialized JSON with no envelope
 
 Every data endpoint (everything except `/`, `/swagger*` and the empty 201s) MUST answer with `Content-Type: application/json` and a body produced by `serde_json` directly from the response model, with no wrapper object, no `data`/`result` key, and no status field. Field names MUST be exactly the Rust field names (no case conversion, except where a nested external type declares its own `rename_all`). Optional fields MUST be emitted as explicit `null` (no field is skipped when empty). Numeric conventions MUST be: `u8`/`u16`/`u32`/`u64`/`i32`/`i64`/`u128` as JSON numbers, `cosmwasm_std::Decimal` and `Uint128` as JSON strings, `IpAddr` as a string, `time::Date` as `YYYY-MM-DD`, unix timestamps converted to RFC3339 UTC with `Z` and second precision (e.g. `2026-07-07T14:05:48Z`), and `ed25519`/`x25519` keys as base58 strings except inside agent request payloads (see [[node-status-api-testruns]]).
 
@@ -86,7 +86,7 @@ Every data endpoint (everything except `/`, `/swagger*` and the empty 201s) MUST
 - **WHEN** it is serialized
 - **THEN** the field value is the string `"2022-12-31T23:59:59Z"`
 
-### Requirement: Paged endpoints SHALL return the PagedResult envelope with these exact pagination semantics
+### Requirement: NYM-REQ-00337 — Paged endpoints SHALL return the PagedResult envelope with these exact pagination semantics
 
 `/v2/gateways`, `/v2/gateways/skinny`, `/v2/services`, `/v2/metrics/sessions` and `/explorer/v3/nym-nodes` MUST return `{ "page": usize, "size": usize, "total": usize, "items": [...] }` where `total` is the length of the full (post-filter, pre-pagination) list and `items` is the `page`-th chunk of `size` elements. Query parameters MUST be `size` and `page`; `size` defaults to 10 and is silently clamped to a maximum of 200; `page` defaults to 0 and is 0-indexed. When `page * size > total` the served page MUST be recomputed as `total / size` (integer division) and the recomputed value MUST be reported in the `page` field. Non-numeric `size`/`page` MUST be rejected by the query extractor with 400. Unknown query parameters MUST be ignored. Note the cost this imposes on whole-list consumers: a client that does not pass `size` walks the full gateway list 10 items at a time (roughly 70 requests, each with its own TLS handshake), and the 200 cap means even a deliberate caller needs several round trips. The dVPN directory routes are the exception - they are unpaginated and return the whole array in one response.
 
@@ -117,7 +117,7 @@ Every data endpoint (everything except `/`, `/swagger*` and the empty 201s) MUST
 - **WHEN** any paged endpoint is called with `size=0`
 - **THEN** the handler panics on a zero-length chunk, the connection is aborted with no HTTP response, and the process keeps serving other connections
 
-### Requirement: Error responses SHALL be plain-text bodies with these exact statuses and messages
+### Requirement: NYM-REQ-00338 — Error responses SHALL be plain-text bodies with these exact statuses and messages
 
 All errors raised by handlers MUST be rendered as `(status, message)` - i.e. `Content-Type: text/plain; charset=utf-8` with the bare message as the body and no JSON envelope. The mapping MUST be:
 
@@ -148,7 +148,7 @@ The 503 body MUST remain exactly `No testruns available`: the agent client match
 - **WHEN** `GET /explorer/v3/nym-nodes` is called
 - **THEN** the response is 500 with the body `Internal server error` and the cause is only logged
 
-### Requirement: The gateway endpoints SHALL return the stored gateway record verbatim, with hardcoded scores
+### Requirement: NYM-REQ-00339 — The gateway endpoints SHALL return the stored gateway record verbatim, with hardcoded scores
 
 `GET /v2/gateways` and `GET /v2/gateways/{identity_key}` MUST return `Gateway` items with exactly these fields:
 
@@ -207,7 +207,7 @@ The 503 body MUST remain exactly `No testruns available`: the agent client match
 - **WHEN** the gateway is served
 - **THEN** the response object lists `alpha` before `zebra`, so consumers MUST NOT depend on stored key order or on hashing the raw bytes
 
-### Requirement: `/v2/gateways` SHALL serve `explorer_pretty_bond` with a location composed at read time
+### Requirement: NYM-REQ-00340 — `/v2/gateways` SHALL serve `explorer_pretty_bond` with a location composed at read time
 
 `explorer_pretty_bond` MUST keep the shape consumers see today, `{ identity_key, owner, pledge_amount: {denom, amount}, location }`, on `/v2/gateways`, `/v2/gateways/{identity_key}` and `/v2/gateways/skinny`. The nym-wallet and explorer-v2 both read `location` out of it, so removing the field is a breaking change and is not made.
 
@@ -229,7 +229,7 @@ Two further details change, neither of which any known consumer reads. `asn` MUS
 - **WHEN** `/v2/gateways` is served
 - **THEN** its `explorer_pretty_bond.location` is still an object, with empty strings, zero coordinates and a null `asn`, exactly as a failed geolocation lookup produced before this change
 
-### Requirement: `/v2/mixnodes/stats` SHALL return up to 30 ascending daily rows with an offset window
+### Requirement: NYM-REQ-00341 — `/v2/mixnodes/stats` SHALL return up to 30 ascending daily rows with an offset window
 
 `GET /v2/mixnodes/stats` MUST return a bare JSON array of `{ "date_utc": "YYYY-MM-DD", "total_packets_received": i64, "total_packets_sent": i64, "total_packets_dropped": i64, "total_stake": i64 }`, aggregated per day across all nodes. `date_utc` MUST be a zero-padded `YYYY-MM-DD` string (it is stored as text and ordered lexicographically, which coincides with chronological order for that format). The rows MUST be ordered oldest-first. The optional `offset` query parameter MUST shift the window back by that many days from the newest available day, keeping at most 30 rows (`offset` counts days, not rows dropped from the response). A negative `offset` MUST be rejected with 400 and the body `Offset must be non-negative`. A database failure MUST yield an empty array with status 200, not a 500.
 
@@ -256,7 +256,7 @@ Two further details change, neither of which any known consumer reads. `asn` MUS
 - **WHEN** the endpoint is called
 - **THEN** the response is 200 with `[]` and the error is only logged
 
-### Requirement: `/v2/services` SHALL derive service entries via JSONPath and report a constant routing score
+### Requirement: NYM-REQ-00342 — `/v2/services` SHALL derive service entries via JSONPath and report a constant routing score
 
 `GET /v2/services` MUST build one candidate entry per gateway in the cached gateway list, extracting from the gateway's `self_described` JSON via exactly these JSONPath expressions: `$.host_information.ip_address[0]` for `ip_address`, `$.host_information.hostname` for `hostname`, `$.network_requester.address` for `service_provider_client_id`. Each extraction MUST yield `null` unless the path matches exactly one string value. Items MUST have exactly these fields:
 
@@ -287,7 +287,7 @@ Two further details change, neither of which any known consumer reads. `asn` MUS
 - **WHEN** `GET /v2/services?entry=true&wss=true` is called
 - **THEN** all gateways with a `wss_port` are returned regardless of network-requester support, and those without are excluded
 
-### Requirement: `/v2/summary` SHALL return a complete NetworkSummary or 500
+### Requirement: NYM-REQ-00343 — `/v2/summary` SHALL return a complete NetworkSummary or 500
 
 `GET /v2/summary` MUST read the `summary` key-value table directly (it is NOT cached) and MUST return:
 
@@ -319,7 +319,7 @@ All eight keys `nymnode.total.count`, `assigned.mixing.count`, `nymnode.describe
 - **WHEN** the summary is served
 - **THEN** the corresponding count is `0` and the request still succeeds
 
-### Requirement: `/v2/summary/history` SHALL return the 30 most recent daily snapshots newest-first
+### Requirement: NYM-REQ-00344 — `/v2/summary/history` SHALL return the 30 most recent daily snapshots newest-first
 
 `GET /v2/summary/history` MUST return a bare array of `{ "date": "YYYY-MM-DD", "value_json": <any JSON>, "timestamp_utc": "<RFC3339>" }`, ordered by `date` descending (lexicographic order over the stored `YYYY-MM-DD` text) and limited to 30 rows. `value_json` MUST be the stored daily snapshot parsed back into JSON - in practice a whole `NetworkSummary` object as written by the monitor, one row per UTC day refreshed until midnight - or `null` when the stored text does not parse. A query failure MUST yield `[]` with status 200.
 
@@ -329,7 +329,7 @@ All eight keys `nymnode.total.count`, `assigned.mixing.count`, `nymnode.describe
 - **WHEN** the endpoint is called
 - **THEN** 30 rows are returned with the most recent date first
 
-### Requirement: `/v2/metrics/sessions` SHALL page over cached session stats with day and node filters
+### Requirement: NYM-REQ-00345 — `/v2/metrics/sessions` SHALL page over cached session stats with day and node filters
 
 `GET /v2/metrics/sessions` MUST return `PagedResult<SessionStats>` where each item is:
 
@@ -359,7 +359,7 @@ The `day` query parameter MUST be parsed as an ISO-8601 date and filter on exact
 - **WHEN** `GET /v2/metrics/sessions?day=yesterday` is called
 - **THEN** the response is 400 with the body `yesterday`
 
-### Requirement: `/v2/status/*` SHALL expose build information and process uptime
+### Requirement: NYM-REQ-00346 — `/v2/status/*` SHALL expose build information and process uptime
 
 `GET /v2/status/build_information` MUST return the binary's compile-time build info with exactly the fields `binary_name`, `build_timestamp`, `build_version`, `commit_sha`, `commit_timestamp`, `commit_branch`, `rustc_version`, `rustc_channel`, `cargo_profile`, `cargo_triple`. `GET /v2/status/health` MUST return exactly `{ "uptime": <whole seconds since process start> }` with status 200 - there MUST be no other field, and the endpoint MUST NOT check database or upstream health (it is a liveness signal only).
 
@@ -369,7 +369,7 @@ The `day` query parameter MUST be parsed as an ISO-8601 date and filter on exact
 - **WHEN** `GET /v2/status/health` is called
 - **THEN** the response is still 200 with a positive `uptime`
 
-### Requirement: `/explorer/v3/nym-nodes` SHALL return described nodes enriched with stake, geo and family data
+### Requirement: NYM-REQ-00347 — `/explorer/v3/nym-nodes` SHALL return described nodes enriched with stake, geo and family data
 
 `GET /explorer/v3/nym-nodes` MUST return `PagedResult<ExtendedNymNode>` built from the set of nodes that have a stored self-description (nodes without one MUST be absent), with exactly these fields:
 
@@ -431,7 +431,7 @@ The `day` query parameter MUST be parsed as an ISO-8601 date and filter on exact
 - **WHEN** its `geoip` is rendered
 - **THEN** `geoip.ip_address` is that declared IP, and it is the empty string for a node declaring only a hostname
 
-### Requirement: The dVPN directory SHALL apply this exact filter, enrich, and sort pipeline
+### Requirement: NYM-REQ-00348 — The dVPN directory SHALL apply this exact filter, enrich, and sort pipeline
 
 The dVPN gateway list MUST be built from the cached gateway list by, in order: (1) dropping gateways with `bonded=false`; (2) dropping gateways with `performance == 0`; (3) dropping gateways with no matching row in the nym-nodes table (matched by base58 ed25519 identity); (4) attaching family, staking and SOCKS5 percentile data, and resolving the gateway's location from the geolocation snapshot by node id; (5) dropping gateways whose `self_described` JSON is missing or unparsable (a missing `build_information` therefore removes the node); (6) dropping gateways whose resolved `location.two_letter_iso_country_code` is not exactly 2 characters; (7) sorting by `(two_letter_iso_country_code, identity_key)` ascending. Each item MUST be:
 
@@ -500,7 +500,7 @@ The `location` object MUST be derived from the resolved geolocation entry, never
 - **WHEN** the dVPN list is served
 - **THEN** items are ordered by country code then identity key, so `countries` responses can rely on adjacency
 
-### Requirement: The dVPN version filter SHALL apply at read time and only on the root route
+### Requirement: NYM-REQ-00349 — The dVPN version filter SHALL apply at read time and only on the root route
 
 The minimum node version MUST default to `1.6.2` and MUST be applied at read time by parsing each gateway's `build_information.build_version` as semver and keeping only versions `>=` the minimum; a gateway whose version does not parse MUST be dropped. Only `GET /dvpn/v1/directory/gateways` MUST accept a `min_node_version` query parameter; an unparsable value MUST return 400 with the body `Min version must be valid semver`. All other routes in the family (`/ips`, `/countries`, `/country/{cc}`, `/entry*`, `/exit*`) MUST use the `1.6.2` default and MUST ignore any `min_node_version` parameter. Because the filter runs at read time and the cache stores the unfiltered list, differing `min_node_version` values MUST NOT poison each other's results.
 
@@ -519,7 +519,7 @@ The minimum node version MUST default to `1.6.2` and MUST be applied at read tim
 - **WHEN** `GET /dvpn/v1/directory/gateways?min_node_version=latest` is called
 - **THEN** the response is 400 with the body `Min version must be valid semver`
 
-### Requirement: dVPN entry, exit, country and IP routes SHALL derive from the filtered list
+### Requirement: NYM-REQ-00350 — dVPN entry, exit, country and IP routes SHALL derive from the filtered list
 
 `/entry` MUST return the gateways whose last probe reports `as_entry.can_route == true`; a `null` or untested `as_entry` MUST exclude the gateway. `/exit` MUST return the gateways whose last probe reports both `as_exit.can_route_ip_external_v4` and `as_exit.can_route_ip_external_v6`; a missing `as_exit` MUST exclude the gateway. `/countries`, `/entry/countries` and `/exit/countries` MUST return a bare array of the two-letter codes of the corresponding list with **adjacent** duplicates removed, which is exhaustive only because the list is sorted by country. `/country/{cc}`, `/entry/country/{cc}` and `/exit/country/{cc}` MUST filter by comparing the uppercased stored country code against the parsed country's alpha-2 code; the path segment MUST be parsed into a recognised country and an unrecognised value MUST be rejected by the path extractor with 400. `/ips` MUST return the sorted, deduplicated string forms of all `ip_addresses` of the default-minimum-version list, and it MUST be cached independently of any version parameter.
 
@@ -540,7 +540,7 @@ The minimum node version MUST default to `1.6.2` and MUST be applied at read tim
 - **WHEN** `GET /dvpn/v1/directory/gateways/country/zz` is called
 - **THEN** the path extractor rejects the request with 400
 
-### Requirement: The dVPN probe payload SHALL be reshaped from the stored probe result
+### Requirement: NYM-REQ-00351 — The dVPN probe payload SHALL be reshaped from the stored probe result
 
 `last_probe` MUST be `{ "last_updated_utc": <gateway.last_testrun_utc or "">, "outcome": { ... } }` and the outcome MUST contain exactly the keys `as_entry`, `as_exit`, `wg`, `socks5`, `lp`, where:
 
@@ -564,7 +564,7 @@ All score values MUST serialize as the lowercase strings `offline`, `low`, `medi
 - **WHEN** the dVPN gateway is served
 - **THEN** `socks5` is `{ "can_proxy_https": true, "score": "medium", "errors": null }`
 
-### Requirement: Stored probe results SHALL deserialize with schema fallback and back-filled WireGuard fields
+### Requirement: NYM-REQ-00352 — Stored probe results SHALL deserialize with schema fallback and back-filled WireGuard fields
 
 Reading a stored probe result MUST first attempt the current `nym_gateway_probe` schema and then fall back to this crate's local schema; if both fail the gateway MUST be treated as having no probe (dropping it from entry/exit lists) rather than failing the request. After parsing, the WireGuard generic fields MUST be back-filled from their v4 counterparts when absent: `can_handshake` from `can_handshake_v4`, `can_resolve_dns` from `can_resolve_dns_v4`, `ping_hosts_performance` from `ping_hosts_performance_v4`, `ping_ips_performance` from `ping_ips_performance_v4`.
 
@@ -574,7 +574,7 @@ Reading a stored probe result MUST first attempt the current `nym_gateway_probe`
 - **WHEN** the API reads it
 - **THEN** parsing falls back to that schema and the WireGuard v4 values are copied into the generic fields
 
-### Requirement: Displayed scores SHALL be computed with these exact thresholds
+### Requirement: NYM-REQ-00353 — Displayed scores SHALL be computed with these exact thresholds
 
 `performance_v2.score` MUST be a weighted score of mixnet performance 40%, download speed 30% and IPv4 ping performance 30%, where the download-speed component is derived from `downloaded_file_size_bytes_v4` (default 1048576 bytes) over `download_duration_milliseconds_v4` (falling back to `download_duration_sec_v4 * 1000`) and bucketed as `>5 Mbps → 1.0`, `>2 → 0.75`, `>1 → 0.5`, `>0.5 → 0.25`, else `0.1`; when the probe has no WireGuard section both the download and ping components MUST be `0.0`. The weighted result MUST map `>0.75 → high`, `>0.5 → medium`, `>0.1 → low`, else `offline`. Bridge probe results MUST NOT change this score. `performance_v2.mixnet_score` MUST be derived from mixnet performance alone with `>0.8 → high`, `>0.6 → medium`, `>0.1 → low`, else `offline`. `performance_v2.load` MUST be derived from `ping_ips_performance_v4` with `>0.8 → low`, `>0.4 → medium`, else `high`, and MUST be forced to `offline` whenever `score` is `offline`. `performance_v2.uptime_percentage_last_24_hours` MUST be the mixnet performance as a 0..1 float. The SOCKS5 percentile score MUST be computed across the whole gateway set from `https_connectivity.https_latency_ms` (absent or `null` counts as 0): every gateway with latency 0 MUST be `offline`, and the remainder sorted ascending MUST be bucketed as the fastest `ceil(n/2)` → `high`, up to `ceil(3n/4)` → `medium`, the rest → `low`.
 
@@ -596,7 +596,7 @@ Reading a stored probe result MUST first attempt the current `nym_gateway_probe`
 - **WHEN** percentile scores are computed
 - **THEN** they are `high`, `high`, `medium`, `low` respectively
 
-### Requirement: Read endpoints SHALL be served from capacity-1 TTL caches that are not populated with empty results
+### Requirement: NYM-REQ-00354 — Read endpoints SHALL be served from capacity-1 TTL caches that are not populated with empty results
 
 The gateway list, dVPN gateway list, dVPN gateway IPs, nym-nodes list, mixnode stats, summary history and session stats MUST each be served from their own `moka` cache with max capacity 1 and time-to-live `nym_http_cache_ttl` (default 30s). On a miss the value MUST be rebuilt from the database, stored (except as noted) and returned. An empty gateway list, empty dVPN list and empty nym-nodes list MUST NOT be cached, so an empty database causes a rebuild on every request. `GET /v2/summary` MUST bypass caching entirely. Failures during a rebuild MUST behave asymmetrically: a failed read of the `gateways` table MUST panic the handler task (`Cannot read gateways table`), and inside the dVPN rebuild a failed read of `nym_nodes`, the node-families tables or the bond-info column MUST likewise panic; the explorer nym-nodes aggregation MUST instead return 500; and mixnode stats, summary history and session stats MUST degrade to empty lists (which are then cached for the TTL).
 
@@ -618,7 +618,7 @@ The gateway list, dVPN gateway list, dVPN gateway IPs, nym-nodes list, mixnode s
 - **WHEN** any `/dvpn/v1/directory/gateways*` route is called
 - **THEN** the whole list is rebuilt (gateways, nym-nodes, families, bond info, SOCKS5 percentiles) before the route-specific filter is applied
 
-### Requirement: The OpenAPI document SHALL be generated from the handlers, with known gaps
+### Requirement: NYM-REQ-00355 — The OpenAPI document SHALL be generated from the handlers, with known gaps
 
 `GET /api-docs/openapi.json` MUST serve a document titled `Node Status API`, generated by `utoipauto` from the `#[utoipa::path]` annotations, and Swagger UI MUST be mounted at `/swagger`. The document is descriptive, not normative: it MUST NOT be treated as the compatibility contract because `/dvpn/v1/directory/gateways/ips` and all `/internal/testruns*` routes carry no annotation and are therefore absent, and `/explorer/v3/nym-nodes/{node_id}/delegations` is annotated with the singular `NodeDelegation` while the handler returns an array.
 

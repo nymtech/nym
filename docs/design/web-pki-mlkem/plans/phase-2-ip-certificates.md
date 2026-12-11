@@ -514,7 +514,7 @@ The `Callout` has three paragraphs. Use this copy, and change a statement only w
 
 ```mdx
 <Callout>
-**A gateway without a domain name can now have a trusted certificate.** Let's Encrypt issues certificates for IP addresses. The setup script and Ansible request one for the public addresses of every node. Your gateway then serves `wss://<IP>:9001` and HTTPS on `8443`. A gateway that has a hostname keeps its hostname certificate and also gets an IP certificate.
+**A gateway without a domain name can now have a trusted certificate.** Let's Encrypt issues certificates for IP addresses. The setup script and Ansible request one for the public addresses of every gateway. Your gateway then serves `wss://<IP>:9001` and HTTPS on `8443`. A gateway that has a hostname keeps its hostname certificate and also gets an IP certificate.
 
 **Open `tcp/80` in the firewall or security group of your provider, for IPv4 and for IPv6.** Let's Encrypt connects to port `80` on each address when it issues the certificate and at every renewal. The certificate is valid for about six days and renews on its own.
 
@@ -529,7 +529,7 @@ The **Changes** list has one bullet for each line of this table, in this order. 
 | `setup-nginx-proxy-wss.sh` | the script on GitHub | runs without `HOSTNAME`, installs the pinned `lego` binary into `/usr/local/bin` after a checksum check, requests the IP certificate and sets up the renewal timer |
 | `nym-node-install.sh` | the script on GitHub | no longer announces the WSS port; `setup-nginx-proxy-wss.sh` does |
 | `nym-node-cli.py` | the script on GitHub | new `--public-ipv6`, nginx setup without `--hostname` |
-| Ansible | `/operators/orchestration/ansible` | the `nginx` role runs on every node; new `public_ipv6`, `lego_version` and `lego_sha256` |
+| Ansible | `/operators/orchestration/ansible` | the `nginx` role runs on every gateway and on a mixnode with `nginx_enabled=true`; new `public_ipv6`, `lego_version` and `lego_sha256` |
 | Clients | no link | from a later client release that the changelog names, connect to `wss://<IP>:9001` first, then to `wss://<HOSTNAME>:9001`. Clients older than develop commit `508ca5bf9a` that set `must_use_tls` stop with `UnsupportedWssProtocol` on a gateway without a hostname that announces a WSS port; the changelog names the minimum client versions |
 | Get a certificate without a domain name | `/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name` | the commands for a manual setup |
 | IP address certificates | `/operators/nodes/nym-node/configuration/ip-certificates` | what changes on your server and what comes next. Read before you upgrade |
@@ -537,7 +537,7 @@ The **Changes** list has one bullet for each line of this table, in this order. 
 
 When the release that ships Task 11 has a number, the bullet names it; until then it says "a later client release that the changelog names" (decided 2026-12-08). The minimum client versions for `must_use_tls` are not known; the same wording applies. The proxy configuration link needs the anchor `get-a-certificate-without-a-domain-name` on the section of Task 12, step 6.
 
-- [ ] **Step 5: Write `ip-certificate-upgrade-manual.mdx`.** First line under the import: `For every node. A node that has a hostname keeps its hostname certificate and also gets an IP certificate. Run everything as root, in this order.` Then a `<Steps>` list with these six steps. Each heading has the form `#### Title [#ip-certificate-manual-<slug>]`.
+- [ ] **Step 5: Write `ip-certificate-upgrade-manual.mdx`.** First line under the import: `For every gateway, with or without a hostname. A gateway that has a hostname keeps its hostname certificate. Mixnodes need no change. Run everything as root, in this order.` Then a `<Steps>` list with these six steps. Each heading has the form `#### Title [#ip-certificate-manual-<slug>]`.
 
 1. "Open port 80 at your provider" (`#ip-certificate-manual-open-port-80`): open `tcp/80` in the firewall or security group of the provider, for IPv4 and, if the node has a public IPv6 address, for IPv6. Let's Encrypt connects to it at issue and at every renewal. Then `curl -sI https://github.com | head -1` prints an HTTP status line: the host can reach the `lego` download.
 2. "Run the nginx script without a hostname" (`#ip-certificate-manual-run-the-nginx-script`): the download line of `bridge-upgrade-manual.mdx:9`, then `EMAIL=<EMAIL> PUBLIC_IPV6=<IPV6> bash setup-nginx-proxy-wss.sh` (leave `PUBLIC_IPV6` out without IPv6). One bullet states what the script does: it installs the pinned `lego` release into `/usr/local/bin` after a SHA-256 check, requests the certificate and installs `lego-renew.timer`. One bullet: every node serves HTTPS on `8443`. One bullet: a checksum error stops the script before it installs `lego` or changes the `nginx` configuration (the built snippet, `ip-certificate-upgrade-manual.mdx:22` on `feature/nginx-mlkem-phase-2-ops`). One bullet: when the certificate does not cover every announced address, the script writes the covered addresses back to the node, fails and names the uncovered address.
@@ -583,7 +583,7 @@ After the table's bullets, two more bullets: for IPv6 use `-connect [<IPV6>]:900
 
 Run every command of this step on the Task 13, step 2 host before you write the expected output, and write what the host printed.
 
-- [ ] **Step 6: Write `ip-certificate-upgrade-ansible.mdx`.** First line: `For every node. A node that has a hostname keeps its hostname certificate and also gets an IP certificate.` Then a `<Steps>` list, headings in the form `#### Title [#ip-certificate-ansible-<slug>]`:
+- [ ] **Step 6: Write `ip-certificate-upgrade-ansible.mdx`.** First line: `For every gateway, with or without a hostname. A gateway that has a hostname keeps its hostname certificate. Mixnodes without nginx_enabled=true need no change.` Then a `<Steps>` list, headings in the form `#### Title [#ip-certificate-ansible-<slug>]`:
 
 1. "Update the playbooks" (`#ip-certificate-ansible-update-the-playbooks`): `git pull`, with the sentence of `bridge-upgrade-ansible.mdx:7`.
 2. "Open port 80 at your provider" (`#ip-certificate-ansible-open-port-80`): the same text as step 1 of the manual tab, without the `curl` line. Also `tcp/9001` and `tcp/8443`.

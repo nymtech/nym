@@ -2,13 +2,17 @@
 
 ### Requirement: Blocks are processed in strict height order and a failed block holds back every block behind it
 
-The block processor shared by the persisting scraper and the watcher SHALL hand each block to storage and to the registered modules in strictly increasing height order, one height at a time, with no height left out. A block that arrives ahead of the next expected height MUST be held in a backlog until every height before it has been processed. A block whose processing fails at any step (obtaining its details, persisting it, or a module returning an error) MUST NOT be recorded as processed, and NO block of a greater height may be processed until it has succeeded. This holds whether the block arrived as the next expected one or was taken from the backlog.
+The block processor shared by the persisting scraper and the watcher SHALL hand each block to the registered modules and then to storage in strictly increasing height order, one height at a time, with no height left out. A block that arrives ahead of the next expected height MUST be held in a backlog until every height before it has been processed. A block whose processing fails at any step (obtaining its details, a module returning an error, or persisting it) MUST NOT be recorded as processed, by the processor or in storage, since a restarted scraper resumes after its stored height; and NO block of a greater height may be processed until it has succeeded. This holds whether the block arrived as the next expected one or was taken from the backlog.
 
 A failed or missing block MUST be requested again by height. The processor checks every 30 seconds, and when nothing was processed for 15 seconds it requests every height between the last processed one and the lowest height in the backlog, or up to the current chain height when the backlog is empty.
 
 #### Scenario: A block that fails in the backlog stops the ones behind it
 - **WHEN** blocks 101, 102 and 103 are in hand, 101 is processed, and processing 102 fails
 - **THEN** 103 is not processed and the last processed height stays 101
+
+#### Scenario: A block a module fails on is not stored
+- **WHEN** a persisting scraper has stored block 101 and a module returns an error for block 102
+- **THEN** block 102 is not stored and the stored last processed height stays 101, so a restart processes 102 again
 
 #### Scenario: A failed block is fetched again and the backlog continues after it
 - **WHEN** block 102 has failed and block 103 waits in the backlog
@@ -21,7 +25,7 @@ A failed or missing block MUST be requested again by height. The processor check
 
 ### Requirement: A persisting scraper resumes from the height its storage recorded
 
-A scraper built over a storage backend SHALL take the last processed height recorded in that storage as its own when it starts. When that height is below the current chain height it MUST request every block between them at startup, except that with a pruning strategy in force it MUST NOT request blocks older than the ones that strategy would keep. When its endpoint no longer holds the first block it would request, it MUST stop with an error naming that block rather than request it. A scraper whose storage records no height MUST start from its configured starting height when one is set, and otherwise from the first block it observes.
+A scraper built over a storage backend SHALL take the last processed height recorded in that storage as its own when it starts. When that height is below the current chain height it MUST request every block between them at startup, except that with a pruning strategy in force it MUST NOT request blocks older than the ones that strategy would keep. When its endpoint no longer holds the first block it would request, it MUST stop with an error naming that block rather than request it. A scraper whose storage records no height MUST start from its configured starting height when one is set, and otherwise from the first block it observes. When its endpoint no longer holds that starting block, it MUST stop with an error naming the block, unless it was configured for a best-effort start, in which case it MUST start a few blocks after the earliest one its endpoint holds.
 
 #### Scenario: Blocks produced while the scraper was down are fetched
 - **WHEN** a scraper that stopped after block 1000 is started again while the chain is at height 1500
@@ -34,6 +38,15 @@ A scraper built over a storage backend SHALL take the last processed height reco
 #### Scenario: A first start has nothing to resume
 - **WHEN** a scraper starts over an empty storage with no starting height configured
 - **THEN** the first block it observes becomes its starting point
+
+#### Scenario: Blocks above the starting height wait for it
+- **WHEN** a scraper starts over an empty storage with starting height 1000, and block 1002 or a live block arrives before block 1000
+- **THEN** that block waits in the backlog, and block 1000 is the first one processed
+
+#### Scenario: A starting height its endpoint no longer holds
+- **WHEN** a scraper starts over an empty storage with starting height 1000 while its endpoint's earliest available block is 5000
+- **THEN** it reports block 1000 as unavailable and stops
+- **AND** if it was configured for a best-effort start, it starts a few blocks after 5000 instead
 
 ### Requirement: A watcher starts at the block after a height its caller supplies
 

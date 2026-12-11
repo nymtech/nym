@@ -31,6 +31,9 @@ pub enum ScraperError {
         source: Box<tendermint_rpc::Error>,
     },
 
+    #[error("the websocket handshake with {url} did not complete in time")]
+    WebSocketHandshakeTimeout { url: String },
+
     #[error("no rpc endpoints were provided")]
     NoRpcEndpoints,
 

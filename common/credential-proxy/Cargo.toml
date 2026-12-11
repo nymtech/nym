@@ -40,7 +40,7 @@ nym-crypto = { workspace = true, features = ["asymmetric", "rand", "serde"] }
 nym-credentials-interface = { workspace = true }
 nym-credential-proxy-requests = { workspace = true, features = ["query-types"] }
 # declared directly so default features (tls-ring) stay off under aws-lc-rs
-nym-ecash-signer-check = { version = "3.0.1", path = "../ecash-signer-check", default-features = false }
+nym-ecash-signer-check = { version = "4.0.0", path = "../ecash-signer-check", default-features = false }
 nym-ecash-contract-common = { workspace = true }
 nym-compact-ecash = { workspace = true }
 nym-validator-client = { workspace = true }

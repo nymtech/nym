@@ -21,12 +21,18 @@ pub enum ScraperError {
     #[error("block information for height {height} is not available on the provided rpc endpoint")]
     BlocksUnavailable { height: u32 },
 
+    #[error("the scraper stopped before its startup sync completed")]
+    StoppedBeforeStartupSync,
+
     #[error("failed to establish websocket connection to {url}: {source}")]
     WebSocketConnectionFailure {
         url: String,
         #[source]
         source: Box<tendermint_rpc::Error>,
     },
+
+    #[error("the websocket handshake with {url} did not complete in time")]
+    WebSocketHandshakeTimeout { url: String },
 
     #[error("no rpc endpoints were provided")]
     NoRpcEndpoints,

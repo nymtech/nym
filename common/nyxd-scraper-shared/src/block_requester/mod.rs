@@ -11,7 +11,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, instrument, warn};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum BlockRequest {
     Range(Range<u32>),
 
@@ -77,7 +77,15 @@ impl BlockRequester {
                 }
                 maybe_request = self.requests.next() => {
                     match maybe_request {
-                        Some(request) => self.handle_blocks_request(request).await,
+                        Some(request) => {
+                            tokio::select! {
+                                _ = self.cancel.cancelled() => {
+                                    info!("received cancellation token while fetching blocks");
+                                    break
+                                }
+                                _ = self.handle_blocks_request(request) => {}
+                            }
+                        }
                         None => {
                             warn!("stopped receiving new requests");
                             self.cancel.cancel();

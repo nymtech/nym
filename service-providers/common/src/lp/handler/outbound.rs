@@ -177,7 +177,9 @@ where
                 // TODO: no backpressure on this path. A provider that bursts (an NR proxy reading a
                 // fast socket) overruns this channel, then the node's workers and its egress, and
                 // everything past that is dropped. Legacy avoids this with lane queue lengths. Here
-                // be dragons until LP clients exist to tune against
+                // be dragons until LP clients exist to tune against. A dropped reply has already
+                // spent its SURB, so its message never completes; nothing short of backpressure or
+                // reliability, neither of which LP has yet, can prevent that
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                     warn!("LP provider outbound: the node is not keeping up, dropping a frame")
                 }

@@ -292,6 +292,9 @@ impl ClientOutbound {
             if let Err(err) = self.output_tx.try_send((pkt.data.data, pkt.dst)) {
                 match err {
                     TrySendError::Full(_) => {
+                        // lost for good: a dropped reply has already spent its SURB, so its message
+                        // never completes; nothing short of backpressure or reliability, neither of
+                        // which LP has yet, can prevent that
                         warn!(
                             "LP data handler: packet sending buffer is full, the client might be overloaded"
                         );

@@ -257,7 +257,9 @@ where
     /// Reach the network over the Lewes Protocol rather than the gateway's websocket.
     ///
     /// Off by default. A client over LP has no stream mode, no SOCKS5 mode, no topology or lane
-    /// controls and no stats reporting; their accessors panic on it.
+    /// controls and no stats reporting; their accessors panic on it. The number of reply SURBs a
+    /// message asks for is ignored: the client supplies a conversation itself. An LP client can be
+    /// reached only once it has sent something, since its gateway learns where it is from its packets.
     #[must_use]
     pub fn with_lp(mut self, lp_enabled: bool) -> Self {
         self.lp_enabled = lp_enabled;

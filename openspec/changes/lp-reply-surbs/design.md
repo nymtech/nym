@@ -69,7 +69,7 @@ The cost is that a Bob can always tell that two sessions from one running client
 
 ### 5. Bob's status is trusted, and Alice sets her count from every one
 
-Bob's status is `SurbStatus { available, wanted, batch_number }`: everything he holds for the tag across piles, how many more he wants, and the highest batch number he has received. On each status Alice sets her count to `available` plus the SURBs in batches numbered above `batch_number`, up or down. Batches are numbered consecutively and each holds the batch size, so that is the count of batches between `batch_number` and her next number times the batch size, and she keeps no record of the batches themselves. Between statuses the count moves with what she issues and redeems. Loss in either direction, an eviction or a restart at Bob is repaired by the next status.
+Bob's status is `ReplySurbStatus { available, wanted, batch_number }`: everything he holds for the tag across piles, how many more he wants, and the highest batch number he has received. On each status Alice sets her count to `available` plus the SURBs in batches numbered above `batch_number`, up or down. Batches are numbered consecutively and each holds the batch size, so that is the count of batches between `batch_number` and her next number times the batch size, and she keeps no record of the batches themselves. Between statuses the count moves with what she issues and redeems. Loss in either direction, an eviction or a restart at Bob is repaired by the next status.
 
 A fixed allowance for write-offs was the first design and starves an honest conversation: at 22% loss it is used up within a couple of megabytes. An allowance or ratio loose enough for that loss no longer bounds a liar. Waiting out the maximum transit before writing a gap off was rejected because at that loss about 55 SURBs die per second against a ceiling of 264.
 
@@ -287,16 +287,19 @@ Costs for honest users:
 - [A provider restart] → it comes back holding no SURBs, so each of its clients waits 10 s or more for a silence push on its next request.
 - [IPR payloads] → the IP packet router bundles packets into messages of at most 1,500 bytes, so a reply SURB carries about 63% of what it could. Not changed here.
 - [A busy upload] → batch jobs share the pool's workers with her own data but are taken ahead of it, so a client whose upload keeps the workers busy builds replacements as soon as a worker is free. Only a burst beyond the batch queue is dropped, and repaired by a later status or a silence push.
+- [A burst past the node] → a provider hands its node frames through a channel of 100 frames per provider the node hosts and drops what does not fit, and a client's release drops the same way when its sending channel is full; a dropped reply has already spent its SURB, so its message never completes. A batch landing at a provider that holds a long backlog releases it in one tick. Nothing short of backpressure or reliability prevents it, and LP has neither yet.
+- [A silent client] → a gateway reaches a client only at the address its last data packet came from, so a client that has only listened cannot be reached, and one that stays silent may stop being reachable once that address or its NAT mapping goes stale; replies sent to it then are lost. Alice's own traffic in a conversation (her data, her batches, silence pushes) keeps her reachable while it lasts.
 - [A Bob who lies in his status, under load] → his batch jobs are taken ahead of all her data, up to 44 a second per conversation, so a few such conversations can slow her sending to every recipient. Once the workers are saturated, batches take the same share of them as they would in one queue shared with data, and her data gets the rest; what taking them first adds is the wait of the data already queued.
 
 ## Follow-ups
 
 Left out so that this change delivers one thing: an existing message sent over LP with SURBs, and kept supplied without the application doing anything. Where a decision above settles a follow-up's shape, it is named.
 
-- **Reassembly on LP.** Whatever replaces today's chunking and reassembly has to keep conversations apart (chunks that arrived through different conversations never combine, with separate state for forward traffic), drop an incomplete message about 60 s after its last chunk, from the tick so that a quiet conversation is swept too, and bound what one conversation can hold incomplete (the earlier design: one ceiling's worth, oldest dropped first). A provider has no inbound tick and would sweep on insert. (Decision 17, Risks.)
+- **Reassembly on LP.** Whatever replaces today's chunking and reassembly has to keep conversations apart (chunks that arrived through different conversations never combine, with separate state for forward traffic), drop an incomplete message about 60 s after its last chunk, from the tick so that a quiet conversation is swept too, and bound what one conversation can hold incomplete (the earlier design: one ceiling's worth, oldest dropped first). A provider has no inbound tick and would sweep on insert. The forward path's routing security reads each chunk back as a nym-sphinx fragment for its route seed and its monitoring; the replacement has to give it those another way. (Decision 17, Risks.)
 - **An explicit close.** A call of the client, and with it an SDK method, that closes the conversation with a recipient; the inbound side then drops a closed conversation's reply at the identifier lookup, before unsealing. The supply state already has the close (`close_conversation`, `is_closed`) and its flows are tested through the simulated link. (Decision 11.)
 - **LP's own calls and types for applications**, among them a received type that names the recipient who replied, which the conversation's handle already gives without a lock. (Decisions 16 and 24.)
 - **Settings.** Alice's values in a section of the client's debug config, the idle timeout as the one an application may set, Bob's as hidden nym-node settings carried to an embedded provider and in a client's debug config. The config structs the state takes are already there; what is missing is reading them from a config, and the reader has to refuse a batch size of 0 and a silence-push run of 0. (Decisions 21 and 26.)
+- **A keepalive on the LP data path.** A client that sends on its data socket right after registering and while it is idle, so that its gateway can always reach it (Risks, "A silent client"). Until then an application has to send first, as the `lp_surb_reply` example does.
 
 ## Migration Plan
 
@@ -311,5 +314,5 @@ Left out so that this change delivers one thing: an existing message sent over L
 3. Settled: nothing is saved in this change (Decision 19).
 4. Settled: no compatibility window; clients and nodes move together (Migration Plan).
 5. Settled: the sphinx-packet patch release is the first group of tasks of this change (Decision 1).
-6. The comment on nym-kcp's untuned defaults, uncommitted in the working tree: with this change or on its own.
+6. Settled: the comment on nym-kcp's untuned defaults went in with this change (`common/nym-kcp/src/session.rs`).
 7. Settled: a batch never rides on a data message (Decision 3).

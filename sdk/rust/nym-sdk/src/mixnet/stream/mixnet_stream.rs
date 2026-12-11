@@ -132,6 +132,7 @@ impl MixnetStream {
         self.id
     }
 
+    // r[impl sdk.wait-established]
     /// Wait up to `timeout` for the peer to acknowledge the stream.
     ///
     /// Resolves once the peer's `OpenAck` arrives, or once the peer sends
@@ -156,6 +157,7 @@ impl MixnetStream {
         }
     }
 
+    // r[impl sdk.last-activity]
     /// Instant of the most recent inbound frame from the peer, or `None`
     /// once the stream is no longer registered. Reads local state only;
     /// sends nothing.

@@ -14,6 +14,7 @@
 //! See the [tutorial](https://nymtech.net/docs/developers/rust/stream/tutorial)
 //! for a step-by-step walkthrough.
 //!
+// r[impl sdk.liveness-docs]
 #![doc = include_str!("ARCHITECTURE.md")]
 
 mod mixnet_stream;
@@ -62,6 +63,7 @@ pub(crate) const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(60);
 /// fails with [`StreamFailure::PeerUnresponsive`].
 pub(crate) const DEFAULT_MISSED_PONGS_THRESHOLD: u32 = 3;
 
+// r[impl sdk.keepalive-surbs]
 /// Reply SURBs attached to each keepalive ping: more than the single SURB
 /// the pong consumes, so an idle stream does not deplete the peer's pool,
 /// and few enough to keep the ping a single Sphinx packet.
@@ -158,6 +160,7 @@ impl StreamEntry {
         false
     }
 
+    // r[impl sdk.arm-on-proof]
     /// Record proof of life from the peer: resolve `wait_established`,
     /// refresh the idle clock, and clear keepalive miss tracking so an armed
     /// stream that had given up resumes pinging. `arm` marks the stream as
@@ -299,6 +302,7 @@ impl StreamMap {
         }
     }
 
+    // r[impl sdk.pong-registered]
     /// Handle an inbound keepalive ping. Returns the reply destination for
     /// the pong, or `None` for unknown streams: silence tells the peer the
     /// stream is gone. A ping also proves the peer speaks the liveness
@@ -413,6 +417,8 @@ impl StreamMap {
         }
     }
 
+    // r[impl sdk.ping-idle-armed]
+    // r[impl sdk.unresponsive-fails]
     /// Keepalive sweep for outbound streams, run from the router's tick.
     /// Only armed streams are pinged: a peer that has never sent a
     /// liveness frame has not proved it speaks the extension, so it is
@@ -604,6 +610,7 @@ pub struct MixnetListener {
 }
 
 impl MixnetListener {
+    // r[impl sdk.open-ack]
     /// Wait for a remote peer to open a stream.
     ///
     /// Returns `None` if the router has shut down.
@@ -679,6 +686,7 @@ impl MixnetListener {
     }
 }
 
+// r[impl sdk.keepalive-timing]
 /// Background loop that demuxes incoming mixnet messages into per-stream channels.
 #[allow(clippy::too_many_arguments)]
 async fn run_router(
@@ -1001,6 +1009,7 @@ mod tests {
         assert!(inner.streams.contains_key(&id_c));
     }
 
+    // r[verify sdk.ping-idle-armed]
     #[tokio::test(start_paused = true)]
     async fn send_to_stream_updates_last_activity() {
         let map = StreamMap::new();
@@ -1240,6 +1249,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
+    // r[verify sdk.wait-established]
     #[tokio::test]
     async fn open_ack_fires_established_watch() {
         let map = StreamMap::new();
@@ -1255,6 +1265,7 @@ mod tests {
         assert!(established.wait_for(|v| *v).await.is_ok());
     }
 
+    // r[verify sdk.wait-established]
     #[tokio::test(start_paused = true)]
     async fn no_ack_within_timeout_leaves_stream_usable() {
         let map = StreamMap::new();
@@ -1273,6 +1284,7 @@ mod tests {
         assert_eq!(rx.recv().await.unwrap().unwrap(), vec![9]);
     }
 
+    // r[verify sdk.pong-registered]
     #[tokio::test]
     async fn pings_answered_only_for_registered_streams() {
         let map = StreamMap::new();
@@ -1326,6 +1338,8 @@ mod tests {
         assert!(inner.streams[&id].armed);
     }
 
+    // r[verify sdk.unresponsive-fails]
+    // r[verify sdk.arm-on-proof]
     #[tokio::test(start_paused = true)]
     async fn armed_stream_fails_in_band_after_threshold() {
         let map = StreamMap::new();
@@ -1359,6 +1373,8 @@ mod tests {
             .is_empty());
     }
 
+    // r[verify sdk.ping-idle-armed]
+    // r[verify sdk.arm-on-proof]
     #[tokio::test(start_paused = true)]
     async fn unarmed_stream_is_never_pinged() {
         let map = StreamMap::new();
@@ -1394,6 +1410,7 @@ mod tests {
             .is_empty());
     }
 
+    // r[verify sdk.ping-idle-armed]
     #[tokio::test(start_paused = true)]
     async fn active_streams_are_not_pinged() {
         let map = StreamMap::new();
@@ -1421,6 +1438,7 @@ mod tests {
         );
     }
 
+    // r[verify sdk.unresponsive-fails]
     #[tokio::test(start_paused = true)]
     async fn inbound_data_resets_missed_pongs() {
         let map = StreamMap::new();
@@ -1463,6 +1481,7 @@ mod tests {
             .is_empty());
     }
 
+    // r[verify sdk.ping-idle-armed]
     #[tokio::test(start_paused = true)]
     async fn same_nonce_is_resent_until_answered() {
         let map = StreamMap::new();
@@ -1496,6 +1515,7 @@ mod tests {
         assert!(inner.streams[&id].armed);
     }
 
+    // r[verify sdk.ping-idle-armed]
     #[tokio::test(start_paused = true)]
     async fn full_channel_defers_ping_without_counting_a_miss() {
         let map = StreamMap::new();
@@ -1583,6 +1603,8 @@ mod tests {
         assert_eq!(map.inner.lock().await.streams[&id].missed_pongs, 1);
     }
 
+    // r[verify sdk.wait-established]
+    // r[verify sdk.arm-on-proof]
     #[tokio::test]
     async fn inbound_data_establishes_without_arming() {
         let map = StreamMap::new();
@@ -1601,6 +1623,7 @@ mod tests {
         assert!(!map.inner.lock().await.streams[&id].armed);
     }
 
+    // r[verify sdk.unresponsive-fails]
     #[tokio::test(start_paused = true)]
     async fn armed_stream_resumes_keepalive_after_data() {
         let map = StreamMap::new();
@@ -1630,6 +1653,7 @@ mod tests {
         );
     }
 
+    // r[verify sdk.open-ack]
     #[tokio::test]
     async fn accept_survives_open_ack_send_failure() {
         // A ClientInput whose channels are all closed: every send fails,
@@ -1665,5 +1689,100 @@ mod tests {
         // The ack cannot be sent, but the stream must still be returned.
         let stream = listener.accept().await;
         assert!(stream.is_some());
+    }
+
+    // r[verify sdk.open-ack]
+    #[tokio::test]
+    async fn accept_sends_open_ack_through_the_reply_path() {
+        let (client_input, mut input_rx) = test_client_input(1);
+        let (open_tx, open_rx) = mpsc::unbounded_channel();
+        let mut listener = MixnetListener {
+            inbound_rx: open_rx,
+            client_input,
+            packet_type: None,
+            streams: StreamMap::new(),
+        };
+        let id = StreamId::random();
+        let tag = AnonymousSenderTag::from([7u8; 16]);
+        open_tx
+            .send(InboundOpen {
+                stream_id: id,
+                sender_tag: Some(tag),
+                initial_data: Vec::new(),
+            })
+            .expect("listener alive");
+
+        assert!(listener.accept().await.is_some());
+        let Ok(InputMessage::Reply {
+            recipient_tag,
+            data,
+            ..
+        }) = input_rx.try_recv()
+        else {
+            panic!("accept sent no reply");
+        };
+        assert_eq!(recipient_tag, tag);
+        let frame = decode_stream_message(&data).expect("stream frame");
+        assert_eq!(frame.stream_id, id);
+        assert_eq!(frame.msg_type, SphinxStreamMsgType::OpenAck);
+    }
+
+    // r[verify sdk.keepalive-surbs]
+    #[tokio::test(start_paused = true)]
+    async fn ping_carries_more_surbs_than_its_pong_uses() {
+        let map = StreamMap::new();
+        let (_id, _rx, input, mut input_rx) = armed_stream(&map, 8).await;
+
+        tokio::time::advance(Duration::from_secs(61)).await;
+        map.ping_sweep(DEFAULT_PING_INTERVAL, 3, &input, None).await;
+
+        let Ok(InputMessage::Anonymous { reply_surbs, .. }) = input_rx.try_recv() else {
+            panic!("sweep sent no ping");
+        };
+        // The pong consumes one SURB. More than 3 would fragment the ping
+        // (see ARCHITECTURE.md, "The keepalive ping costs reply SURBs").
+        assert_eq!(reply_surbs, PING_SURBS);
+        assert!((2..=3).contains(&reply_surbs));
+    }
+
+    // r[verify sdk.keepalive-timing]
+    #[test]
+    fn keepalive_timing_is_fixed() {
+        assert_eq!(DEFAULT_PING_INTERVAL, Duration::from_secs(60));
+        assert_eq!(DEFAULT_MISSED_PONGS_THRESHOLD, 3);
+    }
+
+    // r[verify sdk.last-activity]
+    #[tokio::test(start_paused = true)]
+    async fn last_activity_reflects_inbound_frames() {
+        let map = StreamMap::new();
+        let id = StreamId::random();
+        let _rx = register(&map, id).await;
+        let registered = map.last_activity(&id).await.expect("registered");
+
+        tokio::time::advance(Duration::from_secs(5)).await;
+        map.send_to_stream(&id, 0, vec![1]).await;
+        assert_eq!(
+            map.last_activity(&id).await,
+            Some(registered + Duration::from_secs(5))
+        );
+
+        map.remove(&id).await;
+        assert!(map.last_activity(&id).await.is_none());
+    }
+
+    // r[verify sdk.arm-on-proof]
+    #[tokio::test]
+    async fn ping_arms_an_unarmed_stream() {
+        let map = StreamMap::new();
+        let id = StreamId::random();
+        let (_rx, _est) = map
+            .register_stream(id, peer_address())
+            .await
+            .expect("fresh stream id");
+        assert!(!map.inner.lock().await.streams[&id].armed);
+
+        map.on_ping(&id).await;
+        assert!(map.inner.lock().await.streams[&id].armed);
     }
 }

@@ -135,6 +135,8 @@ features = ["full"]
 
 [dev-dependencies]
 nym-test-utils = { workspace = true, features = ["crypto-helpers"] }
+# Seeded test RNGs: `rand::rngs::StdRng` does not promise the same stream across rand versions.
+rand_chacha = { workspace = true }
 tempfile = { workspace = true }
 # `SessionsMock`, to stand in for a handshake the LP round-trip test does not perform
 nym-lp = { workspace = true, features = ["mock"] }

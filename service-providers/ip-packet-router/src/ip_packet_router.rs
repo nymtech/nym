@@ -146,7 +146,6 @@ impl IpPacketRouter {
         Ok(start_lp_data_plane(
             lp,
             &self.config.storage_paths.common_paths,
-            self.config.base.debug,
             &self.shutdown,
             "ip packet router",
         )

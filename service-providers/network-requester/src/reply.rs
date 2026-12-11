@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use nym_sdk::mixnet::InputMessage;
+use nym_service_providers_common::RequestPath;
 use nym_service_providers_common::interface::{
     ControlRequest, ControlResponse, ProviderInterfaceVersion, RequestVersion,
 };
-use nym_service_providers_common::lp::handler::outbound::{ReplyTarget, ServiceProviderReply};
+use nym_service_providers_common::lp::handler::outbound::ServiceProviderReply;
 use nym_socks5_requests::{
     ConnectionId, SocketData, Socks5ProviderRequest, Socks5ProviderResponse, Socks5Request,
     Socks5RequestContent, Socks5Response, Socks5ResponseContent,
@@ -154,16 +155,31 @@ impl MixnetMessage {
 
     /// Turn this into something sendable, on whichever transport its address names.
     pub(crate) fn into_outgoing(self, packet_type: PacketType) -> OutgoingMessage {
-        match self.address {
-            MixnetAddress::Lewes(recipient) => OutgoingMessage::Lewes(ServiceProviderReply {
-                data: self.data,
-                to: ReplyTarget::Recipient(recipient),
-            }),
-            address => OutgoingMessage::Mixnet(Box::new(address.send_back_to(
-                self.data,
-                self.connection_id,
+        let through_mixnet = |message| {
+            OutgoingMessage::Mixnet(Box::new(InputMessage::MessageWrapper {
+                message: Box::new(message),
                 packet_type,
-            ))),
+            }))
+        };
+
+        match self.address {
+            MixnetAddress::Known(recipient) => through_mixnet(InputMessage::Regular {
+                recipient: *recipient,
+                data: self.data,
+                lane: TransmissionLane::ConnectionId(self.connection_id),
+                max_retransmissions: None,
+            }),
+            MixnetAddress::Anonymous(sender_tag) => through_mixnet(InputMessage::Reply {
+                recipient_tag: sender_tag,
+                data: self.data,
+                lane: TransmissionLane::ConnectionId(self.connection_id),
+                max_retransmissions: None,
+            }),
+            // an LP reply never goes near the mixnet client, so it never becomes an `InputMessage`
+            MixnetAddress::Lewes(sender_tag) => OutgoingMessage::Lewes(ServiceProviderReply {
+                data: self.data,
+                to: sender_tag,
+            }),
         }
     }
 }
@@ -189,69 +205,23 @@ pub enum MixnetAddress {
     Known(Box<Recipient>),
     Anonymous(AnonymousSenderTag),
 
-    /// Reached over LP, which carries no SURBs - so only ever an explicit recipient.
-    Lewes(Box<Recipient>),
+    /// Reached over LP, and answered through the reply SURBs held for the sender's tag.
+    Lewes(AnonymousSenderTag),
 }
 impl MixnetAddress {
+    /// The way back to whoever sent a request that arrived on `path`, if there is one.
     pub fn new(
+        path: RequestPath,
         explicit_return_address: Option<Recipient>,
-        implicit_tag: Option<AnonymousSenderTag>,
+        sender_tag: Option<AnonymousSenderTag>,
     ) -> Option<Self> {
-        // if somehow we received both, always prefer the explicit address since it's way easier to use
-        if let Some(recipient) = explicit_return_address {
-            return Some(MixnetAddress::Known(Box::new(recipient)));
-        }
-        if let Some(sender_tag) = implicit_tag {
-            return Some(MixnetAddress::Anonymous(sender_tag));
-        }
-        None
-    }
-
-    /// The way back to someone who reached us over LP.
-    ///
-    /// `None` when they gave no explicit address: on that path there is no sender tag to fall back
-    /// on, because nothing there carries a SURB. An anonymous caller over LP cannot be answered,
-    /// and saying so here is better than discovering it at the point of reply.
-    pub fn new_lewes(explicit_return_address: Option<Recipient>) -> Option<Self> {
-        explicit_return_address.map(|recipient| MixnetAddress::Lewes(Box::new(recipient)))
-    }
-
-    pub(super) fn send_back_to(
-        self,
-        message: Vec<u8>,
-        connection_id: u64,
-        packet_type: PacketType,
-    ) -> InputMessage {
-        match self {
-            MixnetAddress::Known(recipient) => InputMessage::MessageWrapper {
-                message: Box::new(InputMessage::Regular {
-                    recipient: *recipient,
-                    data: message,
-                    lane: TransmissionLane::ConnectionId(connection_id),
-                    max_retransmissions: None,
-                }),
-                packet_type,
-            },
-            MixnetAddress::Anonymous(sender_tag) => InputMessage::MessageWrapper {
-                message: Box::new(InputMessage::Reply {
-                    recipient_tag: sender_tag,
-                    data: message,
-                    lane: TransmissionLane::ConnectionId(connection_id),
-                    max_retransmissions: None,
-                }),
-                packet_type,
-            },
-            // peeled off by `into_outgoing`, which is the only caller: an LP reply does not become
-            // an `InputMessage` at all, because it never goes near the mixnet client
-            MixnetAddress::Lewes(recipient) => InputMessage::MessageWrapper {
-                message: Box::new(InputMessage::Regular {
-                    recipient: *recipient,
-                    data: message,
-                    lane: TransmissionLane::ConnectionId(connection_id),
-                    max_retransmissions: None,
-                }),
-                packet_type,
-            },
+        match path {
+            // if somehow we received both, always prefer the explicit address since it's way easier to use
+            RequestPath::Legacy => explicit_return_address
+                .map(|recipient| MixnetAddress::Known(Box::new(recipient)))
+                .or(sender_tag.map(MixnetAddress::Anonymous)),
+            // LP answers only through reply SURBs, so an address named in the request is not used
+            RequestPath::Lp => sender_tag.map(MixnetAddress::Lewes),
         }
     }
 }
@@ -265,5 +235,54 @@ impl From<Recipient> for MixnetAddress {
 impl From<AnonymousSenderTag> for MixnetAddress {
     fn from(sender_tag: AnonymousSenderTag) -> Self {
         MixnetAddress::Anonymous(sender_tag)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nym_crypto::asymmetric::{ed25519, x25519};
+    use nym_test_utils::helpers::deterministic_rng;
+
+    /// LP answers only through reply SURBs, so an address a request over LP names is never the way
+    /// back, with or without a sender tag beside it.
+    #[test]
+    fn a_request_over_lp_is_answered_by_its_tag_and_never_at_a_named_address() {
+        let named = named_address();
+        let tag = AnonymousSenderTag::new_random(&mut deterministic_rng());
+
+        assert!(matches!(
+            MixnetAddress::new(RequestPath::Lp, Some(named), Some(tag)),
+            Some(MixnetAddress::Lewes(lewes)) if lewes == tag
+        ));
+        assert!(MixnetAddress::new(RequestPath::Lp, Some(named), None).is_none());
+    }
+
+    /// On the classic path a named address is the way back, and the sender tag only when the
+    /// request names none.
+    #[test]
+    fn a_legacy_request_is_answered_at_its_named_address_and_by_its_tag_only_without_one() {
+        let named = named_address();
+        let tag = AnonymousSenderTag::new_random(&mut deterministic_rng());
+
+        assert!(matches!(
+            MixnetAddress::new(RequestPath::Legacy, Some(named), Some(tag)),
+            Some(MixnetAddress::Known(known)) if *known == named
+        ));
+        assert!(matches!(
+            MixnetAddress::new(RequestPath::Legacy, None, Some(tag)),
+            Some(MixnetAddress::Anonymous(anonymous)) if anonymous == tag
+        ));
+        assert!(MixnetAddress::new(RequestPath::Legacy, None, None).is_none());
+    }
+
+    /// An address a request can name.
+    fn named_address() -> Recipient {
+        let mut rng = deterministic_rng();
+        Recipient::new(
+            *ed25519::KeyPair::new(&mut rng).public_key(),
+            *x25519::KeyPair::new(&mut rng).public_key(),
+            *ed25519::KeyPair::new(&mut rng).public_key(),
+        )
     }
 }

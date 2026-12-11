@@ -3,9 +3,10 @@
 
 //! Turning what a provider wants to send into frames for the gateway hosting it.
 //!
-//! The same six stages every client wrapping pipeline has, and the same *processing* the client's
-//! own outbound pipeline calls - route selection and sphinx are shared, not reimplemented. What
-//! differs is the bottom two stages, and only because this pipeline has no wire under it:
+//! The same six stages every client wrapping pipeline has. A provider only ever replies, so its
+//! routing security is the client's reply path, shared rather than reimplemented: each chunk takes
+//! one of the reply SURBs its sender tag supplied. What differs is the bottom two stages, and only
+//! because this pipeline has no wire under it:
 //!
 //! - **framing** produces the frame whole. A client splits a ~2KB sphinx packet across two frames
 //!   because a frame has to fit an MTU; a provider hands its frame to a gateway in the same process
@@ -17,60 +18,54 @@
 //! What comes out is exactly what a gateway holds after decrypting a real client's packet and
 //! putting its fragments back together, which is why the far end needs no special case.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use nym_client_core::client::lp::data::handler::pipeline::chunking;
 use nym_client_core::client::lp::data::handler::pipeline::outbound::{
     LpDestination, LpOutboundOptions,
 };
-use nym_client_core::client::lp::data::handler::pipeline::routing_security;
-use nym_client_core::client::topology_control::LpTopologyAccessor;
-use nym_client_core::config::DebugConfig;
+use nym_client_core::client::lp::data::handler::pipeline::routing_security::{
+    self, AnonymousReplyPreparer, SphinxPacketKind,
+};
 use nym_lp_data::clients::helpers::{NoOpObfuscation, NoOpReliability};
 use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline, RoutingSecurity};
 use nym_lp_data::common::traits::{Framing, Transport, WireWrappingPipeline};
 use nym_lp_data::packet::{LpFrame, FRAMES_PER_SPHINX_PACKET, MAX_FRAME_PAYLOAD_SIZE};
 use nym_lp_data::{AddressedTimedData, PipelinePayload};
-use nym_sphinx::chunking::fragment::Fragment;
-use nym_sphinx::preparer::FragmentPreparer;
-use rand::{CryptoRng, Rng, RngExt};
+use rand::{CryptoRng, Rng};
 use tracing::warn;
 
 use std::convert::Infallible;
 
-/// Wraps outbound messages for a provider on the LP path.
+/// Wraps a provider's replies on the LP path.
 ///
-/// Synchronous throughout, like its client counterpart: the topology accessor is wait-free to read,
-/// so no stage here needs the runtime or a lock.
+/// Synchronous throughout, like its client counterpart. The one lock taken is the reply SURB
+/// store's.
 pub struct SpOutboundPipeline<R> {
-    /// Draws routes and sphinx delays.
+    /// Draws the ids of the fragment sets a reply is split into.
     rng: R,
 
-    /// Fixes the route drawn for a given fragment, when the config asks for it.
-    nonce: i32,
-
-    /// What the sphinx layer is built with; read through [`FragmentPreparer`].
-    debug_config: DebugConfig,
-
-    /// Where routes come from. Read per fragment, so each takes its own path.
-    topology_accessor: LpTopologyAccessor,
+    /// Where a chunk to a sender tag takes its SURB. Attached once the pipeline is built, since its
+    /// values follow from what this pipeline chunks a batch at.
+    anonymous_reply_preparer: Option<AnonymousReplyPreparer>,
 }
 
 impl<R> SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    pub fn new(
-        mut rng: R,
-        debug_config: DebugConfig,
-        topology_accessor: LpTopologyAccessor,
-    ) -> Self {
+    pub fn new(rng: R) -> Self {
         SpOutboundPipeline {
-            nonce: rng.random(),
             rng,
-            debug_config,
-            topology_accessor,
+            anonymous_reply_preparer: None,
         }
+    }
+
+    /// Reply to sender tags through `preparer`.
+    #[must_use]
+    pub fn with_anonymous_reply_preparer(mut self, preparer: AnonymousReplyPreparer) -> Self {
+        self.anonymous_reply_preparer = Some(preparer);
+        self
     }
 }
 
@@ -100,8 +95,14 @@ impl<R> RoutingSecurity<LpOutboundOptions> for SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    fn overhead_size(&self, options: &LpOutboundOptions) -> usize {
-        routing_security::overhead_size(options)
+    type OverheadKind = SphinxPacketKind;
+
+    fn overhead_kind(&self, options: &LpOutboundOptions) -> SphinxPacketKind {
+        options.destination.sphinx_packet_kind()
+    }
+
+    fn overhead_size(&self, kind: SphinxPacketKind) -> usize {
+        routing_security::overhead_size(kind)
     }
 
     /// The same as a client's, which together with the frame budget is what makes the chunking
@@ -112,90 +113,37 @@ where
         FRAMES_PER_SPHINX_PACKET
     }
 
-    /// Wrap one chunk in a sphinx packet ending at the recipient, and frame it for the gateway.
-    ///
-    /// A chunk that cannot be routed comes to nothing.
+    /// Wrap one chunk in a reply packet through a reply SURB held for its sender tag, and frame it
+    /// for the gateway. With no chunk, release the replies held earlier.
     fn encrypt(
         &mut self,
         input: Option<PipelinePayload<LpOutboundOptions>>,
-        _: Instant,
+        timestamp: Instant,
     ) -> Vec<PipelinePayload<LpOutboundOptions>> {
         let Some(input) = input else {
-            return Vec::new();
+            return match self.anonymous_reply_preparer.as_mut() {
+                Some(preparer) => preparer.release_held(timestamp),
+                None => Vec::new(),
+            };
         };
 
-        let recipient = match input.options.destination {
-            LpDestination::Recipient(recipient) => recipient,
-            LpDestination::SenderTag(_) => {
-                todo!("9.1: reply to a sender tag through the anonymous reply preparer")
+        match input.options.destination {
+            LpDestination::SenderTag(tag) => {
+                let Some(preparer) = self.anonymous_reply_preparer.as_mut() else {
+                    warn!(
+                        "LP provider outbound: dropping a chunk to {tag}: this pipeline holds no reply SURBs"
+                    );
+                    return Vec::new();
+                };
+                preparer.encrypt(tag, input, timestamp)
             }
-        };
-
-        let Ok(fragment) = Fragment::try_from_bytes(&input.data.data).inspect_err(|err| {
-            warn!("LP provider outbound: our own chunk did not parse back: {err}")
-        }) else {
-            return Vec::new();
-        };
-
-        let Some(topology) = self.topology_accessor.current_route_provider() else {
-            warn!("LP provider outbound: no topology to route against yet");
-            return Vec::new();
-        };
-
-        // a fresh route per fragment, so they do not travel together
-        let Ok(prepared) = self
-            .prepare_chunk_for_lp(fragment, &topology, &recipient)
-            .inspect_err(|err| warn!("LP provider outbound: no route to {recipient}: {err}"))
-        else {
-            return Vec::new();
-        };
-
-        let Ok(frame) = prepared
-            .into_lp_frame()
-            .inspect_err(|err| warn!("LP provider outbound: malformed sphinx packet: {err}"))
-        else {
-            return Vec::new();
-        };
-
-        vec![PipelinePayload::new(
-            input.data.timestamp,
-            frame.to_bytes(),
-            input.options,
-            input.dst,
-        )]
-    }
-}
-
-/// What the sphinx layer needs to know, answered from the provider's config.
-impl<R> FragmentPreparer for SpOutboundPipeline<R>
-where
-    R: CryptoRng + Rng,
-{
-    type Rng = R;
-
-    fn mix_hops_disabled(&self) -> bool {
-        self.debug_config.traffic.disable_mix_hops
-    }
-
-    fn deterministic_route_selection(&self) -> bool {
-        self.debug_config.traffic.deterministic_route_selection
-    }
-
-    fn rng(&mut self) -> &mut Self::Rng {
-        &mut self.rng
-    }
-
-    fn nonce(&self) -> i32 {
-        self.nonce
-    }
-
-    fn average_packet_delay(&self) -> Duration {
-        self.debug_config.traffic.average_packet_delay
-    }
-
-    /// Nothing on this path is SURB-acknowledged, so no ack is ever built with this.
-    fn average_ack_delay(&self) -> Duration {
-        self.debug_config.acknowledgements.average_ack_delay
+            LpDestination::Recipient(recipient) => {
+                warn!(
+                    "LP provider outbound: dropping a chunk to {recipient}: a provider replies only to sender tags"
+                );
+                Vec::new()
+            }
+        }
     }
 }
 

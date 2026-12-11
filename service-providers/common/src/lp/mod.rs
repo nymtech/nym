@@ -4,33 +4,42 @@
 //! How a service provider embedded in a nym-node talks over the Lewes Protocol.
 //!
 //! A provider inside its node is not a client, and this is what it uses instead of one: a pipeline
-//! pair that routes what it sends and peels what arrives, exchanging sphinx with the node over
+//! pair that wraps what it sends and peels what arrives, exchanging sphinx with the node over
 //! channels rather than a socket. What it replaces, eventually, is the whole mixnet
 //! client a provider builds today - there is no session to establish, no gateway to register with,
 //! no acknowledgements to track and no cover traffic to emit, because the peer is the same process.
 //!
 //! ```text
-//! outbound   plaintext -> chunk -> sphinx route -> frame (whole)  -> channel -> node
-//! inbound    node -> channel -> peel final hop -> reassemble      -> plaintext
+//! outbound   plaintext -> chunk -> reply SURB   -> frame (whole)  -> channel -> node
+//! inbound    node -> channel -> peel final hop -> reassemble      -> plaintext + sender tag
 //! ```
 //!
-//! One implementation, one instance per provider: the peel needs *that* provider's keys and the
-//! reassembler holds *that* provider's half-finished messages, so there is nothing here that three
-//! providers could usefully share an instance of.
+//! One implementation, one instance per provider: the peel needs *that* provider's keys, the
+//! reassembler holds *that* provider's half-finished messages and the reply SURB store the SURBs
+//! *its* clients sent, so there is nothing here that three providers could usefully share an
+//! instance of.
 
 pub mod constants;
 pub mod handler;
 
 use std::sync::Arc;
 
+use nym_client_core::client::lp::data::handler::pipeline::routing_security::{
+    AnonymousReplyPreparer, SphinxPacketKind,
+};
+use nym_client_core::client::lp::message::LpMessage;
+use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
+use nym_client_core::client::lp::reply_surbs::store::SharedReplySurbStore;
+use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::disk_persistence::CommonClientPaths;
-use nym_client_core::config::DebugConfig;
 use nym_crypto::asymmetric::x25519;
-use nym_crypto::rng::os_rng;
+use nym_crypto::rng::{os_rng, OsRng};
+use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
 use nym_pemstore::KeyPairPath;
 use nym_task::ShutdownTracker;
 
 use crate::embedded::EmbeddedLp;
+use crate::lp::constants::REPLY_SURB_BYTE_CAP;
 use crate::lp::handler::pipeline::{SpInboundPipeline, SpOutboundPipeline};
 use crate::lp::handler::{ProviderLink, SpLpDataSetup};
 
@@ -43,7 +52,6 @@ use crate::lp::handler::{ProviderLink, SpLpDataSetup};
 pub fn start_lp_data_plane(
     lp: EmbeddedLp,
     paths: &CommonClientPaths,
-    debug_config: DebugConfig,
     shutdown: &ShutdownTracker,
     provider: &'static str,
 ) -> std::io::Result<ProviderLink> {
@@ -51,13 +59,11 @@ pub fn start_lp_data_plane(
         paths.keys.private_encryption_key().to_path_buf(),
         paths.keys.public_encryption_key().to_path_buf(),
     ))?;
+    let (inbound, outbound) = build_pipelines(Arc::new(encryption_keys), lp.topology);
 
     let (plane, channels) = SpLpDataSetup::new(
-        SpInboundPipeline::new(
-            Arc::new(encryption_keys),
-            todo!("9.4: the provider's reply SURB store, built at start-up"),
-        ),
-        SpOutboundPipeline::new(os_rng(), debug_config, lp.topology),
+        inbound,
+        outbound,
         lp.from_node,
         lp.to_node,
         lp.inbound_workers,
@@ -65,4 +71,37 @@ pub fn start_lp_data_plane(
     plane.start_tasks(shutdown, provider);
 
     Ok(channels)
+}
+
+/// A provider's two pipelines over one reply SURB store: the inbound one files the batches that
+/// arrive, the outbound one takes a SURB for each reply.
+fn build_pipelines(
+    encryption_keys: Arc<x25519::KeyPair>,
+    topology: LpTopologyAccessor,
+) -> (SpInboundPipeline, SpOutboundPipeline<OsRng>) {
+    // the outbound pipeline is built first: the reply SURB defaults follow from what it chunks a
+    // batch at
+    let outbound = SpOutboundPipeline::new(os_rng());
+
+    // a provider is sent batches and never sends one; each travels in one forward packet, chunked as
+    // this pipeline chunks
+    let capacity = outbound.single_chunk_capacity(outbound.chunk_size(SphinxPacketKind::Forward));
+    let reply_surb_configs = ReplySurbConfigs::new(
+        LpMessage::max_surbs_in_one_chunk(capacity),
+        REPLY_SURB_BYTE_CAP,
+    );
+
+    // filed into by the inbound workers, taken from by the outbound tick
+    let reply_surb_store = SharedReplySurbStore::new(reply_surb_configs.store);
+    let anonymous_reply_preparer = AnonymousReplyPreparer::new(
+        reply_surb_store.clone(),
+        reply_surb_configs.holding_queue,
+        topology,
+    );
+    let inbound = SpInboundPipeline::new(encryption_keys, reply_surb_store);
+
+    (
+        inbound,
+        outbound.with_anonymous_reply_preparer(anonymous_reply_preparer),
+    )
 }

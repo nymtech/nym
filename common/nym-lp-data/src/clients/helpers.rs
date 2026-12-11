@@ -36,7 +36,11 @@ impl<T, Opts> RoutingSecurity<Opts> for T
 where
     T: NoOpRoutingSecurity,
 {
-    fn overhead_size(&self, _: &Opts) -> usize {
+    type OverheadKind = ();
+
+    fn overhead_kind(&self, _: &Opts) -> Self::OverheadKind {}
+
+    fn overhead_size(&self, _: Self::OverheadKind) -> usize {
         0
     }
 

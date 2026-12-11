@@ -13,7 +13,7 @@ use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::preparer::prepare_reply_chunk_for_lp;
 use tracing::warn;
 
-use crate::client::lp::data::handler::pipeline::outbound::{LpDestination, LpOutboundOptions};
+use crate::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
 use crate::client::lp::reply_surbs::ReplySurbStatus;
 use crate::client::lp::reply_surbs::holding_queue::{
     HoldingQueue, HoldingQueueConfig, ReplyWithSurb,
@@ -21,14 +21,25 @@ use crate::client::lp::reply_surbs::holding_queue::{
 use crate::client::lp::reply_surbs::store::{ReplySurbStore, SharedReplySurbStore};
 use crate::client::topology_control::LpTopologyAccessor;
 
-/// The bytes routing security adds to a chunk with these options: the sphinx packet, the frame
-/// header naming the hop it is forwarded to, and for a reply the status in front of the chunk.
-pub fn overhead_size(options: &LpOutboundOptions) -> usize {
+/// The sphinx packet a chunk becomes.
+#[derive(Clone, Copy, Debug)]
+pub enum SphinxPacketKind {
+    /// Routed to a recipient.
+    Forward,
+
+    /// Built from a reply SURB held for a sender tag.
+    Reply,
+}
+
+/// The bytes routing security adds to a chunk that becomes a packet of this kind: the sphinx
+/// packet, the frame header naming the hop it is forwarded to, and for a reply the status in front
+/// of the chunk.
+pub fn overhead_size(kind: SphinxPacketKind) -> usize {
     let forward = nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE;
 
-    match options.destination {
-        LpDestination::Recipient(_) => forward,
-        LpDestination::SenderTag(_) => forward + ReplySurbStatus::SIZE,
+    match kind {
+        SphinxPacketKind::Forward => forward,
+        SphinxPacketKind::Reply => forward + ReplySurbStatus::SIZE,
     }
 }
 

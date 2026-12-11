@@ -7,12 +7,12 @@
 //!
 //! # Why this one ticks
 //!
-//! Its pipeline has a reliability stage and an obfuscation stage, and both - once they are more
-//! than the no-ops they are today - produce packets on a *schedule* rather than in response to
-//! input: a retransmission is due when its timer says so, and cover traffic is due whether or not
-//! anything was sent. So the pipeline is ticked even when nothing is waiting, which is what gives
-//! those stages the chance to emit, and what comes out waits in a release buffer until its time
-//! rather than going at once.
+//! A reply that finds no reply SURB for its sender tag waits in the pipeline, and leaves on a later
+//! tick once a batch has arrived. The reliability and obfuscation stages, once they are more than
+//! the no-ops they are today, produce packets on a *schedule* too: a retransmission is due when its
+//! timer says so, and cover traffic is due whether or not anything was sent. So the pipeline is
+//! ticked even when nothing is waiting, which is what gives those stages the chance to emit, and
+//! what comes out waits in a release buffer until its time rather than going at once.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Instant;
@@ -24,7 +24,6 @@ use nym_client_core::client::lp::message::LpMessage;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_data::packet::LpFrame;
 use nym_lp_data::{AddressedTimedData, PipelineInput};
-use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_task::ShutdownToken;
 use rand::{CryptoRng, Rng};
@@ -48,16 +47,9 @@ const PLACEHOLDER_DESTINATION: SocketAddr =
 /// request it answers came in on.
 pub struct ServiceProviderReply {
     pub data: Vec<u8>,
-    pub to: ReplyTarget,
-}
 
-/// Who a reply goes to.
-pub enum ReplyTarget {
-    /// An address the sender named in its request, routed to like any other recipient.
-    Recipient(Box<Recipient>),
-
-    /// The sender's tag, to be answered through the reply SURBs it attached.
-    SenderTag(AnonymousSenderTag),
+    /// The sender tag the request carried, answered through the reply SURBs held for it.
+    pub to: AnonymousSenderTag,
 }
 
 pub(crate) struct SpOutbound<R> {
@@ -111,11 +103,12 @@ where
     ///
     /// Returns whether to keep going: not once the provider has gone, since nothing more will come
     /// to wrap.
-    fn tick(&mut self, now: Instant) -> bool {
+    pub(crate) fn tick(&mut self, now: Instant) -> bool {
         let inputs = self.waiting_inputs();
 
-        // ticked even with nothing to wrap: it is how the reliability and obfuscation stages get to
-        // emit on their own schedule rather than only in response to something the provider said
+        // ticked even with nothing to wrap: it is how a reply held for a SURB is released, and how
+        // the reliability and obfuscation stages get to emit on their own schedule rather than only
+        // in response to something the provider said
         if inputs.is_empty() {
             self.wrap(None, now);
         }
@@ -143,24 +136,15 @@ where
     fn waiting_inputs(&mut self) -> Vec<PipelineInput<LpOutboundOptions>> {
         std::iter::from_fn(|| self.from_provider.try_recv().ok())
             .take(PROVIDER_CHANNEL_BUFFER)
-            // Temporary filter, while SURBs do not exist, we allow direct reply for testing's sake
-            .filter_map(|reply| match reply.to {
-                ReplyTarget::Recipient(recipient) => Some(PipelineInput::new(
+            // a reply is plain data: whoever reads it knows whose it is by the SURB it came through
+            .map(|reply| {
+                PipelineInput::new(
                     LpMessage::Plain(reply.data).into_bytes(),
                     LpOutboundOptions {
-                        destination: LpDestination::Recipient(*recipient),
+                        destination: LpDestination::SenderTag(reply.to),
                     },
                     PLACEHOLDER_DESTINATION,
-                )),
-                // TODO: answer through the sender's reply SURBs, which this pipeline does not keep
-                // yet - so every reply by tag is dropped until it does
-                ReplyTarget::SenderTag(tag) => {
-                    warn!(
-                        "LP provider outbound: dropping a {} byte reply to {tag}: no reply SURBs on the LP path yet",
-                        reply.data.len()
-                    );
-                    None
-                }
+                )
             })
             .collect()
     }

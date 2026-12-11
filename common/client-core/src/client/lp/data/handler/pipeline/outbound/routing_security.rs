@@ -25,14 +25,20 @@ use rand::{CryptoRng, Rng};
 use tracing::warn;
 
 use super::{LpDestination, LpOutboundOptions, LpOutboundPipeline};
-use crate::client::lp::data::handler::pipeline::routing_security;
+use crate::client::lp::data::handler::pipeline::routing_security::{self, SphinxPacketKind};
 
 impl<R> RoutingSecurity<LpOutboundOptions> for LpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    fn overhead_size(&self, options: &LpOutboundOptions) -> usize {
-        routing_security::overhead_size(options)
+    type OverheadKind = SphinxPacketKind;
+
+    fn overhead_kind(&self, options: &LpOutboundOptions) -> SphinxPacketKind {
+        options.destination.sphinx_packet_kind()
+    }
+
+    fn overhead_size(&self, kind: SphinxPacketKind) -> usize {
+        routing_security::overhead_size(kind)
     }
 
     fn nb_frames(&self) -> usize {

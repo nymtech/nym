@@ -220,7 +220,7 @@ Bob's replies count as activity so that a stream where only Bob sends is not cut
 
 Alice SHALL process an arriving packet with her sphinx key as for any packet. An all-zero identifier marks a forward packet, which takes the existing path. A non-zero identifier's entry MUST be taken out of the recovery store. An unknown one drops the packet. Otherwise she MUST recover the plaintext with the recovery material, read the status from the front of the plaintext and apply it to the conversation the entry names, and only then hand the chunk to reassembly.
 
-A reply's chunks SHALL be reassembled by the reassembly forward traffic uses, which this change leaves as it is. A completed reply SHALL be delivered to the application as data with no sender.
+A reply's chunks SHALL be reassembled by the reassembly forward traffic uses, which this change leaves as it is. A completed reply SHALL be delivered to the application as data with no sender. A message that a reply's chunk completes MUST be plain data: one that decodes as data carrying a sender tag, or as a batch, MUST be dropped, so that Bob cannot pass a reply off as another sender's data or file SURBs into her store through it.
 
 A client that never builds SURBs, as a service provider does not, MUST drop a packet with a non-zero identifier.
 
@@ -236,15 +236,35 @@ A client that never builds SURBs, as a service provider does not, MUST drop a pa
 - **WHEN** a packet arrives with a non-zero identifier that has no recovery entry
 - **THEN** the packet is dropped and nothing is delivered
 
+#### Scenario: A reply that is not plain data is dropped
+- **WHEN** a reply's chunk completes a message that decodes as data carrying a sender tag, or as a batch
+- **THEN** the message is dropped, nothing is delivered and no SURB is filed
+
 ### Requirement: A batch that is not sent stays in her count
 
-A batch that could not be built or sent (no route, no topology, no gateway session, or no room to queue it) SHALL stay in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
+A batch that could not be built or sent (no route, no topology, no gateway session, or no room in the queue kept for batches) SHALL stay in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
 
 Batches are produced by Alice's supply logic, not by the application, and are built by the client's outbound workers along with its data.
 
 #### Scenario: A batch that was never sent is written off like a lost one
-- **WHEN** a batch could not be queued because the outbound workers were saturated with data, and a later batch reaches Bob
+- **WHEN** a batch could not be queued because the outbound queue for batches was full, and a later batch reaches Bob
 - **THEN** his next status leaves the missing batch out of her count and she issues what it lacks
+
+### Requirement: A batch is taken ahead of data
+
+Alice's batches SHALL be built and sent by the client's outbound workers, which also send her data, and SHALL take every step her data takes, leaving at no rate of their own. The workers MUST take a queued batch before any queued data, whichever was queued first; a batch MAY wait for the jobs the workers are already running. Batches MUST be queued apart from data, each with a bound of its own, so that data filling its queue does not keep a batch out.
+
+#### Scenario: A batch goes ahead of queued data
+- **WHEN** data waits in the outbound queue and the tick orders a batch
+- **THEN** a worker takes the batch before that data
+
+#### Scenario: Data filling its queue does not keep a batch out
+- **WHEN** data has filled its outbound queue and a batch is ordered
+- **THEN** the batch is queued, and further data is refused until there is room
+
+#### Scenario: A batch leaves as data does
+- **WHEN** a batch is sent
+- **THEN** its packets are forward packets of the size a data packet is, released by the same step that releases data
 
 ### Requirement: Alice's supply values are computed defaults
 

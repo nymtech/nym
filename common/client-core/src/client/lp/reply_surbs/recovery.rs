@@ -8,6 +8,7 @@ use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::{SURBIdentifier, SurbReplyRecovery};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The recovery material of a SURB whose reply has arrived, with the conversation it was issued
 /// in and the epoch it was built in.
@@ -77,6 +78,43 @@ impl ReplySurbRecoveryStore {
         self.first_recoverable = first_recoverable;
         self.entries
             .retain(|_, entry| entry.epoch_id >= first_recoverable);
+    }
+}
+
+/// The recovery store, shared by the outbound workers that enter batches, the inbound workers that
+/// take a reply's entry and the outbound tick that drops expired ones.
+#[derive(Clone, Default)]
+pub struct SharedReplySurbRecoveryStore {
+    inner: Arc<Mutex<ReplySurbRecoveryStore>>,
+}
+
+impl SharedReplySurbRecoveryStore {
+    /// Enters the recovery material of a batch built in `epoch_id` for `conversation`.
+    pub fn insert_batch(
+        &self,
+        conversation: &SharedConversation,
+        epoch_id: EpochId,
+        recoveries: Vec<SurbReplyRecovery>,
+    ) {
+        self.lock().insert_batch(conversation, epoch_id, recoveries);
+    }
+
+    /// Takes out the entry for `identifier`, so that a SURB's reply is recovered at most once.
+    pub fn take(&self, identifier: &SURBIdentifier) -> Option<TakenRecovery> {
+        self.lock().take(identifier)
+    }
+
+    /// Drops the entries of every epoch before `first_recoverable`, whose replies can no longer
+    /// arrive.
+    pub fn drop_expired(&self, first_recoverable: EpochId) {
+        self.lock().drop_expired(first_recoverable);
+    }
+
+    #[expect(clippy::unwrap_used)]
+    fn lock(&self) -> MutexGuard<'_, ReplySurbRecoveryStore> {
+        // SAFETY: everything done under this lock is bookkeeping that cannot panic, so it cannot
+        // be poisoned by our own code
+        self.inner.lock().unwrap()
     }
 }
 

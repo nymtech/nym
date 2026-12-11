@@ -16,17 +16,17 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 /// The epoch every test store and supply starts out knowing.
-pub(super) const KNOWN_EPOCH: EpochId = 5;
+pub(crate) const KNOWN_EPOCH: EpochId = 5;
 pub(super) const LOW_THRESHOLD: usize = 66;
 pub(super) const PER_TAG_CAP: usize = 264;
 pub(super) const QUEUE_BOUND: usize = 264;
 pub(super) const HOLD_LIMIT: Duration = Duration::from_secs(60);
 
-pub(super) const BATCH_SIZE: usize = 6;
+pub(crate) const BATCH_SIZE: usize = 6;
 pub(super) const CEILING: usize = 44 * BATCH_SIZE;
-pub(super) const OPENER: usize = 3 * BATCH_SIZE;
-pub(super) const TOP_UP_SIZE: usize = 11 * BATCH_SIZE;
-pub(super) const TOP_UP_MAX_DELAY: Duration = Duration::from_secs(5 * 60);
+pub(crate) const OPENER: usize = 3 * BATCH_SIZE;
+pub(crate) const TOP_UP_SIZE: usize = 11 * BATCH_SIZE;
+pub(crate) const TOP_UP_MAX_DELAY: Duration = Duration::from_secs(5 * 60);
 pub(super) const SILENCE_PUSH_FIRST_WAIT: Duration = Duration::from_secs(10);
 
 /// A store with no byte cap to speak of.
@@ -91,12 +91,12 @@ pub(crate) fn surb(identifier: SURBIdentifier) -> LpReplySurb {
 }
 
 /// Alice's supply with the design's values, starting in `KNOWN_EPOCH`.
-pub(super) fn supply(now: Instant) -> ReplySurbSupply {
+pub(crate) fn supply(now: Instant) -> ReplySurbSupply {
     ReplySurbSupply::new(supply_config(), KNOWN_EPOCH, now)
 }
 
 /// A supply whose silence pushes never fall due within a test.
-pub(super) fn supply_without_pushes(now: Instant) -> ReplySurbSupply {
+pub(crate) fn supply_without_pushes(now: Instant) -> ReplySurbSupply {
     let config = ReplySurbSupplyConfig {
         silence_push_first_wait: Duration::from_secs(24 * 60 * 60),
         ..supply_config()

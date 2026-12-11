@@ -12,6 +12,7 @@
 //! [`TopologyAccessor`]: super::TopologyAccessor
 
 use arc_swap::ArcSwap;
+use nym_mixnet_contract_common::EpochId;
 use nym_topology::lp::{LpRouteProvider, LpTopology};
 use nym_topology::{NymTopologyError, NymTopologyMetadata};
 use nym_validator_client::models::KeyRotationId;
@@ -63,6 +64,11 @@ impl LpTopologyAccessor {
 
     pub fn current_key_rotation_id(&self) -> Option<KeyRotationId> {
         Some(self.current_metadata()?.key_rotation_id)
+    }
+
+    /// The epoch the view shows; none while it is empty.
+    pub fn current_epoch_id(&self) -> Option<EpochId> {
+        Some(self.current_metadata()?.absolute_epoch_id)
     }
 
     /// Whether a route can be built through this view at all.

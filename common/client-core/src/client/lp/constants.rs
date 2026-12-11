@@ -29,6 +29,12 @@ pub(crate) const PIPELINE_TICKING_DURATION: Duration = Duration::from_millis(1);
 /// Capacity of the channels between the data plane's stages.
 pub(crate) const PACKET_BUFFER_SIZE: usize = 100;
 
-/// Queue depth per worker; the shared queue holds `worker_count * WORKER_QUEUE_DEPTH` jobs, which
-/// keeps memory bounded under bursty load and provides drop-based backpressure.
+/// Queue depth per worker for jobs of normal priority; the shared queue holds `worker_count *
+/// WORKER_QUEUE_DEPTH` of them, which keeps memory bounded under bursty load and provides
+/// drop-based backpressure.
 pub(crate) const WORKER_QUEUE_DEPTH: usize = 128;
+
+/// Queue depth per worker for jobs of high priority, which are taken ahead of the rest: in the
+/// outbound pool, SURB batches. One tick's batches for a conversation (a ramp, a top-up and a
+/// silence push) fit.
+pub(crate) const HIGH_PRIORITY_WORKER_QUEUE_DEPTH: usize = 64;

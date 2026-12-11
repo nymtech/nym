@@ -362,7 +362,9 @@ impl MixnetClient {
             MixnetClientInner::Legacy(legacy) => {
                 legacy.reconstructed_receiver.as_mut()?.next().await
             }
-            MixnetClientInner::Lp(lp) => lp.next().await.map(|message| vec![message.into()]),
+            MixnetClientInner::Lp(lp) => lp.next().await.map(|_message| {
+                todo!("11.3: a ReconstructedMessage with the sender tag the message carried")
+            }),
         }
     }
 
@@ -632,7 +634,9 @@ impl Stream for MixnetClient {
                 ready!(Pin::new(receiver).poll_next(cx))
             }
             MixnetClientInner::Lp(lp) => {
-                ready!(Pin::new(lp.as_mut()).poll_next(cx)).map(|message| vec![message.into()])
+                ready!(Pin::new(lp.as_mut()).poll_next(cx)).map(|_message| {
+                    todo!("11.3: a ReconstructedMessage with the sender tag the message carried")
+                })
             }
         };
         match received {

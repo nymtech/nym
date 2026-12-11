@@ -75,7 +75,7 @@ impl AnonymousReplyPreparer {
 
     /// The replies whose SURBs have arrived since they were held, on a tick with no chunk.
     pub fn release_held(&mut self, timestamp: Instant) -> Vec<PipelinePayload<LpOutboundOptions>> {
-        let epoch = self.current_epoch();
+        let epoch = self.topology_accessor.current_epoch_id();
         let released = self
             .held_replies
             .start_tick(&mut self.store.lock(), epoch, timestamp);
@@ -91,7 +91,7 @@ impl AnonymousReplyPreparer {
         chunk: PipelinePayload<LpOutboundOptions>,
         timestamp: Instant,
     ) -> Vec<PipelinePayload<LpOutboundOptions>> {
-        let epoch = self.current_epoch();
+        let epoch = self.topology_accessor.current_epoch_id();
         let mut store = self.store.lock();
         let mut replies = self.held_replies.start_tick(&mut store, epoch, timestamp);
         replies.extend(
@@ -101,13 +101,6 @@ impl AnonymousReplyPreparer {
         drop(store);
 
         replies.into_iter().filter_map(into_reply_packet).collect()
-    }
-
-    /// The epoch the topology shows; none while a provider's view is still empty.
-    fn current_epoch(&self) -> Option<EpochId> {
-        self.topology_accessor
-            .current_metadata()
-            .map(|metadata| metadata.absolute_epoch_id)
     }
 }
 

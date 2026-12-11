@@ -8,14 +8,16 @@
 //! docs](crate::client::lp::data::handler::pipeline::outbound) for why.
 //!
 //! Public because a client is not the only thing that is the last sphinx hop on an LP path: a
-//! service provider running inside its gateway is too, and peels exactly the same way. One
-//! implementation, so the two cannot drift apart without somebody noticing.
+//! service provider running inside its gateway is too, and takes a forward packet's chunk exactly
+//! the same way. One implementation, so the two cannot drift apart without somebody noticing. A
+//! client also receives replies to the SURBs it built, so it peels in its own pipeline; a provider
+//! builds none and peels through [`recover_forward_chunk`].
 
 use std::sync::Mutex;
 use std::time::Instant;
 
 use nym_sphinx::chunking::reconstruction::MessageReconstructor;
-use nym_sphinx::{IDENTIFIER_LENGTH, ProcessedPacketData, SphinxPacket};
+use nym_sphinx::{IDENTIFIER_LENGTH, ProcessedPacketData, SURBIdentifier, SphinxPacket};
 use tracing::trace;
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
@@ -23,6 +25,19 @@ use crate::client::lp::data::handler::pipeline::chunking;
 use crate::client::lp::message::{LpMessage, LpReceivedMessage};
 use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
 use nym_crypto::asymmetric::x25519;
+
+/// The identifier a sphinx packet's final hop carries.
+pub(crate) trait SurbIdentifierExt {
+    /// All zero on every forward packet; a reply carries its SURB's identifier, which
+    /// `generate_reply_surb_for_lp` never makes zero.
+    fn is_zero(&self) -> bool;
+}
+
+impl SurbIdentifierExt for SURBIdentifier {
+    fn is_zero(&self) -> bool {
+        *self == [0; IDENTIFIER_LENGTH]
+    }
+}
 
 /// Peel the sphinx layer this side is the final hop of, down to the chunk a forward packet carries.
 ///
@@ -43,8 +58,7 @@ pub fn recover_forward_chunk(
             payload,
             ..
         } => {
-            // every forward packet carries the all-zero identifier
-            if identifier != [0; IDENTIFIER_LENGTH] {
+            if !identifier.is_zero() {
                 return Err(LpDataHandlerError::other(
                     "received a reply to a SURB this side did not build",
                 ));
@@ -54,8 +68,9 @@ pub fn recover_forward_chunk(
     }
 }
 
-/// Take a chunk to the message it completes, if any: data is handed on with the sender tag it
-/// carried, and a batch of reply SURBs is filed into `store` against the time it arrived.
+/// Take a forward packet's chunk to the message it completes, if any: data is handed on with the
+/// sender tag it carried, and a batch of reply SURBs is filed into `store` against the time it
+/// arrived.
 ///
 /// `Ok(None)` is the ordinary outcome for a chunk that legitimately yields nothing to hand on: cover
 /// traffic, a fragment that is not the last of its message, or a batch.
@@ -65,18 +80,11 @@ pub fn process_chunk(
     chunk: &[u8],
     arrived_at: Instant,
 ) -> Result<Option<LpReceivedMessage>, LpDataHandlerError> {
-    // nothing sends cover traffic on LP yet; this is the stage that would have to notice when
-    // something does
-    if nym_sphinx::cover::is_cover(chunk) {
-        trace!("LP inbound: dropping a cover message");
-        return Ok(None);
-    }
-
-    let Some(message) = chunking::reassemble(reconstructor, chunk)? else {
+    let Some(message) = reassemble_message(reconstructor, chunk)? else {
         return Ok(None);
     };
 
-    match LpMessage::try_from_bytes(message)? {
+    match message {
         LpMessage::Plain(data) => Ok(Some(LpReceivedMessage {
             data,
             sender_tag: None,
@@ -90,6 +98,27 @@ pub fn process_chunk(
             Ok(None)
         }
     }
+}
+
+/// Take a chunk to the message it completes, if any, whichever way the chunk came.
+///
+/// `Ok(None)` for cover traffic and for a fragment that is not the last of its message.
+pub(crate) fn reassemble_message(
+    reconstructor: &Mutex<MessageReconstructor>,
+    chunk: &[u8],
+) -> Result<Option<LpMessage>, LpDataHandlerError> {
+    // nothing sends cover traffic on LP yet; this is the stage that would have to notice when
+    // something does
+    if nym_sphinx::cover::is_cover(chunk) {
+        trace!("LP inbound: dropping a cover message");
+        return Ok(None);
+    }
+
+    let Some(message) = chunking::reassemble(reconstructor, chunk)? else {
+        return Ok(None);
+    };
+
+    Ok(Some(LpMessage::try_from_bytes(message)?))
 }
 
 #[cfg(test)]

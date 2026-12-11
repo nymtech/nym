@@ -1,7 +1,7 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-//! A pool of blocking workers, all pulling from one shared queue.
+//! A pool of blocking workers, all pulling from one shared queue, jobs of high priority first.
 //!
 //! Both directions of the data plane want the same thing: hand a job to whichever of N threads is
 //! free, collect whatever they finish. Only the job and the result differ, so they are the type
@@ -13,7 +13,10 @@ use crossbeam_channel::TrySendError;
 use nym_task::ShutdownTracker;
 use tracing::{error, trace, warn};
 
-use crate::client::lp::constants::{PACKET_BUFFER_SIZE, WORKER_QUEUE_DEPTH};
+use super::priority_channel::{PriorityCapacities, PrioritySender, priority_channel};
+use crate::client::lp::constants::{
+    HIGH_PRIORITY_WORKER_QUEUE_DEPTH, PACKET_BUFFER_SIZE, WORKER_QUEUE_DEPTH,
+};
 
 /// One job's worth of work, which a [`WorkerPool`] runs on a thread of its own.
 ///
@@ -38,7 +41,7 @@ pub(crate) trait Worker: Clone + Send + 'static {
 /// `N` blocking workers turning `I`nputs into `O`utputs.
 pub(crate) struct WorkerPool<I, O> {
     /// The queue every worker pulls its next job from, so a job goes to whichever is free.
-    input_tx: crossbeam_channel::Sender<I>,
+    input_tx: PrioritySender<I>,
 
     /// What every worker hands back, in whatever order they finish.
     output_rx: mpsc::Receiver<O>,
@@ -67,8 +70,10 @@ where
         W: Worker<I = I, O = O>,
     {
         let (output_tx, output_rx) = mpsc::sync_channel(PACKET_BUFFER_SIZE);
-        let (input_tx, input_rx) =
-            crossbeam_channel::bounded::<I>(WORKER_QUEUE_DEPTH * worker_count);
+        let (input_tx, input_rx) = priority_channel(PriorityCapacities {
+            high: HIGH_PRIORITY_WORKER_QUEUE_DEPTH * worker_count,
+            normal: WORKER_QUEUE_DEPTH * worker_count,
+        });
 
         for _ in 0..worker_count {
             let input_rx = input_rx.clone();
@@ -102,12 +107,24 @@ where
         self.worker_count
     }
 
-    /// Queue a job for whichever worker is free next.
+    /// Queue a job for whichever worker is free next, taken before any job of normal priority.
+    ///
+    /// Dropped if its queue is full, as [`dispatch_normal_priority`](Self::dispatch_normal_priority)
+    /// drops one.
+    pub(crate) fn dispatch_high_priority(&self, job: I) {
+        self.log_if_dropped(self.input_tx.try_send_high_priority(job));
+    }
+
+    /// Queue a job for whichever worker is free next, once no job of high priority waits.
     ///
     /// If the queue is full, every worker is saturated: drop the job (UDP-style) rather than
     /// stalling the caller, which is a loop that must keep ticking.
-    pub(crate) fn dispatch(&self, job: I) {
-        match self.input_tx.try_send(job) {
+    pub(crate) fn dispatch_normal_priority(&self, job: I) {
+        self.log_if_dropped(self.input_tx.try_send_normal_priority(job));
+    }
+
+    fn log_if_dropped(&self, queued: Result<(), TrySendError<I>>) {
+        match queued {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 warn!(

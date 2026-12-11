@@ -12,6 +12,7 @@ use nym_lp_gateway_client::{extract_forwarded_response, prepare_send_packet};
 use nym_sphinx::addressing::nodes::NodeIdentity;
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
+use crate::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
 use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
 
 /// An established LP session with one gateway, and where its data packets go.
@@ -122,14 +123,23 @@ struct SharedLpDataStateInner {
     /// The reply SURBs held for the sender tags this client replies to: inbound files them,
     /// outbound takes them.
     reply_surb_store: SharedReplySurbStore,
+
+    /// The recovery material of the reply SURBs this client sends: outbound workers enter it,
+    /// inbound workers take it, the outbound tick drops what has expired.
+    reply_surb_recovery_store: SharedReplySurbRecoveryStore,
 }
 
 impl SharedLpDataState {
-    pub fn new(sessions: LpGatewaySessions, reply_surb_store: SharedReplySurbStore) -> Self {
+    pub fn new(
+        sessions: LpGatewaySessions,
+        reply_surb_store: SharedReplySurbStore,
+        reply_surb_recovery_store: SharedReplySurbRecoveryStore,
+    ) -> Self {
         SharedLpDataState {
             inner: Arc::new(SharedLpDataStateInner {
                 sessions,
                 reply_surb_store,
+                reply_surb_recovery_store,
             }),
         }
     }
@@ -140,5 +150,9 @@ impl SharedLpDataState {
 
     pub(crate) fn reply_surb_store(&self) -> &SharedReplySurbStore {
         &self.inner.reply_surb_store
+    }
+
+    pub(crate) fn reply_surb_recovery_store(&self) -> &SharedReplySurbRecoveryStore {
+        &self.inner.reply_surb_recovery_store
     }
 }

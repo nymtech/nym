@@ -158,6 +158,7 @@ pub mod v3 {
         pub was_reachable: bool,
     }
 
+    // r[impl nmv3.signed-payload]
     /// Body of a stress-test batch submission, signed by a network monitor orchestrator.
     #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
     pub struct StressTestBatchSubmissionContent {
@@ -537,6 +538,7 @@ pub mod v3 {
         // no liveness batch could ever pass nym-api's signature check. Kept separate from the
         // stress test because the two bodies are independent types on independent endpoints, and
         // a float or timestamp encoding change would have to break both to be caught by one.
+        // r[verify nmv3.api-liveness-ingest]
         #[test]
         fn signed_liveness_batch_roundtrips_and_is_a_byte_exact_fixed_point() {
             let mut rng = deterministic_rng();
@@ -607,6 +609,7 @@ pub mod v3 {
         // == serde_json::to_vec(body)`. If JSON serialisation isn't a fixed point, every batch
         // submission would fail nym-api's signature verification. Cover the timestamp shapes the
         // orchestrator actually produces, including the `+1ns` bump from the monotonicity safeguard.
+        // r[verify nmv3.signed-payload]
         #[test]
         fn signed_batch_submission_roundtrips_through_json() {
             let mut rng = deterministic_rng();
@@ -697,6 +700,7 @@ pub mod v3 {
         //      the body sub-object bytes embedded in the outer SignedMessage JSON (= what the
         //      server sees after parsing). Re-serialising the deserialised body must reproduce
         //      the signed bytes verbatim, otherwise no signature could ever verify.
+        // r[verify nmv3.signed-payload]
         #[test]
         fn batch_body_serialisation_is_a_byte_exact_fixed_point() {
             let mut rng = deterministic_rng();

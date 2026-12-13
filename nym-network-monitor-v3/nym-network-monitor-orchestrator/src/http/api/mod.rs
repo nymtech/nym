@@ -23,6 +23,7 @@ fn swagger_redirect<S: Clone + Send + Sync + 'static>() -> MethodRouter<S> {
     get(|| async { Redirect::to(routes::SWAGGER) })
 }
 
+// r[impl nmv3.http-surfaces]
 /// Assembles the full orchestrator HTTP router with Swagger UI, v1 API routes,
 /// bearer-auth middleware, and request logging.
 pub(crate) fn build_router(
@@ -66,4 +67,89 @@ pub(crate) async fn run_http_server(
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::state::agents::KnownAgents;
+    use crate::orchestrator::config::test_config;
+    use crate::signing_client::SigningClient;
+    use crate::storage::NetworkMonitorStorage;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use tower::ServiceExt;
+
+    const AGENTS: &str = "agents-token";
+    const OPERATOR: &str = "operator-token";
+
+    async fn router() -> Router {
+        let config = test_config(true);
+        let mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+            .parse()
+            .unwrap();
+        let client = SigningClient::new(
+            config.try_build_validator_client_config().unwrap(),
+            mnemonic,
+        )
+        .unwrap();
+        let state = AppState::new(
+            &config,
+            KnownAgents::default(),
+            NetworkMonitorStorage::in_memory().await,
+            client,
+        );
+        build_router(
+            state,
+            Arc::new(Zeroizing::new(AGENTS.to_string())),
+            Arc::new(Zeroizing::new(OPERATOR.to_string())),
+        )
+    }
+
+    async fn status(method: &str, uri: &str, token: Option<&str>) -> StatusCode {
+        let mut request = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        router()
+            .await
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    // Each surface takes only its own token. A request past the auth layer may still fail (these
+    // carry no body), but never with 401. The agent surface needs nothing beyond the bearer token:
+    // no request signature.
+    // r[verify nmv3.http-surfaces]
+    // r[verify nmv3.agent-auth]
+    #[tokio::test]
+    async fn each_surface_accepts_only_its_own_token() {
+        let agent = "/v1/agent/request-work-assignment";
+        let operator = "/v1/results/testruns-in-progress";
+
+        assert_eq!(status("POST", agent, None).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            status("POST", agent, Some(OPERATOR)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_ne!(
+            status("POST", agent, Some(AGENTS)).await,
+            StatusCode::UNAUTHORIZED
+        );
+
+        assert_eq!(
+            status("GET", operator, None).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status("GET", operator, Some(AGENTS)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_ne!(
+            status("GET", operator, Some(OPERATOR)).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
 }

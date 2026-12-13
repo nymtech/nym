@@ -76,6 +76,8 @@ impl SchedulingTelemetry {
         }
     }
 
+    // r[impl nmv3.telemetry-stall]
+    // r[impl nmv3.telemetry-scheduling]
     /// One pass: read the scheduling picture for every kind and publish it.
     ///
     /// `elapsed` is the measured time since the previous pass, which is what the pending-time
@@ -167,6 +169,7 @@ impl SchedulingTelemetry {
             .find(|schedule| schedule.kind == kind)
     }
 
+    // r[impl nmv3.telemetry-utilisation]
     /// Advances `kind`'s pending-time counter by the whole seconds of `elapsed`, keeping what is
     /// left over for the next tick.
     fn accumulate_pending_time(&mut self, kind: TestKind, elapsed: Duration) {
@@ -213,6 +216,7 @@ impl SchedulingTelemetry {
     }
 }
 
+// r[impl nmv3.telemetry-required-rate]
 /// The assignments per second `kind` must sustain to hold its cadence: its testable population over
 /// its staleness interval, divided by how many targets one assignment carries.
 ///
@@ -261,6 +265,7 @@ mod tests {
 
     // The idle gap is the whole measurement: a kind with nothing due and nothing in flight must
     // leave the counter alone, or every utilisation figure reads 100% and headroom vanishes.
+    // r[verify nmv3.telemetry-utilisation]
     #[tokio::test]
     async fn the_pending_time_counter_advances_only_while_a_kind_has_work() {
         let storage = NetworkMonitorStorage::in_memory().await;
@@ -282,6 +287,7 @@ mod tests {
 
     // A tick is whatever the runtime delivers rather than a whole number of seconds, so the
     // sub-second part is carried instead of truncated: three 500ms ticks owe one second, not zero.
+    // r[verify nmv3.telemetry-utilisation]
     #[tokio::test]
     async fn sub_second_ticks_are_carried_rather_than_truncated() {
         let storage = NetworkMonitorStorage::in_memory().await;
@@ -295,5 +301,41 @@ mod tests {
             Duration::from_millis(500),
             telemetry.pending_remainders[&TestKind::MixnodeStress]
         );
+    }
+
+    // r[verify nmv3.telemetry-required-rate]
+    #[test]
+    fn the_required_rate_divides_the_population_by_the_interval_and_the_configured_wave_cap() {
+        let schedule = KindSchedule {
+            kind: TestKind::MixnodeLiveness,
+            staleness_age: Duration::from_secs(3600),
+            lease_budget: Duration::from_secs(60),
+            wave_size: 10,
+        };
+        // 720 nodes due once an hour, 10 per assignment: one assignment every 50 seconds
+        assert_eq!(
+            required_assignment_rate(720, &schedule),
+            720.0 / 3600.0 / 10.0
+        );
+    }
+
+    // r[verify nmv3.telemetry-stall]
+    #[tokio::test]
+    async fn each_refresh_advances_the_tick_counter() {
+        fn ticks() -> u64 {
+            PROMETHEUS_METRICS
+                .metrics()
+                .lines()
+                .find_map(|line| line.strip_prefix("nym_network_monitor_metrics_task_ticks_total "))
+                .expect("the counter is pre-created by initialise")
+                .parse()
+                .expect("a counter renders as a number")
+        }
+
+        let mut telemetry = telemetry(NetworkMonitorStorage::in_memory().await);
+        let before = ticks();
+        telemetry.refresh(Duration::from_secs(1)).await.unwrap();
+        // the registry is process-wide and other tests refresh too, so only a lower bound holds
+        assert!(ticks() > before);
     }
 }

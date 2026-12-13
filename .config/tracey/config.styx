@@ -1,0 +1,13 @@
+specs (
+  {
+    name mixnet-core
+    include (openspec/changes/add-mixnet-core-specs/specs/**/*.md openspec/specs/sdk-mixnet-stream/spec.md openspec/specs/network-monitor-config-score/spec.md openspec/specs/network-monitor-epoch-performance/spec.md openspec/specs/nym-network-monitor/spec.md)
+    impls (
+      {
+        name rust
+        include (common/nymsphinx/**/*.rs common/topology/**/*.rs common/client-libs/mixnet-client/**/*.rs common/client-core/**/*.rs nym-node/**/*.rs gateway/**/*.rs nym-registration-client/**/*.rs sdk/rust/nym-sdk/**/*.rs nym-network-monitor-v3/**/*.rs common/nym-config-score/**/*.rs nym-api/**/*.rs common/cosmwasm-smart-contracts/nym-performance-contract/**/*.rs)
+        exclude (target/**)
+      }
+    )
+  }
+)

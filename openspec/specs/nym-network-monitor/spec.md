@@ -5,6 +5,7 @@ The v3 mixnode stress-testing subsystem: chain-authorised, one-shot agents drive
 ## Requirements
 ### Requirement: The orchestrator gates startup on chain balance, contract authorisation, identity-key reconciliation, and nym-api recognition
 
+r[nmv3.startup-gates]
 Each network-monitor orchestrator SHALL be an independent daemon holding an ed25519 identity keypair and a Nyx (bip39) account. On startup it MUST complete the following gates in order before serving, aborting startup on any failure: initialise its SQLite database; build a direct-signing nyxd client from its mnemonic; verify its signing account holds at least `1_000_000 unym` (to cover its on-chain transaction fees); verify its bech32 address is present in the network-monitors contract's authorised-orchestrator set, retrying up to `chain_authorisation_check_max_attempts` (default 10) spaced by `chain_authorisation_check_retry_delay` (default 1 minute); only when its configuration enables performance submission, verify its account is an authorised network monitor in the performance contract, with the same retry budget, as `network-monitor-contract-submission` specifies; reconcile its announced identity key, submitting an `UpdateOrchestratorIdentityKey` transaction and sleeping 30 seconds when the on-chain key differs from (or is missing versus) its local key; and verify nym-api recognises it as authorised via the `known-monitors` self-check endpoint.
 
 A fleet MAY run more than one orchestrator; each orchestrator manages only the agents it authorised (`authorised_by == self`).
@@ -23,6 +24,7 @@ A fleet MAY run more than one orchestrator; each orchestrator manages only the a
 
 ### Requirement: The node refresher builds the testable-node registry from the mixnet contract and each node's self-description
 
+r[nmv3.node-refresher]
 The node refresher SHALL source the node list from the MIXNET contract (all `NymNodeBond`s), NOT from nym-api. For each bonded node it MUST query that node's self-described HTTP endpoint directly (with host-info verification) to learn EVERY ip address the node announces, its announced mix port, its versioned x25519 noise key, its sphinx key and key-rotation id, and whether it reports the mixnode and the entry-gateway role. For a node that announces an entry-gateway interface it MUST additionally learn that interface's plain client websocket port and whether the gateway enforces zk-nyms, which the route test reads so as not to draw a gateway that would refuse a client without a ticket. It MUST NOT record whether the node also announces a wss entry: NOTHING reads that fact. The probe ignores wss entries by construction, the submission carries no such field, and the divergence surface deliberately does not bucket on it, so storing it here would be a copy with no consumer at all. Per-node queries MUST be bounded by `node_info_query_timeout` (default 10 seconds) and run with concurrency `number_of_concurrent_node_queries` (default 32).
 
 A node MUST be described COMPLETELY or not at all: every self-described field comes from one reading of the node's endpoint, and a failure of any part of that reading - including the client websocket interface or the zk-nym enforcement of a gateway-capable node - MUST discard the whole reading rather than storing the fields that did answer. The refresher MUST record the bond of ALL bonded nodes, including unreachable ones, and MUST write a node's description only from a complete reading, replacing the previous description whole. A node that could not be described keeps its previous description untouched: deleting it would drop a merely slow node out of EVERY kind until a later cycle answered, which at the liveness cadence costs several test slots per incident. A missing description therefore means "never completely described" or "no longer bonded", never "did not answer this time". `identity_key` is never updated, since a `node_id` maps to exactly one identity and is never reassigned.
@@ -71,6 +73,7 @@ The announced address set MUST be canonicalised (`IpAddr::to_canonical()`), dedu
 
 ### Requirement: Testruns are assigned lazily from a staleness-ordered node table guarded by an in-flight lock set
 
+r[nmv3.lazy-assignment]
 There SHALL be no in-memory work queue. Work is identified by `(node_id, test_kind)`, and staleness, the address rotation and the eligibility gates are all evaluated PER KIND, so that kinds running at different cadences do not disturb one another.
 
 A route run is not a test kind and is not work in this sense: it targets no single node, takes no in-flight row and has no staleness per node. `network-monitor-five-hop-liveness` specifies it. When one is due, the orchestrator MUST hand it to the requesting agent before choosing a kind, and the rest of this requirement applies only when no route run is handed out.
@@ -141,6 +144,7 @@ The staleness gate is per NODE AND KIND while the rotation is per ADDRESS, so a 
 
 ### Requirement: The orchestrator authorises both of an announcing agent's addresses on-chain in one transaction
 
+r[nmv3.authorise-agent]
 An agent SHALL announce a PAIR of mixnet socket addresses, one ipv4 and one ipv6, because a tested node sees whichever family it was reached over as the source of the probe traffic and gates on that source ip; authorising only one family would leave probes over the other rejected. An agent SHALL additionally announce the base58 ed25519 CLIENT IDENTITY public key it will present when opening a gateway client session, derived from its noise key rather than provisioned, so that the gateway session exemption can be keyed on a verified identity instead of a source address.
 
 On `POST /v1/agent/announce` the orchestrator SHALL reject with a 400, before touching any state, an announcement whose addresses are not one plain ipv4 address and one ipv6 address that is not ipv4-mapped. Such a pair MUST NOT be normalised into shape, because an ipv4-mapped ipv6 address collapses onto the ipv4 one when a node canonicalises the authorised set, leaving the agent with a single authorised ingress while both the contract and the orchestrator believe it has two, and because rewriting an address would authorise something the agent never announced and will not use in its sphinx return hop. An announced identity key that is not valid base58 decoding to 32 bytes MUST likewise be rejected before any state is touched, but NOT by a check at that same point: the announce request MUST carry the identity as a typed ed25519 public key rather than an unvalidated string, so the malformed case is rejected during request deserialisation and is unrepresentable by the time the handler runs. The address pair cannot be handled that way because its rule is a relation between two individually well-formed addresses. The consequence is that a malformed identity answers with the deserialisation rejection's status rather than this 400, which is accepted: the property the requirement exists to protect is that nothing is cached and nothing is written on-chain, and that holds more strongly when the handler is never entered at all.
@@ -171,6 +175,7 @@ Because the identity is carried on an OPTIONAL contract field and the save is an
 
 ### Requirement: Network nodes learn the authorised-agent set from the contract and gate connection, routing, and replay-bypass on it
 
+r[nmv3.node-agent-gate]
 A Nym node SHALL derive which network-monitor agents may probe it directly from the network-monitors contract, not from any orchestrator or nym-api. A node MUST load the full authorised-agent set once at startup (via `get_all_network_monitor_agents`; a failed load aborts node startup) and MUST thereafter keep it current in REAL TIME through a nyxd websocket event subscription that dispatches `AuthoriseNetworkMonitor`, `RevokeNetworkMonitor`, and `RevokeAllNetworkMonitors` contract events. This is an event subscription, NOT a periodic contract poll; the node's periodic topology refresher explicitly preserves (does not reload) the agent set.
 
 The node MUST fold the set into THREE shared, lock-free structures: a canonical-IP-keyed routing set (`RoutableNetworkMonitors`), a canonical-IP-keyed noise-key map (`NoiseNetworkView`, in which one IP may host several agents disambiguated by port), and a set of announced monitor ed25519 CLIENT IDENTITIES keyed by that identity rather than by any address. The two IP-keyed structures MUST key on `IpAddr::to_canonical()` at insert AND lookup so that a v4-mapped-IPv6 form matches its canonical IPv4 form. The identity set MUST tolerate the same identity arriving from several agent entries, since an agent authorises one entry per address family and both carry its identity, and MUST tolerate entries carrying no identity at all, which is a validly authorised agent that simply cannot be recognised on the client-session path. There is no separate "extra initiator IPs" allowlist; inbound acceptance is a facet of the noise map. The authorised set MUST gate five behaviours: (1) the Noise responder handshake - an inbound connection from an IP not in the noise map falls back to raw TCP and the agent's handshake fails; (2) packet routing through `NetworkRoutingFilter`, in which a packet originating from an authorised monitor may ONLY be routed to another authorised monitor; (3) most importantly, the sphinx REPLAY / bloomfilter BYPASS - a packet detected as replayed MUST be dropped as a replay UNLESS it originates from an authorised network-monitor agent IP, which is the mechanism that lets the agent's deliberately-replayed probe header (see the `reuse_header` requirement) be processed rather than filtered; (4) FINAL-HOP DELIVERY - a final-hop packet originating from an authorised monitor MUST be processed and delivered to a live client session, and MUST NOT be written to the recipient's on-disk store if no session is live, so that a packet which did not arrive on the socket was definitively not delivered and monitor traffic cannot accrue undeliverable stored messages on every gateway; and (5) CLIENT SESSION METERING - a client websocket session whose registration handshake authenticates an ed25519 identity in the announced-identity set MUST be treated as an ephemeral monitor session: it MUST NOT be metered for bandwidth, MUST NOT require any bandwidth credential, and MUST NOT persist a shared-key, bandwidth, or stored-message entry.
@@ -220,6 +225,7 @@ Intended follow-ups (recorded here as planned changes, NOT current behaviour): (
 
 ### Requirement: The orchestrator exposes agent and operator HTTP surfaces on separate bearer tokens
 
+r[nmv3.http-surfaces]
 The orchestrator SHALL protect its HTTP API with static shared-secret bearer tokens, using two distinct tokens: `agents_token` for the agent surface (`POST /v1/agent/announce`, `POST /v1/agent/request-work-assignment`, and `POST /v1/agent/submit-work-result`, which takes a result of every kind of work: one one-hop target's result, or a route run's sessions) and `metrics_and_results_token` for the operator surface (seven read-only `GET /v1/results/*` endpoints and `GET /v1/metrics/prometheus`). The root path MUST redirect to Swagger. These bearer tokens authenticate the caller as "a trusted agent" or "a trusted operator"; they are NOT per-agent identities or signatures, and the on-chain allow-set is what actually authorises an agent to probe nodes (enforced at announce-time contract writes and at nym-api ingestion, not at this HTTP layer).
 
 #### Scenario: The agent and operator surfaces require different tokens
@@ -232,6 +238,7 @@ The orchestrator SHALL protect its HTTP API with static shared-secret bearer tok
 
 ### Requirement: Completed testruns are submitted to nym-api in signed, monotonic batches with at-least-once delivery
 
+r[nmv3.batch-submission]
 The result submitter SHALL forward completed testruns to nym-api, in a SEPARATE STREAM PER TEST KIND. Each stream MUST read its own kind's results table and advance its own persisted watermark, because a testrun id is unique only within its kind and one watermark cannot describe two tables: advancing a shared watermark for one stream would skip unsubmitted rows of another. The results of both stress kinds MUST be submitted to `POST /v3/nym-nodes/stress-testing/batch-submit` and those of both liveness kinds to the liveness endpoint, each family as two streams sharing one destination.
 
 For each stream the submitter MUST read that stream's persisted watermark, fetch completed testruns of that kind after it in ascending id order, and send them in chunks of `result_submission_batch_size` (default 50). Each run of a stress kind MUST be converted to a `StressTestResult` whose `test_performance` is the average of `packets_received / packets_sent` over that kind's fixed measurement set (each `0.0` when `packets_sent` is zero or duplicates were seen), whose `is_mixnode` is true for `mixnode_stress` and false for `gateway_stress`, and whose `was_reachable` is `error.is_none()`. Each run of a liveness kind MUST be converted to a result whose performance is the average over that kind's fixed measurement set, with an interface that produced no measurement counted as zero, and MUST NOT carry the per-interface breakdown it averaged over. That performance MUST then be multiplied by the node's five-hop liveness filed under the newest epoch the orchestrator has materialised, as `network-monitor-five-hop-liveness` defines it, so that nym-api's own liveness figure includes it for as long as this stream exists. A node with none filed there, which includes every node the route test has never measured and, from the epoch after five-hop liveness is disabled, every node, is posted unchanged. Stress results are not scaled. The averaging MUST therefore happen here rather than at nym-api: the denominator is the set the run's role is expected to produce, and neither that role nor the interfaces reach the wire, so the receiver could not reconstruct it. An interface that saw duplicates MUST also count as zero, on the same reasoning as the stress path: a node that forwards one packet and replays it nine times counts ten received against ten sent, so scoring the ratio would hand a perfect result to a node delivering a tenth of the traffic. Each batch MUST be wrapped in a submission content carrying `{ signer, timestamp, results }`, given a timestamp that is strictly increasing across EVERY batch of one submission sweep (bumped by 1 nanosecond if the clock has not advanced since the previous batch), because nym-api's replay guard is per endpoint and two streams post to each, and signed with the orchestrator's ed25519 identity key. Each stream's watermark MUST be advanced only AFTER a successful POST, so a failed submission re-sends the same testruns on the next cycle (at-least-once delivery).
@@ -276,6 +283,7 @@ The submitter MUST NOT treat a successful POST as proof that the batch was store
 
 ### Requirement: Stale in-flight dispatches and old results are evicted
 
+r[nmv3.eviction]
 The stale-data eviction task SHALL clear `testrun_in_progress` rows whose `expires_at` has passed, so that a dispatch abandoned by a crashed or hung agent frees its node for reassignment, and MUST delete completed testruns older than `testrun_eviction_age` (default 7 days) from every kind's results table. One eviction sweep MUST run before the HTTP server begins serving.
 
 These two duties SHALL run on independent cadences, `lease_release_interval` for releasing expired dispatches and `retention_sweep_interval` for deleting old rows, because their requirements are opposed: a held lease excludes its node from assignment and so must be released well inside the shortest lease budget, whereas deleting rows past a multi-day retention is expensive and need happen only rarely. Neither cadence SHALL be derived from the other, nor from any one kind's lease budget: a single cadence computed from the stress budget leaves an abandoned liveness wave holding its targets for several times its own lease.
@@ -300,6 +308,7 @@ The deadline MUST be materialised on the in-progress row at hand-out rather than
 
 ### Requirement: The agent is a one-shot job that announces, requests one assignment, tests, submits, and exits
 
+r[nmv3.agent-one-shot]
 The `run-agent` path SHALL be a run-to-completion job, NOT a long-lived daemon: it builds an orchestrator client with a bearer token, loads its x25519 noise key, announces itself, requests a single assignment, and - if one is returned - executes it and exits. An assignment is ONE stress target, a WAVE of liveness targets executed concurrently, or a ROUTE RUN; in the wave case each target's result MUST be submitted as soon as that target finishes rather than at the end of the wave, and a route run's sessions are submitted together when the run ends, as `network-monitor-five-hop-liveness` specifies. When the assignment is empty it MUST log that no work is available and exit without testing. Fleet scale is therefore achieved by running many short-lived agent invocations rather than one persistent process, with liveness sweep throughput coming from wave concurrency within an invocation rather than from a longer-lived process.
 
 The agent MUST be able to execute every test kind, and the route run, that the orchestrator may assign, since the orchestrator is the party that chooses. The agent binary MUST also provide `build-info`, a `keygen` subcommand that generates ONLY an x25519 noise key (no ed25519 key), and a `test-node` subcommand that runs a single manual test against an explicitly-specified node bypassing the orchestrator (with no `node_id`).
@@ -322,6 +331,7 @@ The agent MUST be able to execute every test kind, and the route run, that the o
 
 ### Requirement: The agent authenticates to the orchestrator with a static bearer token and does not sign requests
 
+r[nmv3.agent-auth]
 Every agent-to-orchestrator call SHALL carry the orchestrator's shared `agents_token` as a bearer token. There MUST be no ed25519 (or other) request signing at the agent-to-orchestrator layer; the agent's on-chain identity is its pair of socket addresses plus x25519 noise key, written to the contract by the orchestrator at announce time, not proven per-request to the orchestrator. A corollary is that the orchestrator cannot distinguish an agent re-provisioned with a new noise key from a different agent claiming its ipv4 socket address, so a changed announcement is accepted and surfaced rather than rejected.
 
 #### Scenario: Calls are bearer-authenticated only
@@ -330,6 +340,7 @@ Every agent-to-orchestrator call SHALL carry the orchestrator's shared `agents_t
 
 ### Requirement: A mixnode stress test is a two-hop self-loop probe with a fixed connectivity, bloomfilter, and load sequence
 
+r[nmv3.mixnode-stress-probe]
 A mixnode stress test SHALL route packets over a two-hop path `[tested_node, this_agent]`, so the tested node acts as a forward mix hop relaying each packet straight back to the agent's own listener. Packets MUST be `AckPacket`-sized sphinx packets typed as mix packets, each carrying a 16-byte payload of `{ id: u64, sending_timestamp }`, with per-hop sphinx delay `packet_delay` (default 50 milliseconds). A run MUST proceed through: establishing an outbound Noise egress connection to the node as initiator; spawning an ingress listener that accepts a connection only from an address the tested node is known by and completes a Noise handshake as responder; a connectivity probe (one packet, whose round trip minus `packet_delay` becomes the baseline `approximate_latency`); a bloomfilter probe (only when `reuse_header` is set); the load test; result collection; and teardown. A failure at the egress, connectivity, or bloomfilter step MUST abort the run with the error recorded in the result rather than crashing the agent.
 
 The agent's own hop in the sphinx route MUST carry whichever of its two announced addresses matches the family of the address being tested, so that a run exercises one family in both directions rather than measuring the node's ipv6 ingress against its ipv4 egress.
@@ -354,6 +365,7 @@ Ingress acceptance MUST treat EVERY address the node is known by (all of `node_i
 
 ### Requirement: The load test sends at a fixed rate for a fixed window and deduplicates returns by packet id
 
+r[nmv3.load-test]
 The load test SHALL send packets in batches of `sending_batch_size` (default 50), one batch per `batch_interval` (computed as `sending_batch_size / target_rate` seconds), using an interval whose missed-tick behaviour is "delay" so it does NOT burst to catch up. It MUST stop when `sending_duration` (default 30 seconds) elapses or when `expected_packets` (computed as `floor(target_rate * sending_duration)`, `target_rate` default 1000 packets/second) have been sent. Collection MUST drain immediately-available returned packets and then wait up to `waiting_duration` (default 5 seconds) for stragglers. Returned packets MUST be deduplicated by their `id`; a duplicate MUST set a `received_duplicates` flag and log an alarm. The received count MUST be the number of distinct, successfully-decrypted returned packets; undecryptable packets are dropped.
 
 #### Scenario: Sending holds the target rate without bursting
@@ -366,6 +378,7 @@ The load test SHALL send packets in batches of `sending_batch_size` (default 50)
 
 ### Requirement: `reuse_header` replays one sphinx header to exercise the node's bloomfilter-bypass path
 
+r[nmv3.reuse-header]
 When `reuse_header` is enabled (the default), the agent SHALL pre-build a single sphinx header once, re-derive the per-hop payload keys by replaying the route key exchange, and re-encapsulate a fresh 16-byte payload into that shared header for every packet - deliberately REPLAYING the same header so that it exercises the node's replay/bloomfilter-bypass path for authorised monitors. When `reuse_header` is disabled, the agent MUST build a fresh header and sphinx key per packet. The bloomfilter probe step runs only under `reuse_header`, confirming before the load test that the node is configured to accept the monitor's replayed traffic.
 
 #### Scenario: The default replays one header
@@ -378,6 +391,7 @@ When `reuse_header` is enabled (the default), the agent SHALL pre-build a single
 
 ### Requirement: On success the reported sent count is forced to the expected count so back-pressure is penalised
 
+r[nmv3.sent-count-forced]
 On the successful completion of the load test the agent SHALL overwrite the reported `packets_sent` with `expected_packets` (`floor(target_rate * sending_duration)`), rather than the number it actually managed to push through. This makes the downstream `received / sent` ratio effectively `received / expected`, so a node that throttled the agent via TCP back-pressure - preventing it from pushing all expected packets - is correctly penalised as if all expected packets had been sent. The per-batch actual-sent counts MUST remain in place for the send-error early-exit path, so partial progress is still visible when a run aborts mid-send.
 
 #### Scenario: A throttling node is scored as if fully loaded
@@ -390,6 +404,7 @@ On the successful completion of the load test the agent SHALL overwrite the repo
 
 ### Requirement: The per-node result captures counts, handshake and latency statistics, and an optional error
 
+r[nmv3.node-result]
 Each test SHALL produce a result carrying `time_taken`, an optional `error`, and measurements SHAPED BY ITS KIND: one named measurement per interface the kind exercises, so that a result can neither omit an interface its kind requires nor carry one it does not. The kind is the tag of that shape rather than a separate field, so the two cannot disagree. Each measurement MUST carry: ingress and egress Noise-handshake durations; the sphinx packet delay; `packets_sent` and `packets_received`; the baseline `approximate_latency`; the per-packet round-trip distribution (minimum, mean, median, maximum, standard deviation); and a `received_duplicates` flag. The latency of the agent's own batch sends is NOT measured: it describes the agent's socket rather than the node, and nothing read it. A `mixnode_stress` or `mixnode_liveness` run carries exactly one measurement (`mix_forwarding`); a `gateway_liveness` or `gateway_stress` run carries one per phase (`client_ingest` and `client_delivery`). Only a critical failure (for example an inability to bind the ingress listener) MUST bubble up as an error return; node-level failures (no response, bloomfilter misconfiguration, a rejected Noise handshake, a refused client session) MUST be recorded inside the returned result so the orchestrator always receives partial data.
 
 The per-interface breakdown MUST be persisted and exposed on the operator read surface even though downstream consumers receive only the averaged score, because a gateway with a healthy ingress and a dead egress is otherwise indistinguishable from one that is uniformly half-lossy.
@@ -416,6 +431,7 @@ Latency statistics MUST be recorded but MUST NOT contribute to any score. Two co
 
 ### Requirement: nym-api accepts batches only from contract-authorised orchestrators after staleness, replay, and signature checks
 
+r[nmv3.api-ingest-checks]
 The nym-api handler for `POST /v3/nym-nodes/stress-testing/batch-submit` SHALL validate each submission through six ordered steps: (1) reject the batch if its body is older than a 30-second staleness window; (2) reject it unless the signer's ed25519 public key is in the `NetworkMonitorsCache` authorised set, which is populated from the network-monitors contract's authorised-orchestrator identity keys and refreshed lazily on a TTL (default 30 minutes); (3) reject it unless its timestamp is strictly greater than the per-signer high-water mark held in an in-memory `LastNMSubmissions` map, falling back to the process-online time when no prior submission is recorded (for example after a restart); (4) reject it unless the ed25519 signature over the JSON body verifies against the signer; (5) update the per-signer high-water mark; and (6) validate and insert the individual results.
 
 The per-signer high-water mark MUST be scoped to the submission endpoint. Each ingest endpoint MUST keep its own map, so that two streams signed by one orchestrator identity cannot invalidate each other's timestamps.
@@ -440,6 +456,7 @@ Because the per-signer high-water mark is held in memory, it resets to the proce
 
 ### Requirement: Per-entry validation drops invalid rows without failing the batch, and rows deduplicate at the database
 
+r[nmv3.api-entry-validation]
 Within an accepted batch, nym-api SHALL validate each result independently: an entry whose `test_performance` lies outside the range `[0.0, 1.0]` MUST be logged and skipped WITHOUT failing the batch. An entry MUST NOT be skipped for its role: a gateway's stress result is stored like a mixnode's, and whether it counts towards the gateway's score is the consumer's decision, per "Stored stress-test scores feed node performance and rewarding through a defined consumer surface". Surviving rows MUST be inserted into the `nym_node_stress_testing_result` table using an insert-or-ignore semantics, so an at-least-once resend of the same testrun is deduplicated at the database. An empty result set MUST be a no-op.
 
 A measurement's identity MUST be the measurement itself - `(node_id, test_timestamp, submitter_pubkey)`, held as a UNIQUE constraint - and MUST NOT be the submitting orchestrator's `testrun_id`, which is an AUTOINCREMENT counter in that orchestrator's own database and is NOT durable: the orchestrator's storage may be wiped, restarting the counter from 1 while its on-chain ed25519 identity persists. Keying on it meant every resubmitted id collided with a stored row and was discarded silently behind a 200 response until the counter climbed back past its previous high-water mark, which takes about as long as the wiped database had been alive. `testrun_id` MUST still be stored, for tracing a row back to the orchestrator's own read surface, but carries no uniqueness guarantee. Each row MUST additionally carry an `id INTEGER PRIMARY KEY AUTOINCREMENT` as a stable store-assigned handle; AUTOINCREMENT (rather than a bare rowid alias) is required so that ids are not reused once retention pruning deletes rows, since reuse would reintroduce the same class of collision one layer up.
@@ -470,6 +487,7 @@ Because insert-or-ignore makes "accepted" and "stored" different outcomes, the r
 
 ### Requirement: The signed submission payload is a JSON-signed SignedMessage envelope
 
+r[nmv3.signed-payload]
 The submission payload SHALL be a `StressTestBatchSubmission`, a `SignedMessage<StressTestBatchSubmissionContent>` serialised as a camelCase `{ body, signature }` envelope where `signature` is the base58 ed25519 signature over the JSON serialisation of `body`. The `body` MUST carry `{ signer: ed25519 public key, timestamp, results }`, and each `results` entry MUST be a `StressTestResult { testrun_id, node_id, is_mixnode, test_timestamp, test_performance, was_reachable }`. The signed bytes MUST be the exact JSON serialisation of `body`, so byte-exact round-tripping of that JSON is required for the signature to verify.
 
 #### Scenario: The signature covers the JSON body
@@ -478,6 +496,7 @@ The submission payload SHALL be a `StressTestBatchSubmission`, a `SignedMessage<
 
 ### Requirement: Stored stress-test scores feed node performance and rewarding through a defined consumer surface
 
+r[nmv3.score-consumers]
 The stored stress-test and liveness results SHALL form the subsystem's output contract to the rest of nym-api; the detailed behaviour of each consumer is owned by its own capability, and this requirement fixes only WHICH subsystems read the results and FOR WHAT. The stored per-node stress results MUST be aggregated (average performance and a reachability flag over a configured window) into a stress-testing score; the stored per-node liveness results MUST be aggregated the same way into a separate liveness score; each score MUST feed the node performance provider, which folds them - together with routing and configuration components - into each node's detailed performance, each gated by its own `use_*_data`, `minimum_available_*_results`, and `*_score_weight` configuration flags; and in legacy mode the resulting composite performance MUST flow into rewarding and active-set selection via the node's rewarding-performance derivation.
 
 Everything this requirement describes is nym-api's OWN figure, and it is computed in legacy mode only, that is while `use_performance_contract_data` is off. With it on, nym-api MUST compute no figure of its own: the node-status refresher MUST skip the provider reads, the availability thresholds, the config score and the carry-over below, and MUST instead build the annotation map from the performance contract's verified routing figure, as "In contract mode nym-api publishes the verified routing figure as each node's performance" specifies. That map MUST replace the previous one rather than be merged into it, because the annotation cache is persisted, so a legacy map loaded from disk would otherwise go on being served after the switch is turned on. The `[performance_provider.scoring]` section MUST still be validated by the rules below and MUST have no effect while the switch is on, so that turning the switch on or off is a single change and leaves the weights in force before it untouched. In that mode rewarding and active-set selection take each node's figure from the performance contract, as "In contract mode rewarding pays the contract's figure for the sealed epoch" and "In contract mode the active set is selected by the contract's figure, and by stake alone when nothing was submitted at the epoch" specify.
@@ -566,6 +585,7 @@ The only dimension beyond the per-node rows is the declared role, and only becau
 
 ### Requirement: The subsystem's behaviour is governed by orchestrator and agent configuration surfaces with defined defaults
 
+r[nmv3.config-surfaces]
 The orchestrator SHALL be configured with the following defaults: `test_interval` 2 hours, `test_timeout` 5 minutes, `node_refresh_rate` 2 hours, `node_info_query_timeout` 10 seconds, `testrun_eviction_age` 7 days, `result_submission_interval` 15 minutes, `result_submission_batch_size` 50, `number_of_concurrent_node_queries` 32, `chain_authorisation_check_max_attempts` 10, `chain_authorisation_check_retry_delay` 1 minute, `metrics_refresh_interval` 15 seconds, `agent_liveness_window` 15 minutes, `lease_release_interval` 30 seconds, `retention_sweep_interval` 1 hour, and an HTTP bind of `0.0.0.0:8080`; plus required secrets (`agents_token`, `metrics_and_results_token`, the bip39 `mnemonic`, and the base58 ed25519 `private_key`) and required endpoints (`nym_api_endpoint`, `rpc_url`, the mixnet and network-monitors contract addresses, and `database_path`). `metrics_refresh_interval` MUST NOT exceed the deployment's Prometheus scrape interval, or sampled series go stale between scrapes. `lease_release_interval` MUST NOT exceed the shortest configured lease budget, since every lease held past its deadline is a node excluded from assignment; configuration SHALL fail rather than accept a value that cannot satisfy this.
 
 Where a knob governs a per-kind behaviour it MUST be expressible per kind, except that the two liveness kinds share one staleness interval, one lease budget and one enable flag, and that the two stress kinds share one staleness interval and one lease budget. The orchestrator MUST additionally carry, for the liveness kinds: a staleness interval (defaulting well below the stress `test_interval`, so that liveness tracks v1's cadence) of 15 minutes, a lease budget used as the in-progress `expires_at` (which MUST bound one concurrent wave, not the sum over its targets, and MUST therefore cover the slower of the two probes) of 1 minute, a wave size PER KIND - 100 for `mixnode_liveness` and 50 for `gateway_liveness`, since a wave is one concurrent batch and a gateway target costs the agent a live client session where a mixnode target costs a Noise connection - and an enable flag allowing both liveness kinds to be switched off without a code change, i.e. by configuration and a restart rather than by a build, defaulting to ON and therefore expressible as an explicit value rather than as a bare presence flag, since a flag that can only be switched on cannot be switched off by a deployment. `test_interval` and `test_timeout` are the staleness interval and lease budget of both stress kinds, so the lease MUST cover the slower of the two runs, which is the gateway one. The orchestrator MUST also carry an enable flag for each stress kind, one for `mixnode_stress` and one for `gateway_stress`, each defaulting to ON and expressible as an explicit value for the same reason.
@@ -604,6 +624,7 @@ The announced pair MUST be validated at configuration time, applying the same ru
 
 ### Requirement: Liveness is tested by two kinds of its own, and the mixnode probe is the stress probe at a low-volume profile
 
+r[nmv3.liveness-kinds]
 The subsystem SHALL support liveness testing alongside stress testing. A test kind is ONE probe against ONE role, and the kinds are `mixnode_liveness`, `gateway_liveness`, `mixnode_stress` and `gateway_stress`; "liveness" names the family of the first two and "stress" that of the last two, rather than kinds of their own. Every unit of work MUST be identified by exactly one kind, and the orchestrator MUST be the party that decides which kind a given assignment carries; an agent MUST support every kind. Where this specification says "a stress test" or "the stress profile" without naming a role, it describes `mixnode_stress`; `gateway_stress` is specified by requirements of its own.
 
 For a node reporting the mixnode role, a liveness probe SHALL be the same two-hop self-loop probe as a stress test - route `[tested_node, this_agent]`, `AckPacket`-sized mix packets, the same connectivity and bloomfilter probe sequence, the same `reuse_header` behaviour - executed under its own low-volume profile (`liveness_packets`, `liveness_target_rate`, `liveness_waiting_duration`) rather than the stress profile. The reported sent count MUST be forced to the profile's expected packet count on success, exactly as for a stress test, so a node that applies back-pressure to a liveness probe is penalised rather than flattered.
@@ -626,6 +647,7 @@ Because the probe traverses exactly one node besides the agent, a liveness score
 
 ### Requirement: Gateway liveness is one indivisible test of two phases over a single client session
 
+r[nmv3.gateway-liveness]
 A gateway liveness assignment SHALL be a single, indivisible unit of work performed by ONE agent within ONE gateway client session, comprising two phases:
 
 1. **Ingress** - the agent, acting as a gateway client, submits a `ForwardSphinx` request whose next hop is the agent's own mixnet address, and counts the packets that arrive at its mixnet listener. This exercises the client session, the bandwidth path, and the gateway's outbound forwarder (including its Noise handshake as initiator). The gateway performs NO sphinx processing on this path: the client supplies an explicit next hop and the gateway forwards the packet verbatim, so an ingress failure implicates the session or the forwarder and never the sphinx layer.
@@ -653,6 +675,7 @@ A gateway liveness run MUST produce a measurement for each phase. The score deno
 
 ### Requirement: Gateway client sessions are established over plain ws at an announced ip address
 
+r[nmv3.gateway-ws]
 The agent SHALL establish its gateway client session at `ws://<announced-ip>:<clients_ws_port>`, constructed from the address the orchestrator assigned and the gateway's announced client websocket port. It MUST ignore any announced hostname and any announced wss entry, and MUST NOT reuse a topology helper that prefers either.
 
 This is required so that the session reaches the node itself rather than an operator-owned TLS terminator or reverse proxy, and so that the probe carries no DNS or certificate dependency. A Nym node binds NO TLS listener: its clients websocket is bound unconditionally in entry mode and the announced wss port is an announcement field only, so an announced wss entry always denotes externally terminated TLS and the plain ws port is the node's own listener. Authenticity is unaffected: the registration handshake authenticates the gateway's ed25519 identity, which the orchestrator holds from the mixnet contract, so no transport-level certificate is needed to know which gateway answered.
@@ -673,6 +696,7 @@ A gateway liveness run MUST use ONE announced address for both of its phases, so
 
 ### Requirement: A liveness assignment is a wave of targets probed concurrently
 
+r[nmv3.liveness-wave]
 A liveness assignment SHALL carry a wave of targets that the agent probes CONCURRENTLY, and one wave MUST be one concurrent batch: the agent MUST NOT split a wave into sequentially-executed sub-waves. A stress assignment remains a single target.
 
 Concurrency is required so that the assignment's lease is bounded by the WORST CASE OF ONE target rather than by the sum over the wave, which is what makes a full-population sweep feasible at liveness cadence and what makes a multi-target lease safe at all.
@@ -703,6 +727,7 @@ Every result MUST be submitted as soon as its own target completes, rather than 
 
 ### Requirement: The agent's gateway client identity is derived, announced on-chain, and verified by the gateway
 
+r[nmv3.agent-gateway-identity]
 The agent SHALL obtain the ed25519 client identity it needs for a gateway client session WITHOUT any additional on-disk key material, by deriving it deterministically from its existing x25519 noise private key using a labelled key-derivation function whose output is used directly as the ed25519 seed. The derivation MUST carry a domain-separation label so that it can never collide with any other value derived from the same secret. Seeding a general-purpose random number generator with the raw private key bytes MUST NOT be used, because it provides no such separation.
 
 The identity MUST be STABLE rather than freshly generated per test, because it is announced before it is used: the agent SHALL include its base58 ed25519 identity public key in its announcement to the orchestrator, and the orchestrator SHALL record it on-chain with the agent's authorisation. A gateway SHALL grant the ephemeral unmetered monitor session ONLY to a client whose registration handshake authenticates an identity present in the on-chain authorised-agent set, and MUST NOT grant it on the basis of the connection's source IP.
@@ -733,6 +758,7 @@ The agent's client identity is permanently recognisable to a gateway. This is ac
 
 ### Requirement: nym-api ingests liveness batches on their own endpoint with their own replay state
 
+r[nmv3.api-liveness-ingest]
 nym-api SHALL accept liveness result batches on an endpoint distinct from the stress-testing batch endpoint, applying the same ordered validation (staleness window, contract membership of the signer, strict per-signer timestamp monotonicity, ed25519 signature over the JSON body) and the same `SignedMessage` envelope shape.
 
 The per-signer high-water mark used for the monotonicity check MUST be held SEPARATELY per endpoint. It MUST NOT be shared with the stress-testing endpoint, because a single orchestrator identity submits both streams and two interleaved streams validated against one high-water mark would reject each other indefinitely.
@@ -759,6 +785,7 @@ Rows MUST deduplicate at the database on `(node_id, test_timestamp, submitter_pu
 
 ### Requirement: Each test kind defines which nodes it assigns and how their results are typed
 
+r[nmv3.kind-targets]
 Each test kind SHALL declare the role a node must report to be eligible for it. `mixnode_stress` and `mixnode_liveness` MUST assign only nodes reporting the mixnode role, and `gateway_liveness` and `gateway_stress` MUST assign only nodes reporting the entry-gateway role. A dual-role node, reporting both, is therefore eligible for all four kinds, each with its own staleness; its liveness score MUST be the average over the runs of both liveness kinds, and its stress score the average over the runs of both stress kinds.
 
 A node with no description, because it has never been completely described or is no longer bonded, MUST be ineligible for every kind, as MUST a described node that reports no roles.
@@ -781,6 +808,7 @@ A node with no description, because it has never been completely described or is
 
 ### Requirement: Orchestrator state is a per-kind SQLite schema and the agent registry is in-memory only
 
+r[nmv3.orchestrator-state]
 The orchestrator SHALL persist state in a SQLite database of: `nym_node_bond`, the bonded-node registry (node id, identity key, and when the node was last seen bonded); `nym_node_description`, each node's latest complete self-description (mix port, announced address set, noise key, sphinx key and key-rotation id, the mixnode and entry-gateway role flags as the node reports them, plain client websocket port, and whether the gateway enforces zk-nyms), at most one per bonded node; a work-state table keyed `(node_id, test_kind)` holding that kind's last-tested timestamp and address rotation pointer; one results table PER KIND (`mixnode_liveness_testrun`, `gateway_liveness_testrun`, `mixnode_stress_testrun`, `gateway_stress_testrun`), each row recording the node, the address that was tested, the run's timing and error, and one column group per interface that kind exercises; a submission-watermark table with one row per kind; and `testrun_in_progress` (the in-flight dispatch lock set, keyed by `node_id` alone so that only one test of any kind runs against a node at a time, and carrying a materialised `expires_at` plus the kind it was dispatched for). It SHALL also hold `five_hop_mixnet_run`, one row per route run handed out, with its start, its expiry and when its sessions were submitted; and `five_hop_mixnet_session`, one row per session of a submitted run that produced a batch, with the gateway, the mixnet epoch its batch names, whether the discard rule keeps it, and the batch itself as it was received; `network-monitor-five-hop-liveness` specifies them.
 
 The set of kinds MUST be listed once, in a `test_kind` table keyed by the kind's name that every kind column references, so that adding a kind inserts a row rather than rebuilding each table naming one, SQLite being unable to alter a `CHECK` constraint. `gateway_stress` SHALL be added that way, by a migration that inserts its row and creates its results table and touches no other table.
@@ -847,6 +875,7 @@ Rehydrating that cache from the contract requires recovering which pair of on-ch
 
 ### Requirement: The orchestrator runs seven long-lived tasks and rehydrates its agent set from the contract at startup
 
+r[nmv3.orchestrator-tasks]
 On a successful startup the orchestrator SHALL rebuild its in-memory agent registry from the contract (all agents whose `authorised_by` equals its own address) and then spawn exactly seven long-lived tasks under a shutdown manager: an HTTP server (serves continuously); a node refresher on `node_refresh_rate` (default 2 hours, first tick immediate); a result submitter on `result_submission_interval` (default 15 minutes, first tick offset by one interval); a stale-data eviction task driving two independent timers, `lease_release_interval` (default 30 seconds) and `retention_sweep_interval` (default 1 hour); a chain-capability refresher, waking every 5 minutes (first tick immediate) to re-query the nodes whose cached on-chain standing is missing or due; a materialiser, whose first pass runs immediately and each later pass when the epoch in progress is due to end, or after a one-minute floor when the previous pass failed, the interval could not be read, or the epoch is overdue; and a scheduling-telemetry task on `metrics_refresh_interval` (default 15 seconds, first tick immediate). Submission to the performance contract, when on, runs as the last step of the materialiser's pass rather than as a task of its own. The eviction task MUST additionally run one blocking sweep before serving, to release in-progress rows left behind by a prior crash.
 
 #### Scenario: The full task set is spawned after gating
@@ -863,6 +892,7 @@ On a successful startup the orchestrator SHALL rebuild its in-memory agent regis
 
 ### Requirement: Scheduling telemetry is published per kind from the scheduler's own predicate
 
+r[nmv3.telemetry-scheduling]
 The orchestrator SHALL publish, per test kind, the number of nodes due and not in flight, the number in flight, the number in flight whose lease has already expired, how long the longest-running dispatch has been outstanding, how overdue the oldest due node is, the number of nodes it has never tested, and the number of nodes that kind can test. The due count SHALL be produced by the same eligibility predicate the assignment path uses, counted rather than limited, so it cannot report a population the assignment would not have drawn from. A kind holding nothing in flight SHALL report an outstanding age of zero, so that an idle kind is not confused with one holding a very old dispatch.
 
 The overdue figure SHALL be taken over nodes the kind has measured at least once, and nodes it has never measured SHALL be reported only as a count. A node with no result has no due time to be overdue against, and the assignment order places never-tested nodes ahead of every measured one, so folding them in would let a single newly bonded node own the head indefinitely and leave the overdue figure undefined for as long as the network keeps gaining nodes. Kept apart, the overdue figure answers whether the cadence is slipping and the count answers whether new nodes are being picked up, which are different failures with different responses.
@@ -893,6 +923,7 @@ The overdue figure SHALL be taken over nodes the kind has measured at least once
 
 ### Requirement: Utilisation is published as accumulated pending time rather than a computed ratio
 
+r[nmv3.telemetry-utilisation]
 For each kind the orchestrator SHALL maintain a monotonic counter of elapsed time during which that kind had work pending or in flight, advancing it by measured elapsed time on each telemetry tick. It SHALL NOT publish a pre-averaged utilisation ratio.
 
 #### Scenario: The counter advances only while work exists
@@ -907,6 +938,7 @@ For each kind the orchestrator SHALL maintain a monotonic counter of elapsed tim
 
 ### Requirement: The orchestrator publishes the required assignment rate rather than the configuration behind it
 
+r[nmv3.telemetry-required-rate]
 The orchestrator SHALL publish, per kind, the assignment rate required to hold that kind's cadence, computed as its testable population over its configured staleness interval over its configured wave size cap. The wave size used SHALL be the configured cap rather than an observed average, because an observed average falls below the cap exactly when a kind's queue has drained and capacity is most plentiful, which would overstate the requirement precisely when there is most slack.
 
 The orchestrator SHALL NOT publish configuration values as telemetry in their own right. A value that a consumer can read from configuration or environment is not an observation, and republishing it makes the process restate its own input.
@@ -923,6 +955,7 @@ The orchestrator SHALL NOT publish configuration values as telemetry in their ow
 
 ### Requirement: The capacity denominator counts testable nodes, with exclusions published separately
 
+r[nmv3.telemetry-capacity]
 The per-kind population SHALL count only nodes the scheduler can assign, meaning bonded, described and carrying that kind's role. The orchestrator SHALL separately publish the number of bonded nodes with no usable description, so nodes that are absent from every population remain visible.
 
 #### Scenario: An undescribed bonded node is excluded and counted
@@ -932,6 +965,7 @@ The per-kind population SHALL count only nodes the scheduler can assign, meaning
 
 ### Requirement: Agent fleet size is reported from recent activity, not from the announcement cache
 
+r[nmv3.telemetry-fleet]
 The orchestrator SHALL record, against each agent it knows, when that agent last requested work, stamping it where the request handler already resolves the caller, and SHALL publish the number of agents whose last request falls within `agent_liveness_window`. The previously published counts of known and announced agents SHALL be removed, because the agent cache is seeded from every agent ever authorised, is keyed on an announced address that changes when an agent restarts, and is never pruned, so it counts addresses ever seen rather than agents currently working.
 
 This count exists to reveal partial fleet loss, not to size the fleet. Sizing follows from required throughput against the observed request rate and uses no count, and a count cannot distinguish adding agents from invoking existing ones more often. What it uniquely shows is a loss that no throughput signal reveals, because work is pulled rather than pushed.
@@ -953,6 +987,7 @@ This count exists to reveal partial fleet loss, not to size the fleet. Sizing fo
 
 ### Requirement: A stalled telemetry task is distinguishable from an idle fleet
 
+r[nmv3.telemetry-stall]
 The orchestrator SHALL publish a monotonic count of completed telemetry ticks.
 
 #### Scenario: A stopped task is detectable
@@ -962,6 +997,7 @@ The orchestrator SHALL publish a monotonic count of completed telemetry ticks.
 
 ### Requirement: Per-kind telemetry is carried as a label rather than as one metric name per kind
 
+r[nmv3.telemetry-kind-label]
 Series that differ only by the test kind, the node role, or the outcome of one operation SHALL be published as a single metric family carrying that dimension as a label. A series that totals an operation SHALL remain distinct from the family that breaks that operation down by outcome, so that a breakdown is never aggregated together with its own total.
 
 #### Scenario: One family covers every kind
@@ -981,6 +1017,7 @@ Series that differ only by the test kind, the node role, or the outcome of one o
 
 ### Requirement: nym-api keeps a window of the performance contract's per-epoch medians
 
+r[nmv3.api-median-window]
 A nym-api with `[rewarding].enabled` SHALL keep a local window of the performance contract: for each epoch from `R - MAX_FALLBACK_LOOKBACK_EPOCHS` (24) to R, and for the current mixnet epoch X, every node's per-kind medians as `EpochPerformancePaged` returns them, together with the weights in force at X (`WeightsAt { epoch_id: X }`). R SHALL be the newest held epoch not after X in which any node has a bundle. The window MUST NOT keep the pages' scores, which are under each epoch's own weights rather than X's, and MUST hold an epoch read with no nodes as absent, so that it never counts as R.
 
 At startup the window MUST read `LastSubmittedMeasurement` and the weights at X, and, when the contract has received a submission, page the newest submission's epoch, even when X is lower because the mixnet contract cache is behind, and each earlier epoch until one at or below X holds nodes, which is R, then every epoch down to `R - 24`. Submissions go only to the current epoch, so no bundle lies above the newest submission's epoch and no epoch above it is paged. That epoch is paged even above X because X can later reach it without a new submission to trigger a re-page. No epoch below `R - 24` is ever needed, however long an outage lasted, because the contract anchors its fallback at R. When none of the 25 epochs from where the walk starts holds nodes, the load MUST fail rather than walk on toward epoch 0. When the contract has never received a submission, the window holds nothing. Every `contract_polling_interval` (default 150 seconds) the window MUST read `LastSubmittedMeasurement` and the current epoch. When the current epoch has moved on, it MUST read the weights at the new X. When the last submission differs from the one last seen, it MUST re-page every epoch from the recorded submission's epoch to the new one's: only the current epoch takes submissions, but it can move on between two polls, so each epoch that was current at some point in between may have received one. A window that has seen no submission yet MUST be loaded afresh instead. It MUST then drop every epoch below `R - 24`. A poll MUST read everything it needs before changing the window, so that a failed poll leaves it as it was. The current epoch the window holds MUST never move backwards: a poll naming an older epoch keeps the one held, so that a caller with a stale view cannot move the figures, and with them the rewards being computed, to the previous epoch. The last submission the window records MUST be the one read before the pages it triggered, so that a submission landing while they are read shows up as a change at the next poll rather than being masked.
@@ -1021,6 +1058,7 @@ The window is exact against the contract because only the current epoch is writa
 
 ### Requirement: nym-api resolves a node's contract figure with the contract's own resolution rule
 
+r[nmv3.api-contract-figure]
 The resolution of a node's source bundle for an epoch X that `performance-contract` specifies for `RewardingInputs` SHALL be one function in `nym-performance-contract-common`, called by the contract over its storage and by nym-api over its window, so that the two cannot drift. The function MUST read its inputs through lookups it calls only when the rule needs them, in the contract's order (the bundle at X, then R, then the node's newest-bundle hint, then the walk), so that a hit at X still costs the contract one read. The hint MUST NOT change the result, and nym-api, which holds no pointer, passes none.
 
 nym-api SHALL score the resolved source's medians with `Weights::score` under the window's weights at X, the score being absent when either is. A node's contract figure at X is its source epoch, the source's medians and that score, or nothing when the node has no source.
@@ -1035,6 +1073,7 @@ nym-api SHALL score the resolved source's medians with `Weights::score` under th
 
 ### Requirement: In contract mode rewarding pays the contract's figure for the sealed epoch
 
+r[nmv3.contract-rewarding]
 With the switch on, the epoch operations SHALL compute the rewards for epoch X only after X's transition has begun, whether this run sent `BeginEpochTransition` or found it begun by this nym-api after a restart, and MUST first bring X up to date in the window with one more poll, X being frozen from then on. That poll reads the contract's last submission and, only when it differs from the one the window recorded, re-pages every epoch from the recorded submission's epoch to X, normally X alone, so in the usual case, where nothing has landed since the epoch's first minutes, it costs one query. Each node of the rewarded set MUST be paid its contract figure's score at X as its rewarding `Performance`, directly: never as a routing component and never multiplied by nym-api's config score, which the contract's score already includes through its config median. A node without a score at X, whether it has no source or its source cannot be scored, MUST be paid zero. A failed read of the contract MUST fail the epoch operation, which is retried, and MUST NOT pay any node zero in place of its figure.
 
 With the switch off, the rewards are computed from nym-api's annotations at the same point, after the transition has begun.
@@ -1065,6 +1104,7 @@ With the switch off, the rewards are computed from nym-api's annotations at the 
 
 ### Requirement: In contract mode the active set is selected by the contract's figure, and by stake alone when nothing was submitted at the epoch
 
+r[nmv3.contract-active-set]
 With the switch on, the rewarded set that follows epoch X SHALL be selected with each candidate weighted by `saturation x performance^20`, where performance is the candidate's contract figure's score at X from the window as brought up to date for rewarding. Candidates are chosen as in legacy mode: bonded, described by nym-api, and declaring at least one role they can be assigned. A candidate without a score MUST be skipped. When nothing was submitted at X, that is R < X, every candidate with a score above 0 MUST be given a performance of 1, so that selection among them is by stake alone, and one warning MUST be logged. A candidate whose score is 0 MUST keep it: a node last measured completely dead stays out of the stake-weighted draw and remains available only to the sampler's uniform filler, as in normal operation.
 
 A test kind the orchestrator omits is not that fault, because R keeps advancing on the other kinds. A node measured by that kind alone keeps its last figure for 24 epochs and is then skipped, leaving the draw entirely: the sampler's uniform filler draws only from candidates that remain, so a role whose candidates are all skipped is left underfilled or empty.
@@ -1083,6 +1123,7 @@ A test kind the orchestrator omits is not that fault, because R keeps advancing 
 
 ### Requirement: nym-api serves a temporary contract-divergence route while it holds both figures
 
+r[nmv3.api-divergence-route]
 On the nym-api holding the window, the one with `[rewarding].enabled`, with the switch off, nym-api SHALL serve `GET /v3/unstable/nym-nodes/contract-divergence`, comparing, for every bonded node, N, the `performance_score` of nym-api's annotation, with C, the node's contract figure at the current epoch X. Each node MUST land in exactly one category, the first that matches: `missing` (N > 0 and C has no source), `contract_only` (no annotation and C has a score), `unscoreable` (C has a source but no score), `fallback` (C's source epoch is below X), `divergent` (|N - C| at least the threshold), and `agree`. A node that has no annotation or N = 0, and no source in C, MUST NOT be listed or counted. The threshold SHALL be a fixed 0.2, not a request parameter. `fallback` precedes `divergent` so that a stale contract figure is never reported as a measurement disagreement.
 
 The response MUST carry X, the threshold, `refreshed_at` (the oldest of the annotation cache, the describe cache and the window), and for each category a count in total and per declared role (mixnode, entry and exit, from nym-api's describe cache), a node counting under every role it declares and a node nym-api has not described counting in the total only. It MUST carry one row per node in every category except `agree`, holding: the category; nym-api's N, routing score and config score when the node has an annotation; C's source epoch, score, and liveness, stress and config medians when C has a source; the node's role in the current rewarded set, if it has one; and, on `missing` rows only, the node's version and declared roles.
@@ -1131,6 +1172,7 @@ The route MUST stay mounted in every mode. On a nym-api holding no window, with 
 
 ### Requirement: Every nym-api reads the performance contract, and only the rewarding one holds the window
 
+r[nmv3.api-contract-readers]
 Every nym-api SHALL read the performance contract, producing attested performance snapshots as `performance-attestation-provider` specifies, whatever its configuration. No setting SHALL decide whether nym-api reads the contract, and it MUST NOT be inferred from the network details carrying the address: the address is assumed present, and network details that do not carry it MUST fail startup. The window of the contract's per-epoch medians ("nym-api keeps a window of the performance contract's per-epoch medians") SHALL be held exactly when `[rewarding].enabled` is set, the only nym-api on which its readers exist: contract-mode rewarding and active-set selection and, with the switch off, the `contract-divergence` route. `[performance_provider].use_performance_contract_data`, the switch, defaulting to `false`, SHALL decide whether nym-api uses its own figure or the contract's: with it on, rewarding and active-set selection use the contract's figure on the nym-api that rewards, every nym-api publishes the contract's verified routing figure, and nym-api computes no figure of its own, as the consumer-surface requirement specifies. The switch MUST NOT require any other setting. Enabled `[performance_provider.scoring.*]` properties MUST NOT be rejected alongside the switch: they have no effect in contract mode, as the consumer-surface requirement specifies.
 
 Startup MUST depend on the mode on the nym-api holding the window. With the switch off, the window is loaded best effort: a failure to load it is logged, the window keeps retrying at its polling interval, and nothing else waits for it. With the switch on, the window MUST be loaded at startup, before the epoch operations start, and startup MUST fail when it cannot be, or when the contract has never received a submission. Contract-mode rewarding and selection have no other figure: an empty contract would pay every node zero and, since a node without a figure is skipped, leave the active set empty, whereas a contract that holds data can never become empty again, its bundles being append-only. A nym-api without `[rewarding].enabled` holds no window and MUST NOT load or check one at startup.
@@ -1167,6 +1209,7 @@ Startup MUST depend on the mode on the nym-api holding the window. With the swit
 
 ### Requirement: In contract mode nym-api publishes the verified routing figure as each node's performance
 
+r[nmv3.api-routing-figure]
 With the switch on, the node-status refresher SHALL build the annotation map from the latest settled performance snapshot (`performance-attestation-provider`): for every node in that snapshot's bond set with a committed entry, an annotation whose `performance_score` is the entry's committed score, or 0 when the entry has none, whose current role is the node's role in the current rewarded set, and which carries no chain capabilities. The topology routes publish a node's performance from `performance_score` alone, as its nearest whole percent, so in contract mode every one of them publishes the value the contract's digest committed at that snapshot's height, which nym-api verified before signing it, to that precision. A bonded node without a committed entry MUST have no annotation, and is served 0 like a node never annotated. No describe-based filter applies: whether a node is alive is the network monitor's measurement. The annotations MUST NOT carry the rewarding figure, which differs from the routing figure only after a partial measurement gap longer than the contract's 24-epoch lookback or in the minutes after a weights update, and which is on chain through `RewardingScore`.
 
 The remaining performance fields are served only by the per-node annotation and performance routes, and MAY therefore carry values the digest does not commit. The config, stress and liveness scores SHALL come from the medians of the entry's bundle that the producer holds beside that snapshot (`performance-attestation-provider`), each 0 when the kind has no median, with the stress and liveness reachability flags set exactly when their median is present. An entry from an epoch older than the one before the newest among the snapshot's entries has no medians, and its sub-scores SHALL keep their defaults. The config score's breakdown is not in the contract and SHALL be inferred from the score, since a node scores 0 unless it is described, runs nym-node and accepted the terms, and 1 only with no versions behind: a positive score SHALL mark the node described, running nym-node and having accepted the terms, and a score of 1 SHALL give 0 versions behind, the versions behind being absent otherwise; a score of 0, or no config median, SHALL leave the config score at the shape served for a node nym-api cannot describe. The config score's chain capabilities and the routing score SHALL keep their defaults. An entry without a score, a bundle the contract cannot score (no config median, or only zero-weighted kinds measured), SHALL be annotated with `performance_score` 0 and the sub-scores of its medians.
@@ -1221,6 +1264,7 @@ Each mode SHALL persist its annotations to a file of its own, so that neither mo
 
 ### Requirement: Gateway stress is the gateway liveness test under its own stress profile, one target per assignment
 
+r[nmv3.gateway-stress]
 The subsystem SHALL stress-test gateways through a kind of its own, `gateway_stress`. A gateway stress run SHALL be the test that "Gateway liveness is one indivisible test of two phases over a single client session" specifies, performed the same way in every respect: one agent, one client session established as "Gateway client sessions are established over plain ws at an announced ip address" specifies, the ingress phase followed by the egress phase, one measurement per phase (`client_ingest` and `client_delivery`) over a denominator fixed at two, and one announced address for both phases. It differs in two things only: it runs under the gateway stress profile rather than the liveness profile, and an assignment carries exactly ONE target.
 
 Each phase MUST send the profile's packet count in full, that count being the profile's rate held for its sending duration. No packet may be sent ahead of a phase's load to test connectivity or the replay bypass: a phase that returns nothing is measured as a zero, exactly as in a liveness run.
@@ -1249,6 +1293,7 @@ The two gateway kinds are therefore one sequence at two volumes, which is the re
 
 ### Requirement: A gateway phase stops sending when its send window ends and counts what arrived
 
+r[nmv3.gateway-send-window]
 Each phase of a gateway run, of either gateway kind, SHALL stop sending once its profile's send window has elapsed since the phase began sending, whether or not every packet has been handed to the gateway, and MUST do so even while a write is blocked by the gateway's back-pressure. The reported sent count MUST be the profile's expected count for the phase, so the packets the gateway did not take inside the window count as lost.
 
 A phase that stops before completing its sends, because its window ended or because sending failed part-way, MUST still wait out its straggler window and count every packet that arrived, scored against the full expected count. A run cut off by its per-target deadline MUST count the packets that had already arrived for the phase then in flight, without waiting further. In neither case may arrivals be discarded because the phase did not complete. A phase ended by its window or by a failed send MUST NOT prevent the other phase from running; a phase the deadline left no time to run reports zero.
@@ -1277,6 +1322,7 @@ A gateway that cannot take the load inside the window is not sustaining it, whic
 
 ### Requirement: Gateway stress is scheduled on the stress cadence behind its own switch
 
+r[nmv3.gateway-stress-schedule]
 `gateway_stress` SHALL use the staleness interval and the lease budget of `mixnode_stress` (`test_interval` and `test_timeout`) and a wave size of one. It SHALL be declared after `mixnode_stress`, so that equally overdue kinds resolve as the liveness kinds, then mixnode stress, then gateway stress. The orchestrator MUST carry an enable flag for gateway stress alone; while it is off the scheduler MUST NOT consider `gateway_stress`, and every other kind continues unaffected.
 
 The stress kinds share their cadence as the liveness kinds share theirs, which also keeps a dual-role node's two stress kinds at comparable sample counts when they are combined. The kind has a switch of its own because its pass mark is provisional. A newly enabled kind has never tested any node, so under the scheduler's rule it is offered on every request until each gateway has been tested once.

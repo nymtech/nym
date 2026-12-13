@@ -12,6 +12,7 @@ use nym_topology::CachedEpochRewardedSet;
 use std::collections::HashMap;
 
 impl RetainedHeight {
+    // r[impl nmv3.api-routing-figure]
     /// Contract mode's annotations, one for every bonded node with a committed entry.
     pub(crate) fn annotations(
         &self,
@@ -110,6 +111,7 @@ mod tests {
         kind_medians(Some(90), Some(80), Some(95))
     }
 
+    // r[verify nmv3.api-routing-figure]
     #[test]
     fn performance_is_the_committed_score() {
         let annotation = annotate(committed(7, 100, Some(85)), measured());
@@ -186,6 +188,7 @@ mod tests {
         assert!(!performance.liveness_score.was_reachable);
     }
 
+    // r[verify nmv3.api-routing-figure]
     #[test]
     fn an_unscoreable_entry_is_published_at_zero_with_its_medians() {
         let performance = annotate(committed(7, 100, None), measured()).detailed_performance;
@@ -195,6 +198,7 @@ mod tests {
         assert_eq!(performance.config_score.score, 0.95);
     }
 
+    // r[verify nmv3.api-routing-figure]
     #[test]
     fn only_bonded_nodes_with_a_committed_entry_are_annotated() {
         // 8 is bonded but never measured, 9 is measured but no longer bonded

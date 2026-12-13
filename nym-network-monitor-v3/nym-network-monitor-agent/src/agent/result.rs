@@ -177,6 +177,7 @@ impl ProbeMeasurements {
         Ok(())
     }
 
+    // r[impl nmv3.node-result]
     /// Projects every delivery onto the measurement it is submitted as.
     fn into_wire(self, sphinx_packet_delay: Duration) -> RunMeasurements {
         match self {
@@ -467,6 +468,7 @@ mod tests {
         );
     }
 
+    // r[verify nmv3.node-result]
     #[test]
     fn measurement_fields_survive_projection_onto_the_wire() {
         let stats = LatencyDistribution::compute(&[ms(10), ms(20)]);
@@ -499,6 +501,7 @@ mod tests {
     // each kind is seeded with its own shape, so a run that measured NOTHING is still submitted as
     // its kind with every interface present and zeroed. swapped arms would submit a stress run as
     // liveness, or a gateway run as a mixnode one
+    // r[verify nmv3.node-result]
     #[test]
     fn every_kind_is_seeded_with_its_own_shape() {
         for kind in [

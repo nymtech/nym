@@ -163,6 +163,7 @@ mod tests {
         }
     }
 
+    // r[verify nmv3.mixnode-stress-probe]
     #[test]
     fn serialised_length_is_always_16_bytes() {
         let content = TestPacketContent::new(0);

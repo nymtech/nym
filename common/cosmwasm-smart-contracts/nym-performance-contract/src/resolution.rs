@@ -5,6 +5,7 @@ use crate::constants::MAX_FALLBACK_LOOKBACK_EPOCHS;
 use crate::{EpochId, KindMedians, ResolvedMedians};
 use cosmwasm_std::StdResult;
 
+// r[impl nmv3.api-contract-figure]
 /// The medians rewarding uses for a node at `epoch_id`, reading each lookup only when needed.
 ///
 /// `last_known` is only a starting hint: it names the node's newest bundle, so the walk meets
@@ -107,6 +108,7 @@ mod tests {
         }
     }
 
+    // r[verify nmv3.api-contract-figure]
     #[test]
     fn uses_the_bundle_of_the_requested_epoch() {
         let bundles = Bundles::new([8, 10]);
@@ -116,6 +118,7 @@ mod tests {
         assert_eq!(source.medians, Bundles::medians(10));
     }
 
+    // r[verify nmv3.api-contract-figure]
     #[test]
     fn falls_back_to_the_newest_earlier_bundle_within_the_lookback() {
         let bundles = Bundles::new([8, 12]);
@@ -127,6 +130,7 @@ mod tests {
         assert_eq!(source.medians, Bundles::medians(8));
     }
 
+    // r[verify nmv3.api-contract-figure]
     #[test]
     fn does_not_reach_below_the_lookback() {
         let edge = 10 + MAX_FALLBACK_LOOKBACK_EPOCHS;

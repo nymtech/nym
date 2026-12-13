@@ -899,6 +899,7 @@ impl DescribedNodeRoles {
     }
 }
 
+// r[impl nmv3.score.storage]
 /// A row of `mixnet_epoch_config_score`: how one node was configured as one mixnet epoch began, with
 /// the subcomponents that produced the score.
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -1539,6 +1540,7 @@ mod tests {
             assert_eq!(result.test_performance, 0.5);
         }
 
+        // r[verify nmv3.gateway-liveness]
         #[test]
         fn a_gateway_run_averages_both_of_its_phases() {
             let run = liveness_run(RunMeasurements::GatewayLiveness {

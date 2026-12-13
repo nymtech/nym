@@ -98,6 +98,7 @@ impl TestedGatewayDetails {
         }
     }
 
+    // r[impl nmv3.gateway-ws]
     /// Where this gateway's client session is established.
     ///
     /// Built from the ip the MIXNET leg was assigned rather than from the announced set, which is what
@@ -190,5 +191,18 @@ mod tests {
         let node = TestedNodeDetails::from_probe_target(target("3.3.3.3:1789", &[]));
 
         assert_eq!(node.known_ips, vec![ip("3.3.3.3")]);
+    }
+
+    // the session goes to the ip the mixnet leg was assigned and the plain ws port, not to another
+    // announced address; the probe target carries no hostname or wss entry to prefer
+    // r[verify nmv3.gateway-ws]
+    #[test]
+    fn the_session_is_dialled_at_the_assigned_ip_and_the_plain_ws_port() {
+        let gateway = TestedGatewayDetails::from_probe_target(GatewayProbeTarget {
+            mixnet: target("[aaaa::1]:1789", &["1.1.1.1", "aaaa::1"]),
+            clients_ws_port: 9000,
+        });
+
+        assert_eq!(gateway.session_address(), "[aaaa::1]:9000".parse().unwrap());
     }
 }

@@ -80,6 +80,7 @@ impl StaleResultsEviction {
         Ok(released)
     }
 
+    // r[impl nmv3.score.eviction]
     /// Deletes finalised runs and five-hop mixnet runs past `testrun_eviction_age`, and aggregates,
     /// config scores and five-hop liveness values past `aggregate_retention`. Logs how many rows
     /// were affected so ops can confirm the task is doing real work (and spot unexpected spikes).
@@ -199,6 +200,7 @@ mod tests {
 
     // The point of the split: an abandoned liveness wave used to sit on its targets until a sweep
     // sized from the stress lease came round, several times its own 1 minute lease later.
+    // r[verify nmv3.eviction]
     #[tokio::test]
     async fn an_expired_liveness_lease_is_released_without_a_retention_sweep() {
         let storage = NetworkMonitorStorage::in_memory().await;

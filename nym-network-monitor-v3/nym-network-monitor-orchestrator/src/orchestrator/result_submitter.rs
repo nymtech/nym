@@ -125,6 +125,7 @@ impl<C: BatchSubmission> ResultSubmitter<C> {
         }
     }
 
+    // r[impl nmv3.batch-submission]
     /// Drain one stream: read every row of that kind's results table produced since the stream's
     /// last acknowledged batch, wrap them into a signed batch submission, POST it to that kind's
     /// endpoint, and - only on success - advance that stream's watermark.
@@ -595,6 +596,7 @@ mod tests {
         storage.get_last_submitted_testrun_id(kind).await.unwrap()
     }
 
+    // r[verify nmv3.batch-submission]
     #[tokio::test]
     async fn each_stream_submits_only_its_own_runs_and_advances_only_its_own_watermark() {
         let storage = every_stream().await;
@@ -622,6 +624,7 @@ mod tests {
         );
     }
 
+    // r[verify nmv3.batch-submission]
     /// The failing streams must not lose their rows: leaving their watermarks unmoved is what
     /// re-sends them on the next sweep. Both liveness streams share the refusing endpoint, and
     /// both stress streams, which come after them in the sweep, still drain.
@@ -669,6 +672,7 @@ mod tests {
         );
     }
 
+    // r[verify nmv3.batch-submission]
     /// An accepted run is not re-sent, which is the watermark being read as well as written.
     #[tokio::test]
     async fn a_second_sweep_resubmits_nothing() {
@@ -687,6 +691,7 @@ mod tests {
         assert_eq!(submitter.client.accepted(Endpoint::Liveness), vec![3, 4]);
     }
 
+    // r[verify nmv3.batch-submission]
     /// A gateway stress run is posted to the stress endpoint beside the mixnode ones, declaring
     /// that its node was not probed as a mixnode.
     #[tokio::test]
@@ -731,6 +736,7 @@ mod tests {
         assert_eq!(watermark(&storage, TestKind::MixnodeStress).await, Some(3));
     }
 
+    // r[verify nmv3.batch-submission]
     /// nym-api keeps one replay mark per endpoint, and two streams post to the liveness one, so
     /// every batch of a sweep must be timestamped after the previous one even across streams. The
     /// fake refuses a batch that is not, as nym-api does, so a refused one would leave a watermark

@@ -1097,6 +1097,7 @@ pub(crate) mod tests {
         assert_eq!(ingress.replayed_packets_received(), 1);
     }
 
+    // r[verify nmv3.node-agent-gate]
     // r[verify sphinx.replay-drop]
     #[tokio::test]
     async fn a_node_forwards_a_replayed_packet_from_an_authorised_network_monitor() {

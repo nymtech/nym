@@ -43,6 +43,7 @@ impl PerformanceContractWindow {
         RwLockReadGuard::try_map(self.inner.read().await, Option::as_ref).ok()
     }
 
+    // r[impl nmv3.api-median-window]
     /// One refresh with `current_epoch` as X: a full load until the window has seen a submission,
     /// else a re-page of whatever can have changed since the last one it recorded.
     pub(crate) async fn poll<C>(&self, client: &C, current_epoch: EpochId) -> anyhow::Result<()>
@@ -190,6 +191,7 @@ impl WindowData {
         self.epochs.contains_key(&self.current_epoch)
     }
 
+    // r[impl nmv3.api-contract-figure]
     /// The node's figure at the current epoch, by the contract's own resolution rule.
     pub(crate) fn figure(&self, node_id: NodeId) -> Option<ContractFigure> {
         let source = resolve_source(
@@ -213,6 +215,7 @@ impl WindowData {
         })
     }
 
+    // r[impl nmv3.contract-rewarding]
     /// The node's rewarding performance at the current epoch: its score, or zero without one.
     /// The score already includes the config median, so nothing is multiplied into it.
     pub(crate) fn rewarding_performance(&self, node_id: NodeId) -> Performance {
@@ -221,6 +224,7 @@ impl WindowData {
             .unwrap_or_default()
     }
 
+    // r[impl nmv3.contract-active-set]
     /// The node's selection performance at the current epoch: its score, or 1 for any score above
     /// zero when nothing was submitted for the current epoch; nothing without a score.
     pub(crate) fn selection_performance(&self, node_id: NodeId) -> Option<Performance> {
@@ -538,6 +542,7 @@ mod tests {
         WindowData::load(contract, current_epoch).await.unwrap()
     }
 
+    // r[verify nmv3.api-median-window]
     #[tokio::test]
     async fn a_start_after_an_outage_loads_only_what_the_rule_can_reach() {
         let contract = FakeContract::new(liveness_only());
@@ -681,6 +686,7 @@ mod tests {
         assert_eq!(figure.map(|figure| figure.source_epoch), Some(100));
     }
 
+    // r[verify nmv3.api-median-window]
     #[tokio::test]
     async fn a_new_epoch_reads_its_weights_and_drops_nothing_while_r_stays() {
         let contract = FakeContract::new(liveness_only());
@@ -745,6 +751,7 @@ mod tests {
         assert_eq!(data.figure(2).map(|figure| figure.source_epoch), Some(100));
     }
 
+    // r[verify nmv3.api-median-window]
     #[tokio::test]
     async fn a_failed_step_leaves_the_window_as_it_was() {
         let contract = FakeContract::new(liveness_only());
@@ -778,6 +785,7 @@ mod tests {
 
     // the figures below mirror the contract's own `RewardingInputs` tests, over the same bundles
 
+    // r[verify nmv3.api-contract-figure]
     #[tokio::test]
     async fn resolves_the_bundle_of_the_current_epoch() {
         let contract = FakeContract::new(liveness_only());
@@ -885,6 +893,7 @@ mod tests {
         contract
     }
 
+    // r[verify nmv3.contract-rewarding]
     #[tokio::test]
     async fn rewarding_pays_the_contract_score_as_it_is() {
         let data = data_at(&scored_at_10(), 10).await;
@@ -892,6 +901,7 @@ mod tests {
         assert_eq!(data.rewarding_performance(1), p("0.4"));
     }
 
+    // r[verify nmv3.contract-rewarding]
     #[tokio::test]
     async fn a_node_without_a_contract_score_is_paid_zero() {
         let data = data_at(&scored_at_10(), 10).await;
@@ -901,6 +911,7 @@ mod tests {
         assert!(data.rewarding_performance(4).is_zero());
     }
 
+    // r[verify nmv3.contract-active-set]
     #[tokio::test]
     async fn selection_scores_pass_through_while_the_epoch_holds_data() {
         let data = data_at(&scored_at_10(), 10).await;
@@ -909,6 +920,7 @@ mod tests {
         assert_eq!(data.selection_performance(2), Some(p("0")));
     }
 
+    // r[verify nmv3.contract-active-set]
     #[tokio::test]
     async fn a_candidate_without_a_contract_score_is_not_selected() {
         // at 11 nothing was submitted for the current epoch
@@ -920,6 +932,7 @@ mod tests {
         }
     }
 
+    // r[verify nmv3.contract-active-set]
     #[tokio::test]
     async fn without_a_submission_for_the_epoch_selection_is_by_stake_alone_but_keeps_a_zero_out() {
         let data = data_at(&scored_at_10(), 11).await;

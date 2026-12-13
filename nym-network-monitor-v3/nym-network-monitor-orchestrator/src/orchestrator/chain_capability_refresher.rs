@@ -144,6 +144,7 @@ impl<C: NodeChainQuerier> ChainCapabilityRefresher<C> {
         Ok(())
     }
 
+    // r[impl nmv3.score.standing-cache]
     /// Sweeps on startup (so a fresh cache fills without waiting a whole interval) and then every
     /// `refresh_interval`. A failed sweep is logged and left for the next one rather than killing the
     /// task, which would freeze every node's cached standing.
@@ -309,6 +310,7 @@ mod tests {
         )
     }
 
+    // r[verify nmv3.score.standing-cache]
     #[tokio::test]
     async fn refresh_stores_the_raw_balance_and_feegrant() {
         let storage = storage_with_nodes([1]).await;
@@ -337,6 +339,7 @@ mod tests {
         assert!(caps[0].is_feegrant_grantee);
     }
 
+    // r[verify nmv3.score.standing-cache]
     #[tokio::test]
     async fn only_due_nodes_are_requeried() {
         let storage = storage_with_nodes([1, 2]).await;
@@ -375,6 +378,7 @@ mod tests {
         assert_eq!(*queried.lock().unwrap(), vec![address_of(1)]);
     }
 
+    // r[verify nmv3.score.standing-cache]
     #[tokio::test]
     async fn concurrency_is_bounded() {
         let storage = storage_with_nodes(1..=6).await;
@@ -402,6 +406,7 @@ mod tests {
         assert_eq!(max_in_flight.load(Ordering::SeqCst), concurrency);
     }
 
+    // r[verify nmv3.score.standing-cache]
     #[tokio::test]
     async fn due_times_are_jittered_across_nodes() {
         let storage = storage_with_nodes(1..=10).await;

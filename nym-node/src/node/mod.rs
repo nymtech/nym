@@ -1130,6 +1130,7 @@ impl NymNode {
         Ok(())
     }
 
+    // r[impl nmv3.node-agent-gate]
     async fn known_network_monitors(&self) -> Result<Vec<AuthorisedNetworkMonitor>, NymNodeError> {
         info!("obtaining the list of known network monitors");
 

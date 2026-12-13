@@ -1785,4 +1785,21 @@ mod tests {
         map.on_ping(&id).await;
         assert!(map.inner.lock().await.streams[&id].armed);
     }
+
+    // A docs check, not a code check: the module docs must keep the reason the establishment ack
+    // lives at this layer. If this fails after a rewrite that keeps the reasoning, update the
+    // phrases; if the reasoning went, put it back.
+    // r[verify sdk.liveness-docs]
+    #[test]
+    fn architecture_doc_keeps_the_liveness_model() {
+        let doc = include_str!("ARCHITECTURE.md");
+        for phrase in [
+            "handle_final_hop",
+            "whether that client is online",
+            "actively consents by responding",
+            "through the dialer's reply SURBs",
+        ] {
+            assert!(doc.contains(phrase), "ARCHITECTURE.md lost {phrase:?}");
+        }
+    }
 }

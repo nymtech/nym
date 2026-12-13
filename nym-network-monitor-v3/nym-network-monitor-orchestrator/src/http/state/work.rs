@@ -614,6 +614,7 @@ mod assignment_tests {
     // and 4 have a fresh liveness result, which gates each out of its liveness kind but leaves it
     // never tested for its stress kind, so both stress kinds have work from the first request and
     // are passed over until the kinds declared before them have none.
+    // r[verify nmv3.gateway-stress-schedule]
     #[tokio::test]
     async fn equally_overdue_kinds_are_served_in_declaration_order() {
         let manager = manager();
@@ -683,6 +684,7 @@ mod assignment_tests {
     // A switched-off kind is not merely deprioritised but absent, and switching one off leaves the
     // others serving as before. Nodes 3 and 4 were just liveness-tested, so every kind has a node of
     // its own and each kind left on is served before the population runs out.
+    // r[verify nmv3.gateway-stress-schedule]
     #[tokio::test]
     async fn a_disabled_kind_is_never_chosen_while_the_others_still_are() {
         for (config, disabled) in [
@@ -727,6 +729,7 @@ mod assignment_tests {
 
     // A stress assignment carries one target by its type, so the schedule must lock only that one:
     // a wider wave would hold nodes no agent was sent.
+    // r[verify nmv3.gateway-stress]
     #[tokio::test]
     async fn a_gateway_stress_assignment_carries_and_locks_one_target() {
         let manager = WorkManager {
@@ -803,6 +806,7 @@ mod assignment_tests {
 
     // The in-flight row says which kind a result belongs to, so a result shaped for any other kind
     // is refused rather than filed in the wrong table, and the node stays locked.
+    // r[verify nmv3.node-result]
     #[tokio::test]
     async fn a_result_shaped_for_another_kind_is_rejected_and_stores_nothing() {
         let manager = manager();

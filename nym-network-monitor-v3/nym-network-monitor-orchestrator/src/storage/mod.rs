@@ -58,6 +58,7 @@ impl NetworkMonitorStorage {
         }
     }
 
+    // r[impl nmv3.orchestrator-state]
     /// Opens (or creates) the SQLite database at `database_path`, configures
     /// WAL journaling and incremental auto-vacuum, and runs the embedded
     /// migrations. Slow statements (>50ms) are logged at `WARN`.
@@ -110,6 +111,7 @@ impl NetworkMonitorStorage {
         self.storage_manager.submit_testrun(run, measurements).await
     }
 
+    // r[impl nmv3.eviction]
     /// Releases every in-flight lock whose lease has already expired, on the assumption that those
     /// runs will never report back, counting each kind's expiries against its own child series.
     ///
@@ -147,6 +149,8 @@ impl NetworkMonitorStorage {
             .await
     }
 
+    // r[impl nmv3.lazy-assignment]
+    // r[impl nmv3.kind-targets]
     /// Atomically selects the nodes due for one kind and marks each as having a test run in
     /// progress, leased for `schedule.lease_budget` from now. One target for a stress kind, up to
     /// `schedule.wave_size` for a liveness one.
@@ -298,6 +302,7 @@ impl NetworkMonitorStorage {
         }
     }
 
+    // r[impl nmv3.telemetry-capacity]
     /// How many nodes `kind` can test at all. The population is a property of the role, so the two
     /// kinds of each role share a count.
     pub(crate) async fn count_testable_population(&self, kind: TestKind) -> anyhow::Result<i64> {
@@ -311,6 +316,7 @@ impl NetworkMonitorStorage {
         }
     }
 
+    // r[impl nmv3.telemetry-capacity]
     /// Bonded nodes absent from every kind's population, for want of a usable description.
     pub(crate) async fn count_excluded_nodes(&self) -> anyhow::Result<i64> {
         self.storage_manager.count_excluded_nodes().await
@@ -483,6 +489,7 @@ impl NetworkMonitorStorage {
             .await
     }
 
+    // r[impl nmv3.eviction]
     /// Deletes every completed run older than `eviction_age` relative to the current time, from
     /// every kind's results table.
     ///
@@ -550,6 +557,7 @@ impl NetworkMonitorStorage {
             .await
     }
 
+    // r[impl nmv3.epoch.rebuildable-cache]
     /// Deletes every aggregate of an epoch that began longer than `retention` ago.
     pub(crate) async fn evict_old_mixnet_epoch_aggregates(
         &self,
@@ -886,6 +894,7 @@ mod tests {
 
     // The case that would otherwise read as spare capacity: nothing is assignable, but only because
     // everything due is already locked.
+    // r[verify nmv3.telemetry-scheduling]
     #[tokio::test]
     async fn a_saturated_kind_reports_no_due_work_while_holding_runs_in_flight() {
         let storage = storage_with(&[mixnode(1), mixnode(2)]).await;
@@ -918,6 +927,7 @@ mod tests {
 
     // An expired lease still holds its node, so it is counted in both places rather than deducted
     // from one: in flight says what is locked, expired says how much of that is abandoned.
+    // r[verify nmv3.telemetry-scheduling]
     #[tokio::test]
     async fn a_dispatch_past_its_lease_is_counted_both_as_in_flight_and_as_expired() {
         let storage = storage_with(&[mixnode(1)]).await;
@@ -946,6 +956,7 @@ mod tests {
 
     // A node the fleet cannot test must not flatter utilisation by being absent from the
     // denominator without being visible anywhere else.
+    // r[verify nmv3.telemetry-capacity]
     #[tokio::test]
     async fn a_bonded_node_without_a_usable_description_is_excluded_and_counted() {
         let storage = storage_with(&[
@@ -994,6 +1005,7 @@ mod tests {
 
     // The case that makes head lateness unusable if the two are folded together: the assignment
     // order puts a never-tested node at the head, and a live network always has one.
+    // r[verify nmv3.telemetry-scheduling]
     #[tokio::test]
     async fn a_never_tested_node_is_counted_without_disturbing_head_lateness() {
         let storage = storage_with(&[mixnode(1)]).await;

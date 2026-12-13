@@ -40,7 +40,7 @@ The runs show that `validate` does not fail on an uncovered requirement, and tha
 
 ### T3: The scope is a list of specs, not of code paths
 
-The scope is 7 specs. The config holds them in one group with one list of code paths: each path below. A marker in one of these paths can name an id of each spec in the group. The group holds the three core specs and `sdk-mixnet-stream` now. Task 5 adds the other three with their paths.
+The scope is 7 specs. The config holds them in one group with one list of code paths: each path below. A marker in one of these paths can name an id of each spec in the group. The group holds all 7 specs since 2026-12-10.
 
 | Spec | Code paths |
 |---|---|
@@ -48,13 +48,13 @@ The scope is 7 specs. The config holds them in one group with one list of code p
 | `client-cover-traffic` | `common/client-core/**`, `common/nymsphinx/**` |
 | `mix-node-delay` | `common/nymsphinx/**`, `common/client-core/**`, `nym-node/**`, `gateway/**`, `nym-registration-client/**` |
 | `sdk-mixnet-stream` | `sdk/rust/nym-sdk/**` |
-| `nym-network-monitor` | `nym-network-monitor-v3/**` |
-| `network-monitor-config-score` | `nym-network-monitor-v3/nym-network-monitor-orchestrator/**` |
+| `nym-network-monitor` | `nym-network-monitor-v3/**`, `nym-node/**`, `nym-api/**`, `common/cosmwasm-smart-contracts/nym-performance-contract/**` |
+| `network-monitor-config-score` | `nym-network-monitor-v3/nym-network-monitor-orchestrator/**`, `common/nym-config-score/**` |
 | `network-monitor-epoch-performance` | `nym-network-monitor-v3/nym-network-monitor-orchestrator/**` |
 
 A scope by code path loses true links. For example, if the config leaves out `nym-node/**`, Tracey reports the replay requirement and its witness as uncovered. A spec cannot leave the config while markers name its ids, because each such marker then names an unknown id and the gate fails. With these paths, all 21 core requirements keep their markers, and all their witnesses count.
 
-The Network Monitor V3 rows are from 2026-11-09. On 2026-12-10, after develop added gateway stress testing, `nym-network-monitor` had 46 requirements, and some of them describe code in `nym-api` and `nym-node`. Task 5.3 takes the paths from the code that realises each requirement, not from this table.
+The Network Monitor V3 rows changed on 2026-12-10, when task 5.3 took the paths from the code that realises each requirement. `nym-network-monitor` had 46 requirements by then, and some of them describe the ingest, rewarding and contract-mode code in `nym-api`, the agent gate in `nym-node`, and the resolution function in the performance contract. The config score formula is in `common/nym-config-score`, which nym-api and the orchestrator share.
 
 Out of the scope: `network-monitor` (15 requirements), which is the older monitor inside `nym-api`, and `sdk-service-provider-example` (11), which describes examples and docs.
 

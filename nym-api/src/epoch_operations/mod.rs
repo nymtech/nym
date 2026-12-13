@@ -62,6 +62,7 @@ impl EpochAdvancer {
         Ok(self.nyxd_client.get_current_interval().await?)
     }
 
+    // r[impl nmv3.contract-rewarding]
     /// Catches the contract window up on whatever landed for `epoch_id` since it last looked;
     /// annotations need nothing.
     async fn poll_performance_source(&self, epoch_id: EpochId) -> Result<(), RewardingError> {

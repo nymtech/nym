@@ -33,7 +33,7 @@ None. The Tracey ids that the archived specs gain are lines above the requiremen
 - `documentation/docs/lib/snippets/`: `coverage.mts` asks Tracey for the markers of each traced requirement. `records.mts` fails on a hand-written code edge to a traced requirement. This change deletes the spike `tracey.mts`.
 - `openspec/changes/add-mixnet-core-specs/edges.proposed.json`: loses its code entries.
 - `openspec/specs/sdk-mixnet-stream`, `nym-network-monitor`, `network-monitor-config-score`, `network-monitor-epoch-performance`: one id line for each requirement.
-- Rust code in `sdk/rust/nym-sdk` and `nym-network-monitor-v3`: marker comments only. No product behaviour changes.
+- Rust code in `sdk/rust/nym-sdk`, `nym-network-monitor-v3`, `nym-node`, `nym-api`, `common/nym-config-score` and the performance contract: marker comments, and small witness tests where no test checked a requirement. No product behaviour changes.
 
 ## Non-Goals
 

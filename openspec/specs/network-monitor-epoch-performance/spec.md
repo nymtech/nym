@@ -1,10 +1,11 @@
 # network-monitor-epoch-performance Specification
 
 ## Purpose
-TBD - created by archiving change network-monitor-epoch-aggregates. Update Purpose after archive.
+The per-epoch performance aggregates of the Network Monitor V3 orchestrator: for each node, epoch and test kind, the mean of the per-run scores in a window that ends at the start of the epoch. This capability covers the windows for each kind, materialisation once per epoch transition with backfill and retry, the epoch boundaries from the mixnet contract, the retention rules, and how the aggregates are stored and served over HTTP.
 ## Requirements
 ### Requirement: An epoch aggregate is the mean of per-run scores over a window anchored at the epoch's start
 
+r[nmv3.epoch.window-mean]
 For a given `(node, epoch, test kind)` the orchestrator SHALL compute the aggregate as the arithmetic mean of the scores of the completed test runs of that kind for that node whose test timestamp falls in the half-open window `[epoch_start - window, epoch_start)`. It MUST average the per-run scores rather than pooling the underlying packet counts.
 
 Anchoring at the epoch's START rather than its end is what makes the value exist before the epoch closes, which is required because a consumer reads it the moment the epoch ends and cannot wait for it to be produced. The consequence is that the value describes the window PRECEDING the epoch it is filed under, so a node that breaks at the start of an epoch still carries its previous standing through that epoch.
@@ -27,6 +28,7 @@ A run's test timestamp is the moment its result was stored. Timestamps are compa
 
 ### Requirement: Aggregation windows are configured per kind
 
+r[nmv3.epoch.window-config]
 The two liveness kinds SHALL share one aggregation window, defaulting to 6 hours, and the two stress kinds SHALL share another, defaulting to 24 hours. The orchestrator MUST apply each kind's window when computing that kind's aggregate.
 
 The defaults differ because the cadences do, by an order of magnitude. At a 15 minute liveness interval a 6 hour window holds roughly 24 runs, which is ample evidence while keeping the figure responsive to a node that has just broken. At a 2 hour stress interval the same window would hold three, so stress needs 24 hours to reach a comparable dozen. The kinds of each family share their window as they share the rest of their scheduling, which is also what keeps each family's combined figure exact.
@@ -43,6 +45,7 @@ No startup validation ties a window to its kind's cadence, deliberately. Such a 
 
 ### Requirement: Aggregates are materialised once per epoch transition and never recomputed
 
+r[nmv3.epoch.once-per-transition]
 The orchestrator SHALL compute and persist every node's aggregates at the moment an epoch begins, and MUST serve the persisted value thereafter rather than recomputing it per request. Re-running materialisation for an epoch that already has values MUST NOT duplicate or alter them.
 
 Recomputation on read would make a published value unstable: eviction eventually removes the runs behind it, and a result stored around a boundary can land after the value was first read, so the same query answered at two moments could give two answers and a value already handed to a consumer could change underneath it.
@@ -57,6 +60,7 @@ Recomputation on read would make a published value unstable: eviction eventually
 
 ### Requirement: Epochs missed while the orchestrator was down are backfilled where the data still supports it
 
+r[nmv3.epoch.backfill]
 On startup the orchestrator SHALL materialise any epoch that has begun since its last materialised epoch, provided that epoch's window is still covered by retained test runs. An epoch whose window has aged out of retention MUST be left without aggregates rather than computed from truncated data.
 
 An orchestrator that has never materialised anything MUST take the same path, materialising the epoch already in progress, whose start is known and already past. There is deliberately no separate first-deployment behaviour, so the recovery path is exercised on every deploy rather than only during an incident.
@@ -77,6 +81,7 @@ A backfilled value may differ from the one that would have been written at the t
 
 ### Requirement: Every aggregate carries the evidence behind it
 
+r[nmv3.epoch.evidence]
 Each materialised aggregate SHALL record how many runs contributed to it, and no aggregate MAY exist for a node and kind that returned no run at all, so that an absent value can never be read as a measured one.
 
 The sample count is the only ground truth about how much evidence stands behind a value, since no relationship between a window and a kind's cadence can guarantee that any particular number of runs actually arrived.
@@ -97,6 +102,7 @@ A node that was never assigned work and one whose assignments never came back bo
 
 ### Requirement: A run that failed counts as a sample rather than being excluded
 
+r[nmv3.epoch.failed-counts]
 A completed run carrying a run-level error SHALL be scored the same way as any other and MUST NOT be dropped from the aggregate.
 
 This follows the existing rule that unmeasurable must never score better than measurably broken: a node that refuses a connection is not routable, and excluding such runs would let a node that fails every probe read the same as one that was never probed.
@@ -113,6 +119,7 @@ Its score does not need forcing to zero to achieve that. An interface that sent 
 
 ### Requirement: One aggregate per node and kind, with both liveness kinds reported as one
 
+r[nmv3.epoch.one-per-kind]
 The orchestrator SHALL store exactly one aggregate per `(node, epoch, kind)`, averaging across every announced address that kind exercised for that node in the window. It SHALL report the two liveness kinds as a single liveness figure: the mean over both kinds' runs, obtained by weighting each kind's aggregate by its sample count. It SHALL report the two stress kinds the same way, as a single stress figure.
 
 Runs rotate through a node's announced addresses, so several run streams exist per node and kind. Collapsing them matches the existing stored-score semantics, and a node whose ipv6 address is broken therefore carries genuine zeros into its aggregate, which is the intended reading rather than a defect.
@@ -137,6 +144,7 @@ A dual-role node is tested by both kinds of each family, one per role. Storing t
 
 ### Requirement: Epoch boundaries are resolved from the mixnet contract
 
+r[nmv3.epoch.boundaries]
 The orchestrator SHALL determine epoch identity and timing by querying the mixnet contract, and MUST NOT derive them from local wall-clock arithmetic. When the contract cannot be reached the orchestrator MUST decline to materialise rather than materialise against a guessed boundary.
 
 The contract is the only source that cannot drift from what rewarding will use. A locally derived boundary that disagrees with the chain would file measurements under the wrong epoch, which is unrecoverable once published.
@@ -153,6 +161,7 @@ The identifier MUST be named so that it is not confused with the sphinx key rota
 
 ### Requirement: Test-run retention must exceed the longest window
 
+r[nmv3.epoch.retention]
 The orchestrator MUST reject at startup any configuration in which `testrun_eviction_age` does not exceed the longest configured aggregation window.
 
 Aggregates are computed from the stored test runs, so a window reaching further back than their retention would compute over silently truncated data and produce a plausible-looking number derived from part of the evidence.
@@ -165,6 +174,7 @@ The floor that is enforced is strict: retention greater than the longest window.
 
 ### Requirement: Aggregates are served per kind on the orchestrator's HTTP API
 
+r[nmv3.epoch.served]
 The orchestrator SHALL expose materialised aggregates over HTTP, keyed by node and epoch, with one-hop liveness and stress reported separately alongside their evidence. The one-hop liveness entry is the liveness aggregate of the node's one-hop runs and is named so because it is not scaled by five-hop liveness: `network-monitor-five-hop-liveness` serves five-hop liveness beside it as an entry of its own, and the product of the two exists only in what is submitted. The response shape MUST admit further entries without a breaking change.
 
 Liveness and stress are kept separate because the weighting that combines them into a single performance figure is deliberately not the orchestrator's concern: the performance contract applies its own weights. Each entry is a named field of its own rather than a value in a uniform map, because entries do not all share the score-and-count shape: config score, served beside them, is a decomposition of its own, and five-hop liveness is a bare value.
@@ -181,6 +191,7 @@ The runs an aggregate was computed from are served per node and kind by the orch
 
 ### Requirement: Materialised aggregates are a rebuildable cache rather than durable state
 
+r[nmv3.epoch.rebuildable-cache]
 The materialised aggregate table SHALL be treated as reconstructible. Discarding it MUST NOT prevent the orchestrator from starting, and MUST NOT require a data migration to preserve it. An aggregate SHALL be evicted once its epoch began longer ago than the aggregate retention, 30 days by default, which is independent of `testrun_eviction_age`.
 
 This keeps the property the orchestrator's storage already relies on, that its database can be discarded and rebuilt from the chain and from re-measurement. The cost of discarding it is bounded and known: aggregates are computed over a partial window until the window refills, which is up to six hours for liveness and up to a day for stress, and during that period some nodes will have no aggregate at all.
@@ -199,6 +210,7 @@ This keeps the property the orchestrator's storage already relies on, that its d
 
 ### Requirement: A failed materialisation pass is retried within the epoch
 
+r[nmv3.epoch.retry]
 When any step of a materialisation pass fails, whether materialising the aggregates, materialising the config scores, or the contract submission that follows them, the orchestrator SHALL start the next pass after the one-minute floor between looks at the chain rather than when the epoch in progress is due to end, and SHALL keep doing so until a pass completes. Each pass SHALL repeat every step. Only a pass in which every step succeeded SHALL wait for the epoch's end. A pass that skips its submission because the epoch's transition has already begun has not failed.
 
 The performance contract accepts measurements only for the epoch in progress, so a pass that waited for the epoch's end after a failure would lose that epoch's submission, even though the failure was usually transient. Repeating every step is safe because each one is idempotent: an epoch whose aggregates are stored is not recomputed, a stored config score is left as it was, and submission resumes from the contract's cursor.

@@ -149,6 +149,7 @@ pub(crate) fn build_test_sphinx_packet(
     Ok(packet)
 }
 
+// r[impl nmv3.reuse-header]
 /// Builds a [`TestPacketHeader`] that can be reused to send many packets with different
 /// payloads but the same routing header.
 ///
@@ -236,6 +237,8 @@ mod tests {
     use nym_test_utils::helpers::deterministic_rng;
     use std::net::SocketAddr;
 
+    // r[verify nmv3.reuse-header]
+    // r[verify nmv3.mixnode-stress-probe]
     #[test]
     fn creating_test_sphinx_packets() {
         let mut rng = deterministic_rng();

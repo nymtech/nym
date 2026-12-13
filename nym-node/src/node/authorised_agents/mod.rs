@@ -83,6 +83,7 @@ impl AuthorisedAgent {
     }
 }
 
+// r[impl nmv3.node-agent-gate]
 /// Owns every structure derived from the authorised-agent set and is its sole writer.
 ///
 /// Cloning is cheap: each field is a handle to shared state.
@@ -343,6 +344,7 @@ mod tests {
     // IPv4-mapped IPv6 address whenever the contract submission used that form, while the routing
     // filter (which canonicalises on both sides) accepted the packet — producing the "can't speak
     // Noise yet, falling back to TCP" warning.
+    // r[verify nmv3.node-agent-gate]
     #[tokio::test]
     async fn add_agent_stores_under_canonical_ip() {
         let view = view();
@@ -401,6 +403,7 @@ mod tests {
 
     // An IP's noise entry and routing entry must both survive until the last agent on that host is
     // revoked, since agents sharing a host are disambiguated only by port.
+    // r[verify nmv3.node-agent-gate]
     #[tokio::test]
     async fn remove_agent_keeps_the_host_until_its_last_agent_is_revoked() {
         let view = view();

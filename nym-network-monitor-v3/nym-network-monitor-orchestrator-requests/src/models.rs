@@ -90,6 +90,7 @@ pub struct WorkAssignmentRequest {
     pub x25519_noise_key: x25519::PublicKey,
 }
 
+// r[impl nmv3.liveness-kinds]
 /// What a test run measures: one probe against one role of a node, so a dual-role node is due
 /// separately for the mixnode and the gateway kind of each family.
 ///
@@ -814,11 +815,13 @@ mod tests {
         }
     }
 
+    // r[verify nmv3.authorise-agent]
     #[test]
     fn a_plain_address_of_each_family_has_distinct_families() {
         assert!(addresses("1.1.1.1:1789", "[aaaa::1]:1789").has_distinct_families());
     }
 
+    // r[verify nmv3.authorise-agent]
     #[test]
     fn swapped_or_duplicated_families_do_not() {
         assert!(!addresses("[aaaa::1]:1789", "1.1.1.1:1789").has_distinct_families());
@@ -902,6 +905,7 @@ mod tests {
 
     // The two mixnode probes carry the SAME per-target payload and differ only in tag and arity,
     // so nothing in the target itself can tell the agent which profile to apply.
+    // r[verify nmv3.liveness-kinds]
     #[test]
     fn the_tag_is_what_distinguishes_the_two_mixnode_probes() {
         let target_json = serde_json::to_string(&mixnet_target()).unwrap();

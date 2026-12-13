@@ -87,6 +87,7 @@ pub(crate) struct FiveHopLivenessConfig {
     pub(crate) decay_per_epoch: f64,
 }
 
+// r[impl nmv3.epoch.window-config]
 /// How far back each kind's aggregate reaches from the start of the epoch it is filed under.
 ///
 /// The two liveness kinds share one window, as they share the rest of their scheduling, which is also
@@ -283,6 +284,7 @@ impl Config {
         }
     }
 
+    // r[impl nmv3.gateway-stress-schedule]
     /// The schedule of every kind that is switched on, in the kinds' declaration order, which is the
     /// order the scheduler breaks ties in.
     pub(crate) fn schedules(&self) -> Vec<KindSchedule> {
@@ -400,6 +402,7 @@ impl Config {
         }
     }
 
+    // r[impl nmv3.epoch.retention]
     /// Rejects a configuration whose completed-run retention does not outlast the longest
     /// aggregation window.
     ///

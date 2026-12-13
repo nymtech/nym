@@ -43,6 +43,8 @@ pub(crate) struct Args {
     host_port: u16,
 }
 
+// r[impl nmv3.agent-one-shot]
+// r[impl nmv3.agent-auth]
 pub(crate) async fn execute(args: Args) -> anyhow::Result<()> {
     let mut shutdown_manager = ShutdownManager::build_new_default()?;
 

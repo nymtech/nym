@@ -133,6 +133,7 @@ where
         }
     }
 
+    // r[impl nmv3.epoch.boundaries]
     /// Runs until the shutdown token is cancelled, materialising each epoch as it begins.
     ///
     /// A tick that cannot read the interval does nothing and waits the floor: no step can act
@@ -220,6 +221,7 @@ where
     }
 }
 
+// r[impl nmv3.epoch.retry]
 /// How long to wait after a pass: the floor after a failure, so the epoch in progress is retried
 /// while the contract still accepts it, else until that epoch is due to end.
 fn delay_after(succeeded: bool, interval: &Interval) -> Duration {
@@ -307,6 +309,7 @@ mod tests {
 
     // waiting for the epoch's end would lose its submission, since the contract only accepts the
     // epoch in progress
+    // r[verify nmv3.epoch.retry]
     #[test]
     fn a_failed_pass_is_retried_after_the_floor_however_far_the_epochs_end() {
         let epoch_ending_in_an_hour = chain_at(now(), 0);
@@ -317,6 +320,7 @@ mod tests {
         );
     }
 
+    // r[verify nmv3.epoch.retry]
     #[test]
     fn a_completed_pass_waits_until_the_epoch_is_due_to_end() {
         let epoch_ending_in_an_hour = chain_at(now(), 0);
@@ -331,6 +335,7 @@ mod tests {
 
     // a retry repeats every step, so the aggregates step must leave what the failed pass stored as
     // it was rather than recompute it
+    // r[verify nmv3.epoch.retry]
     #[tokio::test]
     async fn a_pass_whose_config_step_fails_reports_failure_and_its_retry_leaves_the_aggregates_alone()
      {
@@ -397,5 +402,31 @@ mod tests {
             contract.batches().is_empty(),
             "a pass whose config step failed still submitted"
         );
+    }
+
+    // the mixnet double answers only the epoch status, so the interval read fails. a cancelled
+    // token lets `run()` make exactly one pass. the window holds a run, so a pass that guessed the
+    // epoch from the wall clock would store an aggregate
+    // r[verify nmv3.epoch.boundaries]
+    #[tokio::test]
+    async fn an_unreadable_interval_materialises_nothing() {
+        let storage = storage_with_node().await;
+        let contract = FakeContract::with_cursor(FIXTURE_EPOCH - 1, 0);
+        store_run(&storage, now() - EPOCH_LENGTH / 2, 10).await;
+
+        let shutdown = ShutdownToken::new();
+        shutdown.cancel();
+        let materialiser = Materialiser {
+            shutdown_token: shutdown,
+            ..config_failing_materialiser(storage.clone(), &contract)
+        };
+        materialiser.run().await;
+
+        assert_eq!(
+            storage.get_last_materialised_mixnet_epoch().await.unwrap(),
+            None,
+            "an epoch was materialised without reading the interval from the contract"
+        );
+        assert!(contract.batches().is_empty());
     }
 }

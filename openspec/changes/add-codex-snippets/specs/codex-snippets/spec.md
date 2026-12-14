@@ -365,7 +365,7 @@ The OpenSpec adapter SHALL emit one record for each requirement block, with the 
 
 ### Requirement: Each requirement block states one claim
 
-An author SHALL write each OpenSpec requirement block as one claim: one condition and the behaviour it requires. An author SHALL split a block that states more than one claim in the producer's `spec.md`, through an OpenSpec change that keeps the number on one part (`MODIFIED`) and adds the others (`ADDED`), each with the next number from the lock file. No tool SHALL split a block.
+An author SHALL write each OpenSpec requirement block as one claim: one condition and the behaviour it requires. An author SHALL split a block that states more than one claim in the producer's `spec.md`, through an OpenSpec change that keeps the number on one part (`MODIFIED`) and adds the others (`ADDED`) with no number. After the archive, the producer's id tool SHALL give each added block the next number from the lock file. No tool SHALL split a block.
 
 #### Scenario: A block with two claims is split
 

@@ -179,6 +179,21 @@ def cmd_assign() -> int:
         counters = load_lock()
         assigned = {p: 0 for p in KINDS}
 
+        # A heading that holds a malformed id is not unnumbered: refuse to
+        # stamp a second id on it.
+        malformed = []
+        for f in spec_files():
+            rel = f.relative_to(OPENSPEC.parent)
+            for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                for p, (marker, _) in KINDS.items():
+                    if line.startswith(marker) and not ID_RE[p].match(line) and TOKEN_RE.search(line[len(marker):]):
+                        malformed.append(f"{rel}:{i}: malformed id in heading; fix it by hand")
+        if malformed:
+            for e in malformed:
+                print(f"  - {e}", file=sys.stderr)
+            return 2
+
+        writes = []
         for f in spec_files():
             lines = f.read_text(encoding="utf-8").splitlines(keepends=True)
             out = []
@@ -202,9 +217,13 @@ def cmd_assign() -> int:
                 if not handled:
                     out.append(line)
             if changed:
-                f.write_text("".join(out), encoding="utf-8")
+                writes.append((f, "".join(out)))
 
+        # Reserve the numbers before any spec file changes, so a failed write
+        # leaves a gap and never a number that can be given again.
         save_lock(counters)
+        for f, text in writes:
+            f.write_text(text, encoding="utf-8")
     print(f"assigned: REQ+{assigned['REQ']}  ->  lock now REQ={counters['REQ']}")
     return 0
 

@@ -51,4 +51,4 @@ None. No existing spec covers the LP data path or the providers on it.
 - Wire compatibility: LP clients and nodes hosting providers are upgraded together, with no compatibility window. The classic mixnet path, node-to-node forwarding, the contracts and nym-api are not touched.
 - Cost to Alice: five key exchanges per SURB built and about one batch packet upstream for every six reply packets, more under loss.
 - Memory: up to about 97 KB of SURBs and 633 KB of waiting packets per tag at Bob, within his two byte caps; at Alice 96 bytes of recovery material per outstanding SURB, kept until its epoch plus the overlap.
-- Still open, listed in the design, is one housekeeping point only: whether the pending comment on nym-kcp's defaults goes in with this change.
+- Nothing is left open: the design settles each of its open questions, the comment on nym-kcp's defaults included, which went in with this change.

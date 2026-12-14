@@ -82,7 +82,7 @@ impl Segment {
 // - `snd_wnd` / `rcv_wnd`: a sender has at most `min(snd_wnd, rmt_wnd)` segments in flight, so at
 //   these defaults `snd_wnd` (32) is what caps a stream. Mainnet RTT is dominated by transmission
 //   between globally spread nodes, so even 128 segments would cap it at a couple of Mbit/s. LP
-//   intends to own the window, set both from it, and size its SURB supply from it.
+//   intends to own the window and set both from its reply SURB ceiling.
 // - there is no fast retransmit, so every loss stalls in-order delivery for at least `rx_minrto`.
 // - there is no congestion control, so a full window goes out as one burst.
 impl Default for KcpSession {

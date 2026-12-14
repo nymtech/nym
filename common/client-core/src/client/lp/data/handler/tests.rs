@@ -270,9 +270,12 @@ async fn a_reply_whose_recovery_entry_expired_on_a_tick_is_dropped() {
     let in_overlap = epoch_change + Duration::from_secs(5 * 60);
     let on_time = network.replies(&mut bob, alices_tag, b"on time".to_vec(), in_overlap);
     let late = network.replies(&mut bob, alices_tag, b"late".to_vec(), in_overlap);
-    assert_eq!(1, network.receive(on_time, in_overlap).len());
 
     let expired = epoch_change + REPLY_SURB_EPOCH_OVERLAP + Duration::from_secs(60);
+    let just_before = expired - Duration::from_secs(1);
+    client.tick(just_before);
+    assert_eq!(1, network.receive(on_time, just_before).len());
+
     client.tick(expired);
     assert!(
         network.receive(late, expired).is_empty(),

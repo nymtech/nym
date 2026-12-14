@@ -149,9 +149,11 @@ impl ReplySurbStore {
         self.held_surbs * LpReplySurb::SIZE > self.config.byte_cap
     }
 
+    /// The least recently active tag among those holding SURBs.
     fn least_recently_active_tag(&self) -> Option<AnonymousSenderTag> {
         self.tags
             .iter()
+            .filter(|(_, tag_surbs)| tag_surbs.available() > 0)
             .min_by_key(|(_, tag_surbs)| tag_surbs.last_active)
             .map(|(tag, _)| *tag)
     }
@@ -418,11 +420,11 @@ mod tests {
     fn what_is_asked_for_stops_at_the_cap() {
         let now = Instant::now();
         let mut store = store(now);
-        store.file_batch(tag(1), batch(5, 1, 1), now);
+        store.file_batch(tag(1), batch(5, 1, 2), now);
 
         let status = store.take_surb(tag(1), PER_TAG_CAP, now).unwrap().status;
-        assert_eq!(0, status.available);
-        assert_eq!(PER_TAG_CAP as u16, status.wanted);
+        assert_eq!(1, status.available);
+        assert_eq!(PER_TAG_CAP as u16 - 1, status.wanted);
     }
 
     #[test]
@@ -480,6 +482,20 @@ mod tests {
         assert!(store.tags.contains_key(&tag(1)));
         assert!(!store.tags.contains_key(&tag(2)));
         assert_eq!(7, store.held_surbs);
+    }
+
+    #[test]
+    fn a_tag_holding_nothing_is_passed_over_by_eviction() {
+        let start = Instant::now();
+        let mut store = store_with_byte_cap(10 * LpReplySurb::SIZE, start);
+        store.file_batch(tag(1), batch(5, 1, 1), start);
+        store.take_surb(tag(1), 0, start);
+        store.file_batch(tag(2), batch(5, 1, 10), start + Duration::from_secs(1));
+
+        store.file_batch(tag(3), batch(5, 1, 1), start + Duration::from_secs(2));
+        assert!(store.tags.contains_key(&tag(1)));
+        assert!(!store.tags.contains_key(&tag(2)));
+        assert_eq!(1, store.held_surbs);
     }
 
     /// The epochs `tag` holds piles for, oldest first.

@@ -370,7 +370,7 @@ An author SHALL write each OpenSpec requirement block as one claim: one conditio
 #### Scenario: A block with two claims is split
 
 - **WHEN** an author splits a requirement block that states two claims
-- **THEN** the OpenSpec change holds the block that keeps the number as `MODIFIED`, and the second claim as `ADDED` with a new number, its own title and its own scenarios
+- **THEN** the OpenSpec change holds the block that keeps the number as `MODIFIED`, and the second claim as `ADDED` with no number, its own title and its own scenarios
 
 ### Requirement: A requirement number is given once
 

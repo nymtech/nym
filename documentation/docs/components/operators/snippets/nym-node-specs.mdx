@@ -12,7 +12,7 @@ Tor community created a very helpful table called [*Good Bad ISPs*](https://comm
 
 **Operating system:** Install Ubuntu 26.04 LTS or Debian 13. Their OpenSSL 3.5 lets nginx on a gateway use [post-quantum key exchange](/operators/nodes/nym-node/configuration/post-quantum-tls). `nym-node` also runs on Ubuntu 22.04 and 24.04 and on Debian 12, without post-quantum key exchange. To move a node to a newer release, use the [operating system upgrade playbook](/operators/orchestration/ansible#upgrade-the-operating-system).
 
-**One node per server:** Run `nym-node` on a server or VM of its own. On a gateway, nginx serves the node's IP address certificate as the default site on port `80`, the HTTPS port (`8443` by default) and `9001`, so no other site on the same server can be the default there.
+**One node per server:** Run `nym-node` on a server or VM of its own. On a gateway, nginx serves the node's IP address certificate as the default site on ports `80`, `8443` and `9001`, so no other site on the same server can be the default there.
 
 <div>
   <Tabs items={[

@@ -22,8 +22,8 @@ always available and needs no feature.
 | `tcp-proxy` | TCP tunnelling over the mixnet. Implies `fs-storage` and `client-pool`. |
 | `client-pool` | Pre-warmed pool of ephemeral clients. |
 | `cli` | The `nym-proxy-server` and `nym-proxy-client` binaries. Implies `tcp-proxy`. |
-| `tls-ring` | ring as the rustls crypto provider for all TLS connections the SDK makes. See [TLS crypto provider](#tls-provider). |
-| `tls-aws-lc-rs` | aws-lc-rs as the rustls crypto provider. Off by default. If `tls-ring` is also on, the SDK uses ring. |
+| `tls-ring` | ring as the rustls crypto provider for all TLS connections the SDK makes, installed only if your application has not installed one first. See [TLS crypto provider](#tls-provider). |
+| `tls-aws-lc-rs` | aws-lc-rs as the rustls crypto provider, installed only if your application has not installed one first. Off by default. If `tls-ring` is also on, the SDK uses ring. |
 
 <Callout>
 The SQLite (`sqlx`) dependency tree comes only from on-disk storage. An ephemeral

@@ -14,5 +14,5 @@ With `default-features = false`, enable one of the two features. The SDK does no
 The SDK installs the selected provider as the process-wide rustls default only if your application has not installed one first. To use a different provider for the whole process, install it before your first call into the SDK.
 
 <Callout>
-`credentials` brings in ring whichever TLS feature you select. Its chain client is built on `tendermint-rpc`, which depends on reqwest 0.11 and rustls 0.21 with ring. A build without ring must leave `credentials` off. Without `credentials`, a client with credentials mode turned on fails to build with `Error::Unsupported`.
+`credentials` brings in ring whichever TLS feature you select. Its chain client is built on `tendermint-rpc`, which depends on reqwest 0.11 and rustls 0.21 with ring. A build without ring must leave `credentials` off. Without `credentials`, credentials mode is not supported.
 </Callout>

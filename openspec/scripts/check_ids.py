@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Enforce the requirement id rules across openspec/specs/*/spec.md.
 
-Ported from nym-vpn-client (openspec/scripts/check_ids.py), with the prefix
-NYM and requirements only. Scenarios and decisions carry no id here.
+Only requirement headings carry an id. Scenarios carry none.
 
 Model: STABLE APPEND. Each requirement heading carries a globally unique id
 `NYM-REQ-NNNNN`. Ids are assigned once from a

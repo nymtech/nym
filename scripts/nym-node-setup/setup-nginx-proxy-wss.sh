@@ -386,6 +386,12 @@ rm -f "${LANDING_PAGE}"
 # step 3: clean existing config + default site
 ###############################################################################
 echo "Cleaning existing nginx configuration"
+# nginx cannot serve a certificate without its key, and nginx -t would fail before lego on
+# every run; without the certificate file lego orders a new pair
+if [[ -s "${IP_CERT}" && ! -s "${IP_KEY}" ]]; then
+  echo "The IP address certificate has no key; moving it aside so that a new one is ordered" >&2
+  mv -f "${IP_CERT}" "${IP_CERT}.nokey"
+fi
 [[ -L "${SITES_EN}/default" ]] && unlink "${SITES_EN}/default" || true
 rm -f "${SITES_AVAIL}/default" || true
 # with a certificate the HTTPS and WSS vhosts stay enabled, so the restart before the
@@ -641,6 +647,25 @@ sys.exit(0 if json.loads(sys.argv[2]).get("wss_port") == int(sys.argv[1]) and an
     "$1" "${websockets}" "${host}" "${@:2}"
 }
 
+###############################################################################
+# step 7: HTTPS + WSS vhosts - only for the certificates that exist
+###############################################################################
+# the HTTP vhosts again: they redirect to HTTPS on 8443 once their certificate exists
+write_http_vhost nym-ip _ "${IP_WEBROOT}" true "${IP_CERT}"
+if [[ -n "${NODE_HOSTNAME}" ]]; then
+  write_http_vhost "${NODE_HOSTNAME}" "${NODE_HOSTNAME}" "${HOST_WEBROOT}" false "${HOST_CERT}"
+fi
+write_tls_vhosts
+nginx -t
+
+if [[ -s "${IP_CERT}" || -s "${HOST_CERT}" ]]; then
+  systemctl restart nginx
+else
+  echo "No certificate, HTTPS and WSS vhosts NOT enabled (HTTP only)"
+fi
+
+# after the nginx restart above, so that a failed write-back does not leave nginx on the old
+# certificate; the role reloads nginx before its write-back too
 COVERAGE_RC=0
 UNCOVERED_IPS=()
 for address in "${IP_ADDRESSES[@]}" "${CONFIG_IPS[@]}"; do
@@ -660,23 +685,6 @@ if [[ -s "${IP_CERT}" && "${MODE:-}" != "mixnode" && ${#UNCOVERED_IPS[@]} -gt 0 
       systemctl restart nym-node
     fi
   fi
-fi
-
-###############################################################################
-# step 7: HTTPS + WSS vhosts - only for the certificates that exist
-###############################################################################
-# the HTTP vhosts again: they redirect to HTTPS on 8443 once their certificate exists
-write_http_vhost nym-ip _ "${IP_WEBROOT}" true "${IP_CERT}"
-if [[ -n "${NODE_HOSTNAME}" ]]; then
-  write_http_vhost "${NODE_HOSTNAME}" "${NODE_HOSTNAME}" "${HOST_WEBROOT}" false "${HOST_CERT}"
-fi
-write_tls_vhosts
-nginx -t
-
-if [[ -s "${IP_CERT}" || -s "${HOST_CERT}" ]]; then
-  systemctl restart nginx
-else
-  echo "No certificate, HTTPS and WSS vhosts NOT enabled (HTTP only)"
 fi
 
 ###############################################################################

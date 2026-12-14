@@ -38,7 +38,7 @@ nym-bin-common = { workspace = true, features = ["models"] }
 nym-node-status-client = { path = "../nym-node-status-client" }
 nym-crypto = { workspace = true, features = ["asymmetric", "serde"] }
 nym-gateway-probe = { workspace = true, features = ["utoipa"] }
-nym-http-api-client = { workspace = true, features = ["tls-ring"] }
+nym-http-api-client = { workspace = true }
 nym-http-api-common = { workspace = true, features = ["middleware"] }
 nym-network-defaults = { workspace = true }
 nym-serde-helpers = { workspace = true }
@@ -59,7 +59,7 @@ serde_json = { workspace = true }
 serde_json_path = { workspace = true }
 strum = { workspace = true }
 strum_macros = { workspace = true }
-sqlx = { workspace = true, features = ["runtime-tokio", "time", "tls-rustls", "postgres"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "time", "tls-rustls-aws-lc-rs", "postgres"] }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
@@ -83,7 +83,7 @@ sqlx = { workspace = true, features = [
     "runtime-tokio",
     "macros",
     "migrate",
-    "tls-rustls",
+    "tls-rustls-aws-lc-rs",
     "postgres",
 ] }
 

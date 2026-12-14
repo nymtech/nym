@@ -43,8 +43,7 @@ pin-project = { workspace = true }
 # from the provisioning facade.
 nym-http-api-client = { workspace = true }
 nym-credentials-interface = { workspace = true }
-# declared directly so default features (tls-ring) stay off under aws-lc-rs
-nym-wireguard-private-metadata-client = { version = "4.0.0", path = "../common/wireguard-private-metadata/client", default-features = false }
+nym-wireguard-private-metadata-client = { workspace = true }
 nym-wireguard-private-metadata-shared = { workspace = true }
 # In-tunnel metadata client: the top-up HTTP requests are dialled through the
 # tunnel's own `TunnelConnector` (hyper) rather than the host network, so a
@@ -63,9 +62,9 @@ zeroize = { workspace = true }
 # --- table. The userspace WireGuard engine and the QUIC bridge stack live only
 # --- here, keeping the WG/QUIC dependency surface contained to this crate.
 boringtun = "0.7.1"
-quinn = "0.11"
-quinn-proto = "0.11"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+quinn = { version = "0.11", default-features = false, features = ["log", "platform-verifier", "runtime-tokio", "rustls-aws-lc-rs", "bloom"] }
+quinn-proto = { version = "0.11", default-features = false, features = ["rustls-aws-lc-rs", "log", "bloom"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs", "std"] }
 rustls-pki-types = "1"
 
 # The bridge client (cert-pinning verifier, ALPN, dialing, and now BridgeConn's
@@ -79,7 +78,6 @@ nym-bridges = { workspace=true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io-util", "net"] }
-rcgen = { version = "0.13", features = ["pem", "crypto"] }
 # Example only: demonstrate a real tonic gRPC request through the tunnel using
 # tonic-health's ready-made client (no custom proto/build.rs).
 tonic = { workspace = true, features = ["transport"] }
@@ -115,10 +113,5 @@ path = "examples/smoldvpn-config.rs"
 [[example]]
 name = "smoldvpn-topup"
 path = "examples/smoldvpn-topup.rs"
-
-[features]
-default = ["tls-ring"]
-# ring as the rustls crypto provider; turn default features off to use aws-lc-rs
-tls-ring = ["nym-http-api-client/tls-ring"]
 
 [lints]

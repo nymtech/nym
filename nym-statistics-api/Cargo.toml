@@ -22,7 +22,7 @@ clap = { workspace = true, features = ["cargo", "derive", "env", "string"] }
 serde_json.workspace = true
 sqlx = { workspace = true, features = [
     "runtime-tokio",
-    "tls-rustls",
+    "tls-rustls-aws-lc-rs",
     "postgres",
     "time",
 ] }
@@ -47,7 +47,7 @@ nym-statistics-common = { workspace = true, features = [
 ] }
 nym-task = { workspace = true }
 
-nym-http-api-client = { workspace = true, features = ["tls-ring"] }
+nym-http-api-client = { workspace = true }
 nym-validator-client = { workspace = true }
 
 [lints]

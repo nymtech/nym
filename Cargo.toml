@@ -364,9 +364,9 @@ rand_chacha = "=0.10.0"
 rand_distr = "0.6"
 rayon = "1.5.1"
 regex = "1.10.6"
-reqwest = { version = "0.13.1", default-features = false }
+reqwest = { version = "0.13.5", default-features = false }
 rs_merkle = "1.5.0"
-rustls = { version = "0.23.37", default-features = false }
+rustls = { version = "0.23.48", default-features = false }
 rustls-pki-types = "1"
 rustls-rustcrypto = "0.0.2-alpha"
 schemars = "0.8.22"
@@ -497,9 +497,7 @@ nym-gateway-requests = { version = "4.0.0", path = "common/gateway-requests" }
 nym-gateway-storage = { version = "4.0.0", path = "common/gateway-storage" }
 nym-gateway-stats-storage = { version = "4.0.0", path = "common/gateway-stats-storage" }
 nym-group-contract-common = { version = "4.0.0", path = "common/cosmwasm-smart-contracts/group-contract" }
-# aws-lc-rs is the base provider (reqwest compiles it anyway); members that want ring add `tls-ring`.
-# Never add `tls-ring` here: nym-sdk's `tls-aws-lc-rs` builds must stay free of ring.
-nym-http-api-client = { version = "4.0.0", path = "common/http-api-client", default-features = false, features = ["tunneling", "tls-aws-lc-rs"] }
+nym-http-api-client = { version = "4.0.0", path = "common/http-api-client", default-features = false, features = ["tunneling"] }
 nym-http-api-client-macro = { version = "4.0.0", path = "common/http-api-client-macro" }
 nym-http-api-common = { version = "4.0.0", path = "common/http-api-common", default-features = false }
 nym-id = { version = "4.0.0", path = "common/nym-id" }

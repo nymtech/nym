@@ -23,14 +23,14 @@ nym-config = { workspace = true }
 nym-bin-common = { workspace = true, features = ["output_format"] }
 nym-network-defaults = { workspace = true }
 nym-task = { workspace = true }
-nym-validator-client = { workspace = true, features = ["tls-ring"] }
+nym-validator-client = { workspace = true }
 nyxd-scraper-psql = { path = "../common/nyxd-scraper-psql" }
 nyxd-scraper-shared = { workspace = true }
 reqwest = { workspace = true, features = ["rustls"] }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "time"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "time"] }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["process", "rt-multi-thread"] }
@@ -49,6 +49,6 @@ anyhow = { workspace = true }
 blake3 = { workspace = true }
 glob = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres"] }
 
 [lints]

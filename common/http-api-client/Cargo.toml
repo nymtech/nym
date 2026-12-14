@@ -14,12 +14,8 @@ publish = true
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = ["tunneling", "tls-ring"]
+default = ["tunneling"]
 tunneling = []
-# rustls crypto provider for reqwest, the gateway websockets and the DoT/DoH resolver.
-# ring wins when both are enabled.
-tls-ring = ["rustls/ring", "hickory-resolver/tls-ring", "hickory-resolver/https-ring"]
-tls-aws-lc-rs = ["rustls/aws-lc-rs", "hickory-resolver/tls-aws-lc-rs", "hickory-resolver/https-aws-lc-rs"]
 network-defaults = ["nym-network-defaults/network"]
 debug-inventory = ["nym-http-api-client-macro/debug-inventory"]
 
@@ -54,8 +50,8 @@ nym-http-api-client-macro = { workspace = true }
 [target."cfg(not(target_arch = \"wasm32\"))".dependencies]
 arc-swap = { workspace = true }
 h2 = { workspace = true }
-hickory-resolver = { workspace = true, features = ["webpki-roots"] }
-rustls = { workspace = true, features = ["std", "tls12"] }
+hickory-resolver = { workspace = true, features = ["webpki-roots", "tls-aws-lc-rs", "https-aws-lc-rs"] }
+rustls = { workspace = true, features = ["std", "tls12", "aws-lc-rs"] }
 webpki-roots = { workspace = true }
 
 # for request timeout until https://github.com/seanmonstar/reqwest/issues/1135 is fixed

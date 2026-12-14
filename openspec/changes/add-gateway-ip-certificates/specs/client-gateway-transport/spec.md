@@ -62,7 +62,7 @@ When connecting, the client SHALL try the entries of the list in order and SHALL
 
 ### Requirement: The stored list keeps the two fields, and the connect list comes from the topology
 
-The native gateway store, the wasm store and the init output SHALL keep the first entry of the list in `gateway_listener` and all other entries in `fallback_listener`, separated by single spaces, with no new column and no migration. A row with one URL in `fallback_listener` MUST read as a list of two. A stored list without a `ws://` entry MUST mean that the client registered with TLS required. When the client starts, it SHALL build the connect list from the gateway's current topology entry with the current `address family`, `force_tls` and `no_hostname` settings, and MUST NOT add `ws://` entries when the stored list has none. Key refresh SHALL dial the stored list filtered and ordered by the current settings.
+The native gateway store, the wasm store and the init output SHALL keep the first entry of the list in `gateway_listener` and all other entries in `fallback_listener`, separated by single spaces, with no new column and no migration. A row with one URL in `fallback_listener` MUST read as a list of two. A stored list without a `ws://` entry MUST mean that the client registered with TLS required. When the client starts, it SHALL build the connect list from the gateway's current topology entry with the current `address family`, `force_tls` and `no_hostname` settings, and MUST NOT add `ws://` entries when the stored list has none. Key refresh SHALL build the list in the same way from the gateway's current entry in the gateway list from nym-api. When that list cannot be fetched or does not have the gateway, key refresh SHALL log a warning and dial the stored list as stored, without its `ws://` entries when TLS is required.
 
 #### Scenario: A row from before this change
 - **WHEN** a client reads a stored gateway written before this change
@@ -73,8 +73,12 @@ The native gateway store, the wasm store and the init output SHALL keep the firs
 - **THEN** the connect list starts with `wss://[2001:db8::1]:9001`, built from the topology entry
 
 #### Scenario: Key refresh after a dual-stack registration on an IPv4-only setting
-- **WHEN** a client registered under `IPv4 and IPv6` refreshes its gateway keys with `IPv4 only`
-- **THEN** it dials only the IPv4 entries of the stored list
+- **WHEN** a client registered under `IPv4 and IPv6` refreshes its gateway keys with `IPv4 only`, and nym-api lists the gateway
+- **THEN** it dials only the IPv4 entries, built from the gateway's current entry
+
+#### Scenario: Key refresh when nym-api cannot be reached
+- **WHEN** a client with a stored TLS-required list `wss://1.2.3.4:9001` refreshes its keys and the gateway list cannot be fetched
+- **THEN** it logs a warning and dials `wss://1.2.3.4:9001` from the stored list
 
 ### Requirement: A client validates the certificate on a wss connection to an IP address
 

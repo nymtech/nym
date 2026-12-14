@@ -47,7 +47,7 @@ use wasmtimer::tokio::sleep;
 
 pub mod config;
 pub mod listeners;
-pub use listeners::{listener_ip, GatewayListeners, GatewayListenersError};
+pub use listeners::GatewayListeners;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod websockets;
@@ -193,8 +193,11 @@ impl GatewayClient {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn establish_connection(&mut self) -> Result<(), GatewayClientError> {
         debug!(
-            "Attempting to establish connection to gateway at: {}",
+            "Attempting to establish connection to gateway at: {:?}",
             self.gateway_addresses
+                .entries()
+                .map(url::Url::as_str)
+                .collect::<Vec<_>>()
         );
         let (ws_stream, _) = connect_to_listeners(
             &self.gateway_addresses,

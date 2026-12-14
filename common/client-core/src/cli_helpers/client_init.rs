@@ -11,7 +11,7 @@ use crate::{
         },
         key_manager::persistence::{OnDiskKeys, Passphrase},
     },
-    init::types::{GatewaySelectionSpecification, GatewaySetup, InitResults},
+    init::types::{GatewaySelectionSpecification, GatewaySetup, InitResults, ListenerOptions},
 };
 use nym_client_core_gateways_storage::GatewayDetails;
 use nym_crypto::asymmetric::ed25519;
@@ -156,9 +156,11 @@ where
     let selection_spec = GatewaySelectionSpecification::new(
         user_chosen_gateway_id.map(|id| id.to_base58_string()),
         Some(common_args.latency_based_selection),
-        common_args.force_tls_gateway,
-        false,
-        core.debug.gateway_connection.address_family,
+        ListenerOptions {
+            address_family: core.debug.gateway_connection.address_family,
+            no_hostname: false,
+            plain_ws: !common_args.force_tls_gateway,
+        },
     );
     tracing::debug!("Gateway selection specification: {selection_spec:?}");
 

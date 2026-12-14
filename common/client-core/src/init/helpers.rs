@@ -48,7 +48,7 @@ const CONCURRENT_GATEWAYS_MEASURED: usize = 20;
 const MEASUREMENTS: usize = 3;
 const DEFAULT_NYM_API_RETRIES: usize = 3;
 
-const CONN_TIMEOUT: Duration = Duration::from_millis(1500);
+const CONN_TIMEOUT: Duration = Duration::from_secs(2);
 const PING_TIMEOUT: Duration = Duration::from_millis(1000);
 
 // The abstraction that some of these helpers use
@@ -368,7 +368,6 @@ pub(super) fn uniformly_random_gateway<R: Rng>(
 pub(super) fn get_specified_gateway(
     gateway_identity: IdentityKeyRef,
     gateways: &[RoutingNode],
-    must_use_tls: bool,
 ) -> Result<RoutingNode, ClientCoreError> {
     tracing::debug!("Requesting specified gateway: {gateway_identity}");
 
@@ -386,16 +385,10 @@ pub(super) fn get_specified_gateway(
             ClientCoreError::NoGatewayWithId(gateway_identity.to_string())
         })?;
 
-    let Some(entry_details) = gateway.entry.as_ref() else {
+    if gateway.entry.is_none() {
         return Err(ClientCoreError::UnsupportedEntry {
             id: gateway.node_id,
             identity: gateway.identity().to_string(),
-        });
-    };
-
-    if must_use_tls && entry_details.clients_wss_port.is_none() {
-        return Err(ClientCoreError::UnsupportedWssProtocol {
-            gateway: gateway_identity.to_string(),
         });
     }
 

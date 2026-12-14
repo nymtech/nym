@@ -16,15 +16,14 @@ use nym_bin_common::bin_info;
 use nym_gateway_requests::ClientRequest;
 use nym_wasm_client_core::client::base_client::storage::GatewaysDetailsStore;
 use nym_wasm_client_core::client::{
-    base_client::{
-        BaseClientBuilder, ClientInput, ClientOutput, ClientState, GatewayListenerRules,
-    },
+    base_client::{BaseClientBuilder, ClientInput, ClientOutput, ClientState},
     inbound_messages::InputMessage,
 };
 use nym_wasm_client_core::config::r#override::DebugWasmOverride;
 use nym_wasm_client_core::helpers::{
     add_gateway, generate_new_client_keys, parse_recipient, parse_sender_tag,
 };
+use nym_wasm_client_core::init::types::ListenerOptions;
 use nym_wasm_client_core::nym_task::connections::TransmissionLane;
 use nym_wasm_client_core::nym_task::ShutdownTracker;
 use nym_wasm_client_core::storage::core_client_traits::FullWasmClientStorage;
@@ -189,12 +188,14 @@ impl NymClientBuilder {
         #[cfg(debug_assertions)]
         console_log!("Config: {:#?}", self.config);
 
+        let listener_options = ListenerOptions {
+            address_family: self.config.base.debug.gateway_connection.address_family,
+            no_hostname: false,
+            plain_ws: !self.force_tls,
+        };
         let base_builder =
             BaseClientBuilder::<QueryReqwestRpcNyxdClient, _>::new(self.config.base, storage, None)
-                .with_gateway_listener_rules(GatewayListenerRules {
-                    force_tls: self.force_tls,
-                    no_hostname: false,
-                });
+                .with_listener_options(listener_options);
 
         // if let Some(topology_provider) = maybe_topology_provider {
         //     base_builder = base_builder.with_topology_provider(topology_provider);

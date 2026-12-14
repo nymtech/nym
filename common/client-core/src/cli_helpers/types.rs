@@ -17,7 +17,6 @@ pub struct GatewayInfo {
     pub typ: String,
     pub endpoint: Option<Url>,
     /// The other listeners, in the order the client dials them.
-    #[serde(default)]
     pub fallback_endpoints: Vec<Url>,
 }
 

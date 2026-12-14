@@ -180,32 +180,48 @@ impl MessageReconstructor {
         Default::default()
     }
 
-    /// Given fully received set of given `id`, if it has any post-linked sets, recursively
-    /// checks if all of them were also fully received.
+    /// Given fully received set of given `id`, if it has any post-linked sets, checks if all of
+    /// them were also fully received and each links back to the set after it.
     fn check_front_chain(&self, id: i32) -> bool {
         // we know that set with `id` was fully_received (otherwise this method wouldn't have been called)
         // and hence the buffer has all of its fields properly set
         debug_assert!(self.is_set_fully_received(id));
 
-        if let Some(previous_id) = self.previous_linked_set_id(id) {
-            self.is_set_fully_received(previous_id) && self.check_front_chain(previous_id)
-        } else {
-            true
+        let mut id = id;
+        // a chain that does not end within the sets held loops back on itself
+        for _ in 0..self.reconstructed_sets.len() {
+            let Some(previous_id) = self.previous_linked_set_id(id) else {
+                return true;
+            };
+            if !self.is_set_fully_received(previous_id)
+                || self.next_linked_set_id(previous_id) != Some(id)
+            {
+                return false;
+            }
+            id = previous_id;
         }
+        false
     }
 
-    /// Given fully received set of given `id`, if it has any pre-linked sets, recursively
-    /// checks if all of them were also fully received.
+    /// Given fully received set of given `id`, if it has any pre-linked sets, checks if all of
+    /// them were also fully received.
     fn check_back_chain(&self, id: i32) -> bool {
         // we know that set with `id` was fully_received (otherwise this method wouldn't have been called)
         // and hence the buffer has all of its fields properly set
         debug_assert!(self.is_set_fully_received(id));
 
-        if let Some(next_id) = self.next_linked_set_id(id) {
-            self.is_set_fully_received(next_id) && self.check_back_chain(next_id)
-        } else {
-            true
+        let mut id = id;
+        // a chain that does not end within the sets held loops back on itself
+        for _ in 0..self.reconstructed_sets.len() {
+            let Some(next_id) = self.next_linked_set_id(id) else {
+                return true;
+            };
+            if !self.is_set_fully_received(next_id) {
+                return false;
+            }
+            id = next_id;
         }
+        false
     }
 
     /// Check if set of given `id` is present in the `MessageReconstructor`, and if so,
@@ -300,6 +316,13 @@ impl MessageReconstructor {
             .reconstructed_sets
             .entry(set_id)
             .or_insert_with(|| ReconstructionBuffer::new(set_len));
+        if buf.fragments.len() != set_len as usize {
+            debug!(
+                "dropping a fragment of set {set_id}: it gives the set {set_len} fragments, the set has {}",
+                buf.fragments.len()
+            );
+            return None;
+        }
 
         buf.insert_fragment(fragment);
         if self.is_message_fully_received(set_id) {
@@ -547,7 +570,7 @@ mod message_reconstructor {
     use std::time::Instant;
 
     use super::*;
-    use crate::fragment::unlinked_fragment_payload_max_len;
+    use crate::fragment::{linked_fragment_payload_max_len, unlinked_fragment_payload_max_len};
     use crate::set::{max_one_way_linked_set_payload_length, two_way_linked_set_payload_length};
     use rand::Rng;
 
@@ -1444,6 +1467,127 @@ mod message_reconstructor {
                 .is_err()
         );
         assert_eq!(reconstructor_with_data, reconstructor_clone);
+    }
+
+    #[test]
+    fn a_fragment_giving_its_set_another_size_is_dropped() {
+        let mut reconstructor = MessageReconstructor::default();
+        let full = unlinked_fragment_payload_max_len(AVAILABLE_PLAINTEXT_SIZE);
+        let set_id = 42;
+        let fragment = |payload: &[u8], total, current| {
+            Fragment::try_new(
+                payload,
+                set_id,
+                total,
+                current,
+                None,
+                None,
+                AVAILABLE_PLAINTEXT_SIZE,
+            )
+            .unwrap()
+        };
+
+        assert!(
+            reconstructor
+                .insert_new_fragment(fragment(&vec![1; full], 2, 1))
+                .is_none()
+        );
+        assert!(
+            reconstructor
+                .insert_new_fragment(fragment(&[2; 10], u8::MAX, u8::MAX))
+                .is_none()
+        );
+
+        let (message, set_ids) = reconstructor
+            .insert_new_fragment(fragment(&[3; 10], 2, 2))
+            .unwrap();
+        assert_eq!([vec![1; full], vec![3; 10]].concat(), message);
+        assert_eq!(vec![set_id], set_ids);
+    }
+
+    #[test]
+    fn sets_linked_in_a_loop_never_complete() {
+        let mut reconstructor = MessageReconstructor::default();
+        // a full set whose first fragment names `previous` and whose last names `next`
+        let linked_set = |id, previous, next| {
+            (1..=u8::MAX).map(move |current| {
+                let (payload_len, previous, next) = match current {
+                    1 => (
+                        linked_fragment_payload_max_len(AVAILABLE_PLAINTEXT_SIZE),
+                        Some(previous),
+                        None,
+                    ),
+                    u8::MAX => (
+                        linked_fragment_payload_max_len(AVAILABLE_PLAINTEXT_SIZE),
+                        None,
+                        Some(next),
+                    ),
+                    _ => (
+                        unlinked_fragment_payload_max_len(AVAILABLE_PLAINTEXT_SIZE),
+                        None,
+                        None,
+                    ),
+                };
+                Fragment::try_new(
+                    &vec![0; payload_len],
+                    id,
+                    u8::MAX,
+                    current,
+                    previous,
+                    next,
+                    AVAILABLE_PLAINTEXT_SIZE,
+                )
+                .unwrap()
+            })
+        };
+
+        for fragment in linked_set(1, 2, 2).chain(linked_set(2, 1, 1)) {
+            assert!(reconstructor.insert_new_fragment(fragment).is_none());
+        }
+
+        // an honest message still completes
+        let message = vec![42u8; 100];
+        let fragment = crate::split_into_sets(&mut rand::rng(), &message, AVAILABLE_PLAINTEXT_SIZE)
+            .remove(0)
+            .remove(0);
+        assert_eq!(
+            message,
+            reconstructor.insert_new_fragment(fragment).unwrap().0
+        );
+    }
+
+    #[test]
+    fn a_set_whose_previous_set_does_not_link_back_never_completes() {
+        let mut reconstructor = MessageReconstructor::default();
+        let message =
+            vec![42u8; max_one_way_linked_set_payload_length(AVAILABLE_PLAINTEXT_SIZE) + 10];
+        let mut sets = crate::split_into_sets(&mut rand::rng(), &message, AVAILABLE_PLAINTEXT_SIZE);
+        let second_set = sets.pop().unwrap();
+        let first_set = sets.pop().unwrap();
+        let first_set_id = first_set[0].id();
+
+        for fragment in first_set {
+            assert!(reconstructor.insert_new_fragment(fragment).is_none());
+        }
+        // a set of its own naming the first set as its previous one, which links to another
+        let claimant = Fragment::try_new(
+            &[1; 10],
+            7,
+            1,
+            1,
+            Some(first_set_id),
+            None,
+            AVAILABLE_PLAINTEXT_SIZE,
+        )
+        .unwrap();
+        assert!(reconstructor.insert_new_fragment(claimant).is_none());
+
+        // the message the first set belongs to still completes
+        let mut reconstructed = None;
+        for fragment in second_set {
+            reconstructed = reconstructor.insert_new_fragment(fragment);
+        }
+        assert_eq!(message, reconstructed.unwrap().0);
     }
 }
 

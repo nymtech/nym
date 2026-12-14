@@ -464,13 +464,13 @@ fn fixture_key_shapes_match_their_names() -> Result<()> {
     Ok(())
 }
 
-/// Provers from before the coin-index binding send no relation for it; the verifier must keep accepting them until every prover does.
+/// A payment without the coin-index relation is no longer accepted, whatever the key shape.
 #[test]
-fn honest_legacy_payment_verifies_in_all_key_shapes() -> Result<()> {
+fn legacy_payment_without_coin_index_relation_is_rejected_in_all_key_shapes() -> Result<()> {
     for shape in KEY_SHAPES {
         let fx = issue_wallet(shape, MIXNET_EXIT)?;
         let legacy = forge_unbound_coin_index(&fx, 0, 0, CoinIndexRelation::Omitted);
-        assert!(verify(&fx, &legacy).is_ok(), "{shape:?}");
+        assert!(verify(&fx, &legacy).is_err(), "{shape:?}");
     }
     Ok(())
 }
@@ -529,14 +529,13 @@ fn claimed_index_is_bound_once_the_relation_is_proven() -> Result<()> {
     Ok(())
 }
 
-/// Flips to is_err() once responses_r_k is pinned. The relation is absent from every pre-fix proof,
-/// so until then this forgery is indistinguishable from an honest legacy payment.
+/// Omitting the relation no longer lets a signed index float free of the serial's index.
 #[test]
-fn unbound_coin_index_is_still_accepted_without_the_relation() -> Result<()> {
+fn omitted_coin_index_relation_is_rejected() -> Result<()> {
     let fx = issue_wallet(KeyShape::Mainnet4Beta, MIXNET_EXIT)?;
     let forged = forge_unbound_coin_index(&fx, UNSIGNED_INDEX, 0, CoinIndexRelation::Omitted);
     assert!(!forged.proves_coin_index_binding());
-    assert!(verify(&fx, &forged).is_ok());
+    assert!(verify(&fx, &forged).is_err());
     Ok(())
 }
 

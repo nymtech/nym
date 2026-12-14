@@ -1538,6 +1538,28 @@ pub struct AddressState {
     pub total: usize,
 }
 
+/// The kind of address a client is using, without any host name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressKind {
+    /// The first base url, not fronted.
+    Primary,
+    /// A front.
+    Fronted,
+    /// Any other base url, not fronted.
+    Alternative,
+}
+
+impl AddressState {
+    /// What kind of address the next request goes to.
+    pub fn kind(&self) -> AddressKind {
+        match (self.fronted, self.host) {
+            (true, _) => AddressKind::Fronted,
+            (false, 0) => AddressKind::Primary,
+            (false, _) => AddressKind::Alternative,
+        }
+    }
+}
+
 /// The address a request is sent to: a base url and, when it is fronted, the front.
 pub(crate) struct Target<'a> {
     host: usize,

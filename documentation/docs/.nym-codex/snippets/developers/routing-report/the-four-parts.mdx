@@ -1,0 +1,8 @@
+## The four parts of a Routing Report [#the-four-parts]
+
+| Part | What it shows | Browser or WebView | Node.js |
+|---|---|---|---|
+| 1. Outbound flows | Each destination the app contacts, marked mixnet or clearnet, with a reason for each clearnet flow | A list from your code and the browser's network panel | A list from your code and the [bypass check](snippet:nym/developers/routing-report/node-bypass-check) |
+| 2. Source IP | The address that one echo service sees through the mixnet and without it | [Proving the tunnel carried the request](snippet:nym/developers/browser-routing/proving-the-tunnel-carried-the-request) | The [source IP check](snippet:nym/developers/routing-report/source-ip-check), with the native `fetch` for the direct path |
+| 3. Bypass check | The check that catches, or stops, a request that goes around the mixnet | Detection with a [leak guard](snippet:nym/developers/browser-routing/detecting-direct-requests), and enforcement with [Content Security Policy](snippet:nym/developers/browser-routing/enforcing-with-content-security-policy) | Detection only, with the [`net.client.socket` diagnostics channel](snippet:nym/developers/routing-report/node-bypass-check) |
+| 4. Latency | The time of each flow through the mixnet and without it | `performance.now()` around each call | `performance.now()` around each call |

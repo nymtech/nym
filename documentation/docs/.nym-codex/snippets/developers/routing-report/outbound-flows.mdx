@@ -1,0 +1,12 @@
+## Part 1: outbound flows [#outbound-flows]
+
+List each destination that the app contacts, and mark each one mixnet or clearnet. Include the requests that libraries make for you: RPC calls, API calls, price feeds, analytics, and the requests of wallet connectors and other SDKs. [What cannot be routed from a web runtime](snippet:nym/developers/browser-routing/what-cannot-be-routed-from-a-web-runtime) lists the browser sources that your code does not control.
+
+Two clearnet flows belong to the tunnel itself, and every report has them:
+
+| Flow | Destination on mainnet | Why it stays on the clearnet |
+|---|---|---|
+| Network topology and exit discovery | The nym-api, `https://validator.nymtech.net` | The client needs the topology before it can send a packet into the mixnet. See [The nym-api bootstrap is policed](snippet:nym/developers/browser-routing/the-nym-api-bootstrap-is-policed). |
+| Gateway connection | The entry gateway, over a WebSocket: `wss://`, usually on port 9001 (each gateway announces its port) | This connection carries the mixnet packets. The gateway sees your IP address, but not the destinations of your requests. |
+
+For each other clearnet flow, give the reason. For example, the destination port is not allowed by the [exit policy](snippet:nym/developers/exit-security/check-your-destination-is-reachable), or the flow is a direct baseline for the [latency](snippet:nym/developers/routing-report/latency) measurement.

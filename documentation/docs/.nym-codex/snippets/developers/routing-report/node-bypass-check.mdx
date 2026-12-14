@@ -1,0 +1,49 @@
+## Part 3 in Node.js: the bypass check [#node-bypass-check]
+
+Node.js publishes each new TCP client socket on the built-in [`net.client.socket` diagnostics channel](https://nodejs.org/api/diagnostics_channel.html#built-in-channels). The native `fetch`, `WebSocket`, `node:http` and `node:https` all open their sockets through `node:net`, so one subscriber sees the connections of all four. This needs Node.js 22.17.0 or later in the 22.x line, or 24.2.0 or later in the 24.x line. Earlier releases publish only sockets from `net.connect()`, so the check misses `node:https` connections and can print PASS for a bypass. The check exits before it subscribes on an earlier release. `mixFetch` opens no socket for a request: the request travels inside the tunnel's gateway connection.
+
+The check records each connection attempt and the phase in which the socket opened. It records the attempt, not the completed connection, so it also sees a request to a host that refuses or drops the connection. During tunnel setup, the process connects to the nym-api and to the entry gateway. After setup, a connection to any other host is a request that went around the mixnet. Subscribe before the first `setupMixTunnel()` call.
+
+```js
+import dc from 'node:diagnostics_channel';
+import { setupMixTunnel } from '@nymproject/mix-fetch';
+
+const [major, minor] = process.versions.node.split('.').map(Number);
+const supported = major === 22 ? minor >= 17 : major === 24 ? minor >= 2 : major >= 25;
+if (!supported) {
+  console.error(`Node.js ${process.versions.node} does not publish every socket on net.client.socket. Use 22.17.0+ or 24.2.0+.`);
+  process.exit(2);
+}
+
+const connections = [];
+let phase = 'setup';
+
+const onSocket = ({ socket }) => {
+  const openedIn = phase;
+  let host;
+  let recorded = false;
+  // `lookup` gives the host name. It does not fire when the URL holds an IP address.
+  socket.once('lookup', (_error, _address, _family, name) => { host = name; });
+  // One attempt per address family can fire for one socket. Record the first.
+  socket.on('connectionAttempt', (ip, port) => {
+    if (recorded) return;
+    recorded = true;
+    connections.push({ phase: openedIn, host: host ?? ip, port });
+  });
+};
+dc.subscribe('net.client.socket', onSocket);
+
+await setupMixTunnel();
+phase = 'app';
+
+// ... run the app's flows here ...
+
+dc.unsubscribe('net.client.socket', onSocket);
+const tunnelHosts = new Set(connections.filter((c) => c.phase === 'setup').map((c) => c.host));
+const bypassHosts = new Set(connections.filter((c) => c.phase === 'app' && !tunnelHosts.has(c.host)).map((c) => c.host));
+console.log('tunnel hosts:', [...tunnelHosts].join(', '));
+console.log(bypassHosts.size === 0 ? 'PASS' : `FAIL, direct connections to ${[...bypassHosts].join(', ')}`);
+process.exit(bypassHosts.size === 0 ? 0 : 1);
+```
+
+See [Phases of the Node.js bypass check](snippet:nym/developers/routing-report/node-bypass-check-phases) and [Limits of the Node.js bypass check](snippet:nym/developers/routing-report/node-bypass-check-limits).

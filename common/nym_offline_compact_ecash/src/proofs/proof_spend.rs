@@ -325,15 +325,14 @@ impl SpendProof {
         }
 
         // every per-coin vector must have exactly spend_value entries: a shorter one silently truncates
-        // its relation out of the recomputed challenge. responses_r_k may still be empty because
-        // provers only recently started sending it; once they all do, it must be full-length as well.
+        // its relation out of the recomputed challenge
         let n = spend_value as usize;
         if n == 0
             || self.responses_l.len() != n
             || self.responses_o_a.len() != n
             || self.responses_mu.len() != n
             || self.responses_o_mu.len() != n
-            || !(self.responses_r_k.is_empty() || self.responses_r_k.len() == n)
+            || self.responses_r_k.len() != n
             || instance.aa.len() != n
             || instance.ss.len() != n
             || instance.tt.len() != n

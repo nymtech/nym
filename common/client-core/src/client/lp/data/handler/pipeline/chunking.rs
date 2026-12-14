@@ -4,9 +4,10 @@
 //! The chunking stage of the LP data plane, in both directions: a message is padded to whole
 //! fragments and split on the way out, and reassembled and unpadded on the way in.
 //!
-//! A temporary step that is due to be replaced. This is the one place on the LP path that knows
-//! the fragment header and the padding; everything else asks [`single_chunk_capacity`]. A client
-//! and a service provider share it, so the two cannot drift apart.
+//! A temporary step that is due to be replaced. This is the one place on the LP path that splits,
+//! pads and reassembles, and everything else asks [`single_chunk_capacity`] for sizes; the forward
+//! routing security still reads each chunk as a fragment, for its route seed and monitoring. A
+//! client and a service provider share it, so the two cannot drift apart.
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
@@ -58,7 +59,7 @@ pub(crate) fn split<R: Rng>(rng: &mut R, mut message: Vec<u8>, chunk_size: usize
 ///
 /// `Ok(None)` means the message is still missing chunks. Whichever caller supplies the last one
 /// is the one handed the result, which is what lets several workers share one reconstructor.
-pub fn reassemble(
+pub(crate) fn reassemble(
     reconstructor: &Mutex<MessageReconstructor>,
     chunk: &[u8],
 ) -> Result<Option<Vec<u8>>, LpDataHandlerError> {

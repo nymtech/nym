@@ -112,8 +112,8 @@ impl ReplySurbSupply {
             .record_data_sent(now)
     }
 
-    /// Closes the conversation with `recipient`: nothing more is issued to it, and replies on the
-    /// SURBs Bob still holds are dropped, until Alice next sends data to it.
+    /// Closes the conversation with `recipient`: nothing more is issued to it until Alice next sends
+    /// data to it.
     pub fn close_conversation(&self, recipient: Recipient) {
         if let Some(conversation) = self.conversations.get(&recipient) {
             conversation.close();

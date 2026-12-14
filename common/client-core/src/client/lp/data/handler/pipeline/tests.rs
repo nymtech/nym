@@ -29,11 +29,15 @@ use super::outbound::LpDestination;
 use super::routing_security::SphinxPacketKind;
 use crate::client::lp::constants::REPLY_SURB_BYTE_CAP;
 use crate::client::lp::data::handler::messages::ClientMessage;
-use crate::client::lp::data::handler::test_network::{BATCH_KEY_ROTATION, TestNetwork};
+use crate::client::lp::data::handler::test_network::{
+    BATCH_KEY_ROTATION, KEY_ROTATION, TestNetwork,
+};
 use crate::client::lp::message::LpMessage;
 use crate::client::lp::reply_surbs::ReplySurbStatus;
 use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
-use crate::client::lp::reply_surbs::test_helpers::{BATCH_SIZE, batch, supply_without_pushes, tag};
+use crate::client::lp::reply_surbs::test_helpers::{
+    BATCH_SIZE, KNOWN_EPOCH, batch, supply_without_pushes, tag,
+};
 
 #[test]
 fn a_message_survives_the_whole_client_path() {
@@ -157,6 +161,24 @@ fn a_batch_of_the_reported_size_is_one_chunk_and_one_surb_more_makes_two() {
 
     assert_eq!(1, chunks(batch_message(batch_size)));
     assert_eq!(2, chunks(batch_message(batch_size + 1)));
+}
+
+/// A batch names the epoch and key rotation of the topology its SURBs were built against.
+#[test]
+fn a_built_batch_names_the_epoch_and_rotation_of_its_topology() {
+    let network = TestNetwork::new();
+    let mut alice = network.outbound();
+    let now = Instant::now();
+
+    let mut supply = supply_without_pushes(now);
+    supply.record_data_sent(network.recipient, now);
+    let order = supply.issue_batches(now).remove(0);
+
+    let batch = alice.build_surb_batch(&order).unwrap();
+    assert_eq!(
+        (KNOWN_EPOCH, KEY_ROTATION),
+        (batch.epoch_id, batch.key_rotation_id)
+    );
 }
 
 /// The values Alice's supply runs with at the standard MTU, computed as the client computes them

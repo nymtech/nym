@@ -10,7 +10,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// How long a tag's previous pile stays usable after its first newer-epoch batch: the sender's
-/// epoch top-up arrives within this of its switch.
+/// epoch top-up arrives within this of its switch. With the top-up's delay and two transits it
+/// has to fit within the overlap and the minute the sender keeps recovering old-epoch replies.
 pub(super) const NEWER_EPOCH_CUTOFF: Duration = Duration::from_secs(5 * 60);
 
 /// One sender tag's SURBs: the newest epoch's pile, and the epoch before it as a fallback.

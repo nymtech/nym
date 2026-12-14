@@ -94,8 +94,8 @@ The status Bob writes with each taken SURB (see `lp-reply-surbs`) SHALL report `
 - **THEN** the status reports `available` 10 and `wanted` 96
 
 #### Scenario: What he asks for stops at his cap
-- **WHEN** Bob holds nothing for a tag, 264 packets are waiting and his per-tag cap is 264
-- **THEN** the status reports `wanted` 264
+- **WHEN** Bob holds 1 SURB for a tag after the take, 264 packets are waiting and his per-tag cap is 264
+- **THEN** the status reports `available` 1 and `wanted` 263
 
 #### Scenario: A pile past its cutoff is not reported
 - **WHEN** a tag's old pile is past the cutoff and its new pile holds 12
@@ -135,7 +135,7 @@ Bob SHALL hold at most his per-tag cap of SURBs for one tag: 264 by default. SUR
 
 ### Requirement: The store's piles and the holding queues each have a byte cap
 
-A store SHALL have a byte cap over the SURBs in its piles, and the holding queues of a routing security stage SHALL have a byte cap of their own over the packets waiting in them. Whoever builds each passes its cap in: 512 MiB for each embedded service provider and 64 MiB for a client, the same values for both caps. When the store is over its cap, the whole pile of the least recently active tag MUST be evicted. When the queues are over their cap, waiting packets MUST be dropped from the tag holding the most.
+A store SHALL have a byte cap over the SURBs in its piles, and the holding queues of a routing security stage SHALL have a byte cap of their own over the packets waiting in them. Whoever builds each passes its cap in: 512 MiB for each embedded service provider and 64 MiB for a client, the same values for both caps. When the store is over its cap, the whole pile of the least recently active tag among those holding SURBs MUST be evicted. When the queues are over their cap, waiting packets MUST be dropped from the tag holding the most.
 
 Keeping the two apart means a flood of queued replies can never cost another client its SURBs. A provider can hold up to both caps, 1 GiB together, and a node running two providers twice that again, since each has its own store and queues.
 
@@ -145,7 +145,7 @@ Keeping the two apart means a flood of queued replies can never cost another cli
 
 #### Scenario: The least recently active tag is evicted
 - **WHEN** a store is over its cap
-- **THEN** the pile of the least recently active tag is dropped whole
+- **THEN** the pile of the least recently active tag holding SURBs is dropped whole
 
 ### Requirement: Held SURBs live in memory only
 

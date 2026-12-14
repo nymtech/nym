@@ -83,7 +83,7 @@ impl LpDestination {
 /// neither the runtime nor a lock. The locks taken are the reply SURB store's, by the pipeline the
 /// tick runs, and the recovery store's, by a worker entering a batch.
 pub struct LpOutboundPipeline<R> {
-    /// Draws routes, sphinx delays, and the split points of both fragmentations.
+    /// Draws routes, sphinx delays, reply SURB identifiers and the ids fragments are grouped under.
     rng: R,
 
     /// Fixes the route this client picks for a given fragment, when the config asks for it.

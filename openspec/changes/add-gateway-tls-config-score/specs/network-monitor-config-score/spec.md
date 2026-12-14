@@ -62,7 +62,7 @@ This is nym-api's existing definition, relocated rather than revised, with one c
 
 ### Requirement: Config score has its own decomposed shape and storage
 
-The orchestrator SHALL store config score in its own table keyed `(mixnet_epoch, node_id)`, holding the score together with when the epoch began and the subcomponents that produced it: versions behind, terms acceptance, whether it runs the `nym-node` binary (kept for wire compatibility; every bonded node is recorded as running it), whether it has sufficient tokens, whether it is a feegrant grantee, and, for a gateway with a probe result, whether an announced IP address lacks a valid IP address certificate (`uncovered_wss_address`), whether it negotiates ML-KEM (`negotiates_mlkem`), whether a served certificate key is below P-384 (`weak_certificate_key`), whether its hostname certificate is valid (`hostname_certificate_valid`) and whether it offers plain `ws://` (`offers_plain_ws`). The gateway factors MUST be nullable and MUST be null for a mixnode, for a gateway without a probe result, and on a row written before the columns existed. The served `ConfigScore` MUST carry them as optional fields that an older reader can ignore. It MUST NOT model config score as a probe test kind, nor force it into the score-and-count shape the probe aggregates share.
+The orchestrator SHALL store config score in its own table keyed `(mixnet_epoch, node_id)`, holding the score together with when the epoch began and the subcomponents that produced it: versions behind, terms acceptance, whether it runs the `nym-node` binary (kept for wire compatibility; every bonded node is recorded as running it), whether it has sufficient tokens, whether it is a feegrant grantee, and, for a gateway with a probe result, whether an announced IP address lacks a valid IP address certificate (`uncovered_wss_address`), whether it negotiates ML-KEM (`negotiates_mlkem`), whether a served certificate key is below P-384 (`weak_certificate_key`), whether its hostname certificate is valid (`hostname_certificate_valid`) and whether it offers plain `ws://` (`offers_plain_ws`). The gateway factors MUST be nullable and MUST be null for a mixnode, for a gateway without a probe result, and on a row written before the columns existed. The served `ConfigScore` MUST carry them as optional fields that an older reader can ignore. In contract mode, where nym-api serves the score that the orchestrator submitted to the performance contract, nym-api SHALL fill these fields of the node annotation from the latest probe result it holds for the node, and the score SHALL stay the contract value (added on 2026-12-14). It MUST NOT model config score as a probe test kind, nor force it into the score-and-count shape the probe aggregates share.
 
 A node scores zero for several distinct reasons, and the decomposition is what lets a consumer tell a stale version from unaccepted terms. That is why config score keeps its own shape rather than being collapsed to a bare number and a sample count.
 
@@ -77,6 +77,10 @@ A node scores zero for several distinct reasons, and the decomposition is what l
 #### Scenario: The gateway factors explain a reduced score
 - **WHEN** a gateway's score is reduced because it offers plain `ws://`
 - **THEN** the stored row records `offers_plain_ws` as true, distinguishable from a reduction caused by a stale version
+
+#### Scenario: Contract mode shows the probe values
+- **WHEN** nym-api serves a gateway's config score in contract mode and holds a fresh probe result for that gateway in which `negotiates_mlkem` is false
+- **THEN** the annotation breakdown has `negotiates_mlkem` false next to the contract score, and a gateway without a fresh result has the field absent
 
 #### Scenario: A row from before the columns reads as unknown
 - **WHEN** a config score row written before the gateway columns existed is read

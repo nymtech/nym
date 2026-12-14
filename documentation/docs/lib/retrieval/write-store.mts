@@ -1,18 +1,17 @@
-// Writes the nym docs and code shards to the public retrieval store
-// (documentation/MCP-SERVER.md, "The nym write").
+// Writes one nym shard to the public retrieval store
+// (documentation/MCP-SERVER.md, "The nym write"): `docs` (nym/docs) from
+// develop, `code` (nym/code) from the newest release, or `code-ts` (nym-ts/code)
+// from develop.
 //
-// It reads the index files that generate-index.mjs and generate-code-index.mjs
-// wrote in this run, and writes their vectors: it embeds nothing itself, so the
-// store holds the vectors the generators made. The store skips a chunk whose id
-// and content hash it already has.
+// It reads the index file that generate-index.mjs or generate-code-index.mjs
+// wrote in this run, and writes its vectors: it embeds nothing itself, so the
+// store holds the vectors the generator made. The store skips a chunk whose id
+// and content hash it already has. The shard's source revision is
+// RETRIEVAL_SOURCE_REV (the release commit for `code`), or else GITHUB_SHA.
 //
-// Run from documentation/docs after both generators, with REQUIRE_EMBEDDINGS set
-// so that they fail rather than write files without vectors:
-//   RETRIEVAL_STORE_WRITE_URL=... RETRIEVAL_STORE_CA_CERT="$(cat ca.pem)" node lib/retrieval/write-store.mts
-//
-// The two shards are written in two transactions. If the code shard fails after
-// the docs shard is written, the store holds the new docs shard beside the old
-// code shard until the next run writes both.
+// Run from documentation/docs after the generator, with REQUIRE_EMBEDDINGS set
+// so that it fails rather than write a file without vectors:
+//   RETRIEVAL_STORE_WRITE_URL=... RETRIEVAL_STORE_CA_CERT="$(cat ca.pem)" node lib/retrieval/write-store.mts docs|code|code-ts
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -22,14 +21,19 @@ import { embedText, type EmbedProvider } from '@nymproject/retrieval-indexer/emb
 import { indexShard, storeConnection, type Modality } from '@nymproject/retrieval-indexer/store';
 import type { DocIndex } from '@nymproject/retrieval-indexer/types';
 import { PUBLIC_DIR } from './pages-source.mjs';
+import { CODE_SHARDS } from '../../../indexed-sources.mjs';
 
-const REPO = 'nym';
 const DIM = 1024;
-// The models the MCP route embeds queries with (pages/api/mcp.ts).
-const SHARDS: [Modality, string, string][] = [
-  ['docs', 'docs-index.json', 'voyage-3-large'],
-  ['code', 'code-index.json', 'voyage-code-3'],
-];
+// The models are the ones the MCP route embeds queries with (pages/api/mcp.ts).
+// The code targets take their repo and file from CODE_SHARDS, as the generator does.
+const CODE_MODEL = 'voyage-code-3';
+const TARGETS = {
+  docs: { repo: 'nym', modality: 'docs', file: 'docs-index.json', model: 'voyage-3-large' },
+  code: { repo: CODE_SHARDS.code.repo, modality: 'code', file: CODE_SHARDS.code.indexFile, model: CODE_MODEL },
+  'code-ts': { repo: CODE_SHARDS['code-ts'].repo, modality: 'code', file: CODE_SHARDS['code-ts'].indexFile, model: CODE_MODEL },
+} satisfies Record<string, { repo: string; modality: Modality; file: string; model: string }>;
+type Target = keyof typeof TARGETS;
+const isTarget = (name: string | undefined): name is Target => name !== undefined && Object.hasOwn(TARGETS, name);
 // A shard that loses more than this share of its rows in one run is refused: a
 // lost content directory or a broken walk would otherwise delete that part of
 // the public index. ALLOW_SHRINK=1 lets an intended large removal through. The
@@ -59,9 +63,11 @@ export function fileProvider(index: DocIndex, model: string, dim = DIM): EmbedPr
   };
 }
 
-async function main(): Promise<void> {
+async function main(target: string | undefined): Promise<void> {
+  if (!isTarget(target)) throw new Error(`usage: write-store.mts ${Object.keys(TARGETS).join('|')}`);
   const url = process.env.RETRIEVAL_STORE_WRITE_URL;
   if (!url) throw new Error('write-store: RETRIEVAL_STORE_WRITE_URL is not set');
+  const sourceRev = process.env.RETRIEVAL_SOURCE_REV || process.env.GITHUB_SHA || null;
   const maxShrink = process.env.ALLOW_SHRINK === '1' ? undefined : MAX_SHRINK;
 
   // One client, not a pool: a write run is one transaction on one connection.
@@ -72,16 +78,15 @@ async function main(): Promise<void> {
     // is correct. A transaction left open elsewhere would hold it indefinitely;
     // this turns that into a failed run instead of a job that never ends.
     await db.query("set lock_timeout = '5min'");
-    for (const [modality, file, model] of SHARDS) {
-      const index: DocIndex = JSON.parse(readFileSync(path.join(PUBLIC_DIR, file), 'utf-8'));
-      const provider = fileProvider(index, model);
-      const chunks = index.chunks.map(({ vector: _vector, ...chunk }) => chunk);
-      const stats = await indexShard(db, { repo: REPO, modality, chunks, provider, maxShrink, sourceRev: process.env.GITHUB_SHA ?? null });
-      console.log(`${REPO}/${modality} (${model}): ${stats.total} chunks, ${stats.embedded} changed, ${stats.unchanged} unchanged, ${stats.deleted} deleted`);
-    }
+    const { repo, modality, file, model } = TARGETS[target];
+    const index: DocIndex = JSON.parse(readFileSync(path.join(PUBLIC_DIR, file), 'utf-8'));
+    const provider = fileProvider(index, model);
+    const chunks = index.chunks.map(({ vector: _vector, ...chunk }) => chunk);
+    const stats = await indexShard(db, { repo, modality, chunks, provider, maxShrink, sourceRev });
+    console.log(`${repo}/${modality} (${model}) at ${sourceRev ?? 'no revision'}: ${stats.total} chunks, ${stats.embedded} changed, ${stats.unchanged} unchanged, ${stats.deleted} deleted`);
   } finally {
     await db.end();
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main(process.argv[2]);

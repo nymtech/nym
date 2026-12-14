@@ -41,7 +41,7 @@ Differences from the browser `WebSocket`:
 
 #### Source
 
-[mix-websocket/src/index.ts:44](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L44)
+[mix-websocket/src/index.ts:45](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L45)
 
 ## Properties
 
@@ -51,7 +51,7 @@ Differences from the browser `WebSocket`:
 
 #### Source
 
-[mix-websocket/src/index.ts:38](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L38)
+[mix-websocket/src/index.ts:39](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L39)
 
 ***
 
@@ -61,7 +61,7 @@ Differences from the browser `WebSocket`:
 
 #### Source
 
-[mix-websocket/src/index.ts:39](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L39)
+[mix-websocket/src/index.ts:40](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L40)
 
 ***
 
@@ -71,7 +71,7 @@ Differences from the browser `WebSocket`:
 
 #### Source
 
-[mix-websocket/src/index.ts:41](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L41)
+[mix-websocket/src/index.ts:42](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L42)
 
 ***
 
@@ -81,7 +81,7 @@ Differences from the browser `WebSocket`:
 
 #### Source
 
-[mix-websocket/src/index.ts:42](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L42)
+[mix-websocket/src/index.ts:43](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L43)
 
 ## Accessors
 
@@ -95,7 +95,7 @@ Differences from the browser `WebSocket`:
 
 #### Source
 
-[mix-websocket/src/index.ts:76](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L76)
+[mix-websocket/src/index.ts:77](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L77)
 
 ## Methods
 
@@ -112,7 +112,7 @@ Block until the WebSocket transitions out of `CONNECTING`. Resolves when
 
 #### Source
 
-[mix-websocket/src/index.ts:84](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L84)
+[mix-websocket/src/index.ts:85](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L85)
 
 ***
 
@@ -130,7 +130,7 @@ Block until the WebSocket transitions out of `CONNECTING`. Resolves when
 
 #### Source
 
-[mix-websocket/src/index.ts:97](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L97)
+[mix-websocket/src/index.ts:98](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L98)
 
 ***
 
@@ -150,7 +150,7 @@ Block until the WebSocket transitions out of `CONNECTING`. Resolves when
 
 #### Source
 
-[mix-websocket/src/index.ts:106](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L106)
+[mix-websocket/src/index.ts:107](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L107)
 
 ***
 
@@ -170,4 +170,4 @@ Block until the WebSocket transitions out of `CONNECTING`. Resolves when
 
 #### Source
 
-[mix-websocket/src/index.ts:114](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L114)
+[mix-websocket/src/index.ts:115](https://github.com/nymtech/nym/blob/develop/sdk/typescript/packages/mix-websocket/src/index.ts#L115)

@@ -3,6 +3,7 @@
 
 //! LP (Lewes Protocol) registration message types shared between client and gateway.
 
+use crate::BandwidthClaim;
 use crate::WireguardRegistrationData;
 use crate::dvpn::{
     LpDvpnRegistrationFinalisation, LpDvpnRegistrationInitialRequest,
@@ -15,7 +16,6 @@ use crate::mixnet::{
     LpMixnetRegistrationResponseMessageContent,
 };
 use crate::serialisation::{BincodeError, BincodeOptions, lp_bincode_serializer};
-use nym_authenticator_requests::models::BandwidthClaim;
 use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_lp_data::packet::LpFrame;
 use nym_lp_data::packet::frame::LpFrameKind;
@@ -46,7 +46,6 @@ pub enum RegistrationMode {
 }
 
 /// Registration request sent by client after LP handshake
-/// Aligned with existing authenticator registration flow
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LpRegistrationRequest {
     /// Mode specific registration data
@@ -381,8 +380,8 @@ impl LpRegistrationResponse {
 }
 
 pub mod dvpn {
+    use crate::BandwidthClaim;
     use crate::WireguardRegistrationData;
-    use nym_authenticator_requests::models::BandwidthClaim;
     use serde::{Deserialize, Serialize};
 
     // client
@@ -460,7 +459,7 @@ pub mod dvpn {
 }
 
 pub mod mixnet {
-    use nym_authenticator_requests::models::BandwidthClaim;
+    use crate::BandwidthClaim;
     use nym_crypto::asymmetric::{ed25519, x25519};
     use serde::{Deserialize, Serialize};
 

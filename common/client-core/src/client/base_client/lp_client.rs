@@ -9,10 +9,11 @@
 
 use crate::client::base_client::BaseClientBuilder;
 use crate::client::base_client::storage::MixnetClientStorage;
+use crate::client::lp::constants::MAX_LP_MESSAGE_SIZE;
 use crate::client::lp::control::LpClientControlSetup;
 use crate::client::lp::data::LpDataSetup;
 use crate::client::lp::data::input::{
-    LpOutboundMessage, LpOutboundMessageReceiver, LpOutboundMessageSender, MAX_LP_MESSAGE_SIZE,
+    LpOutboundMessage, LpOutboundMessageReceiver, LpOutboundMessageSender,
 };
 use crate::client::lp::data::shared::LpGatewaySessions;
 use crate::client::topology_control::{

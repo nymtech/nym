@@ -18,9 +18,6 @@ use crate::node::wireguard::{GatewayWireguardError, PeerManager};
 use defguard_wireguard_rs::host::Peer;
 use defguard_wireguard_rs::key::Key;
 use defguard_wireguard_rs::net::IpAddrMask;
-use nym_authenticator_requests::models::BandwidthClaim;
-use nym_authenticator_requests::response::SerialisedResponse;
-use nym_authenticator_requests::traits::{FinalMessage, InitMessage};
 use nym_credential_verification::bandwidth_storage_manager::BandwidthStorageManager;
 use nym_credential_verification::ecash::traits::EcashManager;
 use nym_credential_verification::upgrade_mode::UpgradeModeDetails;
@@ -36,9 +33,7 @@ use nym_node_metrics::prometheus_wrapper::{PrometheusMetric, PROMETHEUS_METRICS}
 use nym_registration_common::dvpn::{
     LpDvpnRegistrationFinalisation, LpDvpnRegistrationInitialRequest,
 };
-use nym_registration_common::LpRegistrationResponse;
-use nym_sdk::mixnet::Recipient;
-use nym_service_provider_requests_common::Protocol;
+use nym_registration_common::{BandwidthClaim, LpRegistrationResponse};
 use nym_task::ShutdownToken;
 use nym_wireguard::WireguardConfig;
 use std::sync::Arc;
@@ -46,8 +41,6 @@ use std::time::Duration;
 use tokio::time::{interval_at, Instant};
 use tracing::trace;
 
-mod authenticator;
-mod helpers;
 mod lp;
 mod pending;
 
@@ -185,9 +178,7 @@ impl PeerRegistrator {
         // 1. create peer based on the cached registration information
         let defguard_key = Key::new(pending.data.peer_key.to_bytes());
         let mut peer = Peer::new(defguard_key);
-        if let Some(psk) = pending.data.psk {
-            peer.preshared_key = Some(psk);
-        }
+        peer.preshared_key = Some(pending.data.psk);
         let private_ipv4 = pending.data.wireguard_config.private_ipv4;
         let private_ipv6 = pending.data.wireguard_config.private_ipv6;
         peer.allowed_ips = vec![
@@ -229,94 +220,6 @@ impl PeerRegistrator {
         }
 
         Ok(())
-    }
-
-    pub async fn on_initial_authenticator_request(
-        &mut self,
-        init_message: Box<dyn InitMessage + Send + Sync + 'static>,
-        protocol: Protocol,
-        request_id: u64,
-        reply_to: Option<Recipient>,
-    ) -> Result<SerialisedResponse, GatewayWireguardError> {
-        let _metric_timer = PROMETHEUS_METRICS
-            .start_timer(PrometheusMetric::DvpnAuthenticatorClientRegistrationMsg1);
-
-        let remote_public = init_message.pub_key();
-
-        // 1. check if there's any pending registration already in progress,
-        // if so, return the same data again without additional processing
-        if let Some(pending_registration) = self
-            .check_pending_authenticator_registration(protocol, request_id, remote_public, reply_to)
-            .await?
-        {
-            return Ok(pending_registration);
-        }
-
-        // 2. check if there is already a peer associated with this sender,
-        // if so, retrieve the "final" data without additional processing
-        if let Some(existing_registration) = self
-            .check_existing_authenticator_peer(protocol, request_id, remote_public, reply_to)
-            .await?
-        {
-            return Ok(existing_registration);
-        }
-
-        // 3. process fresh registration request
-        self.process_fresh_initial_authenticator_registration(
-            protocol,
-            request_id,
-            remote_public,
-            reply_to,
-        )
-        .await
-    }
-
-    pub async fn on_final_authenticator_request(
-        &mut self,
-        final_message: Box<dyn FinalMessage + Send + Sync + 'static>,
-        protocol: Protocol,
-        request_id: u64,
-        reply_to: Option<Recipient>,
-    ) -> Result<SerialisedResponse, GatewayWireguardError> {
-        let _metric_timer = PROMETHEUS_METRICS
-            .start_timer(PrometheusMetric::DvpnAuthenticatorClientRegistrationMsg2);
-
-        let peer = final_message.gateway_client_pub_key();
-        // 1. check if there's any pending registration associated with this peer
-        let pending_data = self
-            .pending_registrations
-            .check_authenticator(&peer)
-            .await
-            .ok_or(GatewayWireguardError::RegistrationNotInProgress)?
-            .clone();
-
-        // 2. verify the correctness of the received request based on the prior nonce
-        if final_message
-            .verify(self.keypair().private_key(), pending_data.data.nonce)
-            .is_err()
-        {
-            return Err(GatewayWireguardError::AuthenticatorMacVerificationFailure);
-        }
-
-        // 3. ensure we have received a credential
-        let Some(credential) = final_message.credential() else {
-            return Err(GatewayWireguardError::MissingAuthenticatorCredential);
-        };
-
-        // 4. prepare new peer information and verify the credential
-        self.process_new_peer(pending_data.clone(), credential)
-            .await?;
-
-        // 5. remove pending registration
-        self.pending_registrations.remove_authenticator(&peer).await;
-
-        // 6. construct and return the response
-        pending_data.to_registered_authenticator_response(
-            self.upgrade_mode_enabled(),
-            request_id,
-            protocol.into(),
-            reply_to,
-        )
     }
 
     pub async fn on_initial_lp_request(

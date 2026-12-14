@@ -11,12 +11,9 @@ use nym_sphinx_addressing::nodes::NymNodeRoutingAddress;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-type OutgoingFrame = AddressedTimedData<LpFrame, NymNodeRoutingAddress>;
+use crate::node::lp::constants::MAX_WAITING_PER_PEER;
 
-/// Per-peer ceiling on frames waiting for a session, matching the legacy mixnet client's
-/// `maximum_connection_buffer_size` - the buffer that holds packets for a peer whose connection is
-/// still coming up, already tuned in production.
-const MAX_WAITING_PER_PEER: usize = 192;
+type OutgoingFrame = AddressedTimedData<LpFrame, NymNodeRoutingAddress>;
 
 /// Frames awaiting their scheduled send time, and those whose time has come but whose peer has no
 /// session to send them on yet.

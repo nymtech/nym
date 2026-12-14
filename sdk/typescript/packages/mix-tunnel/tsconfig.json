@@ -13,7 +13,8 @@
     "declaration": true,
     "sourceMap": true,
     "baseUrl": ".",
-    "downlevelIteration": true
+    "downlevelIteration": true,
+    "types": []
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts"],
   "exclude": ["node_modules", "**/node_modules", "dist", "**/dist", "scripts"]

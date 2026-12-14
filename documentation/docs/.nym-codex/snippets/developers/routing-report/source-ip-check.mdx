@@ -1,0 +1,30 @@
+## Part 2: source IP check [#source-ip-check]
+
+Ask one echo service for your source IP address through the mixnet and without it, and compare the two addresses. Different addresses prove that the request did not leave from your clearnet address. To confirm that the request left through a Nym exit, compare the mixnet address with the IP address of an exit gateway.
+
+This code runs in Node.js and in a browser. The native `fetch` gives the direct path. In a browser with a Content Security Policy, add the echo service host to `connect-src`.
+
+```js
+import { setupMixTunnel, mixFetch } from '@nymproject/mix-fetch';
+
+await setupMixTunnel();
+const sourceIp = async (fetchFn) => {
+  const response = await fetchFn('https://api.ipify.org', { signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw new Error(`echo service returned HTTP ${response.status}`);
+  const ip = (await response.text()).trim();
+  // Reject an error page or other body that is not an IPv4 or IPv6 address.
+  if (!/^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f]*:[0-9a-f:.]+$/i.test(ip)) throw new Error(`not an IP address: ${ip.slice(0, 80)}`);
+  return ip;
+};
+
+const viaMixnet = await sourceIp(mixFetch);
+const direct = await sourceIp(fetch);
+console.log({ viaMixnet, direct, differ: viaMixnet !== direct });
+
+// In Node.js, the tunnel keeps timers pending, so the script does not exit by itself.
+if (typeof process !== 'undefined') process.exit(0);
+```
+
+An echo service can be slow or blocked from one exit. Keep a list of echo services, for example `https://api.ipify.org`, `https://icanhazip.com` and `https://checkip.amazonaws.com`, and use the first one that answers through the mixnet for both paths.
+
+The direct address is your IP address. Replace it with a documentation address, such as `203.0.113.7`, before you share the report.

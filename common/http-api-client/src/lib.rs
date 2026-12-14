@@ -173,6 +173,7 @@ use std::{
     time::Duration,
 };
 use thiserror::Error;
+use tokio::sync::watch;
 use tracing::{debug, instrument, warn};
 
 use std::sync::{Arc, LazyLock};
@@ -180,12 +181,9 @@ use std::sync::{Arc, LazyLock};
 #[cfg(feature = "tunneling")]
 mod fronted;
 #[cfg(feature = "tunneling")]
-pub use fronted::{FrontPolicy, FrontingConfig};
-#[cfg(feature = "tunneling")]
-mod rotation;
-#[cfg(feature = "tunneling")]
-use rotation::RotationManager;
+pub use fronted::FrontPolicy;
 mod host_header;
+pub use host_header::MANAGED_MARKER_HEADER;
 mod url;
 pub use url::{IntoUrl, Url};
 mod user_agent;
@@ -260,6 +258,19 @@ pub type Params<'a, K, V> = &'a [(K, V)];
 
 /// Empty collection of HTTP Request Parameters.
 pub const NO_PARAMS: Params<'_, &'_ str, &'_ str> = &[];
+
+/// Which addresses a request may be tried on before giving up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RetryStrategy {
+    /// Only the client's own retry limit applies, which is none unless it was set with `with_retries`.
+    #[default]
+    ClientLimit,
+    /// Allow enough retries to reach every address of the client, plain and fronted, when the
+    /// failures are ones that switch pools, such as a timeout or a failed connection. A plain server
+    /// error moves to the next address of its own pool and keeps the call there, so it can end the
+    /// call before the fronted pool is tried. An answer that does not decode is not resent either.
+    AllEndpoints,
+}
 
 /// Serialization format for API requests and responses
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -619,13 +630,6 @@ pub trait ApiClientCore {
     /// triggering a rotation. This is meant to prevent parallel requests that fail from rotating the host
     /// multiple times.
     fn maybe_rotate_hosts(&self, offending_url: Option<Url>);
-
-    /// If the fronting policy for the client is set to `OnRetry` or `ConfiguredRetry` this
-    /// function will enable fronting if not already enabled. `domain` should be the host of the
-    /// URL that triggered the failure, and is used by `ConfiguredRetry` to track failures per
-    /// domain.
-    #[cfg(feature = "tunneling")]
-    fn maybe_enable_fronting(&self, domain: Option<&str>, context: impl std::fmt::Debug);
 }
 
 /// A `ClientBuilder` can be used to create a [`Client`] with custom configuration applied consistently
@@ -794,8 +798,9 @@ impl ClientBuilder {
     /// Note that setting a retry limit of 3 (for example) will result in 4 attempts to send the
     /// request in the case that all are unsuccessful.
     ///
-    /// If multiple urls (or fronting configurations if enabled) are available, retried requests
-    /// will be sent to the next URL in the list.
+    /// If multiple urls (or fronting configurations if enabled) are available, a retry after a
+    /// failure is sent to the next address. A plain 500 answer is retried on the same address,
+    /// unless the client uses [`RetryStrategy::AllEndpoints`], which moves on before the resend.
     #[must_use]
     pub fn with_retries(mut self, retry_limit: usize) -> Self {
         self.retry_limit = retry_limit;
@@ -864,23 +869,21 @@ impl ClientBuilder {
             })
             .transpose()?;
 
-        #[cfg(feature = "tunneling")]
-        let rotation = RotationManager::new(self.urls.len());
-
         let client = Client {
             base_urls: self.urls,
-            current_idx: Arc::new(AtomicUsize::new(0)),
+            plain_generation: Arc::new(AtomicUsize::new(0)),
+            fronted_generation: Arc::new(AtomicUsize::new(0)),
+            address_state: Arc::new(watch::Sender::new(AddressState::default())),
             reqwest_client,
             custom_user_agent: self.custom_user_agent,
 
             #[cfg(feature = "tunneling")]
             front: self.front,
-            #[cfg(feature = "tunneling")]
-            rotation,
 
             #[cfg(target_arch = "wasm32")]
             request_timeout: self.timeout.unwrap_or(DEFAULT_TIMEOUT),
             retry_limit: self.retry_limit,
+            retry_strategy: RetryStrategy::ClientLimit,
             serialization: self.serialization,
         };
 
@@ -892,21 +895,24 @@ impl ClientBuilder {
 #[derive(Debug, Clone)]
 pub struct Client {
     base_urls: Vec<Url>,
-    current_idx: Arc<AtomicUsize>,
+    /// Shifts of the plain pool (`base_urls`); the position is this modulo the pool length.
+    plain_generation: Arc<AtomicUsize>,
+    /// Shifts of the fronted pool (every front of every base url).
+    fronted_generation: Arc<AtomicUsize>,
+    address_state: Arc<watch::Sender<AddressState>>,
     reqwest_client: Option<reqwest::Client>,
     custom_user_agent: Option<HeaderValue>,
 
     #[cfg(feature = "tunneling")]
     front: fronted::Front,
-    /// Per-host front-rotation state for `base_urls`, kept out of `FrontedUrl` itself so that
-    /// type stays a plain value. Shared across clones like `current_idx`.
-    #[cfg(feature = "tunneling")]
-    rotation: RotationManager,
 
     #[cfg(target_arch = "wasm32")]
     request_timeout: Duration,
 
     retry_limit: usize,
+    /// Set by [`Client::with_retry_strategy`], so the budget follows the fronting policy in effect when a
+    /// request is sent.
+    retry_strategy: RetryStrategy,
     serialization: SerializationFormat,
 }
 
@@ -934,6 +940,45 @@ impl Client {
         }
     }
 
+    /// Retry as `strategy` says on top of the client's own retry limit. To apply it to one call,
+    /// clone the client first, the clone shares the rotation state. The budget is enough attempts
+    /// to reach every address when no other request moves the pools meanwhile, not an exact
+    /// private sequence for the call.
+    #[must_use]
+    pub fn with_retry_strategy(mut self, strategy: RetryStrategy) -> Self {
+        self.retry_strategy = strategy;
+        self
+    }
+
+    /// The retries for a request sent now, a strategy follows the fronting policy in effect.
+    fn retry_limit_now(&self) -> usize {
+        match self.retry_strategy {
+            RetryStrategy::AllEndpoints => self
+                .retry_limit
+                .max(self.attempts_to_visit_every_address().saturating_sub(1)),
+            RetryStrategy::ClientLimit => self.retry_limit,
+        }
+    }
+
+    /// The attempts that reach every address once, given how the front policy picks the pool.
+    fn attempts_to_visit_every_address(&self) -> usize {
+        let plain = self.base_urls.len();
+        #[cfg(feature = "tunneling")]
+        {
+            let fronted = self.fronted_len();
+            if fronted > 0 {
+                let policy = self.front.policy.read();
+                match *policy.unwrap_or_else(std::sync::PoisonError::into_inner) {
+                    FrontPolicy::Off => {}
+                    FrontPolicy::Always => return fronted,
+                    // the pools alternate, starting in either
+                    FrontPolicy::OnRetry => return 2 * plain.max(fronted),
+                }
+            }
+        }
+        plain
+    }
+
     /// Creates a [`ClientBuilder`] to configure a [`Client`].
     ///
     /// This is the same as [`ClientBuilder::new()`].
@@ -946,13 +991,9 @@ impl Client {
 
     /// Update the set of hosts that this client uses when sending API requests.
     pub fn change_base_urls(&mut self, new_urls: Vec<Url>) {
-        self.current_idx.store(0, Ordering::Relaxed);
-        #[cfg(feature = "tunneling")]
-        {
-            self.rotation = RotationManager::new(new_urls.len());
-            // failures recorded against the old hosts must not count towards the new set
-            self.front.reset_failures();
-        }
+        self.plain_generation.store(0, Ordering::Relaxed);
+        self.fronted_generation.store(0, Ordering::Relaxed);
+        self.address_state.send_replace(AddressState::default());
         self.base_urls = new_urls
     }
 
@@ -960,15 +1001,16 @@ impl Client {
     pub fn clone_with_new_url(&self, new_url: Url) -> Self {
         Client {
             base_urls: vec![new_url],
-            current_idx: Arc::new(Default::default()),
+            plain_generation: Arc::new(Default::default()),
+            fronted_generation: Arc::new(Default::default()),
+            address_state: Arc::new(watch::Sender::new(AddressState::default())),
             reqwest_client: None,
             custom_user_agent: None,
 
             #[cfg(feature = "tunneling")]
-            front: self.front.clone(),
-            #[cfg(feature = "tunneling")]
-            rotation: RotationManager::new(1),
+            front: self.front.fresh(),
             retry_limit: self.retry_limit,
+            retry_strategy: self.retry_strategy,
 
             #[cfg(target_arch = "wasm32")]
             request_timeout: self.request_timeout,
@@ -976,32 +1018,78 @@ impl Client {
         }
     }
 
-    /// Get the currently configured host that this client uses when sending API requests.
+    /// Follows the address the client moves to after a failure. `attempt` is back to 0 once a
+    /// response is returned. Clones share it.
+    pub fn address_state(&self) -> watch::Receiver<AddressState> {
+        self.address_state.subscribe()
+    }
+
+    /// Starts the next request at a position read from `address_state()` of an earlier client.
+    /// Ignored, returning false, when the address list is not the one the position came from.
+    pub fn start_at(&self, position: AddressState) -> bool {
+        if position.pool != self.pool_len(position.fronted) {
+            return false;
+        }
+        if position.fronted {
+            self.fronted_generation
+                .store(position.generation, Ordering::Relaxed);
+            #[cfg(feature = "tunneling")]
+            self.front.retry_enable();
+        } else {
+            self.plain_generation
+                .store(position.generation, Ordering::Relaxed);
+            #[cfg(feature = "tunneling")]
+            self.front.retry_disable();
+        }
+        self.publish_address(false);
+        true
+    }
+
+    fn pool_len(&self, fronted: bool) -> usize {
+        if !fronted {
+            return self.base_urls.len();
+        }
+        #[cfg(feature = "tunneling")]
+        return self.fronted_len();
+        #[cfg(not(feature = "tunneling"))]
+        0
+    }
+
+    /// Records where the next request goes; `shifted` counts a move to the next address.
+    fn publish_address(&self, shifted: bool) {
+        // read under the watch lock, so a slower publisher cannot overwrite a newer position
+        self.address_state.send_modify(|state| {
+            let target = self.target();
+            state.fronted = target.front.is_some();
+            state.host = target.host;
+            state.generation = target.generation;
+            state.pool = self.pool_len(state.fronted);
+            state.attempt += usize::from(shifted);
+            state.total = self.attempts_to_visit_every_address();
+        });
+    }
+
+    /// Get the host the next request goes to.
     pub fn current_url(&self) -> &Url {
-        &self.base_urls[self.current_idx.load(std::sync::atomic::Ordering::Relaxed)]
+        &self.base_urls[self.target().host]
     }
 
     /// The wire-level request target this client is currently pointed at: the active host's own
-    /// URL, or - while fronting has selected one - that front's URL instead. See
+    /// URL, or - when the next request is fronted - that front's URL instead. See
     /// [`Self::current_front_host`] for just the front's host.
     #[cfg(feature = "tunneling")]
     pub fn current_url_str(&self) -> &str {
-        let idx = self.current_idx.load(Ordering::Relaxed);
-        let url = &self.base_urls[idx];
-        if self.front.is_enabled() {
-            self.rotation
-                .as_str(idx, url, self.front.include_non_fronted_in_rotation())
-        } else {
-            url.inner_url().as_str()
+        let target = self.target();
+        match target.front {
+            Some(front) => front.as_str(),
+            None => self.base_urls[target.host].inner_url().as_str(),
         }
     }
 
-    /// The front host (domain or IP) currently selected for the active base url, if fronting has
-    /// selected one for it.
+    /// The front host (domain or IP) the next request goes through, if it is fronted.
     #[cfg(feature = "tunneling")]
     pub fn current_front_host(&self) -> Option<&str> {
-        let idx = self.current_idx.load(Ordering::Relaxed);
-        self.dynamic_front_str(idx, &self.base_urls[idx])
+        self.target().front.and_then(|front| front.host_str())
     }
 
     /// Get the currently configured host that this client uses when sending API requests.
@@ -1019,53 +1107,106 @@ impl Client {
         self.retry_limit = limit;
     }
 
-    /// The front host currently selected for host `idx`, according to whichever of
-    /// [`RotationManager::front_str`] / [`RotationManager::active_rotation_front_str`] applies
-    /// under the configured fronting policy, or `None` if fronting is currently disabled.
-    ///
-    /// The `None`-when-disabled check happens here rather than relying on every caller to check
-    /// [`Front::is_enabled`] first: the rotation slot is only reset by [`Self::update_host`]
-    /// while fronting is enabled, so once fronting is turned off it keeps pointing at whatever
-    /// front was last selected until the next successful rotation - callers must not mistake
-    /// that stale slot for an active front.
-    ///
-    /// Takes `idx`/`url` explicitly (rather than re-reading `current_idx`) so that callers can
-    /// pin a single consistent snapshot of the active host - see the comment on
-    /// [`Self::apply_hosts_to_req`] about avoiding TOCTOU races across rotations.
+    /// Every front of every base url, in order, as `(base url index, front)`.
     #[cfg(feature = "tunneling")]
-    fn dynamic_front_str<'a>(&self, idx: usize, url: &'a Url) -> Option<&'a str> {
-        if !self.front.is_enabled() {
-            return None;
-        }
-        if self.front.include_non_fronted_in_rotation() {
-            self.rotation.active_rotation_front_str(idx, url)
-        } else {
-            self.rotation.front_str(idx, url)
-        }
+    fn fronted_pool(&self) -> impl Iterator<Item = (usize, &::url::Url)> {
+        self.base_urls.iter().enumerate().flat_map(|(host, url)| {
+            url.fronts()
+                .into_iter()
+                .flatten()
+                .map(move |front| (host, front))
+        })
     }
 
     #[cfg(feature = "tunneling")]
-    fn matches_current_host(&self, url: &Url) -> bool {
-        let idx = self.current_idx.load(Ordering::Relaxed);
-        let current = &self.base_urls[idx];
+    fn fronted_len(&self) -> usize {
+        self.fronted_pool().count()
+    }
 
-        // Only compare against the front host if the current url actually has one configured -
-        // otherwise requests to it go out unfronted, so the offending host will be the real one.
-        if self.front.is_enabled() && current.has_front() {
-            let active_front = self.dynamic_front_str(idx, current);
-
-            match active_front {
-                Some(_) => url.host_str() == active_front,
-                None => url.host_str() == current.host_str(),
+    /// The address the next request goes to: the fronted pool when fronting is on and has an
+    /// address, otherwise the plain pool.
+    fn target(&self) -> Target<'_> {
+        #[cfg(feature = "tunneling")]
+        if self.front.is_enabled() {
+            let generation = self.fronted_generation.load(Ordering::Relaxed);
+            if let Some(pos) = generation.checked_rem(self.fronted_len())
+                && let Some((host, front)) = self.fronted_pool().nth(pos)
+            {
+                return Target {
+                    host,
+                    front: Some(front),
+                    generation,
+                };
             }
-        } else {
-            url.host_str() == current.host_str()
+        }
+        let generation = self.plain_generation.load(Ordering::Relaxed);
+        Target {
+            host: generation % self.base_urls.len(),
+            front: None,
+            generation,
         }
     }
 
-    #[cfg(not(feature = "tunneling"))]
-    fn matches_current_host(&self, url: &Url) -> bool {
-        url.host_str() == self.current_url().host_str()
+    /// Whether the pool the request was sent through has another address to move to.
+    fn has_other_address(&self, target: &Target<'_>) -> bool {
+        match target.front {
+            #[cfg(feature = "tunneling")]
+            Some(_) => self.fronted_len() > 1,
+            _ => self.base_urls.len() > 1,
+        }
+    }
+
+    /// Moves the pool the request was sent through to its next address, unless the pool already
+    /// moved since the request was sent. `switch_pool` also hands the next request to the other
+    /// pool, which is for failures that look like interference, not for server errors.
+    #[cfg_attr(not(feature = "tunneling"), allow(unused_variables))]
+    fn shift(&self, target: &Target<'_>, switch_pool: bool) -> bool {
+        let pool = match target.front {
+            Some(_) => &self.fronted_generation,
+            None => &self.plain_generation,
+        };
+        if pool
+            .compare_exchange(
+                target.generation,
+                target.generation + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            return false;
+        }
+        #[cfg(feature = "tunneling")]
+        if switch_pool {
+            if target.front.is_some() {
+                self.front.retry_disable();
+            } else {
+                self.front.retry_enable();
+            }
+        }
+        self.publish_address(true);
+        debug!("http client shifting to the next address after a failure");
+        true
+    }
+
+    /// Use when an answer was received but cannot be used: the next request goes to the next different url.
+    /// Under `FrontPolicy::Always` the next front can belong to the same backend, later retries reach the others.
+    pub fn shift_address(&self) {
+        let target = self.target();
+        let fronted = target.front.is_some();
+        if self.shift(&target, fronted) && fronted {
+            let len = self.base_urls.len();
+            let generation = self.plain_generation.load(Ordering::Relaxed);
+            let ahead = (target.host + 1 + len - generation % len) % len;
+            // a plain pool that moved since the read was shifted by someone else already
+            let _ = self.plain_generation.compare_exchange(
+                generation,
+                generation + ahead,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+            self.publish_address(false);
+        }
     }
 
     /// If multiple base urls are available rotate to next (e.g. when the current one resulted in an error)
@@ -1075,58 +1216,18 @@ impl Client {
     /// triggering a rotation. This is meant to prevent parallel requests that fail from rotating the host
     /// multiple times.
     fn update_host(&self, maybe_url: Option<Url>) {
-        // If a causal url is provided and it doesn't match the hostname currently in use, skip update.
+        let target = self.target();
+        let current_host = match target.front {
+            Some(front) => front.host_str(),
+            None => self.base_urls[target.host].host_str(),
+        };
+        // a failure of an address that is no longer the current one was already handled
         if let Some(err_url) = maybe_url
-            && !self.matches_current_host(&err_url)
+            && err_url.host_str() != current_host
         {
             return;
         }
-
-        #[cfg(feature = "tunneling")]
-        if self.front.is_enabled() {
-            let idx = self.current_idx.load(Ordering::Relaxed);
-            let url = &self.base_urls[idx];
-
-            if self.front.include_non_fronted_in_rotation() {
-                // each host gets a turn shown directly before cycling through its fronts one at
-                // a time - only rotate away once the direct turn and every front are exhausted.
-                if url.has_front() && self.rotation.take_rotation_turn(idx, url) {
-                    return;
-                }
-            } else if url.has_front() && !self.rotation.update(idx, url) {
-                // if we are using fronting, try updating to the next front. If one is available
-                // we swapped to it for the current host, otherwise we move on and try the next
-                // base url (if one is available)
-                return;
-            }
-        }
-
-        if self.base_urls.len() > 1 {
-            let orig = self.current_idx.load(Ordering::Relaxed);
-
-            #[allow(unused_mut)]
-            let mut next = (orig + 1) % self.base_urls.len();
-
-            // if fronting is enabled we want to update to a host that has fronts configured,
-            // unless the policy explicitly allows non-fronted domains into the rotation.
-            #[cfg(feature = "tunneling")]
-            if self.front.is_enabled() && !self.front.include_non_fronted_in_rotation() {
-                while next != orig {
-                    if self.base_urls[next].has_front() {
-                        // we have a front for the next host, so we can use it
-                        break;
-                    }
-
-                    next = (next + 1) % self.base_urls.len();
-                }
-            }
-
-            self.current_idx.store(next, Ordering::Relaxed);
-            debug!(
-                "http client rotating host {} -> {}",
-                self.base_urls[orig], self.base_urls[next]
-            );
-        }
+        self.shift(&target, true);
     }
 
     /// Make modifications to the request to apply the current state of this client i.e. the
@@ -1145,11 +1246,17 @@ impl Client {
         &self,
         r: &mut reqwest::Request,
     ) -> (Option<&str>, Option<&str>) {
-        // Read `current_idx` exactly once and derive everything below - including any rotation
-        // state lookups - from this pinned `(idx, url)` snapshot. Reading it again later could
-        // observe a different host if a rotation is interleaved in between.
-        let idx = self.current_idx.load(Ordering::Relaxed);
-        let url = &self.base_urls[idx];
+        self.apply_target_to_req(&self.target(), r)
+    }
+
+    /// [`Self::apply_hosts_to_req`] for a target that was read once by the caller, so that a
+    /// failure of the request can be attributed to the same address.
+    pub(crate) fn apply_target_to_req<'a>(
+        &'a self,
+        target: &Target<'a>,
+        r: &mut reqwest::Request,
+    ) -> (Option<&'a str>, Option<&'a str>) {
+        let url = &self.base_urls[target.host];
         let domain = url.host_str();
         r.url_mut().set_host(domain).unwrap();
 
@@ -1159,49 +1266,41 @@ impl Client {
         let caller_overrode_host = host_header::overridden_by_caller(r);
 
         #[cfg(feature = "tunneling")]
-        if self.front.is_enabled() {
-            let front_host = self.dynamic_front_str(idx, url);
+        if let Some(front_host) = target.front.and_then(|front| front.host_str()) {
+            if let Some(actual_host) = url.host_str() {
+                tracing::debug!(
+                    "Domain fronting enabled: routing via CDN {} to actual host {}",
+                    front_host,
+                    actual_host
+                );
 
-            if let Some(front_host) = front_host {
-                if let Some(actual_host) = url.host_str() {
-                    tracing::debug!(
-                        "Domain fronting enabled: routing via CDN {} to actual host {}",
-                        front_host,
-                        actual_host
+                // this should never fail as we are transplanting the host from one url to another
+                r.url_mut().set_host(Some(front_host)).unwrap();
+
+                if caller_overrode_host {
+                    warn!(
+                        front = front_host,
+                        actual_host,
+                        "caller supplied a Host header on a fronted request; domain fronting \
+                         relies on the Host header matching the actual backend host, so this \
+                         request will likely fail to route through the CDN",
                     );
-
-                    // this should never fail as we are transplanting the host from one url to another
-                    r.url_mut().set_host(Some(front_host)).unwrap();
-
-                    if caller_overrode_host {
-                        warn!(
-                            front = front_host,
-                            actual_host,
-                            "caller supplied a Host header on a fronted request; domain fronting \
-                             relies on the Host header matching the actual backend host, so this \
-                             request will likely fail to route through the CDN",
-                        );
-                        host_header::collapse_override(r);
-                    } else {
-                        host_header::set(r, Some(actual_host));
-                    }
-
-                    // Set a custom header to capture the outer host (used in the SNI) of the request
-                    let front_host_header: HeaderValue =
-                        front_host.parse().unwrap_or(HeaderValue::from_static(""));
-                    _ = r
-                        .headers_mut()
-                        .insert(NYM_OUTER_SNI_HEADER, front_host_header);
-
-                    return (domain, Some(front_host));
+                    host_header::collapse_override(r);
                 } else {
-                    tracing::debug!(
-                        "Domain fronting is enabled, but no host_url is defined for current URL"
-                    )
+                    host_header::set(r, Some(actual_host));
                 }
+
+                // Set a custom header to capture the outer host (used in the SNI) of the request
+                let front_host_header: HeaderValue =
+                    front_host.parse().unwrap_or(HeaderValue::from_static(""));
+                _ = r
+                    .headers_mut()
+                    .insert(NYM_OUTER_SNI_HEADER, front_host_header);
+
+                return (domain, Some(front_host));
             } else {
                 tracing::debug!(
-                    "Domain fronting is enabled, but current URL has no front_hosts configured"
+                    "Domain fronting is enabled, but no host_url is defined for current URL"
                 )
             }
         }
@@ -1285,6 +1384,7 @@ impl ApiClientCore for Client {
 
     async fn send(&self, request: RequestBuilder) -> Result<Response, HttpClientError> {
         let mut attempts = 0;
+        let retry_limit = self.retry_limit_now();
         loop {
             // try_clone may fail if the body is a stream in which case using retries is not advised.
             let r = request
@@ -1296,8 +1396,9 @@ impl ApiClientCore for Client {
             let mut req = r
                 .build()
                 .map_err(HttpClientError::reqwest_client_build_error)?;
-            let (domain, _front_used) = self.apply_hosts_to_req(&mut req);
-            let domain = domain.map(str::to_owned);
+            let idempotent = req.method().is_idempotent();
+            let target = self.target();
+            self.apply_target_to_req(&target, &mut req);
             let url: Url = req.url().clone().into();
             // internal bookkeeping only -- never sent on the wire.
             req.headers_mut().remove(host_header::MANAGED_MARKER_HEADER);
@@ -1328,34 +1429,39 @@ impl ApiClientCore for Client {
 
             match response {
                 Ok(resp) => {
-                    // Check if the response indicates that we are being rate limited
-                    if is_http_rate_limit_err(&resp) {
-                        warn!("encountered rate limit error for {}", url.as_str());
-                        // if we have multiple urls, update to the next
-                        self.maybe_rotate_hosts(Some(url.clone()));
-                    } else {
-                        // If fronting is enabled and we rotate through a non-fronted SNI that
-                        // succeeds it means that an API endpoint is working when accessed directly.
-                        // We then reset counters for fronting enable and begin state tracking anew.
-                        //
-                        // While HTTP failures (e.g. 400 404, 502, etc.) to non-fronted API calls
-                        // still indicate that the request "succeeded" from the point of view of
-                        // domain fronting this check requires that the HTTP request itself
-                        // succeeded (e.g. 2XX response).
-                        #[cfg(feature = "tunneling")]
-                        if _front_used.is_none()
-                            && self.front.is_enabled()
-                            && self.front.should_recover_on_non_fronted_success()
-                            && resp.status().is_success()
-                        {
-                            debug!(
-                                "non-fronted request to {} succeeded while fronting was enabled; disabling fronting and resetting retry counters",
-                                url.as_str()
-                            );
-                            self.front.recover();
+                    let status = resp.status();
+                    // Rate limits and gateway errors mean this address cannot serve us right now
+                    if is_http_rate_limit_err(&resp) || is_gateway_error(status) {
+                        warn!("host unavailable ({status}) for {}", url.as_str());
+                        if self.has_other_address(&target) {
+                            self.shift(&target, false);
+                            // only requests that are safe to send twice are resent
+                            if idempotent && attempts < retry_limit {
+                                attempts += 1;
+                                continue;
+                            }
+                        }
+                    } else if status == StatusCode::INTERNAL_SERVER_ERROR {
+                        // the retries stay on this address first, only a strategy that walks every
+                        // address moves on before the resend
+                        let walks_every_address =
+                            self.retry_strategy == RetryStrategy::AllEndpoints;
+                        if !walks_every_address && idempotent && attempts < retry_limit {
+                            attempts += 1;
+                            continue;
+                        }
+                        if self.has_other_address(&target) {
+                            self.shift(&target, false);
+                        }
+                        if walks_every_address && idempotent && attempts < retry_limit {
+                            attempts += 1;
+                            continue;
                         }
                     }
 
+                    if self.address_state.borrow().attempt != 0 {
+                        self.address_state.send_modify(|state| state.attempt = 0);
+                    }
                     return Ok(resp);
                 }
                 Err(err) => {
@@ -1371,20 +1477,21 @@ impl ApiClientCore for Client {
 
                     if is_network_err & !network_reconfigured {
                         // if we have multiple urls, update to the next
-                        self.maybe_rotate_hosts(Some(url.clone()));
-
-                        #[cfg(feature = "tunneling")]
-                        self.maybe_enable_fronting(
-                            domain.as_deref(),
-                            ("network", url.as_str(), &err),
-                        );
+                        self.shift(&target, true);
                     }
 
-                    if attempts < self.retry_limit {
+                    // a connection that never got established cannot have reached the server, any
+                    // other failure may have, so only requests safe to send twice are resent
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let resend_is_safe = idempotent || err.is_connect();
+                    #[cfg(target_arch = "wasm32")]
+                    let resend_is_safe = idempotent;
+
+                    if resend_is_safe && attempts < retry_limit {
                         attempts += 1;
                         warn!(
                             "Retrying request due to http error on attempt ({attempts}/{}): {err}",
-                            self.retry_limit
+                            retry_limit
                         );
                         continue;
                     }
@@ -1405,17 +1512,60 @@ impl ApiClientCore for Client {
     fn maybe_rotate_hosts(&self, offending: Option<Url>) {
         self.update_host(offending);
     }
+}
 
-    #[cfg(feature = "tunneling")]
-    fn maybe_enable_fronting(&self, domain: Option<&str>, context: impl std::fmt::Debug) {
-        // If fronting is set to be OnRetry or ConfiguredRetry, enable domain fronting as we
-        // have encountered an error.
-        let was_enabled = self.front.is_enabled();
-        self.front.retry_enable(domain);
-        if !was_enabled && self.front.is_enabled() {
-            tracing::debug!("Domain fronting activated after failure: {context:?}",);
+fn is_gateway_error(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
+    )
+}
+
+/// Where the client is in its failover, without any host name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AddressState {
+    /// The next request is fronted.
+    pub fronted: bool,
+    /// Index of the base url the next request goes to.
+    pub host: usize,
+    /// Position in the pool (plain or fronted) the next request is taken from.
+    pub generation: usize,
+    /// Addresses in that pool.
+    pub pool: usize,
+    /// Moves to the next address since the last response.
+    pub attempt: usize,
+    /// Attempts that reach every address once.
+    pub total: usize,
+}
+
+/// The kind of address a client is using, without any host name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressKind {
+    /// The first base url, not fronted.
+    Primary,
+    /// A front.
+    Fronted,
+    /// Any other base url, not fronted.
+    Alternative,
+}
+
+impl AddressState {
+    /// What kind of address the next request goes to.
+    pub fn kind(&self) -> AddressKind {
+        match (self.fronted, self.host) {
+            (true, _) => AddressKind::Fronted,
+            (false, 0) => AddressKind::Primary,
+            (false, _) => AddressKind::Alternative,
         }
     }
+}
+
+/// The address a request is sent to: a base url and, when it is fronted, the front.
+pub(crate) struct Target<'a> {
+    host: usize,
+    front: Option<&'a ::url::Url>,
+    /// The generation of the pool the address was taken from.
+    generation: usize,
 }
 
 /// Check for a rate limit response: a plain HTTP 429, a 503 with a `Retry-After` header, or a
@@ -1708,19 +1858,13 @@ pub trait ApiClient: ApiClientCore {
         let url = Url::from(res.url());
         parse_response(res, allow_empty).await.inspect_err(|e| {
             if matches!(
-                // if we encounter a read error while we attempt to parse it could be caused by censorship and we should
-                // rotate hosts / enable fronting.
+                // a read error or a body that does not decode could be caused by censorship and we
+                // should rotate hosts / enable fronting.
                 e,
-                HttpClientError::ResponseReadFailure {
-                    url: _,
-                    headers: _,
-                    status: _,
-                    source: _,
-                }
+                HttpClientError::ResponseReadFailure { .. }
+                    | HttpClientError::ResponseDecodeFailure { .. }
             ) {
                 self.maybe_rotate_hosts(Some(url.clone()));
-                #[cfg(feature = "tunneling")]
-                self.maybe_enable_fronting(url.host_str(), ("parse/read", url.as_str(), e));
             }
         })
     }

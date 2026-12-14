@@ -6,7 +6,7 @@
 //! A binary can end up with more than one rustls crypto provider compiled in, and
 //! `rustls::ClientConfig::builder()` panics when it cannot pick one. rustls users without an
 //! explicit provider, reqwest among them, fall back to the process-wide default instead, so this
-//! module installs ring as that default and builds explicit configurations from it.
+//! module installs aws-lc-rs as that default and builds explicit configurations from it.
 
 use rustls::crypto::CryptoProvider;
 use rustls::{ClientConfig, RootCertStore};
@@ -23,15 +23,15 @@ static CLIENT_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
     Arc::new(config)
 });
 
-/// Installs ring as the process-wide default crypto provider unless one is already set.
+/// Installs aws-lc-rs as the process-wide default provider unless one is already set.
 pub fn install_default_crypto_provider() {
     if CryptoProvider::get_default().is_none() {
         // losing the race to another installer is fine; whichever won is the default
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     }
 }
 
-/// The process-wide default crypto provider, installing ring if none is set.
+/// The process-wide default crypto provider, installing aws-lc-rs if none is set.
 pub fn crypto_provider() -> Arc<CryptoProvider> {
     install_default_crypto_provider();
     CryptoProvider::get_default()

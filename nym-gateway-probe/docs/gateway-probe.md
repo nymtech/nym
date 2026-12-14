@@ -88,12 +88,11 @@ A `TestMode` gates which phases actually run (default `Core`):
 |---|:---:|:---:|:---:|:---:|
 | `core` (alias `mixnet`) | ✅ | ✅ | — | — |
 | `all` | ✅ | ✅ | ✅ | ✅ |
-| `wg-mix` | — | ✅ | — | — |
 | `wg-lp` | — | ✅ | ✅ | — |
 | `lp-only` | — | — | ✅ | — |
 | `socks5-only` | — | — | — | ✅ |
 
-`wg-mix` still needs a connected mixnet client (WireGuard registers through the authenticator over the mixnet), it just does not run the mixnet ping phase: `needs_mixnet()` covers `core`, `wg-mix` and `all`, while `mixnet_tests()` covers only `core` and `all`.
+Only the mixnet ping phase needs a connected mixnet client: WireGuard registers its peer over LP. `needs_mixnet()` and `mixnet_tests()` both cover `core` and `all`.
 
 Agent runs force `all`, so an agent-driven audit exercises every transport.
 
@@ -101,7 +100,7 @@ Agent runs force `all`, so an agent-driven audit exercises every transport.
 
 ## How the tests run: order and flow
 
-A probe run resolves the target node, acquires or imports credentials, then executes the enabled test phases **in a fixed order**. The mixnet client is held open through the WireGuard phase and must be **disconnected before** the LP and SOCKS5 phases (those establish their own connections).
+A probe run resolves the target node, acquires or imports credentials, then executes the enabled test phases **in a fixed order**. The mixnet client is only used by the mixnet ping phase and is **disconnected right after it**; the WireGuard, LP and SOCKS5 phases establish their own connections.
 
 ```mermaid
 flowchart TD
@@ -113,14 +112,14 @@ flowchart TD
     connect -->|no| skipmix[No mixnet client]
 
     mixnet --> ping[Mixnet ping phase<br/>entry self-ping<br/>then exit ICMP v4/v6]
-    ping --> wgq{WireGuard<br/>enabled?}
+    ping --> disc[Disconnect mixnet client]
+    disc --> wgq{WireGuard<br/>enabled?}
     skipmix --> wgq
 
-    wgq -->|yes| wg[WireGuard phase<br/>authenticator registration<br/>then netstack tunnel tests:<br/>handshake, DNS, ping, download, ports]
-    wgq -->|no| disc
+    wgq -->|yes| wg[WireGuard phase<br/>LP registration<br/>then netstack tunnel tests:<br/>handshake, DNS, ping, download, ports]
+    wgq -->|no| lpq
 
-    wg --> disc[Disconnect mixnet client]
-    disc --> lpq{LP enabled?}
+    wg --> lpq{LP enabled?}
 
     lpq -->|yes| lp[LP phase<br/>handshake then dVPN registration<br/>15s timeouts]
     lpq -->|no| s5q
@@ -140,7 +139,7 @@ For bonded gateways the probe fetches the described-nodes directory from `nym-ap
 Self-pings through the entry gateway first; a failure marks the entry as `fail_to_connect`. If an exit router is present, it sends ICMPv4 and ICMPv6 echo requests both to the exit's tun-device addresses and to external addresses (e.g. `8.8.8.8`, `2001:4860:4860::8888`), then listens for beacon replies and records which routes succeeded (`can_route_ip_v4`, `can_route_ip_external_v4`, and the v6 equivalents).
 
 **3. WireGuard (connectivity, DNS, download, ports).**
-Performs the authenticator registration handshake (supporting versions V2–V6), then runs the tunnel tests via the Go **netstack** library (on a blocking thread). It records: handshake success, metadata query, **DNS resolution**, **ping performance ratios**, and **basic file-download performance** (duration, size), for IPv4 and IPv6. `can_register` is decided by the handshake, not the netstack call. In port-check-only mode it runs IPv4 only and reports per-port reachability.
+Registers a fresh WireGuard peer over LP (handshake, then dVPN registration, 15s timeouts each), then runs the tunnel tests via the Go **netstack** library (on a blocking thread), using the preshared key chosen at registration. It records: handshake success, metadata query, **DNS resolution**, **ping performance ratios**, and **basic file-download performance** (duration, size), for IPv4 and IPv6. `can_register` is decided by the LP registration, not the netstack call. A node without LP data skips this phase and leaves `wg` unset; a failed registration reports all-false results. In port-check-only mode it runs IPv4 only and reports per-port reachability.
 
 **4. Lewes Protocol (dVPN registration).**
 Builds an LP registration client, performs the LP **handshake** under a 15s timeout (setting `can_connect`/`can_handshake`), then attempts **dVPN registration** under a 15s timeout (setting `can_register`). If LP is requested but the node has no LP data, it reports all flags false with `error = "no LP data"`.
@@ -154,11 +153,10 @@ The ports check is a specialised WireGuard run that scans the exit-policy TCP po
 
 ```mermaid
 flowchart TD
-    a([Start ports check]) --> b{Exit node functional?<br/>has authenticator + IP<br/>and ports requested?}
+    a([Start ports check]) --> b{Exit node functional?<br/>has LP data<br/>and ports requested?}
     b -->|no| fail[Bail: 'not a functional exit']
     b -->|yes| c[Select reachable target<br/>first target open on TCP 80/443<br/>2s timeout, else first]
-    c --> d[Warm up routes]
-    d --> e[Authenticator registration<br/>up to 3 attempts, 5s apart<br/>fresh WireGuard-exit ticket each time]
+    c --> e[LP registration<br/>up to 3 attempts, 5s apart<br/>fresh WireGuard peer each time]
     e -->|success| f[IPv4-only netstack port scan]
     e -->|exhausted| g[can_register = false, error]
     f --> h([Emit PortCheckResult<br/>gateway, can_register, target,<br/>ports BTreeMap, error?])

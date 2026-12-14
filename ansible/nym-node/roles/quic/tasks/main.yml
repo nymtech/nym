@@ -29,6 +29,7 @@
       - "{{ item }}"
   environment:
     NONINTERACTIVE: "1"
+    HTTPS_PORT: "{{ nginx_https_port }}"
   loop:
     - full_bridge_setup
   tags: quic

@@ -293,18 +293,21 @@ const libraryGroups = [
     items: [
       {
         name: "nym-sdk",
+        runtime: "native",
         description:
           "Async Mixnet client with AsyncRead/AsyncWrite streams.",
         href: "/developers/rust",
       },
       {
         name: "nym-smolmix",
+        runtime: "native",
         description:
           "TCP/UDP tunnel over the Mixnet on a userspace smoltcp stack.",
         href: "/developers/smolmix",
       },
       {
         name: "nym-smoldvpn",
+        runtime: "native",
         description:
           "WireGuard dVPN for throughput-bound work. No Mixnet timing protection.",
         href: "/developers/smoldvpn",
@@ -316,28 +319,33 @@ const libraryGroups = [
     items: [
       {
         name: "mix-fetch",
+        runtime: "browser/WebView · Node.js",
         description:
           "fetch()-compatible HTTP(S) requests through the Mixnet.",
         href: "/developers/mix-fetch",
       },
       {
         name: "mix-tunnel",
+        runtime: "browser/WebView · Node.js",
         description:
           "The shared tunnel that mix-fetch, mix-dns and mix-websocket ride on.",
         href: "/developers/mix-tunnel",
       },
       {
         name: "mix-dns",
-        description: "UDP DNS resolution through the Mixnet.",
+        runtime: "browser/WebView · Node.js",
+        description: "DNS-over-HTTPS lookups through the Mixnet.",
         href: "/developers/mix-dns",
       },
       {
         name: "mix-websocket",
+        runtime: "browser/WebView · Node.js",
         description: "ws and wss connections through the Mixnet.",
         href: "/developers/mix-websocket",
       },
       {
         name: "TypeScript SDK",
+        runtime: "browser/WebView",
         description:
           "Raw Mixnet messaging via WebSocket, plus Nyx smart contract bindings.",
         href: "/developers/typescript",
@@ -506,6 +514,18 @@ export const LandingPage = () => {
                       >
                         {item.name}
                       </span>
+                      {item.runtime && (
+                        <div
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "0.7rem",
+                            color: "var(--textMuted)",
+                            marginTop: "0.15rem",
+                          }}
+                        >
+                          {item.runtime}
+                        </div>
+                      )}
                       <p
                         style={{
                           fontSize: "0.75rem",

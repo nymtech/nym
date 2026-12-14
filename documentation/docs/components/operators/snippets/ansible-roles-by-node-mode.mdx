@@ -1,11 +1,12 @@
-| Node `--mode` | nginx / WSS | [Nym network tunnel manager (NTM)](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) | [QUIC bridge](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/quic_bridge_deployment.sh) | ufw |
+| Node `--mode` | nginx / WSS | [Nym network tunnel manager (NTM)](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) | [Bridge](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/quic_bridge_deployment.sh) | ufw |
 | :-- | :--: | :--: | :--: | :--: |
 | `mixnode` | optional | — | — | ✓ |
-| `entry-gateway` | ✓ | — | ✓ | ✓ |
+| `entry-gateway` | ✓ | — | — | ✓ |
 | `entry-gateway` + WireGuard | ✓ | ✓ | ✓ | — |
-| `exit-gateway` | ✓ | ✓ | ✓ | — |
+| `exit-gateway` | ✓ | ✓ | — | — |
 | `exit-gateway` + WireGuard | ✓ | ✓ | ✓ | — |
 
-- **nginx / WSS** needs a `hostname` with DNS pointing to the node and an `email` for the certificate. Without a hostname it's skipped. Mixnodes opt in with `nginx_enabled=true` in the Ansible inventory.
-- **ufw** on a non-WireGuard `entry-gateway` also opens the bridge ports (`4443/tcp`, `4443/udp`, `4422/tcp`) and Lewes Protocol ports (`41264/tcp`, `51264/udp`).
+- **nginx / WSS** needs a `hostname` with DNS pointing to the node and an `email` for the certificate. Without a hostname it's skipped. Mixnodes opt in with `nginx_enabled=true` in the Ansible inventory. HTTPS for the landing page and API runs on `8443` on WireGuard gateways and on `443` elsewhere (`nginx_https_port`).
+- **Bridge** runs on WireGuard gateways only: it forwards into the node's WireGuard. Its TLS transport uses port `443`, read [bridge on port 443](/operators/nodes/nym-node/configuration#bridge-on-port-443).
+- **ufw** on a non-WireGuard `entry-gateway` also opens the Lewes Protocol ports (`41264/tcp`, `51264/udp`). No bridge ports: bridges only run where NTM manages the firewall.
 - [**NTM**](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) owns the firewall on the other gateways: like ufw it drops all inbound traffic except its allowed ports, and adds the exit policy on top. Rerun it after changing ports or mode. Mixnodes never run NTM, even with `wireguard_enabled` set.

@@ -1,7 +1,7 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-//! `mixDNS`: hostname lookup over the mixnet tunnel (UDP / IPR path only).
+//! `mixDNS`: hostname lookup over the mixnet tunnel, with DNS-over-HTTPS through the IPR.
 
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;

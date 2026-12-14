@@ -4,34 +4,23 @@
 use crate::common::bandwidth_helpers::build_bandwidth_controller;
 use crate::common::bridge::{BridgePeer, bridge_probe};
 use crate::common::helpers;
-use crate::common::nodes::TestedNodeDetails;
+use crate::common::nodes::{TestedNodeDetails, TestedNodeLpDetails};
 use crate::common::probe_tests::{
-    do_ping, do_socks5_connectivity_test, lp_registration_probe, wg_probe, wg_register,
-    wg_tunnel_probe,
+    LpWgRegistration, do_ping, do_socks5_connectivity_test, lp_register_wg_peer, wg_tunnel_probe,
 };
 use crate::common::types::{Entry, LpProbeResults};
-use crate::common::wireguard::WgTunnelConfig;
 use crate::config::{CredentialArgs, CredentialMode, NetstackArgs, ProbeConfig};
-use nym_authenticator_client::{
-    AuthClientMixnetListener, AuthClientMixnetListenerHandle, AuthenticatorClient,
-};
 use nym_bandwidth_controller::BandwidthTicketProvider;
 use nym_client_core::config::ForgetMe;
 use nym_config::defaults::NymNetworkDetails;
 use nym_credentials_interface::TicketType;
-use nym_crypto::asymmetric::x25519;
 use nym_sdk::mixnet::{
-    Ephemeral, KeyStore, MixnetClient, MixnetClientBuilder, MixnetClientStorage, NodeIdentity,
-    Recipient, StoragePaths,
+    Ephemeral, KeyStore, MixnetClient, MixnetClientBuilder, MixnetClientStorage, StoragePaths,
 };
 use nym_topology::{HardcodedTopologyProvider, NymTopology};
 use std::collections::BTreeMap;
-use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
-use time::OffsetDateTime;
-use tokio_util::sync::CancellationToken;
 use tracing::*;
 
 pub use crate::common::nodes::{NymApiDirectory, query_gateway_by_ip};
@@ -71,26 +60,11 @@ struct PortScanRun {
     last_error: Option<String>,
 }
 
-/// Auth endpoint to probe during a port scan.
-struct PortScanTarget {
-    authenticator: nym_sdk::mixnet::Recipient,
-    authenticator_version: nym_authenticator_requests::AuthenticatorVersion,
-    ip_address: IpAddr,
-}
-
-/// Ticket-acquisition parameters for a single port scan session.
-struct PortScanBandwidth<'a> {
-    provider: &'a dyn BandwidthTicketProvider,
-    ticket_type: TicketType,
-    credential_provider: nym_sdk::mixnet::NodeIdentity,
-}
-
-/// Validated info needed to run a WG port-check via the mixnet.
+/// Validated info needed to run a WG port-check.
 struct PortCheckSetup {
     exit_node: TestedNodeDetails,
     exit_identity: String,
-    authenticator: nym_sdk::mixnet::Recipient,
-    ip_address: IpAddr,
+    lp_data: TestedNodeLpDetails,
     port_check_target: String,
     ports_count: usize,
 }
@@ -99,14 +73,9 @@ impl PortCheckSetup {
     fn new(exit_node: TestedNodeDetails, config: &RunPortsConfig) -> anyhow::Result<Self> {
         let exit_identity = exit_node.identity.to_string();
 
-        let (authenticator, ip_address) =
-            match (exit_node.authenticator_address, exit_node.ip_address) {
-                (Some(auth), Some(ip)) => (auth, ip),
-                _ => anyhow::bail!(
-                    "Gateway {} missing authenticator address or IP — not a functional exit",
-                    exit_identity
-                ),
-            };
+        let Some(lp_data) = exit_node.lp_data.clone() else {
+            anyhow::bail!("Gateway {exit_identity} has no LP data — not a functional exit");
+        };
 
         let ports_count = config.netstack_args.port_check_ports.len();
         if ports_count == 0 {
@@ -118,21 +87,10 @@ impl PortCheckSetup {
         Ok(Self {
             exit_node,
             exit_identity,
-            authenticator,
-            ip_address,
+            lp_data,
             port_check_target: config.netstack_args.port_check_target.clone(),
             ports_count,
         })
-    }
-
-    fn failed_to_connect(&self, err: impl std::fmt::Display) -> PortCheckResult {
-        PortCheckResult {
-            gateway: self.exit_identity.clone(),
-            can_register: false,
-            port_check_target: self.port_check_target.clone(),
-            ports: BTreeMap::new(),
-            error: Some(format!("Failed to connect to mixnet: {err}")),
-        }
     }
 }
 
@@ -161,10 +119,8 @@ impl Probe {
     }
 
     async fn run_port_scan_with_retries(
-        mixnet_listener_task: &AuthClientMixnetListenerHandle,
-        nym_address: nym_sdk::mixnet::Recipient,
-        target: PortScanTarget,
-        bandwidth: PortScanBandwidth<'_>,
+        setup: &PortCheckSetup,
+        bandwidth_provider: &dyn BandwidthTicketProvider,
         netstack_args: NetstackArgs,
         awg_args: Option<String>,
     ) -> PortScanRun {
@@ -175,75 +131,59 @@ impl Probe {
 
         for attempt in 1..=max_attempts {
             if attempt > 1 {
-                info!("Retrying authenticator registration (attempt {attempt}/{max_attempts})...");
+                info!("Retrying LP registration (attempt {attempt}/{max_attempts})...");
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
 
-            let credential = match bandwidth
-                .provider
-                .get_ecash_ticket(
-                    bandwidth.ticket_type,
-                    bandwidth.credential_provider,
-                    1,
-                    OffsetDateTime::now_utc(),
-                )
-                .await
+            let registration = match lp_register_wg_peer(
+                setup.exit_node.identity,
+                setup.lp_data.clone(),
+                TicketType::V1WireguardExit,
+                bandwidth_provider,
+            )
+            .await
             {
-                Ok(Some(ticket)) => ticket.data,
-                Ok(None) => {
-                    error!("Failed to get ecash ticket: No tickets available");
-                    last_error =
-                        Some("Failed to get ecash ticket: No tickets available".to_string());
-                    break;
-                }
+                Ok(registration) => registration,
                 Err(e) => {
-                    error!("Failed to get ecash ticket: {e}");
-                    last_error = Some(format!("Failed to get ecash ticket: {e}"));
-                    break;
+                    warn!("LP registration error: {e} (attempt {attempt}/{max_attempts})");
+                    last_error = Some(format!("LP registration error: {e}"));
+                    continue;
                 }
             };
 
-            let auth_client = AuthenticatorClient::new(
-                mixnet_listener_task.subscribe(),
-                mixnet_listener_task.mixnet_sender(),
-                nym_address,
-                target.authenticator,
-                target.authenticator_version,
-                Arc::new(x25519::KeyPair::new(&mut rand::rng())),
-                target.ip_address,
-            );
+            let Some(tunnel) = registration.tunnel else {
+                warn!("LP registration did not complete (attempt {attempt}/{max_attempts})");
+                last_error = Some(
+                    registration
+                        .outcome
+                        .error
+                        .unwrap_or_else(|| "LP registration did not complete".into()),
+                );
+                continue;
+            };
 
-            match wg_probe(
-                auth_client,
-                target.ip_address,
-                target.authenticator_version,
+            match wg_tunnel_probe(
+                tunnel,
                 awg_args.clone(),
                 netstack_args.clone(),
                 true, // port_check_only
-                credential,
             )
             .await
             {
                 Ok(outcome) => {
-                    if outcome.can_register {
-                        can_register = true;
-                        port_results = outcome
-                            .port_check_results
-                            .unwrap_or_default()
-                            .into_iter()
-                            .collect();
-                        let open = port_results.values().filter(|&&v| v).count();
-                        info!(
-                            "Port check complete: {}/{} ports open",
-                            open,
-                            port_results.len()
-                        );
-                        break;
-                    }
-                    warn!(
-                        "Auth registration returned but can_register=false (attempt {attempt}/{max_attempts})"
+                    can_register = true;
+                    port_results = outcome
+                        .port_check_results
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect();
+                    let open = port_results.values().filter(|&&v| v).count();
+                    info!(
+                        "Port check complete: {}/{} ports open",
+                        open,
+                        port_results.len()
                     );
-                    last_error = Some("Auth registration did not complete".into());
+                    break;
                 }
                 Err(e) => {
                     warn!("WG probe error: {e} (attempt {attempt}/{max_attempts})");
@@ -259,9 +199,8 @@ impl Probe {
         }
     }
 
-    /// Warm up routes, register with the authenticator, run the port scan and tear down.
-    async fn port_check_after_connect(
-        mixnet_client: MixnetClient,
+    /// Pick a reachable target, register with the exit over LP, run the port scan.
+    async fn port_check(
         setup: PortCheckSetup,
         bandwidth_provider: &dyn BandwidthTicketProvider,
         netstack_args: NetstackArgs,
@@ -301,44 +240,8 @@ impl Probe {
         let mut netstack_args = netstack_args;
         netstack_args.port_check_target = selected_target.clone();
 
-        info!("Warming up mixnet routes...");
-        let nym_address = *mixnet_client.nym_address();
-        let (warmup_result, mixnet_client) = do_ping(
-            mixnet_client,
-            nym_address,
-            setup.exit_node.exit_router_address,
-            false,
-        )
-        .await;
-
-        match warmup_result {
-            Ok(_) => info!("Mixnet warmup done"),
-            Err(e) => warn!("Warmup had issues ({e}), auth may be less reliable"),
-        }
-
-        let nym_address = *mixnet_client.nym_address();
-        let mixnet_listener_task =
-            AuthClientMixnetListener::new(mixnet_client, CancellationToken::new()).start();
-
-        let scan = Self::run_port_scan_with_retries(
-            &mixnet_listener_task,
-            nym_address,
-            PortScanTarget {
-                authenticator: setup.authenticator,
-                authenticator_version: setup.exit_node.authenticator_version,
-                ip_address: setup.ip_address,
-            },
-            PortScanBandwidth {
-                provider: bandwidth_provider,
-                ticket_type: TicketType::V1WireguardExit,
-                credential_provider: setup.exit_node.identity,
-            },
-            netstack_args,
-            None,
-        )
-        .await;
-
-        mixnet_listener_task.stop().await;
+        let scan =
+            Self::run_port_scan_with_retries(&setup, bandwidth_provider, netstack_args, None).await;
 
         PortCheckResult {
             gateway: setup.exit_identity,
@@ -552,11 +455,15 @@ impl Probe {
             .acquire(&disconnected_mixnet_client, &storage)
             .await?;
 
-        let bandwidth_provider = build_bandwidth_controller(
-            &self.network,
-            storage.credential_store().clone(),
-            credential.use_mock_ecash,
-        )?;
+        // Decoupled storage from mixnet one. The mixnet client is shut down in the middle of the run
+        // and registration needs it after that
+        let credential_store = nym_credential_storage::persistent_storage::PersistentStorage::new(
+            &storage_paths.credential_database_path,
+            None,
+        )
+        .await?;
+        let bandwidth_provider =
+            build_bandwidth_controller(&self.network, credential_store, credential.use_mock_ecash)?;
 
         // Mixnet client start
         let mixnet_client = if self.config.test_mode.needs_mixnet() {
@@ -596,30 +503,11 @@ impl Probe {
             .initialise_default_persistent_storage()
             .await?;
 
-        let mixnet_debug_config = helpers::mixnet_debug_config(
-            config.min_gateway_mixnet_performance,
-            config.ignore_egress_epoch_role,
-        );
-
-        let topology = helpers::fetch_topology(&network, &mixnet_debug_config)
-            .await
-            .inspect_err(|e| warn!("Failed to fetch topology: {e}"))
-            .ok();
-
-        let mut mixnet_client_builder = MixnetClientBuilder::new_with_storage(storage.clone())
-            .request_gateway(entry_node.identity.to_string())
+        // never connected: the registration is over LP, and this client only acquires the credential
+        let disconnected_mixnet_client = MixnetClientBuilder::new_with_storage(storage.clone())
             .network_details(network.clone())
-            .debug_config(mixnet_debug_config)
-            .with_forget_me(ForgetMe::new_stats())
-            .credentials_mode(!credential.use_mock_ecash);
-
-        if let Some(topology) = &topology {
-            mixnet_client_builder = mixnet_client_builder.custom_topology_provider(Box::new(
-                HardcodedTopologyProvider::new(topology.clone()),
-            ));
-        }
-
-        let disconnected_mixnet_client = mixnet_client_builder.build()?;
+            .credentials_mode(!credential.use_mock_ecash)
+            .build()?;
 
         // make sure identity keys exist before credential acquisition
         // (acquire_bandwidth → create_bandwidth_client needs them on disk)
@@ -640,20 +528,7 @@ impl Probe {
             credential.use_mock_ecash,
         )?;
 
-        let mixnet_client = match disconnected_mixnet_client.connect_to_mixnet().await {
-            Ok(client) => {
-                info!(
-                    "Connected to mixnet via entry gateway: {}",
-                    entry_node.identity
-                );
-                info!("Our nym address: {}", *client.nym_address());
-                client
-            }
-            Err(e) => return Ok(setup.failed_to_connect(e)),
-        };
-
-        Ok(Self::port_check_after_connect(
-            mixnet_client,
+        Ok(Self::port_check(
             setup,
             bandwidth_provider.as_ref(),
             config.netstack_args.clone(),
@@ -690,30 +565,11 @@ impl Probe {
 
         let storage = Ephemeral::default();
 
-        let mixnet_debug_config = helpers::mixnet_debug_config(
-            config.min_gateway_mixnet_performance,
-            config.ignore_egress_epoch_role,
-        );
-
-        let topology = helpers::fetch_topology(&network, &mixnet_debug_config)
-            .await
-            .inspect_err(|e| warn!("Failed to fetch topology: {e}"))
-            .ok();
-
-        let mut mixnet_client_builder = MixnetClientBuilder::new_with_storage(storage.clone())
-            .request_gateway(entry_node.identity.to_string())
+        // never connected: the registration is over LP, and this client only imports the credential
+        let disconnected_mixnet_client = MixnetClientBuilder::new_with_storage(storage.clone())
             .network_details(network.clone())
-            .debug_config(mixnet_debug_config)
-            .with_forget_me(ForgetMe::new_stats())
-            .credentials_mode(true);
-
-        if let Some(topology) = &topology {
-            mixnet_client_builder = mixnet_client_builder.custom_topology_provider(Box::new(
-                HardcodedTopologyProvider::new(topology.clone()),
-            ));
-        }
-
-        let disconnected_mixnet_client = mixnet_client_builder.build()?;
+            .credentials_mode(true)
+            .build()?;
 
         credential_args
             .import_credential(&disconnected_mixnet_client)
@@ -722,20 +578,7 @@ impl Probe {
         let bandwidth_provider =
             build_bandwidth_controller(&network, storage.credential_store().clone(), false)?;
 
-        let mixnet_client = match disconnected_mixnet_client.connect_to_mixnet().await {
-            Ok(client) => {
-                info!(
-                    "Connected to mixnet via entry gateway: {}",
-                    entry_node.identity
-                );
-                info!("Our nym address: {}", *client.nym_address());
-                client
-            }
-            Err(e) => return Ok(setup.failed_to_connect(e)),
-        };
-
-        Ok(Self::port_check_after_connect(
-            mixnet_client,
+        Ok(Self::port_check(
             setup,
             bandwidth_provider.as_ref(),
             config.netstack_args.clone(),
@@ -794,12 +637,12 @@ impl Probe {
         };
 
         // Mixnet ping tests
-        // There is some weird gymnastics with the mixnet client, but we need to give and then retrieve ownership
-        let mixnet_client = if self.config.test_mode.mixnet_tests() {
+        // Since no other tests needs the mixnet client, ownership is given away and `do_ping` disconnects the mixnet client
+        if self.config.test_mode.mixnet_tests() {
             match mixnet_client {
                 Some(client) => {
                     let nym_address = *client.nym_address();
-                    let (outcome, client) = do_ping(
+                    let outcome = do_ping(
                         client,
                         nym_address,
                         exit_node.exit_router_address,
@@ -814,7 +657,6 @@ impl Probe {
                             error!("Mixnet ping tests ended with an error : {e}");
                         }
                     }
-                    Some(client)
                 }
                 None => {
                     error!("Mixnet tests cannot be run without a mixnet client");
@@ -823,12 +665,9 @@ impl Probe {
                     } else {
                         Entry::EntryFailure
                     };
-                    None
                 }
             }
-        } else {
-            mixnet_client
-        };
+        }
 
         // Direct WG may target the exit; bridges always front the entry.
         // Register each peer we need. When entry == exit, one registration
@@ -838,87 +677,70 @@ impl Probe {
         let mut bridge_tunnel = None;
         let mut bridge_reg_error = None;
 
-        if let Some(mixnet_client) = mixnet_client {
-            if needs_wg || needs_bridge {
-                let nym_address = *mixnet_client.nym_address();
-                let mixnet_listener_task =
-                    AuthClientMixnetListener::new(mixnet_client, CancellationToken::new()).start();
-
-                if needs_wg {
-                    // Preserve pre-bridge behaviour: missing authenticator/IP
-                    // leaves `wg` unset (`None`), rather than all-false defaults.
-                    if exit_node.authenticator_address.is_none() || exit_node.ip_address.is_none() {
-                        warn!(
-                            "Not enough information to run WireGuard via mixnet registration tests"
-                        );
+        if needs_wg {
+            // A node without LP data leaves `wg` unset (`None`), rather than all-false defaults.
+            if exit_node.lp_data.is_none() {
+                warn!("Not enough information to run WireGuard via LP registration tests");
+            } else {
+                let registration = register_wg_peer(
+                    &exit_node,
+                    if entry_under_test {
+                        TicketType::V1WireguardEntry
                     } else {
-                        match register_wg_peer(
-                            &mixnet_listener_task,
-                            nym_address,
-                            &exit_node,
-                            if entry_under_test {
-                                TicketType::V1WireguardEntry
-                            } else {
-                                TicketType::V1WireguardExit
-                            },
-                            if entry_under_test {
-                                self.entry_node.identity
-                            } else {
-                                exit_node.identity
-                            },
-                            bandwith_provider.as_ref(),
+                        TicketType::V1WireguardExit
+                    },
+                    bandwith_provider.as_ref(),
+                )
+                .await;
+
+                // with the exit being the entry, this is the registration the LP test would make
+                if entry_under_test
+                    && self.config.test_mode.lp_tests()
+                    && let Ok(registration) = &registration
+                {
+                    probe_result.outcome.lp = Some(registration.outcome.clone());
+                }
+
+                match registration.and_then(LpWgRegistration::into_tunnel) {
+                    Ok(tunnel) => {
+                        let outcome = wg_tunnel_probe(
+                            tunnel.clone(),
+                            self.config.amnezia_args.clone(),
+                            self.config.netstack_args.clone(),
+                            false,
                         )
                         .await
-                        {
-                            Ok(tunnel) => {
-                                let outcome = wg_tunnel_probe(
-                                    tunnel.clone(),
-                                    self.config.amnezia_args.clone(),
-                                    self.config.netstack_args.clone(),
-                                    false,
-                                )
-                                .await
-                                .unwrap_or_default();
-                                probe_result.outcome.wg = Some(outcome);
-                                if entry_under_test {
-                                    bridge_tunnel = Some(tunnel);
-                                }
-                            }
-                            Err(err) => {
-                                error!("WireGuard registration failed: {err}");
-                                probe_result.outcome.wg = Some(Default::default());
-                            }
+                        .unwrap_or_default();
+                        probe_result.outcome.wg = Some(outcome);
+                        if entry_under_test {
+                            bridge_tunnel = Some(tunnel);
                         }
                     }
-                }
-
-                if needs_bridge && bridge_tunnel.is_none() {
-                    match register_wg_peer(
-                        &mixnet_listener_task,
-                        nym_address,
-                        &self.entry_node,
-                        TicketType::V1WireguardEntry,
-                        self.entry_node.identity,
-                        bandwith_provider.as_ref(),
-                    )
-                    .await
-                    {
-                        Ok(tunnel) => bridge_tunnel = Some(tunnel),
-                        Err(err) => {
-                            error!("WireGuard registration for bridge probe failed: {err}");
-                            bridge_reg_error = Some(err.to_string());
-                        }
+                    Err(err) => {
+                        error!("WireGuard registration failed: {err}");
+                        probe_result.outcome.wg = Some(Default::default());
                     }
                 }
-
-                mixnet_listener_task.stop().await;
-            } else {
-                // We are not running WG/bridge tests, we don't need the mixnet client anymore
-                mixnet_client.disconnect().await;
             }
         }
 
-        // At this point, any mixnet client MUST be disconnected.
+        if needs_bridge && bridge_tunnel.is_none() {
+            match register_wg_peer(
+                &self.entry_node,
+                TicketType::V1WireguardEntry,
+                bandwith_provider.as_ref(),
+            )
+            .await
+            .and_then(LpWgRegistration::into_tunnel)
+            {
+                Ok(tunnel) => bridge_tunnel = Some(tunnel),
+                Err(err) => {
+                    error!("WireGuard registration for bridge probe failed: {err}");
+                    bridge_reg_error = Some(err.to_string());
+                }
+            }
+        }
+
         // Mixnet ping replaces `probe_result.outcome`; LP below moves `lp_data`.
         // Dials still run without a peer; the forward path needs a registered WG peer.
         if needs_bridge {
@@ -937,15 +759,20 @@ impl Probe {
             }
         }
 
-        // Test LP registration if node has LP address
-        if self.config.test_mode.lp_tests() {
+        // Test LP registration if node has LP address, unless the WireGuard phase already did
+        if self.config.test_mode.lp_tests() && probe_result.outcome.lp.is_none() {
             if let Some(lp_data) = self.entry_node.lp_data {
                 info!("Node has LP data, testing LP registration...");
 
-                let outcome =
-                    lp_registration_probe(self.entry_node.identity, lp_data, &bandwith_provider)
-                        .await
-                        .unwrap_or_default();
+                let outcome = lp_register_wg_peer(
+                    self.entry_node.identity,
+                    lp_data,
+                    TicketType::V1WireguardEntry,
+                    bandwith_provider.as_ref(),
+                )
+                .await
+                .map(|registration| registration.outcome)
+                .unwrap_or_default();
 
                 probe_result.outcome.lp = Some(outcome);
             } else {
@@ -990,51 +817,17 @@ impl Probe {
     }
 }
 
-/// Authenticator registration against `node`. Bridges always want the entry;
+/// LP registration of a WireGuard peer with `node`. Bridges always want the entry;
 /// direct WG may want the exit — callers pick the peer and ticket type.
 async fn register_wg_peer(
-    mixnet_listener_task: &AuthClientMixnetListenerHandle,
-    nym_address: Recipient,
     node: &TestedNodeDetails,
     ticket_type: TicketType,
-    credential_provider: NodeIdentity,
     bandwidth_provider: &dyn BandwidthTicketProvider,
-) -> anyhow::Result<WgTunnelConfig> {
-    let (Some(authenticator), Some(ip_address)) = (node.authenticator_address, node.ip_address)
-    else {
-        anyhow::bail!("node is missing authenticator address or ip");
+) -> anyhow::Result<LpWgRegistration> {
+    let Some(lp_data) = node.lp_data.clone() else {
+        anyhow::bail!("node has no LP data");
     };
 
-    let auth_client = AuthenticatorClient::new(
-        mixnet_listener_task.subscribe(),
-        mixnet_listener_task.mixnet_sender(),
-        nym_address,
-        authenticator,
-        node.authenticator_version,
-        Arc::new(x25519::KeyPair::new(&mut rand::rng())),
-        ip_address,
-    );
-
-    let credential = bandwidth_provider
-        .get_ecash_ticket(
-            ticket_type,
-            credential_provider,
-            1,
-            OffsetDateTime::now_utc(),
-        )
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("No tickets available"))?
-        .data;
-
-    info!(
-        "Registering WireGuard peer via mixnet authenticator on {}",
-        node.identity
-    );
-    wg_register(
-        auth_client,
-        ip_address,
-        node.authenticator_version,
-        credential,
-    )
-    .await
+    info!("Registering WireGuard peer via LP on {}", node.identity);
+    lp_register_wg_peer(node.identity, lp_data, ticket_type, bandwidth_provider).await
 }

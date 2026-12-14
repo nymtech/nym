@@ -3,8 +3,9 @@
 //   node lib/snippets/split.mts --from <content dir> --dir <page dir under it>[,<dir>...] [--out <repo root>]
 //   node lib/snippets/split.mts --site docs --dir network,developers [--out <repo root>]
 //
-// Example:
-//   node lib/snippets/split.mts --from ../../../codex/content \
+// Example, from a checkout of codex at 6834ec8 (before its re-org, the pages
+// still have their _meta.js files and site-route links; task 3.1):
+//   node lib/snippets/split.mts --from <codex checkout at 6834ec8>/content \
 //     --dir specifications/nym-network/technical-details/discovery-urls
 //
 // Each page is cut at its `##` to `####` headings (outside code fences). The text

@@ -26,4 +26,7 @@ mv dist/*.wasm dist/worker 2>/dev/null || true
 
 rollup -c rollup-esm.config.mjs
 
+rollup -c rollup-node.config.mjs
+cp node_modules/@nymproject/smolmix-wasm/smolmix_wasm_bg.wasm dist/node/
+
 cp README.md dist/esm 2>/dev/null || true

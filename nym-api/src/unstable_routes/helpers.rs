@@ -5,10 +5,16 @@ use nym_api_requests::models::described::v3::{NymNodeDescriptionConversion, NymN
 use nym_api_requests::models::OffsetDateTimeJsonSchemaWrapper;
 use nym_api_requests::models::{NodeAnnotationV1, NodeAnnotationV2};
 use nym_api_requests::nym_nodes::NodeRole;
-use nym_mixnet_contract_common::NodeId;
+use nym_mixnet_contract_common::{Interval, NodeId};
 use nym_topology::CachedEpochRewardedSet;
 use std::collections::HashMap;
+use std::time::Duration;
 use time::OffsetDateTime;
+
+/// A node list answer is valid until the epoch changes, plus 2 minutes as the transition is not instantaneous.
+pub(crate) fn epoch_expiration(interval: &Interval) -> OffsetDateTime {
+    interval.current_epoch_end() + Duration::from_secs(120)
+}
 
 pub(crate) fn refreshed_at(
     iter: impl IntoIterator<Item = OffsetDateTime>,

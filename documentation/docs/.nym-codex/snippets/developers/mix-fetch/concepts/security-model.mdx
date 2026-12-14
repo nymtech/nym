@@ -8,5 +8,5 @@
 | HTTP (`http://`) | Destination IP and port, plus the full request and response in plaintext. |
 
 <Callout type="warning">
-TLS terminates inside the WASM instance (via [`rustls`](https://docs.rs/rustls) in smolmix-wasm), not in the browser. The Mozilla CA bundle is compiled into the WASM. Mixed content rules still apply at the page level, so serve your app over HTTPS.
+TLS terminates inside the WASM instance (via [`rustls`](https://docs.rs/rustls) in smolmix-wasm), not in the browser or the Node.js TLS stack. The Mozilla CA bundle is compiled into the WASM. In a browser, mixed content rules still apply at the page level, so serve your app over HTTPS.
 </Callout>

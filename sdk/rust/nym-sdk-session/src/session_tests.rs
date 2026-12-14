@@ -74,7 +74,7 @@ fn gateway_info(identity: ed25519::PublicKey) -> GatewayInfo {
 fn wg_config() -> WireguardConfiguration {
     WireguardConfiguration {
         public_key: x25519::PrivateKey::from_secret([9; 32]).public_key(),
-        psk: None,
+        psk: [7; 32].into(),
         endpoint: std::net::SocketAddr::from(([192, 0, 2, 1], 51822)),
         private_ipv4: std::net::Ipv4Addr::new(10, 1, 2, 3),
         private_ipv6: std::net::Ipv6Addr::LOCALHOST,

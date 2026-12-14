@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, mpsc};
 
+use crate::client::lp::constants::PACKET_BUFFER_SIZE;
 use crate::client::lp::data::handler::LpDataHandler;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
@@ -22,8 +23,6 @@ use nym_sphinx::addressing::nodes::NodeIdentity;
 use nym_task::ShutdownTracker;
 use tokio::net::UdpSocket;
 use tracing::info;
-
-pub(crate) const PACKET_BUFFER_SIZE: usize = 100;
 
 pub mod handler;
 pub mod input;

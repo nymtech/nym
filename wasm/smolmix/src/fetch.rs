@@ -263,11 +263,14 @@ pub async fn fetch(
             strip_sensitive_headers(&mut opts.headers);
         }
 
-        // 301/302/303: switch to GET and drop body (RFC 7231).
-        // 307/308: preserve method and body.
-        if matches!(response.status, 301..=303) {
+        // As in the Fetch standard: a 301 or 302 after a POST, and a 303 after any method
+        // but GET or HEAD, becomes a GET without a body. The body headers go too, because a
+        // stale Content-Length makes the server wait for bytes that never come.
+        // 307/308 and the other cases keep the method and the body.
+        if redirect_changes_to_get(response.status, &method) {
             method = "GET".into();
             body = None;
+            strip_body_headers(&mut opts.headers);
         }
     }
 
@@ -726,9 +729,54 @@ fn strip_sensitive_headers(headers: &mut Vec<(String, String)>) {
     headers.retain(|(k, _)| !SENSITIVE.iter().any(|name| k.eq_ignore_ascii_case(name)));
 }
 
+#[cfg(feature = "fetch")]
+fn redirect_changes_to_get(status: u16, method: &str) -> bool {
+    match status {
+        301 | 302 => method.eq_ignore_ascii_case("POST"),
+        303 => !method.eq_ignore_ascii_case("GET") && !method.eq_ignore_ascii_case("HEAD"),
+        _ => false,
+    }
+}
+
+/// The Fetch standard's request-body header names.
+#[cfg(feature = "fetch")]
+fn strip_body_headers(headers: &mut Vec<(String, String)>) {
+    const BODY_HEADERS: &[&str] = &[
+        "content-encoding",
+        "content-language",
+        "content-length",
+        "content-location",
+        "content-type",
+    ];
+    headers.retain(|(k, _)| !BODY_HEADERS.iter().any(|name| k.eq_ignore_ascii_case(name)));
+}
+
 #[cfg(all(test, feature = "fetch"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redirect_changes_only_the_fetch_standard_cases_to_get() {
+        assert!(redirect_changes_to_get(301, "POST"));
+        assert!(redirect_changes_to_get(302, "POST"));
+        assert!(!redirect_changes_to_get(301, "PUT"));
+        assert!(!redirect_changes_to_get(302, "DELETE"));
+        assert!(redirect_changes_to_get(303, "PUT"));
+        assert!(!redirect_changes_to_get(303, "HEAD"));
+        assert!(!redirect_changes_to_get(307, "POST"));
+        assert!(!redirect_changes_to_get(308, "POST"));
+    }
+
+    #[test]
+    fn body_headers_are_removed_and_others_kept() {
+        let mut headers = vec![
+            ("Content-Length".to_string(), "42".to_string()),
+            ("content-type".to_string(), "application/json".to_string()),
+            ("accept".to_string(), "*/*".to_string()),
+        ];
+        strip_body_headers(&mut headers);
+        assert_eq!(headers, vec![("accept".to_string(), "*/*".to_string())]);
+    }
 
     #[test]
     fn redirect_mode_parses_fetch_values() {

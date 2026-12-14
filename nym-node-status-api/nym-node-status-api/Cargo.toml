@@ -3,7 +3,7 @@
 
 [package]
 name = "nym-node-status-api"
-version = "4.6.6"
+version = "4.6.7"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -59,10 +59,10 @@ serde_json = { workspace = true }
 serde_json_path = { workspace = true }
 strum = { workspace = true }
 strum_macros = { workspace = true }
-sqlx = { workspace = true, features = ["runtime-tokio", "time", "tls-rustls", "postgres"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "time", "tls-rustls-aws-lc-rs", "postgres"] }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting"] }
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 tokio-util = { workspace = true }
 tokio-stream = { workspace = true }
 tracing = { workspace = true }
@@ -83,7 +83,7 @@ sqlx = { workspace = true, features = [
     "runtime-tokio",
     "macros",
     "migrate",
-    "tls-rustls",
+    "tls-rustls-aws-lc-rs",
     "postgres",
 ] }
 

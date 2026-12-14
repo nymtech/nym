@@ -33,6 +33,8 @@ pub struct PortCheckConfig {
 pub struct NetstackRequest {
     private_key: String,
     public_key: String,
+    /// Hex encoded.
+    preshared_key: String,
     endpoint: String,
     metadata_endpoint: String,
     v4_ping_config: PingConfig,
@@ -90,6 +92,7 @@ impl NetstackRequest {
         wg_ip6: &str,
         private_key: &str,
         public_key: &str,
+        preshared_key: &str,
         endpoint: &str,
         metadata_endpoint: &str,
         download_timeout_sec: u64,
@@ -100,6 +103,7 @@ impl NetstackRequest {
         Self {
             private_key: private_key.to_string(),
             public_key: public_key.to_string(),
+            preshared_key: preshared_key.to_string(),
             endpoint: endpoint.to_string(),
             metadata_endpoint: metadata_endpoint.to_string(),
             awg_args: awg_args.to_string(),
@@ -140,6 +144,7 @@ pub struct NetstackRequestGo {
     pub wg_ip: String,
     private_key: String,
     public_key: String,
+    preshared_key: String,
     endpoint: String,
     metadata_endpoint: String,
     pub dns: String,
@@ -162,6 +167,7 @@ impl NetstackRequestGo {
             wg_ip: req.v4_ping_config.self_ip.clone(),
             private_key: req.private_key.clone(),
             public_key: req.public_key.clone(),
+            preshared_key: req.preshared_key.clone(),
             endpoint: req.endpoint.clone(),
             metadata_endpoint: req.metadata_endpoint.clone(),
             dns: req.v4_ping_config.dns.clone(),
@@ -183,6 +189,7 @@ impl NetstackRequestGo {
             wg_ip: req.v6_ping_config.self_ip.clone(),
             private_key: req.private_key.clone(),
             public_key: req.public_key.clone(),
+            preshared_key: req.preshared_key.clone(),
             endpoint: req.endpoint.clone(),
             // Skip metadata endpoint for IPv6 as it's an IPv4-only address (10.1.0.1)
             metadata_endpoint: String::new(),

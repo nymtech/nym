@@ -2,7 +2,7 @@
 - name: "Upgrade Nym node"
   hosts: all    # or a specific host/group or limit via -l on CLI (ansible-playbook playbooks/upgrade.yml -l mynode1)
   become: true
-  serial: 1
+  serial: "{{ upgrade_serial | default(1) }}"
 
   # Ubuntu's apt-daily.timer / unattended-upgrades hold the dpkg frontend lock
   # in the background. The apt module waits only 60s by default, which is

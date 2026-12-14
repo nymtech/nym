@@ -1,0 +1,111 @@
+[package]
+name = "nym-bridge"
+description = "Server-side transparent forwarder that unwraps obfuscated Nym VPN bridge traffic."
+publish = false
+
+version.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap = { workspace = true, features = ["derive"] }
+quinn.workspace = true
+rustls = { workspace = true, default-features = false, features = [
+	"std",
+	"ring",
+	"logging",
+] }
+tokio = { workspace = true, features = ["full"] }
+tokio-rustls = { workspace = true, default-features = false, features = [
+	"ring",
+	"tls12",
+	"logging",
+] }
+tokio-util = { workspace = true, features = ["full"] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, default-features = false, features = [
+	"env-filter",
+	"fmt",
+	"ansi",
+	"time",
+	"local-time",
+] }
+
+
+nym-bridges = { path = "../nym-bridges" }
+
+nym-bin-common = "2.0.0"
+
+# ------------------------------------------------------------------------------
+# START DEBIAN PACKAGING
+#
+# Configurations for the cargo-deb cargo plugin which builds Debian packages in
+# target/debian/ when invoked with: cargo deb.
+#
+# Note that as the postinst script uses the adduser command we declare a
+# dependency on the adduser package to keep the lintian tool happy.
+#
+# See:
+#   - https://github.com/mmstick/cargo-deb
+#   - https://lintian.debian.org/tags/systemd-service-file-outside-lib.html
+#   - https://www.debian.org/doc/debian-policy/ch-files.html#behavior
+
+[package.metadata.deb]
+name = "nym-bridge"
+maintainer = "Nym Technologies SA <contact@nymtech.net>"
+priority = "optional"
+section = "net"
+license-file = ["../../LICENSE-APACHE", "0"]
+extended-description-file = "crates/nym-bridge/pkg/doc/description.txt"
+depends = "$auto, adduser"
+maintainer-scripts = "pkg/debian/"
+copyright = "Copyright (c) 2025, Nym Technologies SA. Licensed under MIT OR Apache-2.0."
+assets = [
+    [
+        "target/release/nym-bridge",
+        "/usr/bin/nym-bridge",
+        "755",
+    ],
+    [
+        "target/release/bridge-cfg",
+        "/usr/bin/bridge-cfg",
+        "755",
+    ],
+    [
+        "../../bridges.template.toml",
+        "/usr/share/doc/nym-bridge/bridges.template.toml",
+        "644",
+    ],
+    [
+        "pkg/prestart",
+        "/usr/lib/nym-bridge/prestart",
+        "755",
+    ],
+    [
+        "pkg/fix-permissions",
+        "/usr/lib/nym-bridge/fix-permissions",
+        "755",
+    ],
+    [
+        "pkg/firewall-sync",
+        "/usr/lib/nym-bridge/firewall-sync",
+        "755",
+    ],
+    [
+        "pkg/doc/nym-bridge.1",
+        "/usr/share/man/man1/nym-bridge.1",
+        "644",
+    ],
+]
+systemd-units = { unit-name = "nym-bridge", stop-on-upgrade = true }
+
+# END DEBIAN PACKAGING
+# ------------------------------------------------------------------------------

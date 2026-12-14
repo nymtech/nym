@@ -3,5 +3,6 @@ export default {
   "disconnectMixTunnel": "disconnectMixTunnel",
   "getTunnelState": "getTunnelState",
   "mixFetch": "mixFetch",
+  "mixGetUrl": "mixGetUrl",
   "setupMixTunnel": "setupMixTunnel"
 }

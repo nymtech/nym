@@ -1,6 +1,6 @@
 {
   "name": "@nymproject/mix-fetch",
-  "version": "3.0.4",
+  "version": "3.1.2",
   "description": "Drop-in `fetch` replacement that routes HTTP/HTTPS requests through the Nym mixnet.",
   "license": "Apache-2.0",
   "author": "Nym Technologies SA",
@@ -29,7 +29,8 @@
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
     "start": "tsc -w",
-    "tsc": "tsc --noEmit true"
+    "tsc": "tsc --noEmit true",
+    "test": "tsc && node --test test/request.test.mjs test/get-url.test.mjs"
   },
   "dependencies": {
     "@nymproject/mix-tunnel": "workspace:*"

@@ -1,7 +1,6 @@
 // Copyright 2025 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use nym_authenticator_requests::AuthenticatorVersion;
 use nym_crypto::asymmetric::x25519::serde_helpers::bs58_x25519_pubkey;
 use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_ip_packet_requests::IpPair;
@@ -12,10 +11,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+pub use bandwidth_claim::BandwidthClaim;
 pub use lp_messages::*;
 use nym_crypto::asymmetric::x25519::DHPublicKey;
 pub use serialisation::BincodeError;
 
+mod bandwidth_claim;
 mod lp_messages;
 mod serialisation;
 
@@ -24,9 +25,7 @@ pub struct NymNodeInformation {
     pub identity: ed25519::PublicKey,
     pub ip_address: IpAddr,
     pub ipr_address: Option<Recipient>,
-    pub authenticator_address: Option<Recipient>,
     pub lp_data: Option<NymNodeLPInformation>,
-    pub version: AuthenticatorVersion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,7 +48,7 @@ pub struct WireguardRegistrationData {
 pub struct WireguardConfiguration {
     #[serde(with = "bs58_x25519_pubkey")]
     pub public_key: x25519::PublicKey,
-    pub psk: Option<PresharedKey>,
+    pub psk: PresharedKey,
     pub endpoint: SocketAddr,
     pub private_ipv4: Ipv4Addr,
     pub private_ipv6: Ipv6Addr,

@@ -29,7 +29,6 @@ use utoipa_swagger_ui::SwaggerUi;
         crate::node::http::router::api::v1::node::auxiliary::auxiliary,
         crate::node::http::router::api::v1::node::build_information::build_information,
         crate::node::http::router::api::v1::node::hardware::host_system,
-        crate::node::http::router::api::v1::authenticator::root::root_authenticator,
         crate::node::http::router::api::v1::network_requester::exit_policy::node_exit_policy,
         crate::node::http::router::api::v1::network_requester::root::root_network_requester,
         crate::node::http::router::api::v1::gateway::client_interfaces::client_interfaces,

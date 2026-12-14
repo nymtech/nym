@@ -1,6 +1,6 @@
 ---
-title: "mix-* Architecture: How the Browser Mixnet Packages Are Wired"
-description: "The shared browser architecture behind mix-tunnel, mix-fetch, mix-dns, and mix-websocket: one Web Worker, one WASM instance, a Comlink boundary, and a smoltcp + rustls stack reaching the mixnet via an IPR."
+title: "mix-* Architecture: How the Mixnet Packages Are Wired in the Browser and Node.js"
+description: "The shared architecture behind mix-tunnel, mix-fetch, mix-dns, and mix-websocket: one WASM instance, in a Web Worker behind a Comlink boundary in the browser or on the calling thread in Node.js, and a smoltcp + rustls stack reaching the mixnet via an IPR."
 schemaType: "TechArticle"
 section: "Developers"
 lastUpdated: "2026-06-05"

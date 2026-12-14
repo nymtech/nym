@@ -1,6 +1,6 @@
 ## End-to-end or proxy [#end-to-end-or-proxy]
 
-The runtime axis is about where your code runs: a native process has raw sockets and a filesystem, so it runs the full Rust client; a browser or WebView has neither (only WebSockets and `fetch`, under mixed-content rules), so it runs a WASM client inside a Web Worker. The approach axis is about who runs Nym at the other end.
+The runtime axis is about where your code runs: a native process has raw sockets and a filesystem, so it runs the full Rust client; a browser or WebView has neither (only WebSockets and `fetch`, under mixed-content rules), so it runs a WASM client inside a Web Worker. Node.js 22 or later has sockets, but the mix-* packages reuse the same WASM client there, on the calling thread, with the WebSocket and `fetch` that Node.js supplies. The approach axis is about who runs Nym at the other end.
 
 **End-to-end**: both sides run a Nym client. Traffic stays Sphinx-encrypted the whole way, so there is no Exit Gateway, no clearnet hop, and no third-party server that learns your IP ([threat-model assessment](/network/threat-model/configurations/end-to-end)). Use it for peer-to-peer setups or anywhere you control both endpoints.
 
@@ -15,13 +15,13 @@ The runtime axis is about where your code runs: a native process has raw sockets
 <Snippet id="nym/threat-model/scenario/dvpn-single" view="diagram" />
 
 <Callout type="info">
-**Native only.** [`nym-smoldvpn`](/developers/smoldvpn) has no WebAssembly build, so the dVPN option in the matrix above has no browser equivalent. Its WireGuard datapath (`boringtun`) and userspace IP stack are built on tokio's networking and multi-threaded runtime, which pull in `mio` and do not compile for `wasm32-unknown-unknown`. In a browser or WebView, the mixnet-based mix-* packages are the only option.
+**Native only.** [`nym-smoldvpn`](/developers/smoldvpn) has no WebAssembly build, so the dVPN option in the matrix above has no browser or Node.js equivalent. Its WireGuard datapath (`boringtun`) and userspace IP stack are built on tokio's networking and multi-threaded runtime, which pull in `mio` and do not compile for `wasm32-unknown-unknown`. In a browser, a WebView or Node.js, the mixnet-based mix-* packages are the only proxy option.
 </Callout>
 
 <Callout type="warning">
 Past the Exit Gateway, traffic travels the public internet like any other connection. The mixnet anonymises the sender but does not encrypt the payload beyond the gateway. Use TLS or another application-layer cipher. See [Exit Gateway Services](/network/infrastructure/exit-services) for what the exit can and cannot observe, and [Exit security](/developers/exit-security) for which exit your package uses.
 </Callout>
 
-In a browser or WebView, your app talks to that WASM client through JS bindings rather than direct calls. The mixnet behaves the same in a native process and in a browser. Only the integration shape differs. See [mix-* architecture](/developers/mix-architecture) for the full picture.
+In a browser, a WebView or Node.js, your app talks to that WASM client through JS bindings rather than direct calls. The mixnet behaves the same in a native process, a browser and Node.js. Only the integration shape differs. See [mix-* architecture](/developers/mix-architecture) for the full picture.
 
 <Snippet id="nym/threat-model/variant/developers-browser" view="diagram" />

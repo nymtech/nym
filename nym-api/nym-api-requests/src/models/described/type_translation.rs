@@ -176,7 +176,7 @@ pub struct IpPacketRouterDetailsV1 {
 // even if you put `#[serde(default)]` all over the place
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema, ToSchema, PartialEq)]
 pub struct AuthenticatorDetailsV1 {
-    /// address of the embedded authenticator
+    /// address of the embedded authenticator, which no node runs any more
     pub address: String,
 }
 
@@ -504,17 +504,6 @@ impl From<nym_node_requests::api::v1::ip_packet_router::models::IpPacketRouter>
 {
     fn from(value: nym_node_requests::api::v1::ip_packet_router::models::IpPacketRouter) -> Self {
         IpPacketRouterDetailsV1 {
-            address: value.address,
-        }
-    }
-}
-
-// works for current simple case.
-impl From<nym_node_requests::api::v1::authenticator::models::Authenticator>
-    for AuthenticatorDetailsV1
-{
-    fn from(value: nym_node_requests::api::v1::authenticator::models::Authenticator) -> Self {
-        AuthenticatorDetailsV1 {
             address: value.address,
         }
     }

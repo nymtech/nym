@@ -2,9 +2,11 @@
 title: "Architecture"
 ---
 
-The four mix-* packages ([`mix-tunnel`](snippet:nym/developers/mix-tunnel/intro), [`mix-fetch`](snippet:nym/developers/mix-fetch/intro), [`mix-dns`](snippet:nym/developers/mix-dns/intro), and [`mix-websocket`](snippet:nym/developers/mix-websocket/intro)) are not four independent clients. They are thin facades over a single shared tunnel, which runs in a Web Worker. The architecture docs describe that shared machinery once, so the per-package docs can stay focused on their own API.
+The four mix-* packages ([`mix-tunnel`](snippet:nym/developers/mix-tunnel/intro), [`mix-fetch`](snippet:nym/developers/mix-fetch/intro), [`mix-dns`](snippet:nym/developers/mix-dns/intro), and [`mix-websocket`](snippet:nym/developers/mix-websocket/intro)) are not four independent clients. They are thin facades over a single shared tunnel. In a browser or WebView, the tunnel runs in a Web Worker, as the diagram below shows. In Node.js 22 or later, it runs on the calling thread, with no worker and no Comlink: see [the worker boundary](snippet:nym/developers/mix-architecture/the-worker-boundary). The architecture docs describe that shared machinery once, so the per-package docs can stay focused on their own API.
 
 ```text
+In a browser or WebView:
+
 Main thread (your app)
   mix-fetch, mix-dns, mix-websocket
       │  each re-exports mix-tunnel's controls and calls into it

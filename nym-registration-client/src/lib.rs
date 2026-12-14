@@ -14,8 +14,7 @@ pub use nym_lp_gateway_client::{
     LpClientError, LpGatewayClientConfig, LpGatewayControlClient, NestedLpSession,
 };
 pub use types::{
-    AuthenticatorRegistrationResult, LpRegistrationResult, MixnetRegistrationResult,
-    RegistrationResult, WireguardRegistrationResult,
+    LpRegistrationResult, MixnetRegistrationResult, RegistrationResult, WireguardRegistrationResult,
 };
 
 mod builder;

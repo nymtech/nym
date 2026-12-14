@@ -3,8 +3,10 @@
 
 use crate::storage::models::{
     AssignedTestrun, AssignmentCandidate, AssignmentRequest, BondedNymNode, CompletedTestRun,
-    ConfigScoreCandidate, DescribedNodeRoles, GatewayLivenessTestRunRow, MixnetEpochAggregate,
-    MixnetEpochConfigScore, MixnodeTestRunRow, NewTestRun, NodeAwaitingCapabilityRefresh,
+    ConfigScoreCandidate, DescribedNodeRoles, FiveHopMixnetGatewayCandidate,
+    FiveHopMixnetGatewayCandidateRow, FiveHopMixnetRunRequest, FiveHopMixnetRunSubmission,
+    FiveHopMixnetSession, GatewayTestRunRow, MixnetEpochAggregate, MixnetEpochConfigScore,
+    MixnetEpochFiveHopLiveness, MixnodeTestRunRow, NewTestRun, NodeAwaitingCapabilityRefresh,
     NodeChainCapability, NodeDescription, NymNode, TestKind, TestRunInProgress, TestRunSubmission,
     TestRunWindow, duration_to_us, next_ip_to_test,
 };
@@ -68,7 +70,7 @@ async fn select_candidates(
             .fetch_all(conn)
             .await?
         }
-        TestKind::GatewayLiveness => {
+        TestKind::GatewayLiveness | TestKind::GatewayStress => {
             sqlx::query_as!(
                 AssignmentCandidate,
                 r#"
@@ -103,6 +105,31 @@ async fn select_candidates(
     };
 
     Ok(candidates)
+}
+
+/// Whether a five-hop mixnet run is due: none in flight, and no submitted run started after `last_started_by`.
+///
+/// Both the hand-out and its peek run this, so the two cannot judge "due" differently.
+async fn five_hop_mixnet_run_due(
+    conn: &mut SqliteConnection,
+    now: OffsetDateTime,
+    last_started_by: OffsetDateTime,
+) -> anyhow::Result<bool> {
+    // in flight until submitted or past its expiry, the comparison matching the lease sweep's
+    let due = sqlx::query_scalar!(
+        r#"
+        SELECT NOT EXISTS (
+            SELECT 1 FROM five_hop_mixnet_run
+            WHERE (submitted_at IS NULL AND expires_at >= ?)
+               OR (submitted_at IS NOT NULL AND started_at > ?)
+        ) AS "due!: bool"
+        "#,
+        now,
+        last_started_by,
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(due)
 }
 
 /// Writes one `mixnode_liveness` run into its results table, returning the id it was stored under.
@@ -297,6 +324,90 @@ async fn insert_mixnode_stress_testrun(
     Ok(id)
 }
 
+/// Writes one `gateway_stress` run into its results table, returning the id it was stored under.
+async fn insert_gateway_stress_testrun(
+    conn: &mut SqliteConnection,
+    run: &NewTestRun,
+    client_ingest: &InterfaceMeasurement,
+    client_delivery: &InterfaceMeasurement,
+) -> anyhow::Result<i64> {
+    let ingest_rtt = client_ingest.packets_statistics;
+    let delivery_rtt = client_delivery.packets_statistics;
+    let id = sqlx::query!(
+        r#"
+        INSERT INTO gateway_stress_testrun (
+            node_id,
+            tested_address,
+            test_timestamp,
+            time_taken_us,
+            error,
+            client_ingest_ingress_noise_handshake_us,
+            client_ingest_egress_noise_handshake_us,
+            client_ingest_sphinx_packet_delay_us,
+            client_ingest_packets_sent,
+            client_ingest_packets_received,
+            client_ingest_approximate_latency_us,
+            client_ingest_packets_rtt_min_us,
+            client_ingest_packets_rtt_mean_us,
+            client_ingest_packets_rtt_median_us,
+            client_ingest_packets_rtt_max_us,
+            client_ingest_packets_rtt_std_dev_us,
+            client_ingest_received_duplicates,
+            client_delivery_ingress_noise_handshake_us,
+            client_delivery_egress_noise_handshake_us,
+            client_delivery_sphinx_packet_delay_us,
+            client_delivery_packets_sent,
+            client_delivery_packets_received,
+            client_delivery_approximate_latency_us,
+            client_delivery_packets_rtt_min_us,
+            client_delivery_packets_rtt_mean_us,
+            client_delivery_packets_rtt_median_us,
+            client_delivery_packets_rtt_max_us,
+            client_delivery_packets_rtt_std_dev_us,
+            client_delivery_received_duplicates
+        ) VALUES (
+            ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
+        "#,
+        run.node_id,
+        run.tested_address,
+        run.test_timestamp,
+        run.time_taken_us,
+        run.error,
+        client_ingest.ingress_noise_handshake.map(duration_to_us),
+        client_ingest.egress_noise_handshake.map(duration_to_us),
+        duration_to_us(client_ingest.sphinx_packet_delay),
+        client_ingest.packets_sent as i64,
+        client_ingest.packets_received as i64,
+        client_ingest.approximate_latency.map(duration_to_us),
+        ingest_rtt.map(|stats| duration_to_us(stats.minimum)),
+        ingest_rtt.map(|stats| duration_to_us(stats.mean)),
+        ingest_rtt.map(|stats| duration_to_us(stats.median)),
+        ingest_rtt.map(|stats| duration_to_us(stats.maximum)),
+        ingest_rtt.map(|stats| duration_to_us(stats.standard_deviation)),
+        client_ingest.received_duplicates,
+        client_delivery.ingress_noise_handshake.map(duration_to_us),
+        client_delivery.egress_noise_handshake.map(duration_to_us),
+        duration_to_us(client_delivery.sphinx_packet_delay),
+        client_delivery.packets_sent as i64,
+        client_delivery.packets_received as i64,
+        client_delivery.approximate_latency.map(duration_to_us),
+        delivery_rtt.map(|stats| duration_to_us(stats.minimum)),
+        delivery_rtt.map(|stats| duration_to_us(stats.mean)),
+        delivery_rtt.map(|stats| duration_to_us(stats.median)),
+        delivery_rtt.map(|stats| duration_to_us(stats.maximum)),
+        delivery_rtt.map(|stats| duration_to_us(stats.standard_deviation)),
+        client_delivery.received_duplicates,
+    )
+    .execute(conn)
+    .await?
+    .last_insert_rowid();
+
+    Ok(id)
+}
+
 /// Stores `run` in its kind's results table and records it as that kind's latest test of the node,
 /// returning the id it was stored under.
 ///
@@ -321,6 +432,10 @@ async fn record_testrun(
         RunMeasurements::MixnodeStress { mix_forwarding } => {
             insert_mixnode_stress_testrun(&mut *conn, run, mix_forwarding).await?
         }
+        RunMeasurements::GatewayStress {
+            client_ingest,
+            client_delivery,
+        } => insert_gateway_stress_testrun(&mut *conn, run, client_ingest, client_delivery).await?,
     };
 
     let kind = TestKind::from(measurements.kind());
@@ -374,7 +489,7 @@ impl StorageManager {
         after_id: i64,
     ) -> anyhow::Result<Vec<CompletedTestRun>> {
         let rows = sqlx::query_as!(
-            GatewayLivenessTestRunRow,
+            GatewayTestRunRow,
             r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -388,7 +503,7 @@ impl StorageManager {
 
         Ok(rows
             .into_iter()
-            .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+            .map(GatewayTestRunRow::into_gateway_liveness)
             .collect())
     }
 
@@ -413,6 +528,30 @@ impl StorageManager {
         Ok(rows
             .into_iter()
             .map(MixnodeTestRunRow::into_mixnode_stress)
+            .collect())
+    }
+
+    /// Every `gateway_stress` run with an id above `after_id`, oldest id first.
+    async fn get_gateway_stress_testruns_after(
+        &self,
+        after_id: i64,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id > ?
+            ORDER BY id ASC
+            "#,
+            after_id
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(GatewayTestRunRow::into_gateway_stress)
             .collect())
     }
 
@@ -446,7 +585,7 @@ impl StorageManager {
         window: TestRunWindow,
     ) -> anyhow::Result<Vec<CompletedTestRun>> {
         let rows = sqlx::query_as!(
-            GatewayLivenessTestRunRow,
+            GatewayTestRunRow,
             r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -460,7 +599,7 @@ impl StorageManager {
 
         Ok(rows
             .into_iter()
-            .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+            .map(GatewayTestRunRow::into_gateway_liveness)
             .collect())
     }
 
@@ -485,6 +624,30 @@ impl StorageManager {
         Ok(rows
             .into_iter()
             .map(MixnodeTestRunRow::into_mixnode_stress)
+            .collect())
+    }
+
+    /// Every `gateway_stress` run stored within `window`.
+    async fn get_gateway_stress_testruns_in_window(
+        &self,
+        window: TestRunWindow,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE test_timestamp >= ? AND test_timestamp < ?
+            "#,
+            window.start,
+            window.end
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(GatewayTestRunRow::into_gateway_stress)
             .collect())
     }
 
@@ -514,7 +677,7 @@ impl StorageManager {
         id: i64,
     ) -> anyhow::Result<Option<CompletedTestRun>> {
         let row = sqlx::query_as!(
-            GatewayLivenessTestRunRow,
+            GatewayTestRunRow,
             r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -525,7 +688,7 @@ impl StorageManager {
         .fetch_optional(&self.connection_pool)
         .await?;
 
-        Ok(row.map(GatewayLivenessTestRunRow::into_gateway_liveness))
+        Ok(row.map(GatewayTestRunRow::into_gateway_liveness))
     }
 
     /// The `mixnode_stress` run stored under `id`, if it still exists.
@@ -546,6 +709,26 @@ impl StorageManager {
         .await?;
 
         Ok(row.map(MixnodeTestRunRow::into_mixnode_stress))
+    }
+
+    /// The `gateway_stress` run stored under `id`, if it still exists.
+    async fn get_gateway_stress_testrun_by_id(
+        &self,
+        id: i64,
+    ) -> anyhow::Result<Option<CompletedTestRun>> {
+        let row = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id = ?
+            "#,
+            id
+        )
+        .fetch_optional(&self.connection_pool)
+        .await?;
+
+        Ok(row.map(GatewayTestRunRow::into_gateway_stress))
     }
 
     /// Deletes every `mixnode_liveness` run older than `cutoff`, returning how many went.
@@ -585,6 +768,21 @@ impl StorageManager {
     ) -> anyhow::Result<u64> {
         let evicted = sqlx::query!(
             "DELETE FROM mixnode_stress_testrun WHERE test_timestamp < ?",
+            cutoff
+        )
+        .execute(&self.connection_pool)
+        .await?
+        .rows_affected();
+        Ok(evicted)
+    }
+
+    /// Deletes every `gateway_stress` run older than `cutoff`, returning how many went.
+    async fn evict_old_gateway_stress_testruns(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> anyhow::Result<u64> {
+        let evicted = sqlx::query!(
+            "DELETE FROM gateway_stress_testrun WHERE test_timestamp < ?",
             cutoff
         )
         .execute(&self.connection_pool)
@@ -632,7 +830,7 @@ async fn get_gateway_liveness_testruns_page(
     offset: i64,
 ) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
     let rows = sqlx::query_as!(
-        GatewayLivenessTestRunRow,
+        GatewayTestRunRow,
         r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -651,7 +849,7 @@ async fn get_gateway_liveness_testruns_page(
 
     let runs = rows
         .into_iter()
-        .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+        .map(GatewayTestRunRow::into_gateway_liveness)
         .collect();
     Ok((runs, total))
 }
@@ -683,6 +881,37 @@ async fn get_mixnode_stress_testruns_page(
     let runs = rows
         .into_iter()
         .map(MixnodeTestRunRow::into_mixnode_stress)
+        .collect();
+    Ok((runs, total))
+}
+
+/// A page of `gateway_stress` runs, newest first, with the table's total row count.
+async fn get_gateway_stress_testruns_page(
+    conn: &mut SqliteConnection,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
+    let rows = sqlx::query_as!(
+        GatewayTestRunRow,
+        r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            ORDER BY test_timestamp DESC
+            LIMIT ? OFFSET ?
+        "#,
+        limit,
+        offset
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let total = sqlx::query_scalar!("SELECT COUNT(*) FROM gateway_stress_testrun")
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let runs = rows
+        .into_iter()
+        .map(GatewayTestRunRow::into_gateway_stress)
         .collect();
     Ok((runs, total))
 }
@@ -734,7 +963,7 @@ async fn get_gateway_liveness_testruns_for_node_page(
     offset: i64,
 ) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
     let rows = sqlx::query_as!(
-        GatewayLivenessTestRunRow,
+        GatewayTestRunRow,
         r#"
             SELECT *
             FROM gateway_liveness_testrun
@@ -758,7 +987,7 @@ async fn get_gateway_liveness_testruns_for_node_page(
 
     let runs = rows
         .into_iter()
-        .map(GatewayLivenessTestRunRow::into_gateway_liveness)
+        .map(GatewayTestRunRow::into_gateway_liveness)
         .collect();
     Ok((runs, total))
 }
@@ -801,6 +1030,44 @@ async fn get_mixnode_stress_testruns_for_node_page(
     Ok((runs, total))
 }
 
+/// A page of the `gateway_stress` runs against `node_id`, newest first, with that node's total run
+/// count in the table.
+async fn get_gateway_stress_testruns_for_node_page(
+    conn: &mut SqliteConnection,
+    node_id: i64,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<(Vec<CompletedTestRun>, i64)> {
+    let rows = sqlx::query_as!(
+        GatewayTestRunRow,
+        r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE node_id = ?
+            ORDER BY test_timestamp DESC
+            LIMIT ? OFFSET ?
+        "#,
+        node_id,
+        limit,
+        offset
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let total = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM gateway_stress_testrun WHERE node_id = ?",
+        node_id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let runs = rows
+        .into_iter()
+        .map(GatewayTestRunRow::into_gateway_stress)
+        .collect();
+    Ok((runs, total))
+}
+
 /// The bond of `node_id`, if the orchestrator has ever seen it.
 async fn get_node_bond(
     conn: &mut SqliteConnection,
@@ -833,6 +1100,7 @@ async fn get_node_description(
             mixnode_enabled,
             gateway_enabled,
             clients_ws_port,
+            enforces_zk_nyms,
             reported_version,
             binary_name,
             accepted_terms_and_conditions,
@@ -899,11 +1167,12 @@ impl StorageManager {
                     mixnode_enabled,
                     gateway_enabled,
                     clients_ws_port,
+                    enforces_zk_nyms,
                     reported_version,
                     binary_name,
                     accepted_terms_and_conditions,
                     declared_chain_address
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (node_id) DO UPDATE SET
                     mix_port                      = excluded.mix_port,
                     announced_ips                 = excluded.announced_ips,
@@ -913,6 +1182,7 @@ impl StorageManager {
                     mixnode_enabled               = excluded.mixnode_enabled,
                     gateway_enabled               = excluded.gateway_enabled,
                     clients_ws_port               = excluded.clients_ws_port,
+                    enforces_zk_nyms              = excluded.enforces_zk_nyms,
                     reported_version              = excluded.reported_version,
                     binary_name                   = excluded.binary_name,
                     accepted_terms_and_conditions = excluded.accepted_terms_and_conditions,
@@ -927,6 +1197,7 @@ impl StorageManager {
                 description.mixnode_enabled,
                 description.gateway_enabled,
                 description.clients_ws_port,
+                description.enforces_zk_nyms,
                 description.reported_version,
                 description.binary_name,
                 description.accepted_terms_and_conditions,
@@ -1196,6 +1467,31 @@ impl StorageManager {
         Ok(count)
     }
 
+    /// The predicate of [`select_candidates`] for gateway stress, counted rather than limited.
+    pub(crate) async fn count_due_gateway_stress_candidates(
+        &self,
+        last_tested_before: OffsetDateTime,
+    ) -> anyhow::Result<i64> {
+        let count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!: i64"
+            FROM nym_node_description d
+            JOIN nym_node_bond b              ON b.node_id = d.node_id
+            LEFT JOIN testrun_in_progress tip ON tip.node_id = d.node_id
+            LEFT JOIN node_test_state s       ON s.node_id = d.node_id AND s.test_kind = ?
+            WHERE tip.node_id IS NULL
+              AND d.gateway_enabled
+              AND (s.last_tested_at IS NULL OR s.last_tested_at < ?)
+            "#,
+            TestKind::GatewayStress,
+            last_tested_before,
+        )
+        .fetch_one(&self.connection_pool)
+        .await?;
+
+        Ok(count)
+    }
+
     /// The in-flight rows whose lease has already passed `now`, counted by kind. Absent means zero,
     /// as in [`Self::count_testruns_in_progress_by_kind`].
     ///
@@ -1264,7 +1560,8 @@ impl StorageManager {
         Ok(count)
     }
 
-    /// The bonded, described nodes reporting the entry-gateway role.
+    /// The bonded, described nodes reporting the entry-gateway role, which is what the two gateway
+    /// kinds can test.
     pub(crate) async fn count_gateway_role_population(&self) -> anyhow::Result<i64> {
         let count = sqlx::query_scalar!(
             r#"
@@ -1362,6 +1659,25 @@ impl StorageManager {
         Ok(count)
     }
 
+    /// The nodes gateway stress could test but holds no result for.
+    pub(crate) async fn count_never_tested_gateway_stress(&self) -> anyhow::Result<i64> {
+        let count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!: i64"
+            FROM nym_node_description d
+            JOIN nym_node_bond b        ON b.node_id = d.node_id
+            LEFT JOIN node_test_state s ON s.node_id = d.node_id AND s.test_kind = ?
+            WHERE d.gateway_enabled
+              AND s.last_tested_at IS NULL
+            "#,
+            TestKind::GatewayStress,
+        )
+        .fetch_one(&self.connection_pool)
+        .await?;
+
+        Ok(count)
+    }
+
     /// When the oldest MEASURED node mixnode liveness would assign next was last measured, or
     /// `None` if every node it has measured is still within its cadence.
     ///
@@ -1443,6 +1759,34 @@ impl StorageManager {
             LIMIT 1
             "#,
             TestKind::MixnodeStress,
+            last_tested_before,
+        )
+        .fetch_optional(&self.connection_pool)
+        .await?;
+
+        Ok(head)
+    }
+
+    /// When the oldest measured node gateway stress would assign next was last measured.
+    pub(crate) async fn peek_measured_gateway_stress_head(
+        &self,
+        last_tested_before: OffsetDateTime,
+    ) -> anyhow::Result<Option<OffsetDateTime>> {
+        let head = sqlx::query_scalar!(
+            r#"
+            SELECT s.last_tested_at AS "last_tested_at!: OffsetDateTime"
+            FROM nym_node_description d
+            JOIN nym_node_bond b              ON b.node_id = d.node_id
+            LEFT JOIN testrun_in_progress tip ON tip.node_id = d.node_id
+            JOIN node_test_state s            ON s.node_id = d.node_id AND s.test_kind = ?
+            WHERE tip.node_id IS NULL
+              AND d.gateway_enabled
+              AND s.last_tested_at IS NOT NULL
+              AND s.last_tested_at < ?
+            ORDER BY s.last_tested_at ASC
+            LIMIT 1
+            "#,
+            TestKind::GatewayStress,
             last_tested_before,
         )
         .fetch_optional(&self.connection_pool)
@@ -1562,6 +1906,7 @@ impl StorageManager {
             TestKind::MixnodeLiveness => self.get_mixnode_liveness_testrun_by_id(id).await,
             TestKind::GatewayLiveness => self.get_gateway_liveness_testrun_by_id(id).await,
             TestKind::MixnodeStress => self.get_mixnode_stress_testrun_by_id(id).await,
+            TestKind::GatewayStress => self.get_gateway_stress_testrun_by_id(id).await,
         }
     }
 
@@ -1622,6 +1967,9 @@ impl StorageManager {
             TestKind::MixnodeStress => {
                 get_mixnode_stress_testruns_for_node_page(&mut tx, node_id, limit, offset).await?
             }
+            TestKind::GatewayStress => {
+                get_gateway_stress_testruns_for_node_page(&mut tx, node_id, limit, offset).await?
+            }
         };
         tx.commit().await?;
         Ok(page)
@@ -1652,6 +2000,9 @@ impl StorageManager {
             }
             TestKind::MixnodeStress => {
                 get_mixnode_stress_testruns_page(&mut tx, limit, offset).await?
+            }
+            TestKind::GatewayStress => {
+                get_gateway_stress_testruns_page(&mut tx, limit, offset).await?
             }
         };
         tx.commit().await?;
@@ -1767,6 +2118,7 @@ impl StorageManager {
                     self.evict_old_gateway_liveness_testruns(cutoff).await?
                 }
                 TestKind::MixnodeStress => self.evict_old_mixnode_stress_testruns(cutoff).await?,
+                TestKind::GatewayStress => self.evict_old_gateway_stress_testruns(cutoff).await?,
             };
         }
         Ok(evicted)
@@ -1825,6 +2177,7 @@ impl StorageManager {
             TestKind::MixnodeLiveness => self.get_mixnode_liveness_testruns_after(after_id).await,
             TestKind::GatewayLiveness => self.get_gateway_liveness_testruns_after(after_id).await,
             TestKind::MixnodeStress => self.get_mixnode_stress_testruns_after(after_id).await,
+            TestKind::GatewayStress => self.get_gateway_stress_testruns_after(after_id).await,
         }
     }
 
@@ -1838,6 +2191,7 @@ impl StorageManager {
             TestKind::MixnodeLiveness => self.get_mixnode_liveness_testruns_in_window(window).await,
             TestKind::GatewayLiveness => self.get_gateway_liveness_testruns_in_window(window).await,
             TestKind::MixnodeStress => self.get_mixnode_stress_testruns_in_window(window).await,
+            TestKind::GatewayStress => self.get_gateway_stress_testruns_in_window(window).await,
         }
     }
 
@@ -2143,6 +2497,377 @@ impl StorageManager {
         .rows_affected();
         Ok(evicted)
     }
+
+    /// Whether a five-hop mixnet run is due as of `now`; see [`five_hop_mixnet_run_due`].
+    pub(crate) async fn is_five_hop_mixnet_run_due(
+        &self,
+        now: OffsetDateTime,
+        last_started_by: OffsetDateTime,
+    ) -> anyhow::Result<bool> {
+        let mut conn = self.connection_pool.acquire().await?;
+        five_hop_mixnet_run_due(&mut conn, now, last_started_by).await
+    }
+
+    /// Every gateway a five-hop mixnet run may be drawn from, with its latest run of each gateway
+    /// kind.
+    ///
+    /// Three reads in one transaction, paired by node id: the candidates, their latest gateway
+    /// liveness runs and their latest gateway stress runs. A gateway missing a run of either kind
+    /// has no row in that kind's read, so it is not a candidate.
+    pub(crate) async fn get_five_hop_mixnet_gateway_candidates(
+        &self,
+    ) -> anyhow::Result<Vec<FiveHopMixnetGatewayCandidate>> {
+        let mut tx = self.connection_pool.begin().await?;
+
+        // `IS FALSE` also leaves out a gateway whose flag has not been read yet (NULL)
+        let candidates = sqlx::query_as!(
+            FiveHopMixnetGatewayCandidateRow,
+            r#"
+            SELECT
+                d.node_id AS "node_id!",
+                b.identity_key,
+                EXISTS (
+                    SELECT 1 FROM testrun_in_progress tip WHERE tip.node_id = d.node_id
+                ) AS "in_flight!: bool"
+            FROM nym_node_description d
+            JOIN nym_node_bond b ON b.node_id = d.node_id
+            WHERE d.gateway_enabled
+              AND d.enforces_zk_nyms IS FALSE
+            ORDER BY d.node_id
+            "#
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let latest_liveness_runs = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_liveness_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM gateway_liveness_testrun r
+                    WHERE r.node_id = d.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_description d
+                WHERE d.gateway_enabled
+                  AND d.enforces_zk_nyms IS FALSE
+            )
+            "#
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let latest_stress_runs = sqlx::query_as!(
+            GatewayTestRunRow,
+            r#"
+            SELECT *
+            FROM gateway_stress_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM gateway_stress_testrun r
+                    WHERE r.node_id = d.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_description d
+                WHERE d.gateway_enabled
+                  AND d.enforces_zk_nyms IS FALSE
+            )
+            "#
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        let mut latest_liveness_runs: HashMap<i64, CompletedTestRun> = latest_liveness_runs
+            .into_iter()
+            .map(|row| (row.node_id, row.into_gateway_liveness()))
+            .collect();
+        let mut latest_stress_runs: HashMap<i64, CompletedTestRun> = latest_stress_runs
+            .into_iter()
+            .map(|row| (row.node_id, row.into_gateway_stress()))
+            .collect();
+        Ok(candidates
+            .into_iter()
+            .filter_map(|candidate| {
+                let liveness = latest_liveness_runs.remove(&candidate.node_id)?;
+                let stress = latest_stress_runs.remove(&candidate.node_id)?;
+                Some(candidate.with_latest_runs(liveness, stress))
+            })
+            .collect())
+    }
+
+    /// Starts a run if one is still due; `None` if another request won.
+    ///
+    /// `BEGIN IMMEDIATE`, so the "due" it re-checks is the state its insert lands on.
+    pub(crate) async fn start_five_hop_mixnet_run(
+        &self,
+        request: &FiveHopMixnetRunRequest,
+    ) -> anyhow::Result<Option<i64>> {
+        let mut tx = self.connection_pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        if !five_hop_mixnet_run_due(&mut tx, request.now, request.last_started_by).await? {
+            return Ok(None);
+        }
+
+        let run_id = sqlx::query!(
+            "INSERT INTO five_hop_mixnet_run (started_at, expires_at) VALUES (?, ?)",
+            request.now,
+            request.expires_at,
+        )
+        .execute(&mut *tx)
+        .await?
+        .last_insert_rowid();
+
+        tx.commit().await?;
+        Ok(Some(run_id))
+    }
+
+    /// Stores the sessions of a run in flight and marks it submitted, all or nothing, in one transaction.
+    ///
+    /// Nothing is stored when the run is not in flight. `BEGIN IMMEDIATE` because the transaction
+    /// reads before it writes.
+    pub(crate) async fn submit_five_hop_mixnet_run(
+        &self,
+        run_id: i64,
+        now: OffsetDateTime,
+        sessions: &[FiveHopMixnetSession],
+    ) -> anyhow::Result<FiveHopMixnetRunSubmission> {
+        let mut tx = self.connection_pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let in_flight = sqlx::query_scalar!(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM five_hop_mixnet_run
+                WHERE id = ? AND submitted_at IS NULL AND expires_at >= ?
+            ) AS "in_flight!: bool"
+            "#,
+            run_id,
+            now,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !in_flight {
+            return Ok(FiveHopMixnetRunSubmission::NotInFlight);
+        }
+
+        for session in sessions {
+            sqlx::query!(
+                r#"
+                INSERT INTO five_hop_mixnet_session (run_id, gateway_node_id, mixnet_epoch, batch, kept)
+                VALUES (?, ?, ?, ?, ?)
+                "#,
+                session.run_id,
+                session.gateway_node_id,
+                session.mixnet_epoch,
+                session.batch,
+                session.kept,
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query!(
+            "UPDATE five_hop_mixnet_run SET submitted_at = ? WHERE id = ?",
+            now,
+            run_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(FiveHopMixnetRunSubmission::Stored)
+    }
+
+    /// Every stored session naming `mixnet_epoch`, by run then gateway.
+    pub(crate) async fn get_five_hop_mixnet_sessions_of_epoch(
+        &self,
+        mixnet_epoch: i64,
+    ) -> anyhow::Result<Vec<FiveHopMixnetSession>> {
+        let sessions = sqlx::query_as!(
+            FiveHopMixnetSession,
+            r#"
+            SELECT run_id, gateway_node_id, mixnet_epoch, batch, kept
+            FROM five_hop_mixnet_session
+            WHERE mixnet_epoch = ?
+            ORDER BY run_id, gateway_node_id
+            "#,
+            mixnet_epoch
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+        Ok(sessions)
+    }
+
+    /// Deletes every five-hop mixnet run started before `cutoff`, with its sessions, returning how many runs went.
+    ///
+    /// One transaction, sessions first as the foreign key requires.
+    pub(crate) async fn evict_old_five_hop_mixnet_runs(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> anyhow::Result<u64> {
+        let mut tx = self.connection_pool.begin().await?;
+
+        sqlx::query!(
+            r#"
+            DELETE FROM five_hop_mixnet_session
+            WHERE run_id IN (SELECT id FROM five_hop_mixnet_run WHERE started_at < ?)
+            "#,
+            cutoff
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        let evicted = sqlx::query!(
+            "DELETE FROM five_hop_mixnet_run WHERE started_at < ?",
+            cutoff
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        tx.commit().await?;
+        Ok(evicted)
+    }
+
+    /// Stores five-hop liveness values not already stored, leaving any that are as they were, in one transaction.
+    ///
+    /// As with the aggregates, materialising an epoch again is a no-op.
+    pub(crate) async fn batch_insert_mixnet_epoch_five_hop_liveness(
+        &self,
+        values: &[MixnetEpochFiveHopLiveness],
+    ) -> anyhow::Result<()> {
+        let mut tx = self.connection_pool.begin().await?;
+
+        for value in values {
+            sqlx::query!(
+                r#"
+                INSERT INTO mixnet_epoch_five_hop_liveness (mixnet_epoch, epoch_start, node_id, score, measured)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (mixnet_epoch, node_id) DO NOTHING
+                "#,
+                value.mixnet_epoch,
+                value.epoch_start,
+                value.node_id,
+                value.score,
+                value.measured,
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Every five-hop liveness value filed under `mixnet_epoch`, ordered by node.
+    pub(crate) async fn get_mixnet_epoch_five_hop_liveness(
+        &self,
+        mixnet_epoch: i64,
+    ) -> anyhow::Result<Vec<MixnetEpochFiveHopLiveness>> {
+        let values = sqlx::query_as!(
+            MixnetEpochFiveHopLiveness,
+            "SELECT * FROM mixnet_epoch_five_hop_liveness WHERE mixnet_epoch = ? ORDER BY node_id",
+            mixnet_epoch
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+        Ok(values)
+    }
+
+    /// One node's five-hop liveness filed under `mixnet_epoch`, or `None` if none was.
+    pub(crate) async fn get_mixnet_epoch_five_hop_liveness_for_node(
+        &self,
+        mixnet_epoch: i64,
+        node_id: i64,
+    ) -> anyhow::Result<Option<MixnetEpochFiveHopLiveness>> {
+        let value = sqlx::query_as!(
+            MixnetEpochFiveHopLiveness,
+            "SELECT * FROM mixnet_epoch_five_hop_liveness WHERE mixnet_epoch = ? AND node_id = ?",
+            mixnet_epoch,
+            node_id
+        )
+        .fetch_optional(&self.connection_pool)
+        .await?;
+        Ok(value)
+    }
+
+    /// Deletes every five-hop liveness value of an epoch that began before `cutoff`, returning how many went.
+    pub(crate) async fn evict_old_mixnet_epoch_five_hop_liveness(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> anyhow::Result<u64> {
+        let evicted = sqlx::query!(
+            "DELETE FROM mixnet_epoch_five_hop_liveness WHERE epoch_start < ?",
+            cutoff
+        )
+        .execute(&self.connection_pool)
+        .await?
+        .rows_affected();
+        Ok(evicted)
+    }
+
+    /// Every node's most recent `mixnode_liveness` run.
+    pub(crate) async fn get_latest_mixnode_liveness_testruns(
+        &self,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            MixnodeTestRunRow,
+            r#"
+            SELECT *
+            FROM mixnode_liveness_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM mixnode_liveness_testrun r
+                    WHERE r.node_id = b.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_bond b
+            )
+            "#
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(MixnodeTestRunRow::into_mixnode_liveness)
+            .collect())
+    }
+
+    /// Every node's most recent `mixnode_stress` run.
+    pub(crate) async fn get_latest_mixnode_stress_testruns(
+        &self,
+    ) -> anyhow::Result<Vec<CompletedTestRun>> {
+        let rows = sqlx::query_as!(
+            MixnodeTestRunRow,
+            r#"
+            SELECT *
+            FROM mixnode_stress_testrun
+            WHERE id IN (
+                SELECT (
+                    SELECT r.id FROM mixnode_stress_testrun r
+                    WHERE r.node_id = b.node_id
+                    ORDER BY r.test_timestamp DESC
+                    LIMIT 1
+                )
+                FROM nym_node_bond b
+            )
+            "#
+        )
+        .fetch_all(&self.connection_pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(MixnodeTestRunRow::into_mixnode_stress)
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -2376,8 +3101,12 @@ mod tests {
             let db = setup().await;
             seed_node(&db, 1).await;
 
-            // the same node, now announcing another address and taking on the gateway role
-            let updated = described_node(1, "9.9.9.9", true, true);
+            // the same node, now announcing another address and taking on the gateway role, one that
+            // enforces zk-nyms
+            let mut updated = described_node(1, "9.9.9.9", true, true);
+            if let Some(description) = updated.description.as_mut() {
+                description.enforces_zk_nyms = Some(true);
+            }
             seed_nodes(&db, &[updated, mixnode(2)]).await;
 
             let description = db
@@ -2391,6 +3120,7 @@ mod tests {
             assert!(description.mixnode_enabled);
             assert!(description.gateway_enabled);
             assert_eq!(description.clients_ws_port, Some(9000));
+            assert_eq!(description.enforces_zk_nyms, Some(true));
 
             assert_eq!(bond_count(&db).await, 2);
         }
@@ -2595,6 +3325,10 @@ mod tests {
                 RunMeasurements::MixnodeStress {
                     mix_forwarding: distinct_measurement(400, true),
                 },
+                RunMeasurements::GatewayStress {
+                    client_ingest: distinct_measurement(500, false),
+                    client_delivery: distinct_measurement(600, true),
+                },
             ] {
                 let kind = TestKind::from(measurements.kind());
                 let id = db
@@ -2688,6 +3422,47 @@ mod tests {
                 .unwrap();
             assert!(stored.is_empty());
             assert!(work_state(&db, 1, TestKind::MixnodeStress).await.is_none());
+        }
+
+        // the two gateway kinds share a shape, so only the in-flight row tells a stress result
+        // from a liveness one
+        #[tokio::test]
+        async fn a_gateway_stress_result_for_a_gateway_liveness_dispatch_is_rejected() {
+            let db = setup().await;
+            seed_nodes(&db, &[gateway(1)]).await;
+            db.mark_testrun_in_progress(
+                1,
+                datetime!(2025-06-01 11:00:00 UTC),
+                datetime!(2025-06-01 11:05:00 UTC),
+                TestKind::GatewayLiveness,
+            )
+            .await
+            .unwrap();
+
+            let submission = db
+                .submit_testrun(
+                    &minimal_test_run(1),
+                    &minimal_measurements(TestKind::GatewayStress),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(
+                submission,
+                TestRunSubmission::UnexpectedKind {
+                    dispatched: TestKind::GatewayLiveness
+                }
+            );
+            for kind in [TestKind::GatewayLiveness, TestKind::GatewayStress] {
+                let (_, stored) = db.get_testruns_paginated(kind, 10, 0).await.unwrap();
+                assert_eq!(stored, 0, "{kind} stored a run");
+                assert!(
+                    work_state(&db, 1, kind).await.is_none(),
+                    "{kind} work state"
+                );
+            }
+            let lock = db.get_testrun_in_progress(1).await.unwrap().unwrap();
+            assert_eq!(lock.test_kind, TestKind::GatewayLiveness);
         }
     }
 
@@ -2999,6 +3774,7 @@ mod tests {
                 (TestKind::GatewayLiveness, vec![1, 3]),
                 (TestKind::MixnodeLiveness, vec![2, 3]),
                 (TestKind::MixnodeStress, vec![2, 3]),
+                (TestKind::GatewayStress, vec![1, 3]),
             ] {
                 let db = setup().await;
                 seed_nodes(
@@ -4260,6 +5036,334 @@ mod tests {
                 db.get_mixnet_epoch_config_scores(MIXNET_EPOCH + 1)
                     .await
                     .unwrap(),
+                vec![at_cutoff]
+            );
+        }
+    }
+
+    mod get_five_hop_mixnet_gateway_candidates {
+        use super::*;
+
+        const T0: OffsetDateTime = datetime!(2026-01-01 00:00:00 UTC);
+
+        /// `gateway(node_id)` with its zk-nym enforcement flag set to `enforces_zk_nyms`.
+        fn gateway_with_flag(node_id: i64, enforces_zk_nyms: Option<bool>) -> NymNode {
+            let mut node = gateway(node_id);
+            if let Some(description) = node.description.as_mut() {
+                description.enforces_zk_nyms = enforces_zk_nyms;
+            }
+            node
+        }
+
+        /// Stores a `kind` run against `node_id` taken at `test_timestamp`, returning its id.
+        async fn gateway_run(
+            db: &StorageManager,
+            kind: TestKind,
+            node_id: i64,
+            test_timestamp: OffsetDateTime,
+        ) -> i64 {
+            let run = NewTestRun {
+                test_timestamp,
+                ..minimal_test_run(node_id)
+            };
+            insert_run_of(db, kind, &run).await
+        }
+
+        #[tokio::test]
+        async fn a_candidate_reports_the_gateway_role_does_not_enforce_and_has_a_run_of_both_gateway_kinds()
+         {
+            let db = setup().await;
+            seed_nodes(
+                &db,
+                &[
+                    gateway(1),
+                    gateway_with_flag(2, Some(true)),
+                    // a flag not read yet must not pass for "does not enforce"
+                    gateway_with_flag(3, None),
+                    gateway(4),
+                    mixnode(5),
+                    gateway(6),
+                ],
+            )
+            .await;
+            // every node but 4 has a gateway liveness run, and every node but 6 a gateway stress run
+            for node_id in [1, 2, 3, 5, 6] {
+                gateway_run(&db, TestKind::GatewayLiveness, node_id, T0).await;
+            }
+            for node_id in [1, 2, 3, 4, 5] {
+                gateway_run(&db, TestKind::GatewayStress, node_id, T0).await;
+            }
+
+            let candidates: Vec<i64> = db
+                .get_five_hop_mixnet_gateway_candidates()
+                .await
+                .unwrap()
+                .iter()
+                .map(|candidate| candidate.node_id)
+                .collect();
+
+            assert_eq!(candidates, vec![1]);
+        }
+
+        #[tokio::test]
+        async fn a_candidate_carries_its_newest_runs_and_whether_it_is_under_test() {
+            let db = setup().await;
+            seed_nodes(&db, &[gateway(1), gateway(2)]).await;
+            // the newer runs are stored first, so the newest by time is not the newest by id
+            let later = T0 + time::Duration::hours(1);
+            let newest_liveness = gateway_run(&db, TestKind::GatewayLiveness, 1, later).await;
+            let newest_stress = gateway_run(&db, TestKind::GatewayStress, 1, later).await;
+            for kind in [TestKind::GatewayLiveness, TestKind::GatewayStress] {
+                gateway_run(&db, kind, 1, T0).await;
+                gateway_run(&db, kind, 2, T0).await;
+            }
+            mark_in_progress(&db, 2, T0).await;
+
+            let candidates = db.get_five_hop_mixnet_gateway_candidates().await.unwrap();
+
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].latest_gateway_liveness.id, newest_liveness);
+            assert_eq!(candidates[0].latest_gateway_stress.id, newest_stress);
+            assert!(!candidates[0].in_flight);
+            assert!(candidates[1].in_flight);
+        }
+    }
+
+    mod five_hop_mixnet_run {
+        use super::*;
+        use crate::storage::models::{five_hop_mixnet_batch, five_hop_mixnet_session};
+
+        const T0: OffsetDateTime = datetime!(2026-01-01 00:00:00 UTC);
+        const INTERVAL: time::Duration = time::Duration::minutes(5);
+        const RUN_TIMEOUT: time::Duration = time::Duration::minutes(3);
+        const MIXNET_EPOCH: u32 = 7;
+
+        fn minutes(minutes: i64) -> time::Duration {
+            time::Duration::minutes(minutes)
+        }
+
+        /// Starts a run at `now` under the default interval and timeout.
+        async fn start_run(db: &StorageManager, now: OffsetDateTime) -> Option<i64> {
+            let request = FiveHopMixnetRunRequest {
+                now,
+                last_started_by: now - INTERVAL,
+                expires_at: now + RUN_TIMEOUT,
+            };
+            db.start_five_hop_mixnet_run(&request).await.unwrap()
+        }
+
+        async fn submit(
+            db: &StorageManager,
+            run_id: i64,
+            now: OffsetDateTime,
+            sessions: &[FiveHopMixnetSession],
+        ) -> FiveHopMixnetRunSubmission {
+            db.submit_five_hop_mixnet_run(run_id, now, sessions)
+                .await
+                .unwrap()
+        }
+
+        async fn sessions_of_epoch(
+            db: &StorageManager,
+            mixnet_epoch: u32,
+        ) -> Vec<FiveHopMixnetSession> {
+            db.get_five_hop_mixnet_sessions_of_epoch(i64::from(mixnet_epoch))
+                .await
+                .unwrap()
+        }
+
+        async fn stored_session_count(db: &StorageManager) -> i64 {
+            sqlx::query_scalar!("SELECT COUNT(*) FROM five_hop_mixnet_session")
+                .fetch_one(&db.connection_pool)
+                .await
+                .unwrap()
+        }
+
+        #[tokio::test]
+        async fn no_second_run_starts_while_one_is_in_flight() {
+            let db = setup().await;
+
+            assert!(start_run(&db, T0).await.is_some());
+            assert_eq!(start_run(&db, T0 + minutes(1)).await, None);
+        }
+
+        #[tokio::test]
+        async fn an_abandoned_run_is_due_again_once_it_expires() {
+            let db = setup().await;
+            let abandoned = start_run(&db, T0).await.unwrap();
+
+            // past its 3 minute expiry, never submitted, and well inside the 5 minute interval
+            let next = start_run(&db, T0 + minutes(4)).await;
+
+            assert!(next.is_some_and(|run_id| run_id != abandoned));
+        }
+
+        #[tokio::test]
+        async fn the_next_run_is_due_an_interval_after_the_last_submitted_one_started() {
+            let db = setup().await;
+            let run = start_run(&db, T0).await.unwrap();
+            // a run whose sessions all failed is submitted with none to store
+            assert_eq!(
+                submit(&db, run, T0 + minutes(1), &[]).await,
+                FiveHopMixnetRunSubmission::Stored
+            );
+
+            assert_eq!(start_run(&db, T0 + minutes(4)).await, None);
+            assert!(start_run(&db, T0 + INTERVAL).await.is_some());
+        }
+
+        #[tokio::test]
+        async fn a_late_submission_stores_nothing() {
+            let db = setup().await;
+            let run = start_run(&db, T0).await.unwrap();
+            let batch = five_hop_mixnet_batch(1, MIXNET_EPOCH, 0..1, 0);
+
+            let late = [five_hop_mixnet_session(run, &batch, true)];
+            let submission = submit(&db, run, T0 + minutes(4), &late).await;
+
+            assert_eq!(submission, FiveHopMixnetRunSubmission::NotInFlight);
+            assert_eq!(stored_session_count(&db).await, 0);
+        }
+
+        // Another run is in flight, so only the run's own id can tell the two apart.
+        #[tokio::test]
+        async fn a_submission_for_an_unknown_run_stores_nothing() {
+            let db = setup().await;
+            let run = start_run(&db, T0).await.unwrap();
+            let unknown = run + 1;
+            let batch = five_hop_mixnet_batch(1, MIXNET_EPOCH, 0..1, 0);
+
+            let sessions = [five_hop_mixnet_session(unknown, &batch, true)];
+            let submission = submit(&db, unknown, T0 + minutes(1), &sessions).await;
+
+            assert_eq!(submission, FiveHopMixnetRunSubmission::NotInFlight);
+            assert_eq!(stored_session_count(&db).await, 0);
+        }
+
+        #[tokio::test]
+        async fn a_second_submission_leaves_the_first_as_it_was() {
+            let db = setup().await;
+            let run = start_run(&db, T0).await.unwrap();
+            let first_batch = five_hop_mixnet_batch(1, MIXNET_EPOCH, 0..1, 0);
+            let first = five_hop_mixnet_session(run, &first_batch, true);
+            assert_eq!(
+                submit(&db, run, T0 + minutes(1), std::slice::from_ref(&first)).await,
+                FiveHopMixnetRunSubmission::Stored
+            );
+
+            let second_batch = five_hop_mixnet_batch(2, MIXNET_EPOCH, 0..1, 0);
+            let second = five_hop_mixnet_session(run, &second_batch, true);
+            let again = submit(&db, run, T0 + minutes(2), &[second]).await;
+
+            assert_eq!(again, FiveHopMixnetRunSubmission::NotInFlight);
+            assert_eq!(sessions_of_epoch(&db, MIXNET_EPOCH).await, vec![first]);
+        }
+
+        // The higher gateway is stored first, so only the read's ordering puts gateway 1 first.
+        #[tokio::test]
+        async fn sessions_naming_an_epoch_read_back_as_stored_by_gateway() {
+            let db = setup().await;
+            let run = start_run(&db, T0).await.unwrap();
+            let kept_batch = five_hop_mixnet_batch(1, MIXNET_EPOCH, 0..3, 0);
+            let kept = five_hop_mixnet_session(run, &kept_batch, true);
+            let discarded_batch = five_hop_mixnet_batch(2, MIXNET_EPOCH, 0..3, 3);
+            let discarded = five_hop_mixnet_session(run, &discarded_batch, false);
+            assert_eq!(
+                submit(
+                    &db,
+                    run,
+                    T0 + minutes(1),
+                    &[discarded.clone(), kept.clone()]
+                )
+                .await,
+                FiveHopMixnetRunSubmission::Stored
+            );
+
+            assert_eq!(
+                sessions_of_epoch(&db, MIXNET_EPOCH).await,
+                vec![kept, discarded]
+            );
+            assert!(sessions_of_epoch(&db, MIXNET_EPOCH + 1).await.is_empty());
+        }
+
+        #[tokio::test]
+        async fn an_old_run_is_evicted_with_its_sessions() {
+            let db = setup().await;
+            let old = start_run(&db, T0).await.unwrap();
+            let old_batch = five_hop_mixnet_batch(1, MIXNET_EPOCH, 0..1, 0);
+            assert_eq!(
+                submit(
+                    &db,
+                    old,
+                    T0 + minutes(1),
+                    &[five_hop_mixnet_session(old, &old_batch, true)]
+                )
+                .await,
+                FiveHopMixnetRunSubmission::Stored
+            );
+            let new_start = T0 + time::Duration::hours(1);
+            let new = start_run(&db, new_start).await.unwrap();
+            let new_batch = five_hop_mixnet_batch(1, MIXNET_EPOCH + 1, 0..1, 0);
+            assert_eq!(
+                submit(
+                    &db,
+                    new,
+                    new_start + minutes(1),
+                    &[five_hop_mixnet_session(new, &new_batch, true)]
+                )
+                .await,
+                FiveHopMixnetRunSubmission::Stored
+            );
+
+            let evicted = db
+                .evict_old_five_hop_mixnet_runs(T0 + minutes(30))
+                .await
+                .unwrap();
+
+            assert_eq!(evicted, 1);
+            assert!(sessions_of_epoch(&db, MIXNET_EPOCH).await.is_empty());
+            assert_eq!(sessions_of_epoch(&db, MIXNET_EPOCH + 1).await.len(), 1);
+        }
+    }
+
+    mod mixnet_epoch_five_hop_liveness {
+        use super::*;
+
+        const EPOCH_START: OffsetDateTime = datetime!(2026-01-01 00:00:00 UTC);
+
+        #[tokio::test]
+        async fn evicts_only_epochs_that_began_before_the_cutoff() {
+            let db = setup().await;
+            let old = MixnetEpochFiveHopLiveness {
+                mixnet_epoch: 7,
+                epoch_start: EPOCH_START,
+                node_id: 1,
+                score: 0.9,
+                measured: true,
+            };
+            let at_cutoff = MixnetEpochFiveHopLiveness {
+                mixnet_epoch: 8,
+                epoch_start: EPOCH_START + time::Duration::hours(1),
+                ..old
+            };
+            db.batch_insert_mixnet_epoch_five_hop_liveness(&[old, at_cutoff])
+                .await
+                .unwrap();
+
+            let evicted = db
+                .evict_old_mixnet_epoch_five_hop_liveness(at_cutoff.epoch_start)
+                .await
+                .unwrap();
+
+            assert_eq!(evicted, 1);
+            assert!(
+                db.get_mixnet_epoch_five_hop_liveness(7)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                db.get_mixnet_epoch_five_hop_liveness(8).await.unwrap(),
                 vec![at_cutoff]
             );
         }

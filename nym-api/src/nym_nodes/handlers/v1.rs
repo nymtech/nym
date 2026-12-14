@@ -4,6 +4,7 @@
 use crate::node_status_api::models::{AxumErrorResponse, AxumResult};
 use crate::support::http::helpers::{NodeIdParam, PaginationRequest};
 use crate::support::http::state::AppState;
+use crate::unstable_routes::helpers::epoch_expiration;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -72,9 +73,12 @@ async fn rewarded_set(
 ) -> AxumResult<FormattedResponse<RewardedSetResponse>> {
     let output = output.output.unwrap_or_default();
 
+    let interval = state.nym_contract_cache().current_interval().await?;
     let rewarded_set = state.nym_contract_cache().rewarded_set_owned().await?;
 
-    Ok(output.to_response(nym_mixnet_contract_common::EpochRewardedSet::from(rewarded_set).into()))
+    Ok(output
+        .to_response(nym_mixnet_contract_common::EpochRewardedSet::from(rewarded_set).into())
+        .with_expires_header(epoch_expiration(&interval)))
 }
 
 #[utoipa::path(

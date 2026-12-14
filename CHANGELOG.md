@@ -4,6 +4,48 @@ Post 1.0.0 release, the changelog format is based on [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [2026.24-kyoto] (2026-12-09)
+
+- feat: NMv3: additional liveness tests ([#7471])
+- Keep the DNS resolver state in one place ([#7470])
+- fix(nsa): clamp pagination size to >=1 to prevent panic ([#7467])
+- update refresh logic ([#7461])
+- Add the Vercel frontdoor to the mainnet nym-api ([#7460])
+- ci(crates): shared pin bump, wasm-utils default features, unused workspace deps ([#7443])
+- Support raw 256-bit keys for pemstore private key encryption ([#7431])
+- feat: per gateway keys ([#7430])
+- feat: use tx result from watcher events ([#7425])
+- Accept key passphrase in registration client builder config ([#7422])
+- feat: query signers concurrently in pseudorandom order to distribute the load more evenly ([#7413])
+- feat: Nym API shared attestation driver ([#7388])
+- feat: Nym API geolocation snapshot attestation ([#7383])
+- feat: Nym API performance snapshot attestation ([#7365])
+- feat: Nym API performance contract usage ([#7351])
+- feat: NMv3: improved metrics ([#7313])
+- feat: NMv3: performance contract submission ([#7298])
+- feat: attested performance contract client ([#7224])
+- feat: performance contract attested view ([#7223])
+
+[#7471]: https://github.com/nymtech/nym/pull/7471
+[#7470]: https://github.com/nymtech/nym/pull/7470
+[#7467]: https://github.com/nymtech/nym/pull/7467
+[#7461]: https://github.com/nymtech/nym/pull/7461
+[#7460]: https://github.com/nymtech/nym/pull/7460
+[#7443]: https://github.com/nymtech/nym/pull/7443
+[#7431]: https://github.com/nymtech/nym/pull/7431
+[#7430]: https://github.com/nymtech/nym/pull/7430
+[#7425]: https://github.com/nymtech/nym/pull/7425
+[#7422]: https://github.com/nymtech/nym/pull/7422
+[#7413]: https://github.com/nymtech/nym/pull/7413
+[#7388]: https://github.com/nymtech/nym/pull/7388
+[#7383]: https://github.com/nymtech/nym/pull/7383
+[#7365]: https://github.com/nymtech/nym/pull/7365
+[#7351]: https://github.com/nymtech/nym/pull/7351
+[#7313]: https://github.com/nymtech/nym/pull/7313
+[#7298]: https://github.com/nymtech/nym/pull/7298
+[#7224]: https://github.com/nymtech/nym/pull/7224
+[#7223]: https://github.com/nymtech/nym/pull/7223
+
 ## [2026.23-jakarta] (2026-11-24)
 
 - Accept key passphrase in nym-cli ecash issue-ticket-book ([#7421])

@@ -29,7 +29,7 @@ use nym_sphinx::addressing::nodes::NodeIdentity;
 use nym_task::ShutdownTracker;
 use nym_topology::provider_trait::TopologyProvider;
 use nym_topology::RoutingNode;
-use nym_validator_client::{nyxd, QueryHttpRpcNyxdClient, UserAgent};
+use nym_validator_client::UserAgent;
 use std::path::Path;
 use std::path::PathBuf;
 use url::Url;
@@ -40,6 +40,8 @@ use crate::bandwidth::{BandwidthAcquireClient, BandwidthImporter};
 use nym_bandwidth_controller::BandwidthTicketProvider;
 #[cfg(feature = "credentials")]
 use nym_credentials_interface::TicketType;
+#[cfg(feature = "credentials")]
+use nym_validator_client::nyxd;
 
 #[cfg(feature = "fs-storage")]
 use super::StoragePaths;
@@ -86,6 +88,7 @@ pub struct MixnetClientBuilder<S: MixnetClientStorage = Ephemeral> {
     wait_for_gateway: bool,
     wait_for_initial_topology: bool,
     custom_topology_provider: Option<Box<dyn TopologyProvider + Send + Sync>>,
+    nym_api_client: Option<nym_http_api_client::Client>,
     custom_gateway_transceiver: Option<Box<dyn GatewayTransceiver + Send + Sync>>,
     #[cfg(feature = "credentials")]
     custom_bandwidth_provider: Option<Box<dyn BandwidthTicketProvider>>,
@@ -134,6 +137,7 @@ impl MixnetClientBuilder<OnDiskPersistent> {
             wait_for_gateway: false,
             wait_for_initial_topology: false,
             custom_topology_provider: None,
+            nym_api_client: None,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: None,
             storage: storage_paths
@@ -171,6 +175,7 @@ where
             wait_for_gateway: false,
             wait_for_initial_topology: false,
             custom_topology_provider: None,
+            nym_api_client: None,
             custom_gateway_transceiver: None,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: None,
@@ -201,6 +206,7 @@ where
             wait_for_gateway: self.wait_for_gateway,
             wait_for_initial_topology: self.wait_for_initial_topology,
             custom_topology_provider: self.custom_topology_provider,
+            nym_api_client: self.nym_api_client,
             custom_gateway_transceiver: self.custom_gateway_transceiver,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: self.custom_bandwidth_provider,
@@ -321,6 +327,9 @@ where
     }
 
     /// Enable paid ecash bandwidth credentials mode.
+    ///
+    /// Needs the `credentials` feature: without it, building the client returns
+    /// [`Error::Unsupported`].
     #[must_use]
     pub fn enable_credentials_mode(mut self) -> Self {
         self.config.enabled_credentials_mode = true;
@@ -328,6 +337,9 @@ where
     }
 
     /// Enable paid ecash bandwidth credentials mode.
+    ///
+    /// Needs the `credentials` feature when `credentials_mode` is `true`: without it, building
+    /// the client returns [`Error::Unsupported`].
     #[must_use]
     pub fn credentials_mode(mut self, credentials_mode: bool) -> Self {
         self.config.enabled_credentials_mode = credentials_mode;
@@ -356,6 +368,15 @@ where
         topology_provider: Box<dyn TopologyProvider + Send + Sync>,
     ) -> Self {
         self.custom_topology_provider = Some(topology_provider);
+        self
+    }
+
+    /// Use a nym-api client shared with the caller instead of building one from the network details.
+    /// It does not apply when the client connects over LP, which builds its own nym-api client.
+    /// Discovering gateways for a fresh client still uses the configured nym-api urls.
+    #[must_use]
+    pub fn with_nym_api_client(mut self, nym_api_client: nym_http_api_client::Client) -> Self {
+        self.nym_api_client = Some(nym_api_client);
         self
     }
 
@@ -454,6 +475,7 @@ where
             client.custom_bandwidth_provider = self.custom_bandwidth_provider;
         }
         client.custom_topology_provider = self.custom_topology_provider;
+        client.nym_api_client = self.nym_api_client;
         client.custom_shutdown = self.custom_shutdown;
         client.wait_for_gateway = self.wait_for_gateway;
         client.wait_for_initial_topology = self.wait_for_initial_topology;
@@ -500,10 +522,13 @@ where
 
     /// In the case of enabled credentials, a client instance responsible for querying the state of the
     /// dkg and coconut contracts
-    dkg_query_client: Option<QueryHttpRpcNyxdClient>,
+    dkg_query_client: Option<DkgClient>,
 
     /// Alternative provider of network topology used for constructing sphinx packets.
     custom_topology_provider: Option<Box<dyn TopologyProvider + Send + Sync>>,
+
+    /// nym-api client shared with the caller.
+    nym_api_client: Option<nym_http_api_client::Client>,
 
     /// advanced usage of custom gateways
     custom_gateway_transceiver: Option<Box<dyn GatewayTransceiver + Send + Sync>>,
@@ -569,13 +594,7 @@ where
     ) -> Result<DisconnectedMixnetClient<S>> {
         // don't create dkg client for the bandwidth controller if credentials are disabled
         let dkg_query_client = if config.enabled_credentials_mode {
-            let client_config =
-                nyxd::Config::try_from_nym_network_details(&config.network_details)?;
-            let client = QueryHttpRpcNyxdClient::connect(
-                client_config,
-                config.network_details.endpoints[0].nyxd_url.as_str(),
-            )?;
-            Some(client)
+            Some(connect_dkg_query_client(&config)?)
         } else {
             None
         };
@@ -591,6 +610,7 @@ where
             dkg_query_client,
             storage,
             custom_topology_provider: None,
+            nym_api_client: None,
             custom_gateway_transceiver: None,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: None,
@@ -981,6 +1001,10 @@ where
             base_builder = base_builder.with_topology_provider(topology_provider);
         }
 
+        if let Some(nym_api_client) = self.nym_api_client {
+            base_builder = base_builder.with_nym_api_client(nym_api_client);
+        }
+
         // Use custom shutdown if provided, otherwise the sdk one will be used later down the line
         if let Some(shutdown_tracker) = self.custom_shutdown {
             base_builder = base_builder.with_shutdown(shutdown_tracker);
@@ -1154,6 +1178,31 @@ impl IncludedSurbs {
     pub fn expose_self_address() -> Self {
         Self::ExposeSelfAddress
     }
+}
+
+/// Queries the DKG and ecash contracts for the bandwidth controller in credentials mode.
+#[cfg(feature = "credentials")]
+type DkgClient = nym_validator_client::QueryHttpRpcNyxdClient;
+
+// Never constructed: without `credentials` the client is always `None`, so any type that
+// implements the client-core trait without the tendermint-rpc HTTP client will do.
+#[cfg(not(feature = "credentials"))]
+type DkgClient = nym_validator_client::QueryReqwestRpcNyxdClient;
+
+#[cfg(feature = "credentials")]
+fn connect_dkg_query_client(config: &Config) -> Result<DkgClient> {
+    let client_config = nyxd::Config::try_from_nym_network_details(&config.network_details)?;
+    Ok(DkgClient::connect(
+        client_config,
+        config.network_details.endpoints[0].nyxd_url.as_str(),
+    )?)
+}
+
+#[cfg(not(feature = "credentials"))]
+fn connect_dkg_query_client(_config: &Config) -> Result<DkgClient> {
+    Err(Error::Unsupported {
+        details: "credentials mode needs the nym-sdk `credentials` feature".to_string(),
+    })
 }
 
 #[cfg(test)]

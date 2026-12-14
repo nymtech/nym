@@ -277,7 +277,7 @@ pub async fn start_wireguard(
     metrics: nym_node_metrics::NymNodeMetrics,
     peers: Vec<Peer>,
     upgrade_mode_status: nym_credential_verification::upgrade_mode::UpgradeModeStatus,
-    shutdown_token: nym_task::ShutdownToken,
+    shutdown_tracker: nym_task::ShutdownTracker,
     wireguard_data: WireguardData,
     use_userspace: bool,
 ) -> Result<std::sync::Arc<WgApiWrapper>, Box<dyn std::error::Error + Send + Sync + 'static>> {
@@ -348,7 +348,7 @@ pub async fn start_wireguard(
 
     // Mark existing peer IPs as used in the pool
     for peer in &peers {
-        if let Some(ip_pair) = crate::ip_pool::allocated_ip_pair(peer) {
+        if let Some(ip_pair) = crate::ip_pool::allocated_ip_pair(&peer.allowed_ips) {
             ip_pool.mark_used(ip_pair)?;
         }
     }
@@ -427,9 +427,9 @@ pub async fn start_wireguard(
         wireguard_data.inner.peer_tx.clone(),
         wireguard_data.peer_rx,
         upgrade_mode_status,
-        shutdown_token,
+        shutdown_tracker.clone(),
     );
-    tokio::spawn(async move { controller.run().await });
+    shutdown_tracker.spawn(async move { controller.run().await });
 
     Ok(wg_api)
 }

@@ -52,7 +52,7 @@ The build first builds the threat-model records (see [The threat-model step of t
 
 ## Snippets and records
 
-The text of most pages is in snippets, not in the page files. A page file holds its title, its frontmatter, and a list of imports. The other sites (codex, and the MCP search index) read the same snippets, so you change a section in one file and each site that shows it gets the change.
+The text of most pages is in snippets, not in the page files. A page file holds its title, its frontmatter, and a list of imports. codex (the archive) and the MCP search index read the same snippets, so you change a section in one file and each reader gets the change.
 
 ### The structure
 
@@ -266,7 +266,7 @@ NEXT_PUBLIC_SITE_URL=https://nym.com/docs
 
 The docs are built for AI agents and LLMs as well as for people. There is an MCP server at `/docs/api/mcp` for coding agents, a Markdown copy of each page (add `.md` to any docs URL), and generated `llms.txt` and `llms-full.txt`. The **Use with AI** button on each page shows how to connect an agent to the server.
 
-[MCP-SERVER.md](MCP-SERVER.md) documents all of it: what goes into the retrieval index, how producers write it to the public store, how the route answers a call, where to set the API key, each tunable, and how to test a deployment. Read it before you change anything under `docs/lib/retrieval/`, `docs/lib/mcp/`, `docs/pages/api/`, or `scripts/next-scripts/generate-*`.
+[MCP-SERVER.md](MCP-SERVER.md) documents all of it: what goes into the retrieval index, how producers write it to the public store, how the route answers a call, where to set the API key, each tunable, and how to test a deployment. Read it before you change anything under `docs/lib/retrieval/`, `docs/lib/mcp/`, `docs/pages/api/`, or `scripts/next-scripts/generate-*`. The chunking, embedding, store and search code is in the shared package; its [README](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/README.md) and docs explain it at the version that `docs/package.json` pins.
 
 For readers rather than contributors: `/docs/use-with-ai/mcp` is the tool catalogue and client setup, `/docs/use-with-ai` is the guide for users, and `/docs/about/how-these-docs-are-checked` explains the checks.
 

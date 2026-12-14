@@ -1,19 +1,22 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use nym_api_requests::models::v3 as nym_api_requests;
 use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_network_monitor_orchestrator_requests::models::{
     self as api, InterfaceMeasurement, LatencyDistribution, RunMeasurements, TestRunData,
     TestRunInProgressData, TestRunResult,
 };
+use nym_network_monitor_route_records::batch::Batch;
+use nym_network_monitor_route_records::test_message::SessionTestMessages;
 use nym_validator_client::client::NodeId;
 use nym_validator_client::nyxd::nym_mixnet_contract_common::NymNodeBond;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use strum::{Display, EnumIter, IntoStaticStr};
 use time::OffsetDateTime;
+use tracing::warn;
 
 pub(crate) fn duration_to_us(d: Duration) -> i64 {
     d.as_micros() as i64
@@ -41,6 +44,7 @@ pub(crate) enum TestKind {
     MixnodeLiveness,
     GatewayLiveness,
     MixnodeStress,
+    GatewayStress,
 }
 
 // The internal enum exists as a separate type so `sqlx::Type` can be derived without leaking sqlx
@@ -51,6 +55,7 @@ impl From<TestKind> for api::TestKind {
             TestKind::MixnodeLiveness => api::TestKind::MixnodeLiveness,
             TestKind::GatewayLiveness => api::TestKind::GatewayLiveness,
             TestKind::MixnodeStress => api::TestKind::MixnodeStress,
+            TestKind::GatewayStress => api::TestKind::GatewayStress,
         }
     }
 }
@@ -61,6 +66,7 @@ impl From<api::TestKind> for TestKind {
             api::TestKind::MixnodeLiveness => TestKind::MixnodeLiveness,
             api::TestKind::GatewayLiveness => TestKind::GatewayLiveness,
             api::TestKind::MixnodeStress => TestKind::MixnodeStress,
+            api::TestKind::GatewayStress => TestKind::GatewayStress,
         }
     }
 }
@@ -182,10 +188,11 @@ impl MixnodeTestRunRow {
     }
 }
 
-/// A row of `gateway_liveness_testrun`: the run-level columns plus the `client_ingest` and
-/// `client_delivery` groups. Flat because `query_as!` cannot flatten.
+/// A row of `gateway_liveness_testrun` or `gateway_stress_testrun`, whose columns are identical: the
+/// run-level columns plus the `client_ingest` and `client_delivery` groups. Flat because `query_as!`
+/// cannot flatten.
 #[derive(Debug, Clone)]
-pub(crate) struct GatewayLivenessTestRunRow {
+pub(crate) struct GatewayTestRunRow {
     pub(crate) id: i64,
     pub(crate) node_id: i64,
     pub(crate) tested_address: String,
@@ -220,11 +227,22 @@ pub(crate) struct GatewayLivenessTestRunRow {
     pub(crate) client_delivery_received_duplicates: bool,
 }
 
-impl GatewayLivenessTestRunRow {
+impl GatewayTestRunRow {
+    /// The row read from `gateway_liveness_testrun`.
     pub(crate) fn into_gateway_liveness(self) -> CompletedTestRun {
         let client_ingest = self.client_ingest();
         let client_delivery = self.client_delivery();
         self.into_completed(RunMeasurements::GatewayLiveness {
+            client_ingest,
+            client_delivery,
+        })
+    }
+
+    /// The row read from `gateway_stress_testrun`.
+    pub(crate) fn into_gateway_stress(self) -> CompletedTestRun {
+        let client_ingest = self.client_ingest();
+        let client_delivery = self.client_delivery();
+        self.into_completed(RunMeasurements::GatewayStress {
             client_ingest,
             client_delivery,
         })
@@ -395,8 +413,10 @@ impl TryFrom<CompletedTestRun> for TestRunData {
 /// Two fields are synthesised here rather than stored directly:
 ///
 /// - `test_performance` is the run's [`score`](CompletedTestRun::score), i.e. the delivery ratio of
-///   its one `mix_forwarding` measurement. A run that sent no packets or saw duplicates collapses
-///   to `0.0`; `was_reachable` is what lets the server tell that apart from a genuine zero score.
+///   its one `mix_forwarding` measurement for a mixnode, or the mean over its `client_ingest` and
+///   `client_delivery` measurements for a gateway. A run that sent no packets or saw duplicates
+///   collapses to `0.0`; `was_reachable` is what lets the server tell that apart from a genuine
+///   zero score.
 /// - `was_reachable` is `error.is_none()` — i.e. the test completed without an abort error. A run
 ///   that aborted before the node responded sets `error` to the first failure, so the inverse is
 ///   an accurate "did we reach the node at all" signal.
@@ -407,9 +427,12 @@ impl From<&CompletedTestRun> for nym_api_requests::StressTestResult {
         nym_api_requests::StressTestResult {
             testrun_id: completed.id,
             node_id: run.node_id as u32,
-            // the stress stream carries `mixnode_stress` runs only, which probe a mixing hop by
-            // definition
-            is_mixnode: true,
+            // the two stress kinds share the stress stream, and only `mixnode_stress` probes a
+            // mixing hop
+            is_mixnode: matches!(
+                completed.measurements,
+                RunMeasurements::MixnodeStress { .. }
+            ),
             test_timestamp: run.test_timestamp,
             test_performance: completed.score(),
             was_reachable: run.error.is_none(),
@@ -497,6 +520,9 @@ pub(crate) struct NodeDescription {
     /// Port of the node's PLAIN client websocket listener, which a gateway liveness probe opens its
     /// session on. Present exactly when `gateway_enabled` is set.
     pub(crate) clients_ws_port: Option<i64>,
+
+    /// Whether the gateway enforces zk-nyms; `None` for a non-gateway or a description predating it.
+    pub(crate) enforces_zk_nyms: Option<bool>,
 
     /// Self-reported binary version, as a raw semver string parsed at score time.
     pub(crate) reported_version: String,
@@ -868,7 +894,7 @@ impl DescribedNodeRoles {
     pub(crate) fn is_tested_by(&self, kind: TestKind) -> bool {
         match kind {
             TestKind::MixnodeLiveness | TestKind::MixnodeStress => self.mixnode_enabled,
-            TestKind::GatewayLiveness => self.gateway_enabled,
+            TestKind::GatewayLiveness | TestKind::GatewayStress => self.gateway_enabled,
         }
     }
 }
@@ -909,6 +935,210 @@ impl From<MixnetEpochConfigScore> for api::ConfigScore {
             has_sufficient_tokens: score.has_sufficient_tokens,
             is_feegrant_grantee: score.is_feegrant_grantee,
         }
+    }
+}
+
+/// A five-hop mixnet run hand-out, every duration resolved against one `now`.
+#[derive(Debug, Clone)]
+pub(crate) struct FiveHopMixnetRunRequest {
+    /// Stamped as the run's `started_at`.
+    pub(crate) now: OffsetDateTime,
+
+    /// Due only if no submitted run started after this.
+    pub(crate) last_started_by: OffsetDateTime,
+
+    /// Stamped as the run's `expires_at`.
+    pub(crate) expires_at: OffsetDateTime,
+}
+
+/// A gateway a five-hop mixnet run may be drawn from: it reports the role, does not enforce zk-nyms and has a run of both gateway kinds.
+#[derive(Debug, Clone)]
+pub(crate) struct FiveHopMixnetGatewayCandidate {
+    pub(crate) node_id: i64,
+    pub(crate) identity_key: String,
+
+    /// Whether a test of any kind is in flight against the gateway.
+    pub(crate) in_flight: bool,
+
+    pub(crate) latest_gateway_liveness: CompletedTestRun,
+
+    pub(crate) latest_gateway_stress: CompletedTestRun,
+}
+
+impl FiveHopMixnetGatewayCandidate {
+    /// Whether both of the gateway's latest runs scored at least `bar`.
+    pub(crate) fn reaches(&self, bar: f64) -> bool {
+        self.latest_gateway_liveness.score() >= bar && self.latest_gateway_stress.score() >= bar
+    }
+
+    /// The gateway as a five-hop mixnet run carries it. The orchestrator stored the key itself, so a
+    /// failure means corruption.
+    pub(crate) fn five_hop_mixnet_gateway(&self) -> anyhow::Result<api::FiveHopMixnetGateway> {
+        Ok(api::FiveHopMixnetGateway {
+            node_id: self.node_id as u32,
+            identity_key: ed25519::PublicKey::from_base58_string(&self.identity_key)
+                .context("invalid identity_key")?,
+        })
+    }
+}
+
+/// A candidate's own columns, before its latest runs of the two gateway kinds are paired with it.
+#[derive(Debug, Clone)]
+pub(crate) struct FiveHopMixnetGatewayCandidateRow {
+    pub(crate) node_id: i64,
+    pub(crate) identity_key: String,
+    pub(crate) in_flight: bool,
+}
+
+impl FiveHopMixnetGatewayCandidateRow {
+    pub(crate) fn with_latest_runs(
+        self,
+        latest_gateway_liveness: CompletedTestRun,
+        latest_gateway_stress: CompletedTestRun,
+    ) -> FiveHopMixnetGatewayCandidate {
+        FiveHopMixnetGatewayCandidate {
+            node_id: self.node_id,
+            identity_key: self.identity_key,
+            in_flight: self.in_flight,
+            latest_gateway_liveness,
+            latest_gateway_stress,
+        }
+    }
+}
+
+/// A submitted session read whole, before the discard rule is applied against its run.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SubmittedFiveHopMixnetSession {
+    pub(crate) gateway_node_id: i64,
+    pub(crate) mixnet_epoch: i64,
+    pub(crate) batch: Vec<u8>,
+    pub(crate) test_messages: SessionTestMessages,
+}
+
+impl SubmittedFiveHopMixnetSession {
+    /// Reads a submitted batch whole; it must name the gateway of its entry.
+    pub(crate) fn read(gateway_node_id: NodeId, batch: Vec<u8>) -> anyhow::Result<Self> {
+        let decoded = Batch::decode(&batch)
+            .with_context(|| format!("the batch of gateway {gateway_node_id} is unreadable"))?;
+        if decoded.header.gateway_node_id != gateway_node_id {
+            bail!(
+                "the batch of gateway {gateway_node_id} names gateway {} in its header",
+                decoded.header.gateway_node_id
+            );
+        }
+
+        Ok(SubmittedFiveHopMixnetSession {
+            gateway_node_id: gateway_node_id as i64,
+            mixnet_epoch: decoded.header.mixnet_epoch as i64,
+            test_messages: SessionTestMessages::from_batch(&decoded),
+            batch,
+        })
+    }
+
+    /// The session as stored under `run_id`, kept unless the discard rule, against its run's loss rates, discards it.
+    pub(crate) fn apply_discard_rule(
+        self,
+        run_id: i64,
+        run_loss_rates: &[f64],
+        session_loss_margin: f64,
+    ) -> FiveHopMixnetSession {
+        FiveHopMixnetSession {
+            run_id,
+            gateway_node_id: self.gateway_node_id,
+            mixnet_epoch: self.mixnet_epoch,
+            kept: !self
+                .test_messages
+                .is_discarded(run_loss_rates, session_loss_margin),
+            batch: self.batch,
+        }
+    }
+}
+
+/// A stored session of a submitted run.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FiveHopMixnetSession {
+    pub(crate) run_id: i64,
+    pub(crate) gateway_node_id: i64,
+    pub(crate) mixnet_epoch: i64,
+    pub(crate) batch: Vec<u8>,
+
+    /// Whether the discard rule kept it for scoring, judged against its run when submitted.
+    pub(crate) kept: bool,
+}
+
+impl FiveHopMixnetSession {
+    /// The test messages of its batch; a batch that no longer reads is logged and gives none.
+    pub(crate) fn test_messages(&self) -> Option<SessionTestMessages> {
+        match Batch::decode(&self.batch) {
+            Ok(batch) => Some(SessionTestMessages::from_batch(&batch)),
+            // read whole when it was submitted, so only damage or a format change gets here
+            Err(err) => {
+                warn!(
+                    "the stored batch of five-hop mixnet run {} through gateway {} no longer reads: {err:#}",
+                    self.run_id, self.gateway_node_id
+                );
+                None
+            }
+        }
+    }
+}
+
+/// What became of a five-hop mixnet run's submission, judged against the run in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FiveHopMixnetRunSubmission {
+    /// Every session stored, and the run marked submitted.
+    Stored,
+
+    /// The run is unknown, already submitted or past its expiry. Nothing is stored.
+    NotInFlight,
+}
+
+/// A row of `mixnet_epoch_five_hop_liveness`: the five-hop liveness of one mixnode in one epoch,
+/// measured or carried forward.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub(crate) struct MixnetEpochFiveHopLiveness {
+    /// Absolute id of the epoch the value is filed under, the one after the epoch measured.
+    pub(crate) mixnet_epoch: i64,
+
+    /// When that epoch began.
+    pub(crate) epoch_start: OffsetDateTime,
+
+    pub(crate) node_id: i64,
+
+    /// The node's five-hop liveness in this epoch.
+    pub(crate) score: f64,
+
+    /// Whether the score was measured in this epoch rather than carried forward.
+    pub(crate) measured: bool,
+}
+
+impl MixnetEpochFiveHopLiveness {
+    /// From here a five-hop liveness times a liveness of 1.0 rounds to 100% in the contract, so a
+    /// carried value that reaches it is no longer filed.
+    const ROUNDS_TO_FULL_LIVENESS: f64 = 0.995;
+
+    /// The score if it was measured in this epoch, `None` if it was carried forward.
+    pub(crate) fn measured_score(&self) -> Option<f64> {
+        self.measured.then_some(self.score)
+    }
+
+    /// The value carried forward into the next epoch, which starts at `epoch_start`; none once it
+    /// rounds to full liveness.
+    pub(crate) fn carried_forward(
+        &self,
+        epoch_start: OffsetDateTime,
+        decay_per_epoch: f64,
+    ) -> Option<Self> {
+        // 1 - e^(-rate) (1 - score): one epoch's fade towards 1
+        let score = 1.0 - (-decay_per_epoch).exp() * (1.0 - self.score);
+
+        (score < Self::ROUNDS_TO_FULL_LIVENESS).then_some(MixnetEpochFiveHopLiveness {
+            mixnet_epoch: self.mixnet_epoch + 1,
+            epoch_start,
+            node_id: self.node_id,
+            score,
+            measured: false,
+        })
     }
 }
 
@@ -963,6 +1193,7 @@ pub(crate) fn described_node(
             mixnode_enabled,
             gateway_enabled,
             clients_ws_port: gateway_enabled.then_some(9000),
+            enforces_zk_nyms: gateway_enabled.then_some(false),
             reported_version: "1.1.0".to_string(),
             binary_name: "nym-node".to_string(),
             accepted_terms_and_conditions: true,
@@ -1022,6 +1253,40 @@ pub(crate) fn minimal_measurements(kind: TestKind) -> RunMeasurements {
         TestKind::MixnodeStress => RunMeasurements::MixnodeStress {
             mix_forwarding: minimal_measurement(),
         },
+        TestKind::GatewayStress => RunMeasurements::GatewayStress {
+            client_ingest: minimal_measurement(),
+            client_delivery: minimal_measurement(),
+        },
+    }
+}
+
+/// One interface delivering `delivered` of 100 packets.
+#[cfg(test)]
+fn delivering(delivered: usize) -> InterfaceMeasurement {
+    InterfaceMeasurement {
+        packets_sent: 100,
+        packets_received: delivered,
+        ..minimal_measurement()
+    }
+}
+
+/// A gateway liveness run's measurements, each interface delivering `delivered` of 100 packets, so
+/// the run scores `delivered / 100`.
+#[cfg(test)]
+pub(crate) fn gateway_liveness_measurements(delivered: usize) -> RunMeasurements {
+    RunMeasurements::GatewayLiveness {
+        client_ingest: delivering(delivered),
+        client_delivery: delivering(delivered),
+    }
+}
+
+/// A gateway stress run's measurements, scoring `delivered / 100` as
+/// [`gateway_liveness_measurements`] does.
+#[cfg(test)]
+pub(crate) fn gateway_stress_measurements(delivered: usize) -> RunMeasurements {
+    RunMeasurements::GatewayStress {
+        client_ingest: delivering(delivered),
+        client_delivery: delivering(delivered),
     }
 }
 
@@ -1058,6 +1323,78 @@ pub(crate) fn aggregate(node_id: i64, test_kind: TestKind, score: f64) -> Mixnet
         test_kind,
         score,
         samples: 1,
+    }
+}
+
+/// `node_id`'s five-hop liveness measured for [`FIXTURE_EPOCH`].
+#[cfg(test)]
+pub(crate) fn measured_five_hop_liveness(node_id: i64, score: f64) -> MixnetEpochFiveHopLiveness {
+    MixnetEpochFiveHopLiveness {
+        mixnet_epoch: i64::from(FIXTURE_EPOCH),
+        epoch_start: FIXTURE_EPOCH_START,
+        node_id,
+        score,
+        measured: true,
+    }
+}
+
+/// `node_id`'s five-hop liveness carried forward into [`FIXTURE_EPOCH`].
+#[cfg(test)]
+pub(crate) fn carried_five_hop_liveness(node_id: i64, score: f64) -> MixnetEpochFiveHopLiveness {
+    MixnetEpochFiveHopLiveness {
+        measured: false,
+        ..measured_five_hop_liveness(node_id, score)
+    }
+}
+
+/// A five-hop mixnet session's batch through `gateway_node_id` naming `mixnet_epoch`, one record
+/// per send time through mixnodes 1, 2, 3 with its ack through 4, 5, 6: the first `lost` lost with
+/// their acks, the rest back with theirs.
+#[cfg(test)]
+pub(crate) fn five_hop_mixnet_batch(
+    gateway_node_id: u32,
+    mixnet_epoch: u32,
+    sent_at_ms: std::ops::Range<u64>,
+    lost: usize,
+) -> Batch {
+    use nym_network_monitor_route_records::batch::{BatchHeader, Record};
+
+    let records = sent_at_ms
+        .enumerate()
+        .map(|(position, sent_at_ms)| {
+            let back = position >= lost;
+            Record {
+                sent_at_ms,
+                packet_route: [1, 2, 3],
+                ack_route: [4, 5, 6],
+                payload_back: back,
+                ack_back: back,
+            }
+        })
+        .collect();
+
+    Batch {
+        header: BatchHeader {
+            gateway_node_id,
+            mixnet_epoch,
+        },
+        records,
+    }
+}
+
+/// A session of run `run_id` holding `batch` as stored, with the discard rule's verdict `kept`.
+#[cfg(test)]
+pub(crate) fn five_hop_mixnet_session(
+    run_id: i64,
+    batch: &Batch,
+    kept: bool,
+) -> FiveHopMixnetSession {
+    FiveHopMixnetSession {
+        run_id,
+        gateway_node_id: i64::from(batch.header.gateway_node_id),
+        mixnet_epoch: i64::from(batch.header.mixnet_epoch),
+        batch: batch.encode(),
+        kept,
     }
 }
 
@@ -1249,6 +1586,59 @@ mod tests {
             // zeroing is scoped to the interface that replayed, not to the whole run: the healthy
             // delivery phase still contributes its 1.0
             assert_eq!(result.test_performance, 0.5);
+        }
+    }
+
+    mod five_hop_mixnet_session_submission {
+        use super::*;
+        use nym_network_monitor_route_records::batch::{BatchHeader, Record};
+
+        /// A batch through `gateway_node_id` in `mixnet_epoch`, holding `records` identical records.
+        fn encoded_batch(gateway_node_id: u32, mixnet_epoch: u32, records: usize) -> Vec<u8> {
+            let record = Record {
+                sent_at_ms: 1,
+                packet_route: [1, 2, 3],
+                ack_route: [4, 5, 6],
+                payload_back: true,
+                ack_back: false,
+            };
+            Batch {
+                header: BatchHeader {
+                    gateway_node_id,
+                    mixnet_epoch,
+                },
+                records: vec![record; records],
+            }
+            .encode()
+        }
+
+        // a batch is kept exactly as it arrived, beside the epoch and test messages read from it
+        #[test]
+        fn a_batch_is_kept_as_sent_beside_what_was_read_from_it() {
+            let bytes = encoded_batch(5, 42, 3);
+
+            let session = SubmittedFiveHopMixnetSession::read(5, bytes.clone()).unwrap();
+            assert_eq!(
+                session,
+                SubmittedFiveHopMixnetSession {
+                    gateway_node_id: 5,
+                    mixnet_epoch: 42,
+                    test_messages: SessionTestMessages::from_batch(&Batch::decode(&bytes).unwrap()),
+                    batch: bytes,
+                }
+            );
+        }
+
+        // the whole batch is read, so a record cut short is caught and not only a bad header; and a
+        // batch whose header contradicts its entry is not stored under either gateway
+        #[test]
+        fn an_unreadable_batch_or_one_naming_another_gateway_is_refused() {
+            let mut cut_short = encoded_batch(5, 42, 2);
+            cut_short.pop();
+            assert!(SubmittedFiveHopMixnetSession::read(5, cut_short).is_err());
+
+            let another_gateway = encoded_batch(6, 42, 2);
+            assert!(SubmittedFiveHopMixnetSession::read(5, another_gateway).is_err());
         }
     }
 }

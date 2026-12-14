@@ -1,0 +1,50 @@
+name: ci-nym-bridges-build-upload
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "14 0 * * *"
+
+jobs:
+  publish-nym:
+    runs-on: arc-ubuntu-22.04
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTUP_PERMIT_COPY_RENAME: 1
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Prepare build output directory
+        shell: bash
+        env:
+          OUTPUT_DIR: ci-builds/${{ github.ref_name }}
+        run: |
+          rm -rf ci-builds || true
+          mkdir -p $OUTPUT_DIR
+          echo $OUTPUT_DIR
+
+      - name: Install Rust stable
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: Build all binaries
+        working-directory: nym-bridges
+        run: cargo build --workspace --release
+
+      - name: Install cargo-deb
+        run: cargo install cargo-deb
+
+      - name: Build deb Package
+        working-directory: nym-bridges
+        run: cargo deb
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nym-bridge-artifacts
+          path: |
+            nym-bridges/target/release/nym-bridge
+            nym-bridges/target/release/bridge-cfg
+            nym-bridges/target/debian/nym-bridge*.deb
+          retention-days: 30

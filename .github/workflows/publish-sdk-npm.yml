@@ -15,7 +15,7 @@ on:
           - latest
         default: auto
       skip_smoke:
-        description: "Skip the browser smoke test and publish without that gate. Only for a mixnet outage blocking an urgent release."
+        description: "Skip the browser and Node.js smoke tests and publish without that gate. Only for a mixnet outage blocking an urgent release."
         type: boolean
         default: false
 
@@ -71,6 +71,19 @@ jobs:
             echo "::error::nym-api is not serving gateway selection from this runner (HTTP $code). This is an infrastructure problem, not a defect in the wasm being published. Re-run once nym-api is healthy."
             exit 1
           fi
+
+      # Same live-mixnet ambiguity as the browser smoke test below. One bad gateway or
+      # IPR can fail a single run, so it gets three attempts of up to 4 minutes each.
+      - name: Smoke test the release build in Node.js
+        if: ${{ !inputs.skip_smoke }}
+        timeout-minutes: 15
+        working-directory: sdk/typescript/packages/mix-tunnel
+        run: |
+          for attempt in 1 2 3; do
+            timeout 240 node scripts/node-smoke.mjs && exit 0
+            echo "Node smoke attempt $attempt failed"
+          done
+          exit 1
 
       # Webpacks internal-dev against wasm/smolmix/pkg, which `pnpm sdk:build` has
       # just filled with the release wasm, so this tests the bytes being published.

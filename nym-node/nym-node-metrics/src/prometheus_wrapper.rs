@@ -318,16 +318,6 @@ pub enum PrometheusMetric {
     PeerRegistrationCredentialVerification,
 
     #[strum(props(
-        help = "The distribution of time for client dvpn registration through the authenticator for msg1"
-    ))]
-    DvpnAuthenticatorClientRegistrationMsg1,
-
-    #[strum(props(
-        help = "The distribution of time for client dvpn registration through the authenticator for msg2"
-    ))]
-    DvpnAuthenticatorClientRegistrationMsg2,
-
-    #[strum(props(
         help = "The distribution of time for client dvpn registration through the lp for msg1"
     ))]
     DvpnLpClientRegistrationMsg1,
@@ -576,12 +566,6 @@ impl PrometheusMetric {
             PrometheusMetric::WireguardDefguardPeerPskUpdate => {
                 Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
             }
-            PrometheusMetric::DvpnAuthenticatorClientRegistrationMsg1 => {
-                Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
-            }
-            PrometheusMetric::DvpnAuthenticatorClientRegistrationMsg2 => {
-                Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
-            }
             PrometheusMetric::DvpnLpClientRegistrationMsg1 => {
                 Metric::new_histogram(&name, help, Some(REG_LATENCY_BUCKETS))
             }
@@ -716,7 +700,7 @@ mod tests {
         // a sanity check for anyone adding new metrics. if this test fails,
         // make sure any methods on `PrometheusMetric` enum don't need updating
         // or require custom Display impl
-        assert_eq!(90, PrometheusMetric::COUNT)
+        assert_eq!(88, PrometheusMetric::COUNT)
     }
 
     #[test]

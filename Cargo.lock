@@ -3010,7 +3010,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "easy-addr"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-std",
  "quote",
@@ -3635,7 +3635,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8f2f12607f92c69b12ed746fabf9ca4f5c482cba46679c1a75b874ed7c26adb"
 dependencies = [
  "futures-io",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
 ]
 
@@ -4206,7 +4206,7 @@ dependencies = [
  "ipnet",
  "jni",
  "rand 0.10.2",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "thiserror 2.0.21",
  "tinyvec",
  "tokio",
@@ -4255,7 +4255,7 @@ dependencies = [
  "parking_lot",
  "rand 0.10.2",
  "resolv-conf",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "smallvec",
  "system-configuration 0.7.0",
  "thiserror 2.0.21",
@@ -4543,7 +4543,7 @@ dependencies = [
  "http 1.4.2",
  "hyper 1.10.1",
  "hyper-util",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-native-certs 0.8.4",
  "tokio",
  "tokio-rustls 0.26.4",
@@ -5023,7 +5023,7 @@ dependencies = [
  "ipnetwork 0.21.1",
  "lazy_static",
  "lru",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "tokio",
@@ -5727,7 +5727,7 @@ dependencies = [
  "nym-validator-client",
  "nym-vesting-contract-common",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sqlx",
@@ -6344,7 +6344,7 @@ dependencies = [
 
 [[package]]
 name = "nym-api"
-version = "1.1.93"
+version = "1.1.94"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6419,7 +6419,7 @@ dependencies = [
  "pin-project",
  "rand 0.10.2",
  "rand_chacha 0.10.0",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "schemars 0.8.22",
  "semver 1.0.28",
  "serde",
@@ -6447,7 +6447,7 @@ dependencies = [
 
 [[package]]
 name = "nym-api-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bs58",
  "celes",
@@ -6494,7 +6494,7 @@ dependencies = [
 
 [[package]]
 name = "nym-async-file-watcher"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "log",
@@ -6503,55 +6503,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "nym-authenticator-client"
-version = "3.0.1"
-dependencies = [
- "bincode",
- "futures",
- "nym-authenticator-requests",
- "nym-bandwidth-controller",
- "nym-credentials-interface",
- "nym-crypto",
- "nym-registration-common",
- "nym-sdk",
- "nym-service-provider-requests-common",
- "nym-validator-client",
- "nym-wireguard-types",
- "semver 1.0.28",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "nym-authenticator-requests"
-version = "3.0.1"
-dependencies = [
- "base64 0.22.1",
- "bincode",
- "hmac 0.12.1",
- "nym-credentials-interface",
- "nym-crypto",
- "nym-network-defaults",
- "nym-service-provider-requests-common",
- "nym-sphinx",
- "nym-test-utils",
- "nym-wireguard-types",
- "rand 0.10.2",
- "semver 1.0.28",
- "serde",
- "sha2 0.10.9",
- "strum_macros 0.28.0",
- "thiserror 2.0.21",
- "tracing",
- "x25519-dalek 3.0.0",
-]
-
-[[package]]
 name = "nym-authorised-network-monitors"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "arc-swap",
  "nym-crypto",
@@ -6560,7 +6513,7 @@ dependencies = [
 
 [[package]]
 name = "nym-bandwidth-controller"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "log",
@@ -6581,7 +6534,7 @@ dependencies = [
 
 [[package]]
 name = "nym-bandwidth-fetcher"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6604,7 +6557,7 @@ dependencies = [
 
 [[package]]
 name = "nym-bin-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -6663,11 +6616,11 @@ dependencies = [
  "quinn",
  "quinn-proto",
  "rand 0.10.2",
- "rcgen 0.14.8",
+ "rcgen",
  "ring",
  "russh",
  "rustc-hash",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -6698,14 +6651,14 @@ dependencies = [
 
 [[package]]
 name = "nym-cache"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "nym-cli"
-version = "1.1.90"
+version = "1.1.91"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6729,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "nym-cli-commands"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6790,7 +6743,7 @@ dependencies = [
 
 [[package]]
 name = "nym-client"
-version = "1.1.90"
+version = "1.1.91"
 dependencies = [
  "bs58",
  "clap",
@@ -6827,7 +6780,7 @@ dependencies = [
 
 [[package]]
 name = "nym-client-core"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -6900,7 +6853,7 @@ dependencies = [
 
 [[package]]
 name = "nym-client-core-config-types"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "humantime-serde",
  "nym-config",
@@ -6915,7 +6868,7 @@ dependencies = [
 
 [[package]]
 name = "nym-client-core-gateways-storage"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6937,7 +6890,7 @@ dependencies = [
 
 [[package]]
 name = "nym-client-core-surb-storage"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6980,7 +6933,7 @@ dependencies = [
 
 [[package]]
 name = "nym-client-websocket-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-sphinx",
  "serde",
@@ -7007,7 +6960,7 @@ dependencies = [
 
 [[package]]
 name = "nym-coconut-dkg-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7020,7 +6973,7 @@ dependencies = [
 
 [[package]]
 name = "nym-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "tracing",
  "tracing-test",
@@ -7028,7 +6981,7 @@ dependencies = [
 
 [[package]]
 name = "nym-compact-ecash"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "bs58",
@@ -7052,7 +7005,7 @@ dependencies = [
 
 [[package]]
 name = "nym-config"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "dirs",
  "handlebars",
@@ -7066,7 +7019,7 @@ dependencies = [
 
 [[package]]
 name = "nym-config-score"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-std",
  "nym-contracts-common",
@@ -7094,7 +7047,7 @@ dependencies = [
 
 [[package]]
 name = "nym-contract-anchor"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7123,7 +7076,7 @@ dependencies = [
 
 [[package]]
 name = "nym-contract-attestation"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -7143,7 +7096,7 @@ dependencies = [
 
 [[package]]
 name = "nym-contracts-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "bs58",
@@ -7161,7 +7114,7 @@ dependencies = [
 
 [[package]]
 name = "nym-contracts-common-testing"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "cosmwasm-std",
@@ -7175,7 +7128,7 @@ dependencies = [
 
 [[package]]
 name = "nym-cpp-ffi"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "bs58",
@@ -7213,7 +7166,7 @@ dependencies = [
  "nym-pemstore",
  "nym-upgrade-mode-check",
  "nym-validator-client",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "tempfile",
  "time",
  "tokio",
@@ -7229,7 +7182,7 @@ dependencies = [
 
 [[package]]
 name = "nym-credential-proxy-lib"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7250,7 +7203,7 @@ dependencies = [
  "nym-network-defaults",
  "nym-validator-client",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sqlx",
@@ -7269,7 +7222,7 @@ dependencies = [
 
 [[package]]
 name = "nym-credential-proxy-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "nym-credentials",
@@ -7278,7 +7231,7 @@ dependencies = [
  "nym-http-api-common",
  "nym-serde-helpers",
  "nym-upgrade-mode-check",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -7293,7 +7246,7 @@ dependencies = [
 
 [[package]]
 name = "nym-credential-storage"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7316,7 +7269,7 @@ dependencies = [
 
 [[package]]
 name = "nym-credential-verification"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "bs58",
@@ -7343,7 +7296,7 @@ dependencies = [
 
 [[package]]
 name = "nym-credentials"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "cosmrs",
@@ -7371,7 +7324,7 @@ dependencies = [
 
 [[package]]
 name = "nym-credentials-interface"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-bls12_381-fork",
  "nym-compact-ecash",
@@ -7389,7 +7342,7 @@ dependencies = [
 
 [[package]]
 name = "nym-crypto"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "aead 0.6.1",
  "aes 0.9.3",
@@ -7443,7 +7396,7 @@ dependencies = [
  "nym-validator-client",
  "nyxd-scraper-psql",
  "nyxd-scraper-shared",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -7463,7 +7416,7 @@ dependencies = [
 
 [[package]]
 name = "nym-directory-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "cosmrs",
@@ -7485,7 +7438,7 @@ dependencies = [
 
 [[package]]
 name = "nym-directory-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7500,7 +7453,7 @@ dependencies = [
 
 [[package]]
 name = "nym-directory-types"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "prost 0.13.5",
  "serde",
@@ -7510,7 +7463,7 @@ dependencies = [
 
 [[package]]
 name = "nym-dkg"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bitvec",
  "bs58",
@@ -7531,7 +7484,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ecash-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bs58",
  "cosmwasm-schema",
@@ -7545,7 +7498,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ecash-signer-check"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "nym-ecash-signer-check-types",
@@ -7562,7 +7515,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ecash-signer-check-types"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-coconut-dkg-common",
  "nym-crypto",
@@ -7577,7 +7530,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ecash-time"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-compact-ecash",
  "time",
@@ -7585,9 +7538,9 @@ dependencies = [
 
 [[package]]
 name = "nym-exit-policy"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -7597,7 +7550,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ffi-shared"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "bs58",
@@ -7619,6 +7572,7 @@ dependencies = [
  "bincode",
  "bip39",
  "bs58",
+ "crossbeam-channel",
  "dashmap",
  "defguard_wireguard_rs",
  "fastrand",
@@ -7626,7 +7580,6 @@ dependencies = [
  "humantime-serde",
  "ipnetwork 0.20.0",
  "mock_instant",
- "nym-authenticator-requests",
  "nym-authorised-network-monitors",
  "nym-client-core",
  "nym-config",
@@ -7646,6 +7599,7 @@ dependencies = [
  "nym-network-defaults",
  "nym-network-requester",
  "nym-node-metrics",
+ "nym-pemstore",
  "nym-registration-common",
  "nym-sdk",
  "nym-service-provider-requests-common",
@@ -7675,7 +7629,7 @@ dependencies = [
 
 [[package]]
 name = "nym-gateway-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -7714,7 +7668,7 @@ dependencies = [
 
 [[package]]
 name = "nym-gateway-probe"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7724,8 +7678,6 @@ dependencies = [
  "futures",
  "hex",
  "nym-api-requests",
- "nym-authenticator-client",
- "nym-authenticator-requests",
  "nym-bandwidth-controller",
  "nym-bandwidth-fetcher",
  "nym-bin-common",
@@ -7733,6 +7685,7 @@ dependencies = [
  "nym-client-core",
  "nym-config",
  "nym-connection-monitor",
+ "nym-credential-storage",
  "nym-credentials",
  "nym-credentials-interface",
  "nym-crypto",
@@ -7752,8 +7705,8 @@ dependencies = [
  "nym-validator-client",
  "pnet_packet",
  "rand 0.10.2",
- "reqwest 0.13.4",
- "rustls 0.23.46",
+ "reqwest 0.13.5",
+ "rustls 0.23.48",
  "semver 1.0.28",
  "serde",
  "serde_json",
@@ -7769,7 +7722,7 @@ dependencies = [
 
 [[package]]
 name = "nym-gateway-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "bs58",
@@ -7801,7 +7754,7 @@ dependencies = [
 
 [[package]]
 name = "nym-gateway-stats-storage"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "nym-node-metrics",
@@ -7817,7 +7770,7 @@ dependencies = [
 
 [[package]]
 name = "nym-gateway-storage"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7835,7 +7788,7 @@ dependencies = [
 
 [[package]]
 name = "nym-geolocation-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "cosmrs",
@@ -7856,7 +7809,7 @@ dependencies = [
 
 [[package]]
 name = "nym-geolocation-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7904,7 +7857,7 @@ dependencies = [
 
 [[package]]
 name = "nym-geolocator-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-crypto",
  "nym-geolocation-contract-common",
@@ -7920,7 +7873,7 @@ dependencies = [
 
 [[package]]
 name = "nym-go-ffi"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "lazy_static",
@@ -7937,7 +7890,7 @@ dependencies = [
 
 [[package]]
 name = "nym-group-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cw-controllers",
@@ -7948,7 +7901,7 @@ dependencies = [
 
 [[package]]
 name = "nym-http-api-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -7968,8 +7921,8 @@ dependencies = [
  "nym-http-api-common",
  "nym-network-defaults",
  "once_cell",
- "reqwest 0.13.4",
- "rustls 0.23.46",
+ "reqwest 0.13.5",
+ "rustls 0.23.48",
  "serde",
  "serde_json",
  "serde_plain",
@@ -7986,20 +7939,20 @@ dependencies = [
 
 [[package]]
 name = "nym-http-api-client-macro"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-http-api-client",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "syn 2.0.117",
  "uuid",
 ]
 
 [[package]]
 name = "nym-http-api-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "axum",
  "axum-client-ip",
@@ -8021,7 +7974,7 @@ dependencies = [
 
 [[package]]
 name = "nym-id"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-credential-storage",
  "nym-credentials",
@@ -8048,7 +8001,7 @@ dependencies = [
 
 [[package]]
 name = "nym-inclusion-probability"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "log",
  "rand 0.10.2",
@@ -8057,7 +8010,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ip-packet-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "bytes",
@@ -8073,7 +8026,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ip-packet-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "bytes",
@@ -8093,7 +8046,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ip-packet-router"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8124,7 +8077,7 @@ dependencies = [
  "nym-wireguard",
  "nym-wireguard-types",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -8149,7 +8102,7 @@ dependencies = [
 
 [[package]]
 name = "nym-kkt"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "libcrux-chacha20poly1305",
@@ -8171,7 +8124,7 @@ dependencies = [
 
 [[package]]
 name = "nym-kkt-ciphersuite"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "blake3",
  "libcrux-sha3",
@@ -8187,7 +8140,7 @@ dependencies = [
 
 [[package]]
 name = "nym-kkt-context"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "num_enum",
  "nym-kkt-ciphersuite",
@@ -8196,7 +8149,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ledger"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bip32",
  "k256",
@@ -8207,7 +8160,7 @@ dependencies = [
 
 [[package]]
 name = "nym-lp"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8234,7 +8187,7 @@ dependencies = [
 
 [[package]]
 name = "nym-lp-data"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bytes",
  "dashmap",
@@ -8249,7 +8202,7 @@ dependencies = [
 
 [[package]]
 name = "nym-lp-gateway-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "bincode",
@@ -8271,7 +8224,7 @@ dependencies = [
 
 [[package]]
 name = "nym-lthash"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "blake3",
@@ -8284,7 +8237,7 @@ dependencies = [
 
 [[package]]
 name = "nym-metrics"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "dashmap",
  "lazy_static",
@@ -8294,7 +8247,7 @@ dependencies = [
 
 [[package]]
 name = "nym-mixnet-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "dashmap",
  "futures",
@@ -8313,7 +8266,7 @@ dependencies = [
 
 [[package]]
 name = "nym-mixnet-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bs58",
  "cosmwasm-schema",
@@ -8337,7 +8290,7 @@ dependencies = [
 
 [[package]]
 name = "nym-mixnode-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bytes",
  "futures",
@@ -8361,7 +8314,7 @@ dependencies = [
 
 [[package]]
 name = "nym-multisig-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -8376,7 +8329,7 @@ dependencies = [
 
 [[package]]
 name = "nym-network-defaults"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cargo_metadata 0.19.2",
  "dotenvy",
@@ -8414,7 +8367,7 @@ dependencies = [
  "petgraph",
  "rand 0.10.2",
  "rand_chacha 0.10.0",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "tokio",
@@ -8426,7 +8379,7 @@ dependencies = [
 
 [[package]]
 name = "nym-network-monitor-agent"
-version = "1.1.2"
+version = "1.1.3"
 dependencies = [
  "anyhow",
  "arrayref",
@@ -8437,8 +8390,11 @@ dependencies = [
  "nym-bin-common",
  "nym-crypto",
  "nym-gateway-requests",
+ "nym-http-api-client",
  "nym-network-defaults",
  "nym-network-monitor-orchestrator-requests",
+ "nym-network-monitor-route-client",
+ "nym-network-monitor-route-records",
  "nym-node-requests",
  "nym-noise",
  "nym-pemstore",
@@ -8449,7 +8405,9 @@ dependencies = [
  "nym-sphinx-types",
  "nym-task",
  "nym-test-utils",
+ "nym-validator-client",
  "rand 0.10.2",
+ "serde",
  "sha2 0.10.9",
  "time",
  "tokio",
@@ -8463,7 +8421,7 @@ dependencies = [
 
 [[package]]
 name = "nym-network-monitor-orchestrator"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8481,6 +8439,7 @@ dependencies = [
  "nym-metrics",
  "nym-network-defaults",
  "nym-network-monitor-orchestrator-requests",
+ "nym-network-monitor-route-records",
  "nym-node-requests",
  "nym-task",
  "nym-test-utils",
@@ -8503,12 +8462,13 @@ dependencies = [
 
 [[package]]
 name = "nym-network-monitor-orchestrator-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "humantime-serde",
  "nym-crypto",
  "nym-http-api-client",
+ "nym-serde-helpers",
  "nym-test-utils",
  "serde",
  "serde_json",
@@ -8520,8 +8480,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "nym-network-monitor-route-client"
+version = "4.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "futures",
+ "nym-bandwidth-controller",
+ "nym-client-core",
+ "nym-client-core-config-types",
+ "nym-crypto",
+ "nym-gateway-client",
+ "nym-gateway-requests",
+ "nym-http-api-client",
+ "nym-network-monitor-route-records",
+ "nym-sphinx",
+ "nym-statistics-common",
+ "nym-task",
+ "nym-topology",
+ "rand 0.10.2",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "nym-network-monitor-route-records"
+version = "4.0.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "nym-network-monitors-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -8533,7 +8526,7 @@ dependencies = [
 
 [[package]]
 name = "nym-network-requester"
-version = "1.1.91"
+version = "1.1.92"
 dependencies = [
  "addr",
  "anyhow",
@@ -8566,7 +8559,7 @@ dependencies = [
  "nym-types",
  "publicsuffix",
  "regex",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sqlx",
@@ -8582,7 +8575,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node"
-version = "1.45.0"
+version = "1.46.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -8643,6 +8636,7 @@ dependencies = [
  "nym-nonexhaustive-delayqueue",
  "nym-pemstore",
  "nym-registration-common",
+ "nym-service-providers-common",
  "nym-sphinx-acknowledgements",
  "nym-sphinx-addressing",
  "nym-sphinx-forwarding",
@@ -8673,6 +8667,7 @@ dependencies = [
  "strum_macros 0.28.0",
  "subtle 2.6.1",
  "sysinfo",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -8691,7 +8686,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node-families-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -8707,7 +8702,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node-metrics"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "dashmap",
  "futures",
@@ -8721,7 +8716,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "celes",
@@ -8752,7 +8747,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node-status-agent"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -8773,7 +8768,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node-status-api"
-version = "4.6.6"
+version = "4.6.7"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -8813,7 +8808,7 @@ dependencies = [
  "rand 0.10.2",
  "rand_chacha 0.10.0",
  "regex",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "semver 1.0.28",
  "serde",
  "serde_json",
@@ -8845,7 +8840,7 @@ dependencies = [
  "nym-credentials",
  "nym-crypto",
  "nym-gateway-probe",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "time",
@@ -8854,7 +8849,7 @@ dependencies = [
 
 [[package]]
 name = "nym-node-tester-utils"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "log",
@@ -8873,7 +8868,7 @@ dependencies = [
 
 [[package]]
 name = "nym-noise"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -8895,7 +8890,7 @@ dependencies = [
 
 [[package]]
 name = "nym-noise-keys"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-crypto",
  "schemars 0.8.22",
@@ -8905,7 +8900,7 @@ dependencies = [
 
 [[package]]
 name = "nym-nonexhaustive-delayqueue"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "tokio",
  "tokio-stream",
@@ -8931,7 +8926,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ordered-buffer"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "log",
  "thiserror 2.0.21",
@@ -8939,7 +8934,7 @@ dependencies = [
 
 [[package]]
 name = "nym-outfox"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "blake3",
  "chacha20 0.10.2",
@@ -8953,7 +8948,7 @@ dependencies = [
 
 [[package]]
 name = "nym-pemstore"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "pem 0.8.3",
  "pkcs8 0.11.0",
@@ -8966,7 +8961,7 @@ dependencies = [
 
 [[package]]
 name = "nym-performance-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "nym-contract-anchor",
@@ -8983,7 +8978,7 @@ dependencies = [
 
 [[package]]
 name = "nym-performance-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -8997,7 +8992,7 @@ dependencies = [
 
 [[package]]
 name = "nym-pool-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -9010,19 +9005,18 @@ dependencies = [
 
 [[package]]
 name = "nym-registration-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "bincode",
  "bytes",
  "futures",
  "getrandom 0.4.2",
- "nym-authenticator-client",
- "nym-authenticator-requests",
  "nym-bandwidth-controller",
  "nym-credential-storage",
  "nym-credentials-interface",
  "nym-crypto",
+ "nym-http-api-client",
  "nym-ip-packet-client",
  "nym-kkt",
  "nym-lp",
@@ -9044,10 +9038,9 @@ dependencies = [
 
 [[package]]
 name = "nym-registration-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
- "nym-authenticator-requests",
  "nym-credentials-interface",
  "nym-crypto",
  "nym-ip-packet-requests",
@@ -9064,7 +9057,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sdk"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9110,7 +9103,7 @@ dependencies = [
  "parking_lot",
  "pnet_packet",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "semver 1.0.28",
  "serde",
  "serde_json",
@@ -9129,14 +9122,13 @@ dependencies = [
 
 [[package]]
 name = "nym-sdk-session"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "bip39",
  "cosmwasm-std",
  "getrandom 0.4.2",
  "nym-api-requests",
- "nym-authenticator-requests",
  "nym-bandwidth-controller",
  "nym-bandwidth-fetcher",
  "nym-bridges-types",
@@ -9159,7 +9151,7 @@ dependencies = [
  "nym-task",
  "nym-validator-client",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "semver 1.0.28",
  "serde",
  "serde_json",
@@ -9173,7 +9165,7 @@ dependencies = [
 
 [[package]]
 name = "nym-serde-helpers"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -9183,7 +9175,7 @@ dependencies = [
 
 [[package]]
 name = "nym-service-provider-requests-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "serde",
@@ -9192,17 +9184,29 @@ dependencies = [
 
 [[package]]
 name = "nym-service-providers-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
+ "crossbeam-channel",
  "log",
  "nym-bin-common",
  "nym-client-core",
  "nym-credential-storage",
+ "nym-crypto",
+ "nym-lp",
+ "nym-lp-data",
+ "nym-pemstore",
+ "nym-sphinx",
  "nym-sphinx-anonymous-replies",
+ "nym-task",
+ "nym-topology",
+ "rand 0.10.2",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -9227,7 +9231,7 @@ dependencies = [
 
 [[package]]
 name = "nym-smol-core"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "hickory-proto",
@@ -9241,7 +9245,7 @@ dependencies = [
 
 [[package]]
 name = "nym-smoldvpn"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -9267,8 +9271,7 @@ dependencies = [
  "prost 0.14.3",
  "quinn",
  "quinn-proto",
- "rcgen 0.13.2",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "serde_json",
  "smoltcp 0.13.1",
@@ -9289,7 +9292,7 @@ dependencies = [
 
 [[package]]
 name = "nym-smolmix"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "hickory-proto",
@@ -9301,8 +9304,8 @@ dependencies = [
  "nym-ip-packet-requests",
  "nym-sdk",
  "nym-smol-core",
- "reqwest 0.13.4",
- "rustls 0.23.46",
+ "reqwest 0.13.5",
+ "rustls 0.23.48",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls 0.26.4",
@@ -9334,7 +9337,7 @@ dependencies = [
  "nym-wasm-client-core",
  "nym-wasm-utils",
  "rand 0.10.2",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "rustls-rustcrypto",
  "semver 1.0.28",
@@ -9353,7 +9356,7 @@ dependencies = [
 
 [[package]]
 name = "nym-socks5-client"
-version = "1.1.90"
+version = "1.1.91"
 dependencies = [
  "bs58",
  "clap",
@@ -9385,7 +9388,7 @@ dependencies = [
 
 [[package]]
 name = "nym-socks5-client-core"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -9406,7 +9409,7 @@ dependencies = [
  "nym-validator-client",
  "pin-project",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "schemars 0.8.22",
  "serde",
  "tap",
@@ -9417,7 +9420,7 @@ dependencies = [
 
 [[package]]
 name = "nym-socks5-proxy-helpers"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bytes",
  "futures",
@@ -9432,7 +9435,7 @@ dependencies = [
 
 [[package]]
 name = "nym-socks5-requests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "log",
@@ -9447,7 +9450,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-crypto",
  "nym-lp-data",
@@ -9474,7 +9477,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-acknowledgements"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "hybrid-array",
  "nym-crypto",
@@ -9493,7 +9496,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-addressing"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bincode",
  "blake3",
@@ -9510,7 +9513,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-anonymous-replies"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bs58",
  "nym-crypto",
@@ -9528,7 +9531,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-chunking"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "dashmap",
  "log",
@@ -9546,7 +9549,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-cover"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-crypto",
  "nym-sphinx-acknowledgements",
@@ -9563,7 +9566,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-forwarding"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-sphinx-addressing",
  "nym-sphinx-anonymous-replies",
@@ -9574,7 +9577,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-framing"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bytes",
  "cfg-if",
@@ -9591,7 +9594,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-params"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-crypto",
  "nym-sphinx-types",
@@ -9601,7 +9604,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-routing"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-sphinx-addressing",
  "nym-sphinx-types",
@@ -9610,7 +9613,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sphinx-types"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "sphinx-packet",
  "thiserror 2.0.21",
@@ -9618,7 +9621,7 @@ dependencies = [
 
 [[package]]
 name = "nym-sqlcipher"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "hex",
  "libsqlite3-sys",
@@ -9633,7 +9636,7 @@ dependencies = [
 
 [[package]]
 name = "nym-statistics-api"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -9663,7 +9666,7 @@ dependencies = [
 
 [[package]]
 name = "nym-statistics-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "log",
@@ -9688,7 +9691,7 @@ dependencies = [
 
 [[package]]
 name = "nym-store-cipher"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2",
@@ -9702,7 +9705,7 @@ dependencies = [
 
 [[package]]
 name = "nym-swizzle"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "getrandom 0.4.2",
@@ -9717,7 +9720,7 @@ dependencies = [
 
 [[package]]
 name = "nym-swizzle-zcash"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "futures",
  "nym-swizzle",
@@ -9731,7 +9734,7 @@ dependencies = [
 
 [[package]]
 name = "nym-task"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "cfg-if",
@@ -9749,7 +9752,7 @@ dependencies = [
 
 [[package]]
 name = "nym-test-utils"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -9762,7 +9765,7 @@ dependencies = [
 
 [[package]]
 name = "nym-ticketbooks-merkle"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "nym-credentials-interface",
  "nym-serde-helpers",
@@ -9779,7 +9782,7 @@ dependencies = [
 
 [[package]]
 name = "nym-topology"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "nym-api-requests",
@@ -9790,9 +9793,10 @@ dependencies = [
  "nym-mixnet-contract-common",
  "nym-sphinx-addressing",
  "nym-sphinx-types",
+ "nym-test-utils",
  "nym-wasm-utils",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "semver 1.0.28",
  "serde",
  "serde_json",
@@ -9806,7 +9810,7 @@ dependencies = [
 
 [[package]]
 name = "nym-tun"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "etherparse",
  "log",
@@ -9819,7 +9823,7 @@ dependencies = [
 
 [[package]]
 name = "nym-types"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "base64 0.22.1",
  "cosmrs",
@@ -9833,7 +9837,7 @@ dependencies = [
  "nym-mixnet-contract-common",
  "nym-validator-client",
  "nym-vesting-contract-common",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -9850,14 +9854,14 @@ dependencies = [
 
 [[package]]
 name = "nym-upgrade-mode-check"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "jwt-simple",
  "nym-crypto",
  "nym-http-api-client",
  "nym-test-utils",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -9868,7 +9872,7 @@ dependencies = [
 
 [[package]]
 name = "nym-validator-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9907,7 +9911,7 @@ dependencies = [
  "nym-serde-helpers",
  "nym-vesting-contract-common",
  "prost 0.13.5",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -9967,7 +9971,7 @@ dependencies = [
 
 [[package]]
 name = "nym-verloc"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "bytes",
  "futures",
@@ -9988,7 +9992,7 @@ dependencies = [
 
 [[package]]
 name = "nym-vesting-contract-common"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -10022,7 +10026,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wasm-client-core"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "js-sys",
@@ -10055,7 +10059,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wasm-storage"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "indexed_db_futures",
@@ -10069,7 +10073,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wasm-utils"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "console_error_panic_hook",
  "futures",
@@ -10086,7 +10090,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wireguard"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -10095,7 +10099,6 @@ dependencies = [
  "ip_network",
  "ipnetwork 0.20.0",
  "mock_instant",
- "nym-authenticator-requests",
  "nym-credential-verification",
  "nym-credentials-interface",
  "nym-crypto",
@@ -10116,7 +10119,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wireguard-private-metadata-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "nym-http-api-client",
@@ -10126,7 +10129,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wireguard-private-metadata-server"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10146,7 +10149,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wireguard-private-metadata-shared"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "axum",
  "bincode",
@@ -10159,7 +10162,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wireguard-private-metadata-tests"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -10183,7 +10186,7 @@ dependencies = [
 
 [[package]]
 name = "nym-wireguard-types"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "base64 0.22.1",
  "nym-crypto",
@@ -10195,7 +10198,7 @@ dependencies = [
 
 [[package]]
 name = "nymvisor"
-version = "0.1.55"
+version = "0.1.56"
 dependencies = [
  "anyhow",
  "bytes",
@@ -10211,7 +10214,7 @@ dependencies = [
  "nym-bin-common",
  "nym-config",
  "nym-task",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -10238,7 +10241,7 @@ dependencies = [
  "nym-task",
  "nym-validator-client",
  "nyxd-scraper-sqlite",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "schemars 0.8.22",
  "serde",
  "sqlx",
@@ -10290,7 +10293,7 @@ dependencies = [
 
 [[package]]
 name = "nyxd-scraper-shared"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -11417,7 +11420,7 @@ dependencies = [
  "quinn-proto",
  "quinn-udp",
  "rustc-hash",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "socket2 0.6.4",
  "thiserror 2.0.21",
  "tokio",
@@ -11440,7 +11443,7 @@ dependencies = [
  "rand_pcg",
  "ring",
  "rustc-hash",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "slab",
@@ -11618,19 +11621,6 @@ dependencies = [
 
 [[package]]
 name = "rcgen"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
-dependencies = [
- "pem 3.0.6",
- "ring",
- "rustls-pki-types",
- "time",
- "yasna 0.5.2",
-]
-
-[[package]]
-name = "rcgen"
 version = "0.14.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57f6d249aad744e274e682777a50283a225a32705394ee6d5fcc01efa25e4055"
@@ -11640,7 +11630,7 @@ dependencies = [
  "rustls-pki-types",
  "time",
  "x509-parser",
- "yasna 0.6.0",
+ "yasna",
 ]
 
 [[package]]
@@ -11776,7 +11766,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-native-certs 0.8.4",
  "rustls-pki-types",
  "serde",
@@ -11797,11 +11787,11 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.13.4"
+version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "219c5811de6525e5416c7d5d53bb656d3afdbc6c5af816e0802bcfa42dbdc1c3"
+checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "futures-core",
  "futures-util",
@@ -11817,7 +11807,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
@@ -12187,9 +12177,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -12277,7 +12267,7 @@ dependencies = [
  "jni",
  "log",
  "once_cell",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-native-certs 0.8.4",
  "rustls-platform-verifier-android",
  "rustls-webpki 0.103.16",
@@ -12314,7 +12304,7 @@ dependencies = [
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
  "rsa 0.9.10",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "rustls-webpki 0.102.8",
  "sec1 0.7.3",
@@ -13346,7 +13336,7 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -14272,7 +14262,7 @@ version = "0.26.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1729aa945f29d91ba541258c8df89027d5792d85a8841fb65e8bf0f4ede4ef61"
 dependencies = [
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "tokio",
 ]
 
@@ -14332,7 +14322,7 @@ checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
 dependencies = [
  "futures-util",
  "log",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls 0.26.4",
@@ -14880,7 +14870,7 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.2",
- "rustls 0.23.46",
+ "rustls 0.23.48",
  "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror 2.0.21",
@@ -16431,15 +16421,6 @@ checksum = "cfe53a6657fd280eaa890a3bc59152892ffa3e30101319d168b781ed6529b049"
 
 [[package]]
 name = "yasna"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e17bb3549cc1321ae1296b9cdc2698e2b6cb1992adfa19a8c72e5b7a738f44cd"
-dependencies = [
- "time",
-]
-
-[[package]]
-name = "yasna"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
@@ -16581,7 +16562,7 @@ dependencies = [
 
 [[package]]
 name = "zknym-lib"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "async-trait",
  "js-sys",
@@ -16652,12 +16633,12 @@ dependencies = [
 
 [[package]]
 name = "zulip-client"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "itertools 0.14.0",
  "nym-bin-common",
  "nym-http-api-client",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

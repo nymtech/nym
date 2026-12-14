@@ -28,11 +28,10 @@ tokio-util.workspace = true
 tracing.workspace = true
 typed-builder.workspace = true
 
-nym-authenticator-client = { workspace = true }
-nym-authenticator-requests = { workspace = true }
 nym-bandwidth-controller = { workspace = true }
 nym-credential-storage = { workspace = true }
 nym-credentials-interface = { workspace = true }
+nym-http-api-client = { workspace = true }
 nym-crypto = { workspace = true, features = ["asymmetric", "libcrux_x25519"] }
 nym-ip-packet-client = { workspace = true }
 nym-lp = { workspace = true }

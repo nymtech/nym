@@ -1,0 +1,110 @@
+# Nym Bridge Gateway Runner Configuration
+#
+# [version 0] - this is an initial implementation and the configuration handling will likely change
+# going forward.
+
+# Path to file containing client parameters associated with the transports defined in this file
+client_params_path = "/etc/nym/default-nym-node/client_bridge_params.json"
+
+# Set of public IPs that address the listening host (usually and Ipv4 and IPv6 pair)
+# These will be automatically populated from your nym-node config or detected from the internet
+public_ips = []
+
+# Where `public_ips` and `forward.address` come from when refreshed by `bridge-cfg --refresh`
+# (run by the nym-bridge service on every start):
+#   "auto"   - use `host.public_ips` from the nym-node config, falling back to detection over the
+#              internet only if the node config has none.
+#   "static" - never modify `public_ips` or `forward.address`; client parameters are still
+#              regenerated from this file.
+# Configs without this field are treated as "static".
+public_ips_source = "auto"
+
+# Path to the nym-node config used as the source for `public_ips` and `forward.address`.
+# Populated by `bridge-cfg`.
+# node_config_path = "/root/.nym/nym-nodes/default-nym-node/config/config.toml"
+
+[forward]
+# Target address where client traffic will be forwarded.
+#
+# If running in parallel with `nym-node` this should match with your public IP and announced wireguard port.
+address = "[::1]:51822"
+
+[[transports]]
+transport_type = "quic_plain"
+
+[transports.args]
+# Enable stateless retries
+stateless_retry = false
+
+# (UDP) Socket address to listen on
+listen = "[::]:4443"
+
+# Client IP address to block.
+# block = "2a01::1234"
+
+# Maximum number of concurrent connections to allow
+# connection_limit = 0
+
+# Path to file containing PKCS8 PEM encoded ed25519 identity private key, for use in ED25519 based
+# self signed certs
+# private_ed25519_identity_key_file = '/etc/nym/keys/quic_ed25519_identity.pem'
+
+# Base64 encoded Identity Key string. This is used to secure connections using ED25519 self signed
+# certificates. Used only if `private_ed25519_identity_key_file` is not provided.
+# identity_key = "<base64 encoded identity private key>"
+
+
+[[transports]]
+transport_type = "tls_plain"
+
+[transports.args]
+# (TCP) Socket address to listen on
+listen = "[::]:4443"
+
+# Client IP address to block.
+# block = "2a01::1234"
+
+# Maximum number of concurrent connections to allow
+# connection_limit = 0
+
+# Path to file containing PKCS8 PEM encoded ed25519 identity private key, for use in ED25519 based
+# self signed certs
+# private_ed25519_identity_key_file = '/etc/nym/keys/tls_ed25519_identity.pem'
+
+# Base64 encoded Identity Key string. This is used to secure connections using ED25519 self signed
+# certificates. Used only if `private_ed25519_identity_key_file` is not provided.
+# identity_key = "<base64 encoded identity private key>"
+
+
+[[transports]]
+transport_type = "ssh_plain"
+
+[transports.args]
+# (TCP) Socket address to listen on
+listen = "[::]:4422"
+
+# Client IP address to block.
+# block = "2a01::1234"
+
+# Maximum number of concurrent connections to allow
+# connection_limit = 0
+
+# Path to file containing PEM encoded ed25519 identity private key, for use in ED25519 based self signed certs
+# private_ed25519_identity_key_file = '/etc/nym/keys/ssh_ed25519_identity.pem'
+
+# Base64 encoded Identity Key string. This is used to secure connections using ED25519 self signed
+# certificates. Used only if `private_ed25519_identity_key_file` is not provided.
+# identity_key = "<base64 encoded ed25519 identity private key>"
+
+# Base64 encoded Identity Key string. The server derives the associated public key from it and
+# only accepts `publickey` authentication proving ownership of that exact keypair.
+# client_auth_key = "<base64 encoded ed25519 identity private key>"
+
+# SSH identification string this server should present in place of the underlying SSH
+# library's default, sent as a plaintext line at the very start of the protocol.
+# banner = "SSH-2.0-OpenSSH_9.6"
+
+# SSH identification string that connecting clients should present in place of the
+# underlying SSH library's default, copied into the generated client configuration. Used
+# for on-the-wire fingerprint management to masquerade as alternative SSH implementations.
+# client_banner = "SSH-2.0-OpenSSH_9.6"

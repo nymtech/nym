@@ -8,12 +8,6 @@ use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NodeIdentity;
 use tokio::sync::mpsc;
 
-/// The largest message the LP path takes in one piece, in bytes.
-///
-/// LP neither acknowledges nor retransmits, so a message arrives only if every one of its packets
-/// does, and the odds of that fall with every packet it takes. Bigger data belongs on a stream.
-pub const MAX_LP_MESSAGE_SIZE: usize = 64 * 1024;
-
 pub(crate) type LpOutboundMessageSender = mpsc::Sender<LpOutboundMessage>;
 pub(crate) type LpOutboundMessageReceiver = mpsc::Receiver<LpOutboundMessage>;
 

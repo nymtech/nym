@@ -52,6 +52,7 @@ type NetstackRequestGo struct {
 	WgIp               string   `json:"wg_ip"`
 	PrivateKey         string   `json:"private_key"`
 	PublicKey          string   `json:"public_key"`
+	PresharedKey       string   `json:"preshared_key"` // hex encoded
 	Endpoint           string   `json:"endpoint"`
 	MetadataEndpoint   string   `json:"metadata_endpoint"`
 	Dns                string   `json:"dns"`
@@ -470,6 +471,8 @@ func ping(req NetstackRequestGo) (NetstackResponse, error) {
 	}
 	ipc.WriteString("\npublic_key=")
 	ipc.WriteString(req.PublicKey)
+	ipc.WriteString("\npreshared_key=")
+	ipc.WriteString(req.PresharedKey)
 	ipc.WriteString("\nendpoint=")
 	ipc.WriteString(req.Endpoint)
 	if req.IpVersion == 4 {

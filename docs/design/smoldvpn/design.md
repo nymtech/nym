@@ -249,7 +249,7 @@ enum GatewayTransport {
 
 The bridge protocol (see §14 for sources):
 
-- **`quinn` 0.11 + `quinn-proto` 0.11, `rustls` 0.23 (ring provider).** The ring
+- **`quinn` 0.11 + `quinn-proto` 0.11, `rustls` 0.23 (aws-lc-rs provider).** The aws-lc-rs
   default crypto provider is installed at startup. `quinn` is a **crate-local
   dependency of `nym-smoldvpn`**, like `boringtun`.
 - **ALPN = `hq-29`** (legacy HTTP/QUIC id — *not* `h3`; there is no real HTTP/3).

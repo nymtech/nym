@@ -38,8 +38,10 @@ const SUBMISSION_STALENESS_WINDOW: Duration = Duration::from_secs(30);
 ///   (timestamp-based replay protection, so orchestrators don't need to keep a nonce counter),
 /// - the signature on the body verifies against the signer's key.
 ///
-/// Individual result entries that fail per-entry validation (non-mixnode role, performance score
-/// outside `[0.0, 1.0]`) are logged as errors and dropped, but do not fail the batch.
+/// Individual result entries that fail per-entry validation (performance score outside
+/// `[0.0, 1.0]`) are logged as errors and dropped, but do not fail the batch. Mixnode and gateway
+/// stress results are both stored; whether a gateway's counts towards its performance is the
+/// scoring's `include_gateways` decision, not this endpoint's.
 ///
 /// The response reports how many results were stored, deduplicated against an already-stored
 /// measurement, and dropped by validation, so that a submitter can tell an accepted-and-stored
@@ -117,16 +119,8 @@ async fn batch_submit_stress_testing_results(
     // 6. process received results
     let signer = body.body.signer;
     let submitted = body.body.results.len();
-    let mut mixnode_results = Vec::with_capacity(submitted);
+    let mut results = Vec::with_capacity(submitted);
     for result in body.body.results {
-        if !result.is_mixnode {
-            error!(
-                %signer,
-                node_id = result.node_id,
-                "received a stress testing result for a non-mixnode entry which should never happen - is the nym-api outdated?"
-            );
-            continue;
-        }
         if !(0.0..=1.0).contains(&result.test_performance) {
             error!(
                 %signer,
@@ -136,16 +130,16 @@ async fn batch_submit_stress_testing_results(
             );
             continue;
         }
-        mixnode_results.push(NymNodeStressTestingResult::from_submission(&signer, result));
+        results.push(NymNodeStressTestingResult::from_submission(&signer, result));
     }
 
     // anything dropped above never reaches the database, so it must not be counted as a duplicate
-    let attempted = mixnode_results.len();
+    let attempted = results.len();
     let rejected = submitted - attempted;
 
     let accepted = state
         .storage()
-        .insert_nym_node_stress_testing_results(mixnode_results)
+        .insert_nym_node_stress_testing_results(results)
         .await? as usize;
 
     // insert-or-ignore means a batch can be fully accepted yet store nothing, so report the split
@@ -259,11 +253,10 @@ async fn batch_submit_liveness_testing_results(
 
     // 6. process received results
     //
-    // There is no role filter here, unlike the stress endpoint's `is_mixnode` check: a liveness
-    // result carries no role at all, so a gateway entry is accepted structurally rather than by a
-    // relaxed check. The range check is the only per-entry validation left, and it stays because
-    // the score is what feeds the aggregation - a value outside [0, 1] would drag a node's average
-    // somewhere no real measurement can reach.
+    // There is no role filter here, as on the stress endpoint: a liveness result carries no role at
+    // all, so a gateway entry is accepted structurally. The range check is the only per-entry
+    // validation, and it stays because the score is what feeds the aggregation - a value outside
+    // [0, 1] would drag a node's average somewhere no real measurement can reach.
     let signer = body.body.signer;
     let submitted = body.body.results.len();
     let mut liveness_results = Vec::with_capacity(submitted);

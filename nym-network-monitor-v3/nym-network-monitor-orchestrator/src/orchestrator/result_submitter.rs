@@ -13,8 +13,10 @@ use nym_api_requests::models::v3::{
 use nym_crypto::asymmetric::ed25519;
 use nym_node_requests::api::Client;
 use nym_task::ShutdownToken;
+use nym_validator_client::client::NodeId;
 use nym_validator_client::nym_api::NymApiClientExt;
 use nym_validator_client::signable::SignableMessageBody;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use strum::IntoEnumIterator;
@@ -60,8 +62,9 @@ impl BatchSubmission for Client {
 /// storage, wraps them into signed batch submissions, and POSTs each to the nym-api.
 ///
 /// One stream per test kind, each over its own results table with its own watermark. Both liveness
-/// kinds post to the liveness endpoint, and nym-api keeps its replay high-water mark per endpoint
-/// per signer, so batch timestamps strictly increase across a whole sweep rather than per stream.
+/// kinds post to the liveness endpoint and both stress kinds to the stress endpoint, and nym-api
+/// keeps its replay high-water mark per endpoint per signer, so batch timestamps strictly increase
+/// across a whole sweep rather than per stream.
 ///
 /// Results are kept in local storage (and subject to the `testrun_eviction_age` retention window)
 /// so that a transient nym-api outage or a crashed orchestrator doesn't silently lose
@@ -108,12 +111,12 @@ impl<C: BatchSubmission> ResultSubmitter<C> {
     /// Perform a single submission sweep across every stream.
     ///
     /// Each test kind is its own stream with its own watermark, posting to its family's nym-api
-    /// endpoint (the two liveness kinds share one), so a sweep is one call per kind, driven off the
+    /// endpoint (the two kinds of a family share one), so a sweep is one call per kind, driven off the
     /// kinds themselves so a new one cannot be added without a stream to submit it. A stream that
     /// fails is logged and the sweep moves on to the next: an unreachable endpoint must not hold
     /// back a stream that would otherwise drain.
     async fn submit_pending_results(&self) {
-        // shared by every stream, since two of them post to the same endpoint
+        // shared by every stream, since the two streams of a family post to the same endpoint
         let mut last_timestamp = OffsetDateTime::now_utc();
         for kind in TestKind::iter() {
             if let Err(err) = self.submit_stream(kind, &mut last_timestamp).await {
@@ -181,7 +184,9 @@ impl<C: BatchSubmission> ResultSubmitter<C> {
                 TestKind::MixnodeLiveness | TestKind::GatewayLiveness => {
                     self.post_liveness_batch(timestamp, chunk).await
                 }
-                TestKind::MixnodeStress => self.post_stress_batch(timestamp, chunk).await,
+                TestKind::MixnodeStress | TestKind::GatewayStress => {
+                    self.post_stress_batch(timestamp, chunk).await
+                }
             }
             .with_context(|| format!("failed to POST {kind} batch submission to nym-api"))?;
 
@@ -214,20 +219,52 @@ impl<C: BatchSubmission> ResultSubmitter<C> {
     }
 
     /// Signs and posts one chunk of liveness runs to the liveness endpoint, which is separate from
-    /// the stress one so that the two streams do not share a replay high-water mark.
+    /// the stress one so that the two families do not share a replay high-water mark.
+    ///
+    /// Each run's score is multiplied by its node's five-hop liveness for the newest materialised
+    /// epoch, when it has one there, so that nym-api's liveness figure includes it.
     async fn post_liveness_batch(
         &self,
         timestamp: OffsetDateTime,
         chunk: &[CompletedTestRun],
     ) -> anyhow::Result<BatchSubmissionResponse> {
+        let five_hop_liveness = self.newest_five_hop_liveness().await?;
+        let results = chunk
+            .iter()
+            .map(|run| {
+                let mut result = LivenessTestResult::from(run);
+                if let Some(five_hop_liveness) = five_hop_liveness.get(&result.node_id) {
+                    result.test_performance *= five_hop_liveness;
+                }
+                result
+            })
+            .collect();
+
         let body = LivenessTestBatchSubmissionContent {
             signer: *self.identity_keys.public_key(),
             timestamp,
-            results: chunk.iter().map(LivenessTestResult::from).collect(),
+            results,
         };
         let signed = body.sign(self.identity_keys.private_key());
 
         self.client.submit_liveness(&signed).await
+    }
+
+    /// Each node's five-hop liveness for the newest materialised epoch, empty before any epoch is.
+    async fn newest_five_hop_liveness(&self) -> anyhow::Result<BTreeMap<NodeId, f64>> {
+        let Some(mixnet_epoch) = self.storage.get_last_materialised_mixnet_epoch().await? else {
+            return Ok(BTreeMap::new());
+        };
+
+        let values = self
+            .storage
+            .get_mixnet_epoch_five_hop_liveness(mixnet_epoch)
+            .await?;
+        Ok(values
+            .into_iter()
+            // stored from a `NodeId`, so it fits
+            .map(|value| (value.node_id as NodeId, value.score))
+            .collect())
     }
 
     /// Records what nym-api did with a submitted batch: how many results it stored, how many it
@@ -315,7 +352,11 @@ impl<C: BatchSubmission> ResultSubmitter<C> {
 mod tests {
     use super::*;
     use crate::storage::models::{
-        FIXTURE_SEEN_AT, described_node, minimal_measurements, minimal_test_run,
+        FIXTURE_SEEN_AT, aggregate, described_node, measured_five_hop_liveness,
+        minimal_measurement, minimal_measurements, minimal_test_run,
+    };
+    use nym_network_monitor_orchestrator_requests::models::{
+        InterfaceMeasurement, RunMeasurements,
     };
     use nym_test_utils::helpers::seeded_rng;
     use std::sync::Mutex;
@@ -327,11 +368,20 @@ mod tests {
         Liveness,
     }
 
+    /// One result as it was posted.
+    struct PostedResult {
+        node_id: u32,
+        performance: f64,
+
+        /// The role a stress result declares; a liveness result carries none.
+        is_mixnode: Option<bool>,
+    }
+
     /// One batch an endpoint accepted.
     struct ReceivedBatch {
         endpoint: Endpoint,
         timestamp: OffsetDateTime,
-        node_ids: Vec<u32>,
+        results: Vec<PostedResult>,
     }
 
     /// Stands in for the nym-api: records what each endpoint accepted, can be told that one of them
@@ -363,7 +413,31 @@ mod tests {
                 .expect("poisoned")
                 .iter()
                 .filter(|batch| batch.endpoint == endpoint)
-                .flat_map(|batch| batch.node_ids.clone())
+                .flat_map(|batch| batch.results.iter().map(|result| result.node_id))
+                .collect()
+        }
+
+        /// The performances this endpoint accepted, in the order they arrived.
+        #[allow(clippy::expect_used)]
+        fn performances(&self, endpoint: Endpoint) -> Vec<f64> {
+            self.received
+                .lock()
+                .expect("poisoned")
+                .iter()
+                .filter(|batch| batch.endpoint == endpoint)
+                .flat_map(|batch| batch.results.iter().map(|result| result.performance))
+                .collect()
+        }
+
+        /// The role each result this endpoint accepted declared, in the order they arrived.
+        #[allow(clippy::expect_used)]
+        fn declared_mixnode(&self, endpoint: Endpoint) -> Vec<Option<bool>> {
+            self.received
+                .lock()
+                .expect("poisoned")
+                .iter()
+                .filter(|batch| batch.endpoint == endpoint)
+                .flat_map(|batch| batch.results.iter().map(|result| result.is_mixnode))
                 .collect()
         }
 
@@ -384,7 +458,7 @@ mod tests {
             &self,
             endpoint: Endpoint,
             timestamp: OffsetDateTime,
-            node_ids: Vec<u32>,
+            results: Vec<PostedResult>,
         ) -> anyhow::Result<()> {
             if self.failing == Some(endpoint) {
                 anyhow::bail!("nym-api is refusing {endpoint:?} batches");
@@ -401,7 +475,7 @@ mod tests {
             received.push(ReceivedBatch {
                 endpoint,
                 timestamp,
-                node_ids,
+                results,
             });
             Ok(())
         }
@@ -423,7 +497,11 @@ mod tests {
                     .body
                     .results
                     .iter()
-                    .map(|result| result.node_id)
+                    .map(|result| PostedResult {
+                        node_id: result.node_id,
+                        performance: result.test_performance,
+                        is_mixnode: Some(result.is_mixnode),
+                    })
                     .collect(),
             )?;
             Ok(BatchSubmissionResponse::default())
@@ -444,7 +522,11 @@ mod tests {
                     .body
                     .results
                     .iter()
-                    .map(|result| result.node_id)
+                    .map(|result| PostedResult {
+                        node_id: result.node_id,
+                        performance: result.test_performance,
+                        is_mixnode: None,
+                    })
                     .collect(),
             )?;
             Ok(BatchSubmissionResponse::default())
@@ -494,15 +576,17 @@ mod tests {
         Arc::new(ed25519::KeyPair::new(&mut seeded_rng([42u8; 32])))
     }
 
-    /// Stress runs against nodes 1 and 2, a mixnode liveness run against node 3 and a gateway
-    /// liveness run against node 4. Each kind numbers its runs from 1, so the stress runs are ids 1
-    /// and 2 and each liveness run is id 1 of its own kind.
+    /// Mixnode stress runs against nodes 1 and 2, a mixnode liveness run against node 3, a gateway
+    /// liveness run against node 4 and a gateway stress run against node 5. Each kind numbers its
+    /// runs from 1, so the mixnode stress runs are ids 1 and 2 and every other run is id 1 of its
+    /// own kind.
     async fn every_stream() -> NetworkMonitorStorage {
         storage_with(&[
             TestKind::MixnodeStress,
             TestKind::MixnodeStress,
             TestKind::MixnodeLiveness,
             TestKind::GatewayLiveness,
+            TestKind::GatewayStress,
         ])
         .await
     }
@@ -523,10 +607,11 @@ mod tests {
 
         submitter.submit_pending_results().await;
 
-        assert_eq!(submitter.client.accepted(Endpoint::Stress), vec![1, 2]);
-        // both liveness kinds post to the liveness endpoint, mixnode liveness first
+        // the kinds of each family share its endpoint, the mixnode kind first
+        assert_eq!(submitter.client.accepted(Endpoint::Stress), vec![1, 2, 5]);
         assert_eq!(submitter.client.accepted(Endpoint::Liveness), vec![3, 4]);
         assert_eq!(watermark(&storage, TestKind::MixnodeStress).await, Some(2));
+        assert_eq!(watermark(&storage, TestKind::GatewayStress).await, Some(1));
         assert_eq!(
             watermark(&storage, TestKind::MixnodeLiveness).await,
             Some(1)
@@ -539,7 +624,7 @@ mod tests {
 
     /// The failing streams must not lose their rows: leaving their watermarks unmoved is what
     /// re-sends them on the next sweep. Both liveness streams share the refusing endpoint, and
-    /// stress, which comes after them in the sweep, still drains.
+    /// both stress streams, which come after them in the sweep, still drain.
     #[tokio::test]
     async fn a_failing_endpoint_leaves_its_streams_watermarks_unmoved_and_the_other_advancing() {
         let storage = every_stream().await;
@@ -553,6 +638,7 @@ mod tests {
         submitter.submit_pending_results().await;
 
         assert_eq!(watermark(&storage, TestKind::MixnodeStress).await, Some(2));
+        assert_eq!(watermark(&storage, TestKind::GatewayStress).await, Some(1));
         assert_eq!(watermark(&storage, TestKind::MixnodeLiveness).await, None);
         assert_eq!(watermark(&storage, TestKind::GatewayLiveness).await, None);
     }
@@ -571,6 +657,7 @@ mod tests {
         submitter.submit_pending_results().await;
 
         assert_eq!(watermark(&storage, TestKind::MixnodeStress).await, None);
+        assert_eq!(watermark(&storage, TestKind::GatewayStress).await, None);
         assert_eq!(submitter.client.accepted(Endpoint::Liveness), vec![3, 4]);
         assert_eq!(
             watermark(&storage, TestKind::MixnodeLiveness).await,
@@ -596,8 +683,30 @@ mod tests {
         submitter.submit_pending_results().await;
         submitter.submit_pending_results().await;
 
-        assert_eq!(submitter.client.accepted(Endpoint::Stress), vec![1, 2]);
+        assert_eq!(submitter.client.accepted(Endpoint::Stress), vec![1, 2, 5]);
         assert_eq!(submitter.client.accepted(Endpoint::Liveness), vec![3, 4]);
+    }
+
+    /// A gateway stress run is posted to the stress endpoint beside the mixnode ones, declaring
+    /// that its node was not probed as a mixnode.
+    #[tokio::test]
+    async fn a_gateway_stress_run_is_posted_as_stress_of_a_non_mixnode() {
+        let storage = storage_with(&[TestKind::MixnodeStress, TestKind::GatewayStress]).await;
+        let keys = identity_keys();
+        let submitter = submitter(
+            storage.clone(),
+            FakeNymApi::new(*keys.public_key(), None),
+            keys,
+        );
+
+        submitter.submit_pending_results().await;
+
+        assert_eq!(submitter.client.accepted(Endpoint::Stress), vec![1, 2]);
+        assert_eq!(
+            submitter.client.declared_mixnode(Endpoint::Stress),
+            vec![Some(true), Some(false)]
+        );
+        assert_eq!(watermark(&storage, TestKind::GatewayStress).await, Some(1));
     }
 
     /// A stream whose rows exceed one batch advances to the last id of each accepted chunk, so a
@@ -663,5 +772,52 @@ mod tests {
             watermark(&storage, TestKind::GatewayLiveness).await,
             Some(2)
         );
+    }
+
+    /// nym-api's own liveness figure includes five-hop liveness: a posted liveness run is scaled by
+    /// its node's value stored for the newest materialised epoch, while a stress run is posted as
+    /// the run measured it.
+    #[tokio::test]
+    async fn a_posted_liveness_run_is_scaled_and_a_posted_stress_run_is_not() {
+        let storage = NetworkMonitorStorage::in_memory().await;
+        storage
+            .store_refresh(&[described_node(1, "1.2.3.4", true, true)], FIXTURE_SEEN_AT)
+            .await
+            .unwrap();
+        let every_packet_back = InterfaceMeasurement {
+            packets_sent: 10,
+            packets_received: 10,
+            ..minimal_measurement()
+        };
+        for measurements in [
+            RunMeasurements::MixnodeLiveness {
+                mix_forwarding: every_packet_back.clone(),
+            },
+            RunMeasurements::MixnodeStress {
+                mix_forwarding: every_packet_back,
+            },
+        ] {
+            storage
+                .storage_manager
+                .insert_test_run(&minimal_test_run(1), &measurements)
+                .await
+                .unwrap();
+        }
+        // the aggregate makes FIXTURE_EPOCH the newest materialised epoch
+        storage
+            .batch_insert_mixnet_epoch_aggregates(&[aggregate(1, TestKind::MixnodeStress, 1.0)])
+            .await
+            .unwrap();
+        storage
+            .batch_insert_mixnet_epoch_five_hop_liveness(&[measured_five_hop_liveness(1, 0.9)])
+            .await
+            .unwrap();
+        let keys = identity_keys();
+        let submitter = submitter(storage, FakeNymApi::new(*keys.public_key(), None), keys);
+
+        submitter.submit_pending_results().await;
+
+        assert_eq!(submitter.client.performances(Endpoint::Liveness), vec![0.9]);
+        assert_eq!(submitter.client.performances(Endpoint::Stress), vec![1.0]);
     }
 }

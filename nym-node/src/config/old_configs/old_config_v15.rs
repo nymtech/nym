@@ -1,8 +1,10 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::config::{Config, Nyx};
+use crate::config::Nyx;
+use crate::config::old_configs::old_config_v16::ConfigV16;
 use crate::error::NymNodeError;
+use nym_client_core_config_types::DebugConfig as ClientDebugConfig;
 use nym_config::defaults::mainnet;
 use nym_config::read_config_from_toml_file;
 use serde::{Deserialize, Serialize};
@@ -18,10 +20,11 @@ pub use unchanged_v15_types::*;
 #[allow(dead_code)]
 pub mod unchanged_v15_types {
     use crate::config::old_configs::old_config_v14::NyxV14;
-    use crate::config::persistence::NymNodePaths;
+    use crate::config::persistence::{IpPacketRouterPaths, NetworkRequesterPaths, NymNodePaths};
+    use crate::config::service_providers::{self, IpPacketRouter, NetworkRequester};
     use crate::config::{
         Debug, DirectoryConfig, GatewayTasksConfig, Host, Http, LpConfig, MetricsConfig, Mixnet,
-        NodeModes, ServiceProvidersConfig, Verloc, Wireguard,
+        NodeModes, Verloc, Wireguard,
     };
     use nym_bin_common::logging::LoggingSettings;
 
@@ -38,11 +41,93 @@ pub mod unchanged_v15_types {
     pub type WireguardV15 = Wireguard;
     pub type LpConfigV15 = LpConfig;
     pub type GatewayTasksConfigV15 = GatewayTasksConfig;
-    pub type ServiceProvidersConfigV15 = ServiceProvidersConfig;
+    pub type NetworkRequesterV15 = NetworkRequester;
+    pub type IpPacketRouterV15 = IpPacketRouter;
+    pub type ServiceProvidersDebugV15 = service_providers::Debug;
+    pub type NetworkRequesterPathsV15 = NetworkRequesterPaths;
+    pub type IpPacketRouterPathsV15 = IpPacketRouterPaths;
     pub type MetricsConfigV15 = MetricsConfig;
     pub type DirectoryConfigV15 = DirectoryConfig;
     pub type LoggingSettingsV15 = LoggingSettings;
     pub type DebugV15 = Debug;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceProvidersConfigV15 {
+    pub storage_paths: ServiceProvidersPathsV15,
+
+    pub open_proxy: bool,
+
+    pub upstream_exit_policy_url: Url,
+
+    pub network_requester: NetworkRequesterV15,
+
+    pub ip_packet_router: IpPacketRouterV15,
+
+    pub authenticator: AuthenticatorV15,
+
+    #[serde(default)]
+    pub debug: ServiceProvidersDebugV15,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceProvidersPathsV15 {
+    pub clients_storage: PathBuf,
+
+    pub stats_storage: PathBuf,
+
+    pub network_requester: NetworkRequesterPathsV15,
+
+    pub ip_packet_router: IpPacketRouterPathsV15,
+
+    pub authenticator: AuthenticatorPathsV15,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
+pub struct AuthenticatorV15 {
+    #[serde(default)]
+    pub debug: AuthenticatorDebugV15,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AuthenticatorDebugV15 {
+    pub enabled: bool,
+
+    pub disable_poisson_rate: bool,
+
+    #[serde(flatten)]
+    pub client_debug: ClientDebugConfig,
+}
+
+impl Default for AuthenticatorDebugV15 {
+    fn default() -> Self {
+        AuthenticatorDebugV15 {
+            enabled: true,
+            disable_poisson_rate: true,
+            client_debug: Default::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthenticatorPathsV15 {
+    pub private_ed25519_identity_key_file: PathBuf,
+
+    pub public_ed25519_identity_key_file: PathBuf,
+
+    pub private_x25519_diffie_hellman_key_file: PathBuf,
+
+    pub public_x25519_diffie_hellman_key_file: PathBuf,
+
+    pub ack_key_file: PathBuf,
+
+    pub reply_surb_database: PathBuf,
+
+    pub gateway_registrations: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,7 +241,7 @@ fn upgrade_nyx(old: NyxV15) -> Nyx {
 pub async fn try_upgrade_config_v15<P: AsRef<Path>>(
     path: P,
     prev_config: Option<ConfigV15>,
-) -> Result<Config, NymNodeError> {
+) -> Result<ConfigV16, NymNodeError> {
     debug!("attempting to load v15 config...");
 
     let old_cfg = if let Some(prev_config) = prev_config {
@@ -167,7 +252,7 @@ pub async fn try_upgrade_config_v15<P: AsRef<Path>>(
 
     info!("migrating the old config (v15)...");
 
-    let cfg = Config {
+    let cfg = ConfigV16 {
         save_path: old_cfg.save_path,
         id: old_cfg.id,
         modes: old_cfg.modes,
@@ -195,6 +280,7 @@ pub async fn try_upgrade_config_v15<P: AsRef<Path>>(
 mod tests {
     use super::*;
     use crate::config::ConfigBuilder;
+    use crate::config::old_configs::old_config_v16::tests::with_authenticator_sections;
     use crate::config::upgrade_helpers::try_load_current_config;
     use nym_config::NymConfigTemplate;
 
@@ -263,24 +349,22 @@ mod tests {
     // and written back with the fallback in it. Otherwise no deployed node would ever get one.
     #[tokio::test]
     async fn a_config_file_from_the_previous_release_is_upgraded_on_load() {
-        let dir = std::env::temp_dir().join(format!(
-            "nym-node-v15-upgrade-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("the clock is past the epoch")
-                .as_nanos()
-        ));
-        let config_path = dir.join("config.toml");
+        let dir = tempfile::tempdir().expect("the temp directory is creatable");
+        let config_path = dir.path().join("config.toml");
 
-        let mut cfg = ConfigBuilder::new("test-node".to_string(), config_path.clone(), dir.clone())
-            .build()
-            .expect("the default config builds");
+        let mut cfg = ConfigBuilder::new(
+            "test-node".to_string(),
+            config_path.clone(),
+            dir.path().to_path_buf(),
+        )
+        .build()
+        .expect("the default config builds");
         cfg.nyx.nyxd_urls = urls(&[MAIN]);
         cfg.nyx.nyxd_fallback_urls = Vec::new();
 
-        // the previous release wrote the very same file, just without the fallback entry
-        let current = cfg.format_to_string();
+        // the previous release wrote the very same file, just without the fallback entry and with
+        // the authenticator sections
+        let current = with_authenticator_sections(&cfg.format_to_string(), dir.path());
         let entry_start = current
             .find("nyxd_fallback_urls = [")
             .expect("the current format has the fallback entry");
@@ -291,14 +375,12 @@ mod tests {
             + 1;
         let previous = format!("{}{}", &current[..entry_start], &current[entry_end..]);
 
-        std::fs::create_dir_all(&dir).expect("the temp directory is writable");
         std::fs::write(&config_path, previous).expect("the temp directory is writable");
 
         let loaded = try_load_current_config(&config_path)
             .await
             .expect("the previous format must upgrade");
         let rewritten = std::fs::read_to_string(&config_path).expect("the config was saved");
-        std::fs::remove_dir_all(&dir).ok();
 
         assert_eq!(urls(&[LITE]), loaded.nyx.nyxd_urls);
         assert_eq!(urls(&[MAIN]), loaded.nyx.nyxd_fallback_urls);

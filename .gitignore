@@ -99,7 +99,9 @@ nym-wallet/.tsbuild-test/tsconfig.test.tsbuildinfo
 .openlore
 .mcp.json
 openlore-ab.sh
-AGENTS.md
+# Shared agent instructions live at the root; personal copies elsewhere stay ignored.
+!/AGENTS.md
+!/CLAUDE.md
 
 # Credential for reaching a protected Vercel preview (documentation/scripts/*).
 # Kept out of the tree entirely: it is a shared secret, and an untracked file at

@@ -36,10 +36,10 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 static INSTALL_PROVIDER: Once = Once::new();
 
-/// Install the rustls ring crypto provider once (needed for tokio-rustls).
+/// Install the rustls aws-lc-rs crypto provider once (needed for tokio-rustls).
 pub fn init_crypto() {
     INSTALL_PROVIDER.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 }
 
@@ -403,7 +403,7 @@ pub fn peer_from_hop(hop: &HopConfig) -> PeerConfig {
         // the registration (and its key) outlives tunnel construction — `connect()`
         // needs it for per-hop invalidation when establishment fails.
         client_private_key: x25519::PrivateKey::from_secret(hop.client_private_key.to_bytes()),
-        preshared_key: hop.wg_config.psk.as_ref().map(|p| *p.as_bytes()),
+        preshared_key: Some(*hop.wg_config.psk.as_bytes()),
         endpoint: hop.wg_config.endpoint,
         assigned_ipv4: hop.wg_config.private_ipv4,
         assigned_ipv6: Some(hop.wg_config.private_ipv6),

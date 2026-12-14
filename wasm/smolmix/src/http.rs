@@ -37,7 +37,9 @@ pub(crate) const DEFAULT_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
 // `identity` rather than `gzip, deflate, br` because hyper 1.x in our wasm
 // build doesn't carry a decompressor; advertising compression would surface
 // gzip bytes to the caller un-decoded. Trade slightly less browser-shape
-// for body-correctness.
+// for body-correctness. Unlike the other defaults, a caller cannot override
+// this one: browser fetch also ignores a caller's Accept-Encoding, and
+// libraries such as ethers send `gzip` and expect the transport to decode it.
 pub(crate) const DEFAULT_ACCEPT_ENCODING: &str = "identity";
 
 /// Parsed HTTP response.
@@ -135,14 +137,17 @@ where
         .header("Connection", "keep-alive");
 
     // Track which browser-shape headers the caller has already set so the
-    // shim below doesn't clobber explicit intent.
+    // shim below doesn't clobber explicit intent. Accept-Encoding is the
+    // exception: see DEFAULT_ACCEPT_ENCODING.
     let mut has_content_length = false;
     let mut has_user_agent = false;
     let mut has_accept = false;
     let mut has_accept_language = false;
-    let mut has_accept_encoding = false;
 
     for (name, value) in headers {
+        if name.eq_ignore_ascii_case("accept-encoding") {
+            continue;
+        }
         builder = builder.header(name.as_str(), value.as_str());
         if name.eq_ignore_ascii_case("content-length") {
             has_content_length = true;
@@ -152,8 +157,6 @@ where
             has_accept = true;
         } else if name.eq_ignore_ascii_case("accept-language") {
             has_accept_language = true;
-        } else if name.eq_ignore_ascii_case("accept-encoding") {
-            has_accept_encoding = true;
         }
     }
 
@@ -172,9 +175,7 @@ where
     if !has_accept_language {
         builder = builder.header("Accept-Language", DEFAULT_ACCEPT_LANGUAGE);
     }
-    if !has_accept_encoding {
-        builder = builder.header("Accept-Encoding", DEFAULT_ACCEPT_ENCODING);
-    }
+    builder = builder.header("Accept-Encoding", DEFAULT_ACCEPT_ENCODING);
 
     let req = builder
         .body(Full::new(body_bytes))

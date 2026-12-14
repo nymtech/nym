@@ -8,7 +8,6 @@ use axum::routing::get;
 use nym_node_requests::routes;
 use nym_node_requests::routes::api::v1;
 
-pub mod authenticator;
 pub mod bridges;
 pub mod gateway;
 pub mod health;
@@ -30,7 +29,6 @@ pub struct Config {
     pub bridges: bridges::Config,
     pub network_requester: network_requester::Config,
     pub ip_packet_router: ip_packet_router::Config,
-    pub authenticator: authenticator::Config,
     pub lewes_protocol: lewes_protocol::Config,
 }
 
@@ -55,10 +53,6 @@ pub(super) fn routes(config: Config) -> Router<AppState> {
         .nest(
             v1::IP_PACKET_ROUTER,
             ip_packet_router::routes(config.ip_packet_router),
-        )
-        .nest(
-            v1::AUTHENTICATOR,
-            authenticator::routes(config.authenticator),
         )
         .nest(
             v1::LEWES_PROTOCOL,

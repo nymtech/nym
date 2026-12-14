@@ -7,7 +7,8 @@
 //! keeps the rows, or in the HTTP layer, which only hands them out.
 
 use crate::storage::models::{
-    CompletedTestRun, MixnetEpochAggregate, MixnetEpochConfigScore, TestKind,
+    CompletedTestRun, MixnetEpochAggregate, MixnetEpochConfigScore, MixnetEpochFiveHopLiveness,
+    TestKind,
 };
 use nym_network_monitor_orchestrator_requests::models::KindAggregate;
 use nym_validator_client::client::NodeId;
@@ -92,15 +93,15 @@ pub(crate) fn aggregate_runs(runs: Vec<CompletedTestRun>) -> BTreeMap<i64, Windo
 }
 
 /// One node's aggregates for one epoch as they are reported: both liveness kinds combined into a
-/// single liveness figure, stress on its own.
+/// single liveness figure, and both stress kinds into a single stress figure.
 ///
 /// Combining by sample count gives the mean over both kinds' runs, which is what nym-api computes,
-/// both kinds' results landing in its one liveness series. Exact only while the two kinds share one
-/// aggregation window, which [`AggregationWindows`](crate::orchestrator::config::AggregationWindows)
-/// guarantees.
+/// both kinds' results landing in its one series for that figure. Exact only while the two kinds of
+/// a figure share one aggregation window, which
+/// [`AggregationWindows`](crate::orchestrator::config::AggregationWindows) guarantees.
 #[derive(Debug, Default, Copy, Clone, PartialEq)]
 pub(crate) struct ReportedAggregates {
-    pub(crate) liveness: Option<WindowAggregate>,
+    pub(crate) one_hop_liveness: Option<WindowAggregate>,
     pub(crate) stress: Option<WindowAggregate>,
 }
 
@@ -117,15 +118,14 @@ impl ReportedAggregates {
     /// Folds one more of the node's stored aggregates into the reported figures.
     fn add_row(&mut self, row: &MixnetEpochAggregate) {
         let aggregate = WindowAggregate::from(row);
-        match row.test_kind {
-            TestKind::MixnodeLiveness | TestKind::GatewayLiveness => {
-                self.liveness = Some(match self.liveness {
-                    Some(liveness) => liveness.combine(aggregate),
-                    None => aggregate,
-                });
-            }
-            TestKind::MixnodeStress => self.stress = Some(aggregate),
-        }
+        let figure = match row.test_kind {
+            TestKind::MixnodeLiveness | TestKind::GatewayLiveness => &mut self.one_hop_liveness,
+            TestKind::MixnodeStress | TestKind::GatewayStress => &mut self.stress,
+        };
+        *figure = Some(match *figure {
+            Some(existing) => existing.combine(aggregate),
+            None => aggregate,
+        });
     }
 }
 
@@ -135,6 +135,9 @@ pub(crate) struct NodeEpochFigures {
     pub(crate) node_id: NodeId,
     pub(crate) config_score: Option<MixnetEpochConfigScore>,
     pub(crate) aggregates: ReportedAggregates,
+
+    /// The node's five-hop liveness filed under the epoch, measured or carried forward.
+    pub(crate) five_hop_liveness: Option<MixnetEpochFiveHopLiveness>,
 }
 
 impl NodeEpochFigures {
@@ -144,18 +147,21 @@ impl NodeEpochFigures {
             node_id: node_id as NodeId,
             config_score: None,
             aggregates: ReportedAggregates::default(),
+            five_hop_liveness: None,
         }
     }
 }
 
-/// Merges an epoch's config scores and aggregates, each spanning many nodes, into one entry per node
-/// that has either, ordered by node id.
+/// Merges an epoch's config scores, aggregates and five-hop liveness, each spanning many nodes,
+/// into one entry per node that has a config score or an aggregate, ordered by node id.
 ///
 /// A node can have one without the other: a backfilled epoch has aggregates but no config scores,
-/// and a described node nothing measured in the window has a config score alone.
+/// and a described node nothing measured in the window has a config score alone. A five-hop
+/// liveness alone makes no entry.
 pub(crate) fn epoch_figures(
     config_scores: &[MixnetEpochConfigScore],
     aggregates: &[MixnetEpochAggregate],
+    five_hop_liveness: &[MixnetEpochFiveHopLiveness],
 ) -> Vec<NodeEpochFigures> {
     let mut figures: BTreeMap<i64, NodeEpochFigures> = BTreeMap::new();
     for score in config_scores {
@@ -170,6 +176,11 @@ pub(crate) fn epoch_figures(
             .or_insert_with(|| NodeEpochFigures::empty(row.node_id))
             .aggregates
             .add_row(row);
+    }
+    for value in five_hop_liveness {
+        if let Some(node) = figures.get_mut(&value.node_id) {
+            node.five_hop_liveness = Some(*value);
+        }
     }
     figures.into_values().collect()
 }
@@ -265,7 +276,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            reported.liveness,
+            reported.one_hop_liveness,
             Some(WindowAggregate {
                 score: 0.75,
                 samples: 4
@@ -274,12 +285,30 @@ mod tests {
         assert_eq!(reported.stress, None);
     }
 
+    // the mean over all four runs, not the mean of the two kinds' means (0.5)
+    #[test]
+    fn stress_combines_both_kinds_by_sample_count() {
+        let reported = ReportedAggregates::from_rows(&[
+            row(TestKind::GatewayStress, 0.0, 1),
+            row(TestKind::MixnodeStress, 1.0, 3),
+        ]);
+
+        assert_eq!(
+            reported.stress,
+            Some(WindowAggregate {
+                score: 0.75,
+                samples: 4
+            })
+        );
+        assert_eq!(reported.one_hop_liveness, None);
+    }
+
     // absent rather than zero, so "not measured" never reads as "measured badly"
     #[test]
     fn a_kind_with_no_row_is_absent() {
         let reported = ReportedAggregates::from_rows(&[row(TestKind::MixnodeStress, 0.5, 3)]);
 
-        assert_eq!(reported.liveness, None);
+        assert_eq!(reported.one_hop_liveness, None);
         assert_eq!(
             reported.stress,
             Some(WindowAggregate {

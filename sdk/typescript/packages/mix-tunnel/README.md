@@ -24,6 +24,14 @@ const state = await getTunnelState(); // { state: 'ready' }
 await disconnectMixTunnel();
 ```
 
+## Node.js
+
+Node.js 22 or later loads a separate build through the `node` export condition (`dist/node/node.js`, with the `.wasm` file next to it). The import lines and the API do not change. The Node build differs from the browser build:
+
+- It runs the wasm on the calling thread, not in a Web Worker, and `proxy` passes callbacks through as they are.
+- It stores client keys and gateway registration in an in-memory IndexedDB (`fake-indexeddb`), so each process starts with a new identity.
+- After `disconnectMixTunnel()` the process does not exit by itself: wasmtimer leaves JS timeouts of up to about 3 hours pending. Call `process.exit()` when a script is done.
+
 ## Layout
 
 ```

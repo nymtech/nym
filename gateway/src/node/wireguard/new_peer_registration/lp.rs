@@ -30,7 +30,7 @@ impl PeerRegistrator {
         peer: Peer,
     ) -> Result<Option<LpRegistrationResponse>, GatewayWireguardError> {
         // Incomplete data, treat as new registration
-        let Some(allocated_ips) = allocated_ip_pair(&peer) else {
+        let Some(allocated_ips) = allocated_ip_pair(&peer.allowed_ips) else {
             return Ok(None);
         };
 
@@ -74,14 +74,11 @@ impl PeerRegistrator {
         psk: Key,
         ip_allocation: IpPair,
     ) -> PendingRegistration {
-        let nonce: u64 = fastrand::u64(..);
-
         PendingRegistration {
             requested_on: Instant::now(),
             data: PendingRegistrationData {
-                nonce,
                 peer_key: peer,
-                psk: Some(psk),
+                psk,
                 wireguard_config: WireguardRegistrationData {
                     public_key: *self.keypair().public_key(),
                     port: self.wg_port(),

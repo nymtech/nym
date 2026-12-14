@@ -4,10 +4,13 @@ set -euo pipefail
 # nginx reverse-proxy + WSS setup for a Nym exit gateway.
 #
 # This mirrors the Ansible role at ansible/nym-node/roles/nginx exactly:
-#   - HTTP vhost (port 80): serves ACME challenge + 301 redirect to HTTPS
+#   - HTTP vhost (port 80): ACME challenge + landing page and node API (proxied to 8080);
+#     redirects to HTTPS instead when HTTPS runs on 443
 #   - own SSL options snippet (does NOT rely on certbot-generated files)
 #   - certbot certonly --nginx (obtain only; never lets certbot rewrite vhosts)
-#   - HTTPS vhost (443): reverse proxy to nym-node API on 127.0.0.1:8080
+#   - HTTPS vhost (HTTPS_PORT): reverse proxy to nym-node API on 127.0.0.1:8080
+#     HTTPS_PORT defaults to 8443 on WireGuard gateways, so the bridge can use 443
+#     for its TLS transport, and to 443 everywhere else. Set HTTPS_PORT=443 to keep 443.
 #   - WSS vhost (9001): proxy to 127.0.0.1:9000 with CORS + upgrade headers
 # SSL/WSS vhosts are only enabled once a certificate actually exists.
 
@@ -17,6 +20,8 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 # --- load env (matches the CLI: ENV_FILE, else ./env.sh) ---
+# an HTTPS_PORT given on the command line wins over the one saved in env.sh
+_HTTPS_PORT_ARG="${HTTPS_PORT:-}"
 if [[ -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
   set -a; . "${ENV_FILE}"; set +a
 elif [[ -f "./env.sh" ]]; then
@@ -27,6 +32,16 @@ fi
 : "${EMAIL:?EMAIL not set}"
 
 export DEBIAN_FRONTEND=noninteractive
+[[ -n "${_HTTPS_PORT_ARG}" ]] && HTTPS_PORT="${_HTTPS_PORT_ARG}"
+
+# HTTPS port: 8443 on WireGuard gateways (port 443 goes to the bridge), 443 elsewhere
+if [[ -z "${HTTPS_PORT:-}" ]]; then
+  if [[ "${WIREGUARD:-false}" == "true" ]]; then HTTPS_PORT=8443; else HTTPS_PORT=443; fi
+fi
+if [[ ! "${HTTPS_PORT}" =~ ^[0-9]+$ ]] || [[ "${HTTPS_PORT}" =~ ^(80|8080|9000|9001)$ ]]; then
+  echo "HTTPS_PORT=${HTTPS_PORT} is not usable (must be a free port, not 80/8080/9000/9001)"
+  exit 1
+fi
 
 WEBROOT="/var/www/${HOSTNAME}"
 SITES_AVAIL="/etc/nginx/sites-available"
@@ -103,7 +118,7 @@ rm -f "${SITES_EN}/${HOSTNAME}" "${SITES_EN}/${HOSTNAME}-ssl" "${SITES_EN}/nym-w
 rm -f "${SITES_EN}/wss-config-nym" "${SITES_AVAIL}/wss-config-nym" || true
 
 ###############################################################################
-# step 4: HTTP vhost (ACME challenge + redirect to HTTPS) - always enabled
+# step 4: HTTP vhost (ACME challenge + landing page / API, or redirect) - always enabled
 ###############################################################################
 
 CERT_EXISTS=false
@@ -124,9 +139,27 @@ server {
         try_files \$uri =404;
     }
 
+$( if $CERT_EXISTS && [[ "${HTTPS_PORT}" == "443" ]]; then
+cat <<'LOC'
     location / {
-$( $CERT_EXISTS && echo "        return 301 https://\$host\$request_uri;" || echo "        try_files \$uri /index.html;" )
+        return 301 https://$host$request_uri;
     }
+LOC
+else
+cat <<'LOC'
+    # landing page from the web root, everything else (node API) from nym-node
+    location / {
+        try_files $uri $uri/ @node;
+    }
+
+    location @node {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+LOC
+fi )
 }
 EOF
 ln -sf "${HTTP_CONF}" "${SITES_EN}/${HOSTNAME}"
@@ -150,11 +183,11 @@ certbot certonly --nginx \
 if [[ -s "/etc/letsencrypt/live/${HOSTNAME}/fullchain.pem" ]]; then
   echo "Certificate detected, enabling HTTPS and WSS vhosts"
 
-  # HTTPS vhost (443) -> nym-node API 8080
+  # HTTPS vhost (HTTPS_PORT) -> nym-node API 8080
   cat > "${SSL_CONF}" <<EOF
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
+    listen ${HTTPS_PORT} ssl;
+    listen [::]:${HTTPS_PORT} ssl;
 
     server_name ${HOSTNAME};
 
@@ -212,6 +245,15 @@ EOF
   ln -sf "${WSS_CONF}" "${SITES_EN}/nym-wss-config"
 
   nginx -t
+  # going back to 443 while the bridge still holds it: the bridge script releases 443 and
+  # restarts nginx, so leave the new config in place and hand over
+  if [[ "${HTTPS_PORT}" == "443" ]] && grep -q '"nym-bridge"' <<< "$(ss -ltnpH 'sport = :443' 2>/dev/null || true)"; then
+    echo "Port 443 is held by nym-bridge. Config written; to hand 443 back to nginx run:"
+    echo "  curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/quic_bridge_deployment.sh -o quic_bridge_deployment.sh && chmod +x quic_bridge_deployment.sh"
+    echo "  HTTPS_PORT=443 ./quic_bridge_deployment.sh"
+    echo "It releases 443 and restarts nginx."
+    exit 3
+  fi
   systemctl restart nginx
 else
   echo "Certificate missing, HTTPS and WSS vhosts NOT enabled (HTTP only)"
@@ -223,7 +265,11 @@ fi
 echo "done."
 echo "http  : http://${HOSTNAME}"
 if [[ -s "/etc/letsencrypt/live/${HOSTNAME}/fullchain.pem" ]]; then
-  echo "https : https://${HOSTNAME}"
+  if [[ "${HTTPS_PORT}" == "443" ]]; then
+    echo "https : https://${HOSTNAME}"
+  else
+    echo "https : https://${HOSTNAME}:${HTTPS_PORT}  (port 443 is left for the bridge)"
+  fi
   echo "wss   : wss://${HOSTNAME}:9001"
 else
   echo "https not active yet (no cert)"

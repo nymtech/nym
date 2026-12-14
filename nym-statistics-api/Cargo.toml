@@ -3,7 +3,7 @@
 
 [package]
 name = "nym-statistics-api"
-version = "0.3.1"
+version = "0.3.2"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,7 +22,7 @@ clap = { workspace = true, features = ["cargo", "derive", "env", "string"] }
 serde_json.workspace = true
 sqlx = { workspace = true, features = [
     "runtime-tokio",
-    "tls-rustls",
+    "tls-rustls-aws-lc-rs",
     "postgres",
     "time",
 ] }

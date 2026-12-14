@@ -22,13 +22,12 @@ pub struct ProbeConfig {
     /// Test mode - explicitly specify which tests to run
     ///
     /// Modes:
-    ///   core        - Traditional mixnet testing (entry/exit pings + WireGuard via authenticator)
-    ///   wg-mix      - Wireguard via authenticator
-    ///   wg-lp       - Entry LP + Exit LP (nested forwarding) + WireGuard
+    ///   core        - Traditional mixnet testing (entry/exit pings + WireGuard registered over LP)
+    ///   wg-lp       - WireGuard registered over LP, and the LP registration test
     ///   lp-only     - LP registration only (no WireGuard)
     ///   socks5-only - Socks5 network requester test
-    ///   bridges-only - Bridge transports via WG forward path (needs mixnet + credentials)
-    ///   all         - Mixnet, wireguard over authenticator, LP registration and bridge transports
+    ///   bridges-only - Bridge transports via WG forward path (needs credentials)
+    ///   all         - Mixnet, WireGuard, LP registration and bridge transports
     ///
     #[arg(long, default_value_t = TestMode::default(), verbatim_doc_comment)]
     pub test_mode: TestMode,

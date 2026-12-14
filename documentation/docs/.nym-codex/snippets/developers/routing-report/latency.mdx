@@ -1,0 +1,11 @@
+## Part 4: latency [#latency]
+
+Time each flow through the mixnet and without it, and give the median of several runs. Give the tunnel setup time on its own line, because the tunnel sets up once for each page load or process start.
+
+| What to expect | Typical value |
+|---|---|
+| Tunnel setup | 4 to 30 s. In Node.js, each process start makes a new client identity, so setup is not faster on the second run. |
+| First request to a host after setup | Several seconds (5.7 s in one test): a DNS lookup, a new TCP connection and a TLS handshake, all through the mixnet |
+| Later requests to the same host | About 0.6 to 2.6 s for a JSON-RPC call, against about 0.1 s without the mixnet |
+
+These values come from test runs against BSC mainnet RPC in December 2026. Your values depend on the gateway, the exit and the destination. [Sequential calls and cold start](snippet:nym/developers/integrating/sequential-calls-and-cold-start) explains where the time goes.

@@ -13,6 +13,7 @@ import {
   SetupMixTunnelOpts,
   WsEventType,
 } from '@nymproject/mix-tunnel';
+import { closeEvent } from './close.js';
 
 export { setupMixTunnel, disconnectMixTunnel, getTunnelState };
 export type { SetupMixTunnelOpts };
@@ -127,7 +128,7 @@ export class MixWebSocket extends EventTarget {
         break;
       case 'close':
         this.state = CLOSED;
-        this.dispatchEvent(new CloseEvent('close', closeInit(data)));
+        this.dispatchEvent(closeEvent(data));
         break;
       case 'error': {
         this.state = CLOSED;
@@ -154,12 +155,4 @@ function toArrayBuffer(data: unknown): ArrayBuffer {
     return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
   }
   return new ArrayBuffer(0);
-}
-
-function closeInit(data: unknown): CloseEventInit {
-  if (data && typeof data === 'object') {
-    const obj = data as { code?: number; reason?: string };
-    return { code: obj.code, reason: obj.reason };
-  }
-  return {};
 }

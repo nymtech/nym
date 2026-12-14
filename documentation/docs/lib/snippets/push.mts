@@ -1,47 +1,57 @@
-// Local push: write this repository's snippets, records, and
-// pages into a codex checkout.
+// Local push: write this repository's records, snippets and OpenSpec
+// specifications into a codex checkout (design D20, task 13.3).
 //
 //   node lib/snippets/push.mts --target <codex checkout> [--root <repo root>]
 //
-// Writes `snippets/<repo>/` (the snippet files, {prose,code,diagram}.jsonl,
-// manifest.json with the source commit, pages.json, the link map) and the
-// pages under `content/`. Each target is replaced in full, so a deleted or
-// renamed snippet leaves codex. `_meta.js` is written from each `_meta.json`.
-// `lastUpdated` in each pushed page is the newest commit date of the page and
-// the snippets it imports; no other frontmatter field changes.
-//
-// The manifest lists the page directories the repository owns in codex. Until
-// every page there is split, only the directories that hold split pages are
-// replaced, so a push cannot delete the pages that are not split yet.
+// Writes `snippets/<repo>/`: the snippet files, {prose,code,diagram,model}.jsonl,
+// pages.json (each snippet id to its page and anchor on the docs site) and
+// manifest.json with the source commit. Writes `openspec/<repo>/specs/`: each
+// `openspec/specs/<spec>/spec.md` as it is. Each target is replaced in full, so
+// a deleted or renamed snippet or specification leaves codex. codex holds no
+// pages, so the push writes nothing else.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Snippet } from '../retrieval/types.ts';
-import { openRepo, pageLinks, pageFiles, siteConfig, snippetImports, snippetFile } from './repo.mts';
-import { splitFrontmatter } from './split.mts';
+import { openRepo, pageLinks, sitePages } from './repo.mts';
 import { buildAll } from './records.mts';
+import { requirementBlocks } from './openspec.mts';
+import { codeCitations } from './extract.mts';
+import { fenceTracker } from '@nymproject/retrieval-indexer/mdx';
 
 const git = (root: string, ...args: string[]): string => execFileSync('git', ['-C', root, ...args], { encoding: 'utf-8' }).trim();
 
-/** The newest commit date (YYYY-MM-DD) of the files, or null when none is committed. */
-function lastCommitDate(root: string, files: string[]): string | null {
-  const out = git(root, 'log', '-1', '--format=%cs', '--', ...files.map((f) => path.relative(root, f)));
-  return out || null;
-}
-
-/** Set `lastUpdated` in a page's frontmatter, adding a frontmatter block when the page has none. */
-export function withLastUpdated(text: string, date: string): string {
-  const { frontmatter, rest } = splitFrontmatter(text);
-  if (!frontmatter) return `---\nlastUpdated: "${date}"\n---\n\n${rest}`;
-  const line = `lastUpdated: "${date}"`;
-  const body = frontmatter.slice(4, -4);
-  const next = /^lastUpdated:.*$/m.test(body) ? body.replace(/^lastUpdated:.*$/m, line) : `${body}\n${line}`;
-  return `---\n${next}\n---\n${rest}`;
-}
-
 const jsonl = (records: Snippet[]): string => records.map((r) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : '');
+
+/**
+ * The spec names under `from`. Fails on a spec that the codex checks would
+ * refuse: one with no Requirements section or no requirement. Headings inside
+ * a code fence do not count.
+ */
+function checkSpecs(from: string): string[] {
+  const specs = fs.existsSync(from)
+    ? fs.readdirSync(from, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(from, e.name, 'spec.md'))).map((e) => e.name).sort()
+    : [];
+  const empty = specs.filter((spec) => {
+    const text = fs.readFileSync(path.join(from, spec, 'spec.md'), 'utf-8');
+    const fence = fenceTracker();
+    const section = text.split('\n').some((line) => fence(line) === null && /^## Requirements\s*$/.test(line));
+    return !section || requirementBlocks(text).length === 0;
+  });
+  if (empty.length) throw new Error(`these specs have no "## Requirements" section or no "### Requirement:" block, so codex would refuse them: ${empty.join(', ')}`);
+  return specs;
+}
+
+/** Copy each <spec>/spec.md under `from` to `to`. */
+function copySpecs(from: string, to: string, specs: string[]): string[] {
+  for (const spec of specs) {
+    fs.mkdirSync(path.join(to, spec), { recursive: true });
+    fs.copyFileSync(path.join(from, spec, 'spec.md'), path.join(to, spec, 'spec.md'));
+  }
+  return specs;
+}
 
 async function main(argv: string[]): Promise<void> {
   const at = (name: string): string | null => { const i = argv.indexOf(`--${name}`); return i === -1 ? null : argv[i + 1] ?? null; };
@@ -50,11 +60,19 @@ async function main(argv: string[]): Promise<void> {
   const target = path.resolve(targetArg);
   const root = at('root');
   const repo = openRepo(root ? path.resolve(root) : undefined);
-  const site = siteConfig(repo, 'codex');
+
+  // The manifest names HEAD, so the pushed files must be the files of HEAD.
+  // The cited source files are read by extractCode, so they must match HEAD too.
+  const sources = [...new Set(codeCitations(repo).map((c) => c.id.slice(repo.repo.length + 1, c.id.indexOf('#'))))];
+  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, path.join(repo.dir, 'edges.json')), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs', ...sources);
+  if (dirty) throw new Error(`commit or remove these changes first, or the push will not match HEAD:\n${dirty}`);
 
   const built = await buildAll(repo);
   const { errors } = built;
   if (errors.length) throw new Error(`the records have errors; run records.mts:\n${errors.join('\n')}`);
+  // Check the specs before either target is changed.
+  const specsIn = path.join(repo.root, 'openspec', 'specs');
+  const specNames = checkSpecs(specsIn);
 
   // snippets/<repo>/: replaced in full.
   const snippetsOut = path.join(target, 'snippets', repo.repo);
@@ -64,43 +82,18 @@ async function main(argv: string[]): Promise<void> {
   fs.writeFileSync(path.join(snippetsOut, 'diagram.jsonl'), jsonl(built.diagram));
   fs.writeFileSync(path.join(snippetsOut, 'code.jsonl'), jsonl(built.code));
   fs.writeFileSync(path.join(snippetsOut, 'model.jsonl'), jsonl(built.model));
-  const links = Object.fromEntries([...pageLinks(repo, 'codex')].sort(([a], [b]) => (a < b ? -1 : 1)));
+  const links = Object.fromEntries([...pageLinks(repo, 'docs')].sort(([a], [b]) => (a < b ? -1 : 1)));
   fs.writeFileSync(path.join(snippetsOut, 'pages.json'), `${JSON.stringify(links, null, 2)}\n`);
   const commit = git(repo.root, 'rev-parse', 'HEAD');
   fs.writeFileSync(path.join(snippetsOut, 'manifest.json'), `${JSON.stringify({ repo: repo.repo, github: repo.manifest.github, commit }, null, 2)}\n`);
 
-  // content/: each directory that holds split pages, replaced in full.
-  const pagesDir = path.join(repo.root, site.pages);
-  const pages = pageFiles(pagesDir);
-  const dirs = [...new Set(pages.map((p) => path.dirname(p)))].sort();
-  for (const dir of dirs) {
-    if (!(site.owns ?? []).some((own) => dir === own || dir.startsWith(`${own}/`))) throw new Error(`${dir} is not under a directory the manifest owns in codex`);
-    fs.rmSync(path.join(target, 'content', dir), { recursive: true, force: true });
-  }
-  let undated = 0;
-  for (const rel of pages) {
-    const file = path.join(pagesDir, rel);
-    const text = fs.readFileSync(file, 'utf-8');
-    const sources = [file, ...snippetImports(text, repo.repo).flatMap((i) => snippetFile(repo, i.id, '.mdx') ?? [])];
-    let date = lastCommitDate(repo.root, sources);
-    if (!date) {
-      undated++;
-      date = new Date().toISOString().slice(0, 10);
-    }
-    const out = path.join(target, 'content', rel);
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, withLastUpdated(text, date));
-  }
-  for (const dir of dirs) {
-    const meta = path.join(pagesDir, dir, '_meta.json');
-    if (fs.existsSync(meta)) {
-      fs.writeFileSync(path.join(target, 'content', dir, '_meta.js'), `export default ${fs.readFileSync(meta, 'utf-8').trim()};\n`);
-    }
-  }
+  // openspec/<repo>/specs/: replaced in full.
+  const specsOut = path.join(target, 'openspec', repo.repo, 'specs');
+  fs.rmSync(specsOut, { recursive: true, force: true });
+  const specs = copySpecs(specsIn, specsOut, specNames);
 
-  console.log(`snippets/${repo.repo}/: ${built.prose.length} prose, ${built.requirement.length} requirement, ${built.diagram.length} diagram, ${built.code.length} code, ${built.model.length} model records; commit ${commit.slice(0, 10)}`);
-  console.log(`content/: ${pages.length} pages in ${dirs.length} directories, replaced: ${dirs.join(', ')}`);
-  if (undated) console.log(`${undated} pages have uncommitted files; their lastUpdated is today`);
+  console.log(`snippets/${repo.repo}/: ${built.prose.length} prose, ${built.requirement.length} requirement, ${built.diagram.length} diagram, ${built.code.length} code, ${built.model.length} model records, ${Object.keys(links).length} page links; commit ${commit.slice(0, 10)}`);
+  console.log(`openspec/${repo.repo}/specs/: ${specs.length} specifications`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

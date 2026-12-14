@@ -34,7 +34,7 @@ fn peer_from_hop(hop: HopConfig) -> PeerConfig {
     PeerConfig {
         gateway_public_key: hop.wg_config.public_key,
         client_private_key: hop.client_private_key,
-        preshared_key: hop.wg_config.psk.as_ref().map(|p| *p.as_bytes()),
+        preshared_key: Some(*hop.wg_config.psk.as_bytes()),
         endpoint: hop.wg_config.endpoint,
         assigned_ipv4: hop.wg_config.private_ipv4,
         assigned_ipv6: Some(hop.wg_config.private_ipv6),

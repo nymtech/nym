@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "name": "nym-ts-retrieval",
+  "store": {
+    "repo": "nym-ts",
+    "github": "nymtech/nym",
+    "tracks": {
+      "branch": "develop"
+    },
+    "roots": [
+      "sdk/typescript/packages",
+      "sdk/typescript/examples",
+      "wasm/smolmix"
+    ]
+  },
+  "probes": [
+    {
+      "group": "Code search",
+      "label": "nym-ts code links point at develop",
+      "tool": "search_code",
+      "args": {
+        "query": "createMixFetch mixFetch",
+        "topK": 3
+      },
+      "match": "github\\.com/nymtech/nym/blob/develop/sdk/typescript/"
+    },
+    {
+      "group": "Index coverage",
+      "label": "sdk/typescript/packages: the mix-fetch and mix-tunnel packages",
+      "tool": "search_code",
+      "args": {
+        "query": "createMixFetch createTunnel getMixTunnel",
+        "topK": 8
+      },
+      "path": {
+        "repo": "nymtech/nym",
+        "path": "sdk/typescript/packages"
+      }
+    },
+    {
+      "group": "Index coverage",
+      "label": "sdk/typescript/examples: the browser examples",
+      "tool": "search_code",
+      "args": {
+        "query": "createChatEntry appendOutput createISOTimeStamp",
+        "topK": 8
+      },
+      "path": {
+        "repo": "nymtech/nym",
+        "path": "sdk/typescript/examples"
+      }
+    },
+    {
+      "group": "Index coverage",
+      "label": "sdk/typescript/examples: the Node.js examples",
+      "tool": "search_code",
+      "args": {
+        "query": "mixFetch Node.js bypass check net.client.socket diagnostics channel echo IP address",
+        "topK": 8
+      },
+      "path": {
+        "repo": "nymtech/nym",
+        "path": "sdk/typescript/examples/mix-fetch/node"
+      }
+    },
+    {
+      "group": "Index coverage",
+      "label": "wasm/smolmix: the wasm tunnel device",
+      "tool": "search_code",
+      "args": {
+        "query": "WasmDevice parse_outbound_tcp WasmTxToken",
+        "topK": 8
+      },
+      "path": {
+        "repo": "nymtech/nym",
+        "path": "wasm/smolmix"
+      }
+    }
+  ]
+}

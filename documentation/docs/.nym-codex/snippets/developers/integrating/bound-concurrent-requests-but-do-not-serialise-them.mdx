@@ -17,9 +17,9 @@ the bound in both directions: too generous and a stuck request holds the UI, too
 tight and you abandon requests that would have completed.
 
 <Callout type="warning">
-Check what your timeout does. In the browser packages it is a race that bounds
-*your* wait. The underlying request continues inside the worker, and you cannot
-cancel it (see
+Check what your timeout does. In the mix-* packages (browser and Node.js) it is
+a race that bounds *your* wait. The underlying request continues inside the
+tunnel, and you cannot cancel it (see
 [timeouts and cancellation](snippet:nym/developers/mix-fetch/guides/timeouts-and-cancellation)).
 The bound abandons the request rather than cancelling it, so a retry on timeout
 leaves two requests in flight.

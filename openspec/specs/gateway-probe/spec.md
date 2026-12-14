@@ -9,7 +9,7 @@
 
 ## Requirements
 
-### Requirement: The probe SHALL expose four run modes selected by subcommand
+### Requirement: NYM-REQ-00170 — The probe SHALL expose four run modes selected by subcommand
 
 The CLI MUST provide four subcommands, each mapping to a distinct `Probe` run path:
 
@@ -34,7 +34,7 @@ The global `--config-env-file` option MUST load the network environment; `--no-l
 - **WHEN** the binary is built/run on a non-Unix platform
 - **THEN** it exits with an error rather than attempting to probe
 
-### Requirement: Test-mode gating SHALL control which test phases run
+### Requirement: NYM-REQ-00171 — Test-mode gating SHALL control which test phases run
 
 A `TestMode` (default `Core`) MUST gate execution: mixnet tests run in `Core`/`All`; WireGuard tests run in `Core`/`WgMix`/`WgLp`/`All`; bridge tests run in `BridgesOnly`/`All` (and MUST also require mixnet + credentials so authenticator registration can supply a WG peer for the forward path); LP tests run in `WgLp`/`LpOnly`/`All`; SOCKS5 tests run in `Socks5Only`/`All`. The `mixnet` spelling MUST be accepted as an alias for `core`, and parsing MUST be case-insensitive across accepted spellings (`bridges-only` / `bridgesonly` / `bridges_only` / `bridges` MUST map to `BridgesOnly`).
 
@@ -48,7 +48,7 @@ A `TestMode` (default `Core`) MUST gate execution: mixnet tests run in `Core`/`A
 - **WHEN** the probe runs
 - **THEN** a mixnet client is started so the entry authenticator can register a WG peer before bridge dials run
 
-### Requirement: Test phases SHALL run in a fixed order with the mixnet client disconnected before bridge dials / LP / SOCKS5
+### Requirement: NYM-REQ-00172 — Test phases SHALL run in a fixed order with the mixnet client disconnected before bridge dials / LP / SOCKS5
 
 `do_probe_test` MUST sequence phases as: mixnet ping → WireGuard and/or bridge WG registration (holding the mixnet client) → **disconnect the mixnet client** → bridge transport dials/forward tests → LP registration → SOCKS5. Each phase MUST be gated by its `TestMode` predicate, and a failure in one phase MUST NOT prevent later phases (SOCKS5 errors in particular are logged and non-fatal); WG registration failures that occur after authenticator/IP were present fall back to default WG results, while a missing authenticator or IP MUST leave `wg` unset (`null`). Bridge registration failures MUST still allow per-transport dials and MUST surface the reason in `bridges.error`.
 
@@ -64,7 +64,7 @@ Bridge dials and LP do not reuse the first mixnet client: bridge dials are direc
 - **WHEN** the SOCKS5 phase starts after the mixnet client has been disconnected
 - **THEN** it builds and connects a new ephemeral SOCKS5 client to the same entry gateway rather than failing for want of a client
 
-### Requirement: The probe SHALL acquire or import ecash credentials according to credential mode
+### Requirement: NYM-REQ-00173 — The probe SHALL acquire or import ecash credentials according to credential mode
 
 For the `RunLocal`, `Run` and `RunPorts` subcommands, exactly one credential mode MUST be selected via a required, mutually-exclusive CLI arg group: `--use-mock-ecash` or `--mnemonic`. In mnemonic mode, if the credential store holds fewer than one ticketbook, the probe MUST acquire bandwidth for `V1MixnetEntry`, `V1WireguardEntry`, and `V1WireguardExit`. Mock-ecash mode MUST use a mock bandwidth controller and acquire nothing. `RunAgent` MUST NOT accept that arg group at all: it takes `--ticket-materials` (plus `--ticket-materials-revision`, default 1), decodes them into `AttachedTicketMaterials`, and imports them into an ephemeral client, so an agent run neither needs nor accepts a mnemonic or mock-ecash flag. Bandwidth acquisition MUST retry (up to 50 attempts, 1s backoff) and MUST treat "account sequence mismatch" as retryable.
 
@@ -78,7 +78,7 @@ For the `RunLocal`, `Run` and `RunPorts` subcommands, exactly one credential mod
 - **WHEN** bandwidth acquisition encounters it
 - **THEN** the acquisition retries rather than failing the probe
 
-### Requirement: The probe SHALL resolve target gateways via directory or direct IP query, verifying node signatures
+### Requirement: NYM-REQ-00174 — The probe SHALL resolve target gateways via directory or direct IP query, verifying node signatures
 
 For bonded gateways, `NymApiDirectory` MUST fetch all described nodes v2 from `nym-api`; entry lookups MUST require the node's declared entry role and exit lookups MUST require exit-gateway capability. When constructing a `TestedNodeDetails`, the probe MUST require at least one host IP and, when LP data is present, MUST verify the LP signature against the node identity (bailing on invalid). For unannounced nodes, `query_gateway_by_ip` MUST try multiple URL/port/scheme forms, require health status "up", verify the host-information signature, and require the gateway role to be enabled.
 
@@ -92,7 +92,7 @@ For bonded gateways, `NymApiDirectory` MUST fetch all described nodes v2 from `n
 - **WHEN** the gateway role is not enabled
 - **THEN** the direct query fails rather than returning a usable node
 
-### Requirement: Mixnet ping tests SHALL measure entry connectivity and exit ICMP routing
+### Requirement: NYM-REQ-00175 — Mixnet ping tests SHALL measure entry connectivity and exit ICMP routing
 
 When mixnet tests are enabled, the probe MUST first self-ping through the entry gateway; a self-ping failure MUST map to `fail_to_connect` (when the entry is under test) or `EntryFailure`. If an exit router address exists, the probe MUST send ICMPv4 and ICMPv6 echo requests to both the IPR tun-device addresses and external addresses (e.g. `8.8.8.8`, `2001:4860:4860::8888`), listen for beacon replies, and record which routes succeeded in the `Exit` result.
 
@@ -106,7 +106,7 @@ When mixnet tests are enabled, the probe MUST first self-ping through the entry 
 - **WHEN** ICMP echoes are sent to tun-device and external v4/v6 targets
 - **THEN** the `Exit` result records `can_route_ip_v4`, `can_route_ip_external_v4`, `can_route_ip_v6`, and `can_route_ip_external_v6` from the observed replies
 
-### Requirement: WireGuard tests SHALL register with the authenticator and run tunnel diagnostics via the Go netstack
+### Requirement: NYM-REQ-00176 — WireGuard tests SHALL register with the authenticator and run tunnel diagnostics via the Go netstack
 
 WireGuard testing MUST perform the authenticator registration handshake (supporting authenticator versions V2–V6; V1/UNKNOWN MUST bail), extract the gateway WG public key, assigned private IPs, and WG port, and build a `WgTunnelConfig`. It MUST then run the blocking Go netstack tunnel tests on `spawn_blocking`, recording handshake, metadata query, DNS resolution, ping performance ratios, download metrics, and (in port-check mode) port-check results, for IPv4 and IPv6. `can_register` MUST be determined by the handshake, not the netstack call. In `port_check_only` mode the netstack pass MUST return after IPv4 (skipping IPv6). When the exit node lacks an authenticator address or IP, the probe MUST leave `outcome.wg` unset rather than emitting all-false defaults.
 
@@ -124,7 +124,7 @@ WireGuard testing MUST perform the authenticator registration handshake (support
 - **WHEN** the WireGuard phase runs
 - **THEN** `outcome.wg` is `null` and a warning is logged
 
-### Requirement: Bridge tests SHALL dial each published transport and prove WireGuard through the forwarder when registered
+### Requirement: NYM-REQ-00177 — Bridge tests SHALL dial each published transport and prove WireGuard through the forwarder when registered
 
 When bridge tests are enabled, the probe MUST fetch `/api/v1/bridges/client-params` from the entry node's HTTP contact URLs, parse `PersistedClientConfig`, and produce one `BridgeTransportProbe` per advertised transport (`quic_plain` / `tls_plain` / `ssh_plain`) without aborting the whole node when a single transport fails. For each transport it MUST dial the IPv4 endpoint via `BridgeConn::try_connect` (`can_connect_v4`). When a WG peer was registered against the entry, it MUST launch a `UdpForwarder` initiator and run a slim netstack pass (handshake + IP ping only; no metadata query, no file download — `skip_download` MUST be used rather than a zero download timeout) through that forwarder, recording `can_handshake_v4` and `ping_ips_performance_v4`. Public IPv6 bridge dials MUST NOT be attempted until agents confirm that path is usable. A dial success whose forwarder/netstack path fails MUST keep `can_connect_v4 = true` and set `can_handshake_v4 = false` (with a transport-level `error`), rather than reporting the transport as unreachable. When registration failed, dials MUST still run, `can_handshake_v4` MUST stay `null`, and `bridges.error` MUST carry the registration reason. Bridge results MUST NOT feed the directory visual score.
 
@@ -143,7 +143,7 @@ When bridge tests are enabled, the probe MUST fetch `/api/v1/bridges/client-para
 - **WHEN** the bridge phase runs
 - **THEN** `outcome.bridges` is `null`
 
-### Requirement: LP (Lewes Protocol) registration testing SHALL probe handshake then dVPN registration
+### Requirement: NYM-REQ-00178 — LP (Lewes Protocol) registration testing SHALL probe handshake then dVPN registration
 
 When LP tests are enabled and the node has LP data, the probe MUST build an `LpRegistrationClient`, perform the LP handshake under a 15s timeout (setting `can_connect`/`can_handshake` on success; recording an error and returning early on failure), then attempt `register_dvpn` with `V1WireguardEntry` under a 15s timeout (setting `can_register` on success). When LP tests are enabled but the node has no LP data, the probe MUST emit `LpProbeResults` with all flags false and `error = "no LP data"`.
 
@@ -157,7 +157,7 @@ When LP tests are enabled and the node has LP data, the probe MUST build an `LpR
 - **WHEN** the handshake times out
 - **THEN** the LP result records a handshake-timeout error and dVPN registration is not attempted
 
-### Requirement: SOCKS5 testing SHALL verify HTTPS connectivity through a SOCKS5-over-mixnet proxy
+### Requirement: NYM-REQ-00179 — SOCKS5 testing SHALL verify HTTPS connectivity through a SOCKS5-over-mixnet proxy
 
 SOCKS5 testing MUST build an ephemeral SOCKS5 mixnet client pinned to the entry gateway (with minimum gateway performance 0 and egress epoch role ignored, so the tested gateway is not filtered out of topology), fetch its own topology, and connect. On connect failure it MUST return `error_before_connecting`. On success it MUST run up to `test_count` HTTPS/JSON-RPC (`eth_chainId`) requests with endpoint fallbacks, early-exiting once the unsuccessful count exceeds `failure_count_cutoff`, and aggregate results (including average latency over successes) into `HttpsConnectivityResult`.
 
@@ -171,7 +171,7 @@ SOCKS5 testing MUST build an ephemeral SOCKS5 mixnet client pinned to the entry 
 - **WHEN** the probe issues its HTTPS test iterations
 - **THEN** it records success, an HTTP status code, and average latency, falling back across endpoints on failure
 
-### Requirement: The ports-check flow SHALL select a reachable target, register with retries, and report per-port reachability
+### Requirement: NYM-REQ-00180 — The ports-check flow SHALL select a reachable target, register with retries, and report per-port reachability
 
 The ports-check run MUST reject exit nodes that lack an authenticator address or IP ("not a functional exit") and MUST reject a request for zero ports. When multiple comma-separated targets are given it MUST select the first reachable on TCP 80 or 443 (2s timeout), else fall back to the first. It MUST warm up routes, then attempt authenticator registration up to 3 times (5s between attempts, fetching a fresh `V1WireguardExit` ticket each attempt), and run an IPv4-only netstack port scan. The output MUST be a `PortCheckResult` with a deterministic `BTreeMap` of port→open, `can_register`, the selected target, and an optional error.
 
@@ -185,7 +185,7 @@ The ports-check run MUST reject exit nodes that lack an authenticator address or
 - **WHEN** the ports-check attempts registration
 - **THEN** it retries up to 3 times with a fresh wireguard-exit ticket per attempt before giving up
 
-### Requirement: The probe SHALL emit structured, serializable result types
+### Requirement: NYM-REQ-00181 — The probe SHALL emit structured, serializable result types
 
 The probe MUST output one of two shapes: a `ProbeResult { node, used_entry, outcome }` where `outcome: ProbeOutcome { as_entry, as_exit, socks5, wg, lp, bridges }` (`bridges` MAY be `null` when the node published none or bridge tests were not run), or a `PortCheckResult { gateway, can_register, port_check_target, ports (BTreeMap), error? }`. Result types MUST derive OpenAPI schemas when the `utoipa` feature is enabled so downstream services can consume them. Port maps MUST use `BTreeMap` for deterministic ordering (so signed submissions are stable).
 

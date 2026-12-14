@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change verifiable-node-geolocation. Update Purpose after archive.
 ## Requirements
-### Requirement: The contract SHALL key entries by subject class, subject id and a single source discriminant
+### Requirement: NYM-REQ-00301 — The contract SHALL key entries by subject class, subject id and a single source discriminant
 
 Entries MUST be keyed `(subject_class, subject_id, source)` in a single store.
 
@@ -39,7 +39,7 @@ Entries MUST be keyed `(subject_class, subject_id, source)` in a single store.
 - **WHEN** an entry is submitted whose subject id is not the fixed width its class requires
 - **THEN** it is rejected, since a varying width would make the key's length prefix vary and entries would stop ordering by id content
 
-### Requirement: Every state mutation SHALL be routed through a single digest-maintaining wrapper
+### Requirement: NYM-REQ-00302 — Every state mutation SHALL be routed through a single digest-maintaining wrapper
 
 The contract MUST maintain an `nym-lthash` accumulator over all digest-committed entries. No handler may write to a store directly; every insert, update and delete MUST go through the one wrapper that also folds the digest.
 
@@ -55,7 +55,7 @@ The wrapper MUST apply: insert folds `add(leaf)`; delete folds `remove(leaf)` co
 - **WHEN** an entry is added and then deleted
 - **THEN** the digest returns to D
 
-### Requirement: The canonical leaf encoding SHALL be domain-separated, length-prefixed and key-committing
+### Requirement: NYM-REQ-00303 — The canonical leaf encoding SHALL be domain-separated, length-prefixed and key-committing
 
 Each digest-committed record MUST fold exactly one leaf. The leaf MUST begin with a byte tag identifying the entry class, MUST commit the full key (subject class, subject id, source) as well as the value, and MUST length-prefix every variable-width field. Fixed-width integers MUST use a fixed, documented endianness.
 
@@ -75,7 +75,7 @@ Separation is required only within this contract's own accumulator, which is the
 - **GIVEN** a measurement entry and a whitelist entry carrying identical payload bytes
 - **THEN** their leaves differ because of the leading class tag
 
-### Requirement: The measurement timestamp SHALL be committed to the digest
+### Requirement: NYM-REQ-00304 — The measurement timestamp SHALL be committed to the digest
 
 Each entry MUST record `checked_at`, sourced from block time, and `checked_at` MUST be part of the leaf. Re-submitting an unchanged location MUST therefore change the digest, so a client that verifies the digest also verifies freshness.
 
@@ -84,7 +84,7 @@ Each entry MUST record `checked_at`, sourced from block time, and `checked_at` M
 - **WHEN** the same agent resubmits `DE` at a later height
 - **THEN** `checked_at` advances and the global digest changes
 
-### Requirement: The full accumulator SHALL be readable at a fixed raw storage key
+### Requirement: NYM-REQ-00305 — The full accumulator SHALL be readable at a fixed raw storage key
 
 The contract MUST persist the complete `nym-lthash` accumulator, `DIGEST_LEN` bytes (2048 at `ELEMENTS = 1024`), as a single raw value at a fixed, never-changing storage key. That raw value is what a client obtains an ICS23 proof for, since CosmWasm smart queries carry no proof.
 
@@ -104,7 +104,7 @@ This layout MUST match the directory contract's, whose client-side digest fetch 
 - **WHEN** the digest smart query and the raw read are performed at the same height
 - **THEN** the smart query's 32 bytes equal the BLAKE3 collapse of the accumulator returned by the raw read
 
-### Requirement: The contract SHALL expose paginated enumeration of every digest-committed entry
+### Requirement: NYM-REQ-00306 — The contract SHALL expose paginated enumeration of every digest-committed entry
 
 A client MUST be able to pull the complete committed set through a paged query and recompute the accumulator locally. Enumeration MUST cover every entry class that is folded into the digest, including the agent whitelist. Entries MUST sit at deterministic raw storage keys so per-entry ICS23 proofs are also possible without pulling the whole set.
 
@@ -117,7 +117,7 @@ A client MUST be able to pull the complete committed set through a paged query a
 - **WHEN** a client pages with the returned cursor until the cursor is absent
 - **THEN** every entry is returned exactly once
 
-### Requirement: Writes SHALL be batched with one accumulator load and save per transaction
+### Requirement: NYM-REQ-00307 — Writes SHALL be batched with one accumulator load and save per transaction
 
 The contract MUST accept a batch of entries in one execute message. It MUST load the accumulator once and save it once per transaction, while performing a per-entry read-modify-write so each update subtracts the exact leaf it replaces, including when the same key appears more than once in a batch.
 
@@ -145,7 +145,7 @@ A measurement batch MAY carry the same key more than once, resolving to the last
 - **WHEN** a batch larger than `MAX_BATCH_SIZE` is submitted
 - **THEN** the contract rejects it
 
-### Requirement: The agent whitelist SHALL be admin-managed, permission-scoped and digest-committed
+### Requirement: NYM-REQ-00308 — The agent whitelist SHALL be admin-managed, permission-scoped and digest-committed
 
 The contract MUST hold a whitelist mapping an agent address to its permissions, with `can_measure` and `can_relay_self_declared` as independent flags. Only the admin may add, modify or remove whitelist entries.
 
@@ -166,7 +166,7 @@ An agent without `can_measure` MUST NOT write measurement entries. An agent with
 - **GIVEN** a client that has pulled the full enumeration and verified the digest
 - **THEN** the whitelist it obtained is covered by that verification, and an added or altered whitelist entry would break the recompute
 
-### Requirement: Authorisation SHALL be evaluated at read time, and removing an agent SHALL immediately invalidate its entries for verifiers
+### Requirement: NYM-REQ-00309 — Authorisation SHALL be evaluated at read time, and removing an agent SHALL immediately invalidate its entries for verifiers
 
 Removing an agent from the whitelist MUST NOT delete its entries, but a conforming client MUST treat entries whose writer is not currently whitelisted as unauthorised. This makes compromise recovery immediate and requires no enumeration by agent.
 
@@ -199,7 +199,7 @@ Explicit removal MUST NOT be able to name a whitelist entry, which is removable 
 - **WHEN** any address other than the admin invokes removal, including the agent that wrote the entry
 - **THEN** it is rejected and the entry is unchanged
 
-### Requirement: Relayed self-declarations SHALL be node-signed with a strictly monotonic declared_at
+### Requirement: NYM-REQ-00310 — Relayed self-declarations SHALL be node-signed with a strictly monotonic declared_at
 
 A self-declaration entry MUST carry the subject node's ed25519 signature over a domain-separated payload binding the node id, the payload version, the payload bytes and a node-supplied `declared_at`. The contract MUST verify that signature against the node's identity key as resolved from the mixnet contract, and MUST derive the signed bytes from the payload it is about to store rather than from any re-encoding of it.
 
@@ -247,7 +247,7 @@ The entry MUST record both `declared_at` (when the node signed) and the relay's 
 - **WHEN** it is submitted
 - **THEN** the whole batch is rejected whichever order the two appear in, so the relayer cannot use ordering to install the older artifact
 
-### Requirement: The contract SHALL treat the location payload as opaque versioned bytes
+### Requirement: NYM-REQ-00311 — The contract SHALL treat the location payload as opaque versioned bytes
 
 The stored payload MUST be `{ version: u8, content }` where `content` is raw bytes. The contract MUST NOT parse, validate, normalise or re-serialise `content`, and MUST store and return exactly the bytes it was given.
 
@@ -290,7 +290,7 @@ No component anywhere on the path from the node to a verifier may parse and re-e
 - **WHEN** it is parsed and re-serialised before being stored
 - **THEN** the resulting bytes may differ from the signed original and the signature fails to verify, which is why the relay path stores bytes verbatim
 
-### Requirement: Every source SHALL carry the same uniform Location payload type
+### Requirement: NYM-REQ-00312 — Every source SHALL carry the same uniform Location payload type
 
 Every entry, whether measured, self-declared or admin-overridden, MUST carry the same `Location` payload type. Because the contract stores payloads opaquely, this uniformity is a property of the shared types crate and of producers rather than something the contract enforces.
 
@@ -336,7 +336,7 @@ The ASN record's `route` is the sole permitted exception, and is not a subject a
 - **GIVEN** any stored entry
 - **THEN** it contains no IP address field and no value from which an IP address can be recovered
 
-### Requirement: Payload evolution SHALL NOT require a contract migration
+### Requirement: NYM-REQ-00313 — Payload evolution SHALL NOT require a contract migration
 
 Because the digest leaf commits the stored payload bytes and a verifier recomputes without parsing them, changing the `Location` encoding MUST be a payload version bump rather than a contract migration. Entries written under an earlier version MUST remain valid, MUST continue to verify against the digest, and MUST be distinguishable by their `version` byte.
 
@@ -345,7 +345,7 @@ Because the digest leaf commits the stored payload bytes and a verifier recomput
 - **WHEN** a client pages the full enumeration and folds every leaf
 - **THEN** the recomputed digest matches the on-chain digest, with no payload parsing required
 
-### Requirement: Node subjects SHALL be cleaned up when the node unbonds
+### Requirement: NYM-REQ-00314 — Node subjects SHALL be cleaned up when the node unbonds
 
 The contract MUST accept an unbond callback from the configured mixnet contract and delete every entry whose subject is that `NymNode` id, across every source, folding each removal into the digest. The sender MUST be the configured mixnet contract. Subjects of other classes MUST be unaffected and remain admin-managed.
 
@@ -358,7 +358,7 @@ The contract MUST accept an unbond callback from the configured mixnet contract 
 - **WHEN** any other address invokes the unbond callback
 - **THEN** it is rejected
 
-### Requirement: Only the admin SHALL write override entries
+### Requirement: NYM-REQ-00315 — Only the admin SHALL write override entries
 
 Override entries MUST be writable and removable by the contract admin alone, MUST use the `Override` source, and MUST be digest-committed like any other entry. Setting and removing are separate admin operations, so an override can be retracted without waiting for the subject to be re-measured. The contract MUST NOT itself apply any precedence between an override and other sources; resolution is a client concern.
 

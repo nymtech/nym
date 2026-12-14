@@ -4,7 +4,7 @@
 The network-monitor orchestrator's submission of each epoch's measurements to the performance contract: when it is switched on and the startup check that the account may submit, which epoch is submitted and in which materialisation pass, what a node's submission carries, the per-test-kind coverage guard that turns a fault on the measuring side into missing data rather than zeros, the ascending chunked submission resumed from the contract's own cursor, and the signals that make an incomplete epoch or a guard trip visible.
 
 ## Requirements
-### Requirement: Submission is on exactly when enabled in the configuration, and gated on authorisation at startup
+### Requirement: NYM-REQ-00233 — Submission is on exactly when enabled in the configuration, and gated on authorisation at startup
 
 The orchestrator SHALL submit to the performance contract exactly when its configuration enables submission, which is off by default. With submission off it MUST run as it does without this capability and submit nothing. With submission on, startup MUST verify, directly after the network-monitors contract authorisation check, that the orchestrator's account is an authorised network monitor in the performance contract (its `NetworkMonitor` query returns an entry for the account), retrying with the same attempt budget and delay as that check, and MUST abort before any task starts once the budget is exhausted.
 
@@ -22,7 +22,7 @@ Submitting is an operator's decision, taken once the orchestrator's account is a
 - **WHEN** the contract lists the orchestrator's account as a network monitor on a retry within the budget
 - **THEN** startup continues
 
-### Requirement: Only the epoch in progress is submitted, in the pass that materialised it
+### Requirement: NYM-REQ-00234 — Only the epoch in progress is submitted, in the pass that materialised it
 
 The orchestrator SHALL submit only for the epoch in progress, as the last step of the materialisation pass. The epoch MUST be the one named by the interval reading that pass materialised against, and the submission MUST run only when that pass materialised both the aggregates and the config scores without error. An epoch being backfilled MUST NOT be submitted. Before submitting, the pass SHALL read the mixnet's epoch status and MUST NOT submit once the epoch's transition has begun; a pass that skips its submission for that reason has not failed, and a pass that cannot read the status has failed.
 
@@ -44,7 +44,7 @@ The contract accepts measurements only for the current epoch, and seals it once 
 - **WHEN** a pass reads the epoch in progress while its transition has already begun, with part of its submission still unsent
 - **THEN** the pass sends nothing, reports no failure, and the epoch stays visible as incomplete
 
-### Requirement: A node is submitted with measured values only, with a config score and at least one of liveness or stress
+### Requirement: NYM-REQ-00235 — A node is submitted with measured values only, with a config score and at least one of liveness or stress
 
 Each submitted node SHALL carry only the figures the orchestrator materialised for that epoch: its config score, its liveness (the liveness test kinds the coverage guard kept, combined as served, then multiplied by the node's five-hop liveness, which `network-monitor-five-hop-liveness` defines and which is 1 for a node the route test has never measured), and its stress (the stress test kinds the coverage guard kept, combined the same way), each converted to a percent. A figure the orchestrator does not hold MUST be omitted, never submitted as zero. A node SHALL be submitted only with a config score and at least one of liveness or stress.
 
@@ -78,7 +78,7 @@ An aggregate exists only where runs exist, and a run that failed already scores 
 - **WHEN** a gateway-only node has a config score, a gateway-liveness aggregate and a gateway-stress aggregate, and the guard kept both test kinds
 - **THEN** it is submitted with liveness, stress and config, its stress being its gateway-stress aggregate
 
-### Requirement: A test kind without enough reachable coverage is omitted for every node
+### Requirement: NYM-REQ-00236 — A test kind without enough reachable coverage is omitted for every node
 
 For each test kind (mixnode liveness, gateway liveness, mixnode stress, gateway stress), the orchestrator SHALL compute coverage as the share of eligible nodes with a reachable aggregate of that test kind for the epoch. A node is eligible when it is described and declares the role the scheduler assigns that test kind to (mixnode liveness and mixnode stress: mixnode; gateway liveness and gateway stress: gateway). An aggregate is reachable when it scores above zero. A test kind whose coverage is below the configured threshold, 0.5 by default, MUST be omitted from every node's submission for the epoch, before the liveness test kinds are combined and before the stress test kinds are. The rule on what a node carries then applies to the remaining values, so when every test kind is omitted nothing is submitted for the epoch. A threshold outside `[0, 1]` MUST be rejected at startup.
 
@@ -124,7 +124,7 @@ A fault on the measuring side records failures, which score zero and look like a
 - **WHEN** gateway stress was enabled so recently that fewer than half the gateways have a gateway-stress aggregate above zero
 - **THEN** gateway stress is omitted for that epoch and gateways are submitted as they were before it was enabled
 
-### Requirement: Nodes are submitted in ascending order, in chunks, resuming from the contract's cursor
+### Requirement: NYM-REQ-00237 — Nodes are submitted in ascending order, in chunks, resuming from the contract's cursor
 
 The orchestrator SHALL submit an epoch's nodes in ascending node-id order through `BatchSubmit` transactions of at most the configured batch size, 200 nodes by default, one after another. Before submitting it SHALL read its own submission cursor from the contract. When the cursor is at the epoch being submitted, only nodes above the cursor's node SHALL be submitted. A cursor at an earlier epoch leaves every node to submit. A cursor at a later epoch, or no entry for the account, MUST fail the submission. A chunk that fails MUST end the submission without attempting the chunks after it, leaving them to the next pass, which resumes from the cursor again. When no node is left above the cursor, nothing SHALL be sent.
 
@@ -150,7 +150,7 @@ The contract accepts a strictly ascending `(epoch, node)` stream per monitor and
 - **WHEN** the cursor names a later epoch than the one being submitted
 - **THEN** nothing is sent and the submission fails, to be retried with a new reading
 
-### Requirement: An incomplete epoch and a guard trip are visible, and a missing node's reason is logged
+### Requirement: NYM-REQ-00238 — An incomplete epoch and a guard trip are visible, and a missing node's reason is logged
 
 The orchestrator SHALL expose, while submission is on, the newest epoch with nothing left to send, so that an epoch left incomplete is visible as that figure no longer advancing, and SHALL expose, per test kind, whether the coverage guard omitted it for that epoch. A node that fails to be described SHALL be logged at `info` with its node id and the step that failed.
 

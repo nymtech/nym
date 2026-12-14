@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change ecash-contract-spec. Update Purpose after archive.
 ## Requirements
-### Requirement: Contract instantiation persists the runtime config, multisig and admin addresses, and the ticketbook-size invariant
+### Requirement: NYM-REQ-00141 — Contract instantiation persists the runtime config, multisig and admin addresses, and the ticketbook-size invariant
 
 The contract SHALL be instantiable exactly once via the standard CosmWasm `instantiate` entry point. The instantiation message SHALL carry `holding_account` (a string-form Cosmos SDK address reserved for the future pool-contract transition), `multisig_addr` (the cw3 multisig contract address that gates redemption finalisation), `group_addr` (the cw4 group contract referenced by future blacklist proposals), and `deposit_amount` (the default per-deposit price). The handler MUST:
 
@@ -33,7 +33,7 @@ The instantiation handler SHALL return `Response::default()` (no events, no attr
 - **WHEN** `instantiate` is called with a `multisig_addr` that fails `Addr::validate`
 - **THEN** the call returns an `EcashContractError::Std` wrapping the underlying validation error and no state is persisted
 
-### Requirement: Migration handles version gating, default-price backfill, and whitelist seeding atomically
+### Requirement: NYM-REQ-00142 — Migration handles version gating, default-price backfill, and whitelist seeding atomically
 
 The contract SHALL expose a `migrate` entry point taking `MigrateMsg { initial_whitelist: Vec<WhitelistedDeposit> }`. The handler MUST:
 
@@ -60,7 +60,7 @@ The migration MUST fail atomically if any whitelist entry fails validation — p
 - **WHEN** `migrate` is called against an on-chain `cw2` version strictly greater than `CARGO_PKG_VERSION`
 - **THEN** the call returns an error and storage is unchanged
 
-### Requirement: Authorisation — contract admin and multisig pointer
+### Requirement: NYM-REQ-00143 — Authorisation — contract admin and multisig pointer
 
 The contract SHALL maintain two `cw_controllers::Admin` slots at storage keys `"contract_admin"` and `"multisig"`. Only the first carries admin semantics in the operational sense; the second is a stored cw3 contract pointer that uses the same wrapper purely as a generic address-equality helper.
 
@@ -77,7 +77,7 @@ The wrapper's full admin-transfer machinery is reachable in code on both slots b
 - **WHEN** `RedeemTickets { n, gw }` is sent by an address other than the configured `multisig`
 - **THEN** the call returns `EcashContractError::Admin` wrapping `AdminError::NotAdmin` and `PoolCounters::tickets_requested_and_not_redeemed` is unchanged
 
-### Requirement: `DepositTicketBookFunds` classifies the sent amount and updates the correct statistics bucket
+### Requirement: NYM-REQ-00144 — `DepositTicketBookFunds` classifies the sent amount and updates the correct statistics bucket
 
 `ExecuteMsg::DepositTicketBookFunds { identity_key }` SHALL accept exactly one coin in the configured denom (validated via `cw_utils::must_pay`) and classify the sender at deposit time:
 
@@ -118,7 +118,7 @@ The handler MUST NOT verify that the sender controls the private key matching th
 - **WHEN** `DepositTicketBookFunds` is sent with no attached coins, with multiple denom coins, or with a single coin in a denom different from `Config::deposit_amount.denom`
 - **THEN** the call returns `EcashContractError::InvalidDeposit(PaymentError::NoFunds)`, `EcashContractError::InvalidDeposit(PaymentError::MultipleDenoms)`, or `EcashContractError::InvalidDeposit(PaymentError::MissingDenom(<expected-denom>))` respectively, before any classification, counter, or storage write
 
-### Requirement: Deposit identity-key payload is opaque to the contract; ownership is enforced off-chain
+### Requirement: NYM-REQ-00145 — Deposit identity-key payload is opaque to the contract; ownership is enforced off-chain
 
 The contract SHALL accept `identity_key: String` as an opaque payload at deposit submission time. The handler MUST NOT verify control of the corresponding ed25519 private key. The handler MUST persist the payload such that it round-trips losslessly through `Deposit::to_bytes` → 32-byte raw storage → `Deposit::try_from_bytes` → bs58 string; any payload that fails to decode to exactly 32 bytes via `bs58::decode` MUST surface as `EcashContractError::MalformedEd25519Identity` (raised by `Deposit::to_bytes` during the `save_deposit` flow). The proof-of-control check is performed off-chain by nym-api signers when honouring `post_blind_sign`.
 
@@ -130,7 +130,7 @@ The contract SHALL accept `identity_key: String` as an opaque payload at deposit
 - **WHEN** `DepositTicketBookFunds { identity_key: "not-a-valid-bs58-key" }` is submitted with the correct funds
 - **THEN** the call returns `EcashContractError::MalformedEd25519Identity` and no deposit is persisted, no counters are incremented
 
-### Requirement: Deposit ids are sequential `u32` starting at 0, never recycled
+### Requirement: NYM-REQ-00146 — Deposit ids are sequential `u32` starting at 0, never recycled
 
 The contract SHALL maintain a single `Item<u32>` counter at the storage key `"deposit_ids"`. The counter SHALL be unset on a freshly instantiated contract and treated as zero. Each successful `DepositTicketBookFunds` invocation SHALL:
 
@@ -148,7 +148,7 @@ The contract SHALL maintain a single `Item<u32>` counter at the storage key `"de
 - **WHEN** three deposits are processed in sequence
 - **THEN** they receive ids `0`, `1`, `2` and the counter becomes `3`
 
-### Requirement: Deposit statistics invariant — default count plus per-account custom counts equals total
+### Requirement: NYM-REQ-00147 — Deposit statistics invariant — default count plus per-account custom counts equals total
 
 The contract SHALL maintain the invariant `DepositStatsStorage::get_total_deposits_made_with_default_price(storage) + sum(deposits_with_custom_price[a] for a in addrs) == DepositStorage::total_deposits_made(storage)` at all times after instantiation. This invariant MUST hold across every successful and failed transaction (a failed deposit MUST NOT touch any counter). The `#[cfg(test)] assert_counts_consistent` helper in `DepositStatsStorage` SHALL exist solely to validate this invariant in tests and is part of the maintenance contract for any code that writes to the `"deposit"` namespace.
 
@@ -160,7 +160,7 @@ The contract SHALL maintain the invariant `DepositStatsStorage::get_total_deposi
 - **WHEN** `DepositTicketBookFunds` is rejected with `WrongAmount`
 - **THEN** none of `deposit_ids`, `deposits_with_default_price`, `deposits_with_custom_price` change
 
-### Requirement: `UpdateDefaultDepositValue` is admin-gated and refuses values below the ticketbook size
+### Requirement: NYM-REQ-00148 — `UpdateDefaultDepositValue` is admin-gated and refuses values below the ticketbook size
 
 `ExecuteMsg::UpdateDefaultDepositValue { new_deposit: Coin }` SHALL be callable only by the contract admin (`contract_admin.assert_admin`). The handler MUST consult the on-chain `Invariants::ticket_book_size` via `get_ticketbook_size`; if the snapshotted value differs from the current crate `TICKETBOOK_SIZE`, the call MUST fail with `TicketBookSizeChanged { at_init, current }` *before* any further work. If `new_deposit.amount < TICKETBOOK_SIZE`, the call MUST fail with `DepositBelowTicketBookSize { amount, ticket_book_size }`. On success the handler SHALL overwrite `Config::deposit_amount` with `new_deposit` and emit a `wasm` event attribute `updated_deposit` carrying the new value as its `Coin::to_string()` form.
 
@@ -178,7 +178,7 @@ Note: the handler does *not* validate that `new_deposit.denom` matches the exist
 - **WHEN** the admin sends `UpdateDefaultDepositValue { new_deposit }` with `new_deposit.amount < TICKETBOOK_SIZE`
 - **THEN** the call returns `DepositBelowTicketBookSize { amount: new_deposit.amount, ticket_book_size: TICKETBOOK_SIZE }`
 
-### Requirement: `SetReducedDepositPrice` is admin-gated with denom, strict-less-than, and ticketbook-size validation
+### Requirement: NYM-REQ-00149 — `SetReducedDepositPrice` is admin-gated with denom, strict-less-than, and ticketbook-size validation
 
 `ExecuteMsg::SetReducedDepositPrice { address, deposit }` SHALL be callable only by the contract admin. The handler MUST validate `address` via `addr_validate`, then call `add_reduced_deposit_address`, which MUST:
 
@@ -205,7 +205,7 @@ On success the handler SHALL emit `wasm` attributes `action = "set_reduced_depos
 - **WHEN** the admin sends `SetReducedDepositPrice` with a denom different from `Config::deposit_amount.denom`
 - **THEN** the call returns `InvalidReducedDepositDenom { expected, got }`
 
-### Requirement: `RemoveReducedDepositPrice` is admin-gated and requires an existing entry
+### Requirement: NYM-REQ-00150 — `RemoveReducedDepositPrice` is admin-gated and requires an existing entry
 
 `ExecuteMsg::RemoveReducedDepositPrice { address }` SHALL be callable only by the contract admin. The handler MUST validate `address`, then check `reduced_deposits.has(storage, address)`; if no entry exists, the call MUST fail with `NoReducedDepositPrice { address }`. On success the entry is removed from `reduced_deposits` and the response carries `wasm` attributes `action = "remove_reduced_deposit_price"` and `address`.
 
@@ -219,7 +219,7 @@ Removal does not retroactively affect historical statistics for the removed addr
 - **WHEN** the admin sends `RemoveReducedDepositPrice` for an address with no reduced entry
 - **THEN** the call returns `NoReducedDepositPrice { address }`
 
-### Requirement: `UpdateAdmin` requires the current admin and validates the new address
+### Requirement: NYM-REQ-00151 — `UpdateAdmin` requires the current admin and validates the new address
 
 `ExecuteMsg::UpdateAdmin { admin }` SHALL be callable only by the current `contract_admin`. The handler MUST `addr_validate` the supplied string, then call `cw_controllers::Admin::execute_update_admin(deps, info, Some(new_admin))`. The cw_controllers handshake performs the sender-equality check internally. On success the new address replaces the current `contract_admin` slot, and the response carries the cw_controllers-standard attributes (`action = "update_admin"`, `admin = <new>`, `sender = <old>`).
 
@@ -237,7 +237,7 @@ The handler always passes `Some(new_admin)` — admin renunciation (passing `Non
 - **WHEN** the current admin sends `UpdateAdmin { admin: "not-bech32" }`
 - **THEN** the call returns an `EcashContractError::Std` wrapping the underlying `addr_validate` failure
 
-### Requirement: `RequestRedemption` validates the commitment and dispatches a multisig propose SubMsg
+### Requirement: NYM-REQ-00152 — `RequestRedemption` validates the commitment and dispatches a multisig propose SubMsg
 
 `ExecuteMsg::RequestRedemption { commitment_bs58, number_of_tickets }` SHALL be callable by any address. The handler MUST:
 
@@ -260,7 +260,7 @@ The handler does NOT itself transfer funds, mark tickets as redeemed, or modify 
 - **WHEN** `RequestRedemption` is sent with a `commitment_bs58` whose decoded bytes have length != 32
 - **THEN** the call returns `MalformedRedemptionCommitment`
 
-### Requirement: The redemption-proposal reply handler captures the multisig proposal id and surfaces it as response data
+### Requirement: NYM-REQ-00153 — The redemption-proposal reply handler captures the multisig proposal id and surfaces it as response data
 
 The contract SHALL register a single `reply` entry point that dispatches by `Reply::id`. For `REDEMPTION_PROPOSAL_REPLY_ID`, the handler MUST call `Reply::multisig_proposal_id()`, which extracts the `proposal_id` attribute (`PROPOSAL_ID_ATTRIBUTE_NAME = "proposal_id"`) from the `wasm` event of the embedded multisig result. On success the handler MUST return `Response::new().set_data(proposal_id.to_be_bytes())` so callers can recover the multisig-issued id from the transaction result. On failure of the embedded SubMsg, the handler MUST return `EcashContractError::Std(StdError::generic_err(reply_err))`. If the `proposal_id` attribute is missing or malformed, the handler MUST return `MissingProposalId` or `MalformedProposalId` respectively.
 
@@ -280,7 +280,7 @@ The contract SHALL register a single `reply` entry point that dispatches by `Rep
 - **WHEN** the reply entry point is invoked with `Reply::id` not equal to `REDEMPTION_PROPOSAL_REPLY_ID` or `BLACKLIST_PROPOSAL_REPLY_ID`
 - **THEN** the handler returns `InvalidReplyId { id }`
 
-### Requirement: Legacy `RedeemTickets` is multisig-gated, bumps the unredeemed-tickets counter, and emits a single event
+### Requirement: NYM-REQ-00154 — Legacy `RedeemTickets` is multisig-gated, bumps the unredeemed-tickets counter, and emits a single event
 
 `ExecuteMsg::RedeemTickets { n, gw }` is **dead code retained on the public surface for backwards compatibility only**. It SHALL be callable **only** by the configured `multisig` address (`multisig.assert_admin`). The handler MUST:
 
@@ -298,7 +298,7 @@ The handler does not move funds. No known active consumer depends on the counter
 - **WHEN** an address other than the configured multisig sends `RedeemTickets`
 - **THEN** the call returns `EcashContractError::Admin` and the counter is unchanged
 
-### Requirement: Stubbed blacklist execute handlers always return `UnimplementedBlacklisting`
+### Requirement: NYM-REQ-00155 — Stubbed blacklist execute handlers always return `UnimplementedBlacklisting`
 
 `ExecuteMsg::ProposeToBlacklist { public_key }` and `ExecuteMsg::AddToBlacklist { public_key }` SHALL be present in the public schema but SHALL always return `EcashContractError::UnimplementedBlacklisting`. The handlers MUST NOT touch storage, dispatch SubMsgs, or emit events.
 
@@ -312,7 +312,7 @@ The blacklist storage map (`blacklist: Map<BlacklistKey, Blacklisting>` at stora
 - **WHEN** any sender sends `AddToBlacklist { public_key }`
 - **THEN** the call returns `EcashContractError::UnimplementedBlacklisting` and the `blacklist` storage is unchanged
 
-### Requirement: The ticketbook-size invariant tripwire catches uncoordinated network-defaults bumps
+### Requirement: NYM-REQ-00156 — The ticketbook-size invariant tripwire catches uncoordinated network-defaults bumps
 
 The contract SHALL persist `Item<Invariants> { ticket_book_size }` at storage key `"expected_invariants"` on instantiation, snapshotting `nym_network_defaults::TICKETBOOK_SIZE`. Every priced operation that consults the ticketbook size (currently `UpdateDefaultDepositValue` and `SetReducedDepositPrice` / migration whitelist seeding via `add_reduced_deposit_address`) SHALL call `NymEcashContract::get_ticketbook_size`, which compares the stored value to the crate's current `TICKETBOOK_SIZE`. A mismatch MUST surface as `TicketBookSizeChanged { at_init, current }`, halting the operation before any state mutation.
 
@@ -324,7 +324,7 @@ The contract SHALL persist `Item<Invariants> { ticket_book_size }` at storage ke
 - **WHEN** the snapshotted `Invariants::ticket_book_size` is `T_init` and the contract has been redeployed with a new crate constant `T_current != T_init`, then an admin sends `UpdateDefaultDepositValue` or migration seeds a reduced-deposit entry
 - **THEN** the call returns `TicketBookSizeChanged { at_init: T_init, current: T_current }` before any further work
 
-### Requirement: Default-deposit queries
+### Requirement: NYM-REQ-00157 — Default-deposit queries
 
 The contract SHALL expose two equivalent queries for the default deposit amount, kept aliased for backwards compatibility:
 
@@ -337,7 +337,7 @@ Both queries SHALL succeed unconditionally for any sender (queries are read-only
 - **WHEN** both `GetDefaultDepositAmount {}` and `GetRequiredDepositAmount {}` are queried on the same contract state
 - **THEN** both return the same `Coin`, equal to `Config::deposit_amount`
 
-### Requirement: Reduced-deposit queries
+### Requirement: NYM-REQ-00158 — Reduced-deposit queries
 
 The contract SHALL expose two queries for tier-pricing state:
 
@@ -358,7 +358,7 @@ The contract SHALL expose two queries for tier-pricing state:
 - **WHEN** the contract has entries for `alice` and `bob` and `GetAllWhitelistedAccounts {}` is queried
 - **THEN** the response contains both entries
 
-### Requirement: Deposit-by-id and latest-deposit queries
+### Requirement: NYM-REQ-00159 — Deposit-by-id and latest-deposit queries
 
 The contract SHALL expose:
 
@@ -381,7 +381,7 @@ The contract SHALL expose:
 - **WHEN** two deposits have been processed (ids `0` and `1`) and `GetLatestDeposit {}` is queried
 - **THEN** the response is `LatestDepositResponse { deposit: Some(DepositData { id: 1, deposit: <the deposit persisted at id 1> }) }`
 
-### Requirement: Paginated deposits query
+### Requirement: NYM-REQ-00160 — Paginated deposits query
 
 `QueryMsg::GetDepositsPaged { limit, start_after }` SHALL return at most `limit.unwrap_or(DEPOSITS_PAGE_DEFAULT_LIMIT).min(DEPOSITS_PAGE_MAX_LIMIT)` deposits in ascending id order, starting strictly after `start_after`. The defaults `DEPOSITS_PAGE_DEFAULT_LIMIT = 50` and `DEPOSITS_PAGE_MAX_LIMIT = 100` are part of the public surface and changing them is a behavioural change. The response SHALL be `PagedDepositsResponse { deposits, start_next_after }`, where `start_next_after` is the id of the last entry returned (or `None` if zero entries were returned).
 
@@ -393,7 +393,7 @@ The contract SHALL expose:
 - **WHEN** the previous query returned `start_next_after = Some(99)` and a follow-up sends `GetDepositsPaged { limit: None, start_after: Some(99) }`
 - **THEN** the response starts at id 100
 
-### Requirement: `GetDepositsStatistics` reassembles the global and per-account picture
+### Requirement: NYM-REQ-00161 — `GetDepositsStatistics` reassembles the global and per-account picture
 
 `QueryMsg::GetDepositsStatistics {}` SHALL return `DepositsStatistics` populated from:
 
@@ -411,7 +411,7 @@ The query MUST be a single read pass (no execute-side write) and is callable by 
 - **WHEN** two default-price deposits of value 75 each, and one reduced-price deposit by `alice` of value 10, have been processed; then `GetDepositsStatistics {}` is queried
 - **THEN** the response has `total_deposits_made = 3`, `total_deposits_made_with_default_price = 2`, `total_deposited_with_default_price.amount = 150`, `total_deposits_made_with_custom_price = 1`, `total_deposited_with_custom_price.amount = 10`, and `deposits_made_with_custom_price["alice"] = 1`
 
-### Requirement: Blacklist queries succeed and return empty on a freshly deployed contract
+### Requirement: NYM-REQ-00162 — Blacklist queries succeed and return empty on a freshly deployed contract
 
 `QueryMsg::GetBlacklistedAccount { public_key }` and `QueryMsg::GetBlacklistPaged { limit, start_after }` SHALL be callable by any sender and SHALL NOT error on a contract that has no blacklist entries.
 
@@ -428,7 +428,7 @@ Because the blacklist execute handlers always error (Requirement "Stubbed blackl
 - **WHEN** `GetBlacklistPaged { limit: None, start_after: None }` is queried on a freshly deployed contract
 - **THEN** the response is `PagedBlacklistedAccountResponse { accounts: [], per_page: 50, start_next_after: None }`
 
-### Requirement: Public storage layout
+### Requirement: NYM-REQ-00163 — Public storage layout
 
 The following raw CosmWasm storage keys SHALL be considered part of the public contract surface. Any change to these keys is a breaking change for already-deployed contracts and MUST be accompanied by a coordinated migration:
 
@@ -452,7 +452,7 @@ In addition, the two reply-id constants `BLACKLIST_PROPOSAL_REPLY_ID = 7759` and
 - **WHEN** a CosmWasm raw-state inspection tool reads any of the listed keys on a contract deployed at the spec's anchor version
 - **THEN** the deserialised value matches the documented type (`Item`, `Map`, raw bytes, or `Admin` slot as listed)
 
-### Requirement: Public event surface
+### Requirement: NYM-REQ-00164 — Public event surface
 
 The following events SHALL form the public contract surface consumed by chain indexers and downstream tooling. Renaming events or attribute keys MUST be treated as a breaking change:
 
@@ -478,7 +478,7 @@ Handlers that explicitly return `Response::default()` (instantiation, migration)
 - **WHEN** the contract is instantiated successfully
 - **THEN** the response has no events and no attributes
 
-### Requirement: Public error variants
+### Requirement: NYM-REQ-00165 — Public error variants
 
 The `EcashContractError` enum forms part of the public surface — its variants are observable through transaction failure messages and are encoded in JSON schema artefacts. The following variants MUST be reachable through the current public execute / migration surface and MUST NOT be removed without a coordinated schema bump:
 

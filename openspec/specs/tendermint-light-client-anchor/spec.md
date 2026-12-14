@@ -4,7 +4,7 @@
 
 Defines the requirements for `LightClientAnchor`, a `ChainAnchor` implementation that verifies block headers via the Tendermint light-client protocol (validator-set consensus) before trusting the `app_hash` they carry; a `ContractAnchor` over it is the `TrustAnchor` a contract client takes. It replaces the honest-RPC assumption of `ProvenChainAnchor` with a cryptographic guarantee: the returned `app_hash` is accepted only if >2/3 of the known validator set signed the block that contains it.
 ## Requirements
-### Requirement: Trusted checkpoint at construction
+### Requirement: NYM-REQ-00547 — Trusted checkpoint at construction
 `LightClientAnchor` SHALL be constructed from a caller-supplied trusted checkpoint (`Checkpoint { height, signed_header, validators, next_validators }`) that represents a block the caller has verified through an out-of-band channel (e.g., a genesis-pinned block or an operator-attested recent block). The anchor SHALL NOT fetch or self-bootstrap the checkpoint from the RPC it is given at construction.
 
 #### Scenario: Valid checkpoint initialises anchor
@@ -15,7 +15,7 @@ Defines the requirements for `LightClientAnchor`, a `ChainAnchor` implementation
 - **WHEN** `LightClientAnchor::new` is called
 - **THEN** it does not make any network call; all RPC interaction is deferred to the first `trusted_app_hash` call
 
-### Requirement: Header verification via validator-set consensus
+### Requirement: NYM-REQ-00548 — Header verification via validator-set consensus
 `LightClientAnchor::trusted_app_hash(H)` SHALL verify the signed header at `H+1` against the most recent trusted validator set using the Tendermint light-client verification rule (>2/3 of the trusted next-validators must have signed the block). The `app_hash` from `header[H+1]` is returned ONLY after this verification passes.
 
 #### Scenario: Valid header passes verification
@@ -30,7 +30,7 @@ Defines the requirements for `LightClientAnchor`, a `ChainAnchor` implementation
 - **WHEN** the RPC returns a header at `H+1` whose signatures do not match the trusted validator set
 - **THEN** verification fails and no `app_hash` is returned, preventing a forged proof from passing downstream ICS23 checks
 
-### Requirement: Skip verification with bisection fallback
+### Requirement: NYM-REQ-00549 — Skip verification with bisection fallback
 When the trusted state is at height `T` and `trusted_app_hash(H)` is called with `H+1 > T+1`, the anchor SHALL first attempt to verify `H+1` directly from `T` (skip verification). If the voting power that the trusted validator set contributes to the commit at `H+1` meets the trust threshold (≥1/3), the block is accepted in one shot. If the overlap is insufficient, the anchor SHALL bisect: verify the midpoint `M = (T + H+1) / 2` from `T`, advance the trusted state to `M`, then retry `H+1` from `M`, recursing until the target is reached. The anchor MUST NOT require the caller to supply a checkpoint close to the target height.
 
 #### Scenario: Direct skip succeeds (stable validator set)
@@ -45,14 +45,14 @@ When the trusted state is at height `T` and `trusted_app_hash(H)` is called with
 - **WHEN** `trusted_app_hash(H)` is called for an `H` whose `H+1` app hash is already in the cache
 - **THEN** the cached `app_hash` is returned immediately without any RPC call
 
-### Requirement: In-memory cache of verified app hashes
+### Requirement: NYM-REQ-00550 — In-memory cache of verified app hashes
 Verified `(Height, AppHash)` pairs SHALL be cached in memory within the anchor instance. Repeated calls to `trusted_app_hash(H)` for the same `H` within one process lifetime SHALL return the cached value without re-fetching or re-verifying.
 
 #### Scenario: Repeated query uses cache
 - **WHEN** `trusted_app_hash(H)` is called twice for the same `H` in the same session
 - **THEN** only one round of header fetching occurs; the second call returns from cache
 
-### Requirement: Trusted digest via anchor
+### Requirement: NYM-REQ-00551 — Trusted digest via anchor
 A `ContractAnchor` over a `LightClientAnchor` SHALL establish the trusted digest at `H` by calling the light client's `trusted_app_hash(H)` and then verifying an ICS23 membership or non-membership proof for the contract's digest storage key against that `app_hash`; a proven-absent item (a contract with no digest yet) SHALL resolve to the empty accumulator. This is identical in structure to a `ContractAnchor` over a `ProvenChainAnchor` except the `app_hash` is header-verified.
 
 #### Scenario: trusted_digest succeeds when header verifies
@@ -63,7 +63,7 @@ A `ContractAnchor` over a `LightClientAnchor` SHALL establish the trusted digest
 - **WHEN** the light client's `trusted_app_hash(H)` fails (header not adequately signed)
 - **THEN** the contract anchor's `trusted_digest(H)` propagates the error
 
-### Requirement: Configurable verification options
+### Requirement: NYM-REQ-00552 — Configurable verification options
 The caller SHALL supply `tendermint_light_client_verifier::Options` at construction, including `trusting_period` and `clock_drift`. The anchor SHALL apply these options to every `verify_update_header` call and SHALL fail if the trusted block is outside the trusting period relative to the current wall-clock time.
 
 #### Scenario: Checkpoint within trusting period passes
@@ -74,7 +74,7 @@ The caller SHALL supply `tendermint_light_client_verifier::Options` at construct
 - **WHEN** the trusted block's timestamp is older than `trusting_period` relative to the current time
 - **THEN** verification returns an error before any `app_hash` is returned
 
-### Requirement: Feature-gated compilation
+### Requirement: NYM-REQ-00553 — Feature-gated compilation
 `LightClientAnchor` SHALL be compiled only when the `light-client` feature is enabled on `nym-contract-anchor`, the crate it now lives in. `ProvenChainAnchor`, `ContractAnchor` and all other `nym-contract-anchor` functionality SHALL remain available without the feature. `nym-directory-client` SHALL forward the feature so that enabling `light-client` on it continues to make `LightClientAnchor` available to its callers.
 
 #### Scenario: Crate builds without the feature
@@ -89,7 +89,7 @@ The caller SHALL supply `tendermint_light_client_verifier::Options` at construct
 - **WHEN** `nym-directory-client` is compiled with `features = ["light-client"]`
 - **THEN** `LightClientAnchor` is available to its callers exactly as before the extraction
 
-### Requirement: Verified-head persistence via a checkpoint store
+### Requirement: NYM-REQ-00554 — Verified-head persistence via a checkpoint store
 
 `LightClientAnchor` SHALL support an optional, injected `CheckpointStore` that persists its light-client-verified head. When a store is supplied, the anchor SHALL write its advanced trusted head to the store so a subsequent process's stored provider (see the `directory-checkpoint-bootstrap` capability) can reseed from it. The persisted head SHALL NOT require its own root signature, because it was produced by verifying forward from a root-anchored seed; it is trusted at local-filesystem-integrity level. Reading and selecting the persisted head as the anchor's base checkpoint is the responsibility of the loader's ordered provider chain, not of the anchor. The store SHALL be a collaborator of the light-client anchor only and SHALL NOT be a method on the shared `ChainAnchor` or `TrustAnchor` traits.
 
@@ -110,7 +110,7 @@ The caller SHALL supply `tendermint_light_client_verifier::Options` at construct
 - **WHEN** a stored head written by a prior process is later used to seed a new anchor
 - **THEN** it is accepted on the basis of local-filesystem trust plus a staleness check, without requiring a root signature, because it was verified forward from a root-anchored seed
 
-### Requirement: Production trusting period below the unbonding period
+### Requirement: NYM-REQ-00555 — Production trusting period below the unbonding period
 
 The production trusting period SHALL be 18 days, defined in a single location and reused by both the anchor's verification options and the checkpoint loader's staleness check so the two cannot diverge. The trusting period SHALL remain strictly below the chain's unbonding period with a safety margin; on nyx (21-day unbonding) 18 days leaves a 3-day margin. If the chain's unbonding period is shortened below this margin, the trusting period MUST be revised.
 
@@ -122,7 +122,7 @@ The production trusting period SHALL be 18 days, defined in a single location an
 - **WHEN** the loader derives checkpoint staleness and the anchor verifies headers
 - **THEN** both use the same trusting-period value from a single source
 
-### Requirement: One light client serves every contract
+### Requirement: NYM-REQ-00556 — One light client serves every contract
 
 `LightClientAnchor` SHALL take no contract address or digest key, so a single instance verifies headers for every contract a process reads through it. Its verified-`app_hash` cache SHALL serve every contract anchor sharing it, so a height verified for one contract is not re-verified for another.
 

@@ -1,5 +1,8 @@
 schema: spec-driven
 
+context: |
+  Each requirement title starts with its id: `### Requirement: NYM-REQ-NNNNN — <title>`. A new requirement in a change has no id. After `openspec archive`, run `python3 openspec/scripts/check_ids.py assign`: it gives each new requirement the next number and raises `openspec/ids.lock.json`. A MODIFIED or REMOVED block names the requirement with its id, as the main spec does. A requirement keeps its number while it covers the same subject. A deleted requirement's number is retired, never reused.
+
 # Project context (optional)
 # This is shown to AI when creating artifacts.
 # Add your tech stack, conventions, style guides, domain knowledge, etc.

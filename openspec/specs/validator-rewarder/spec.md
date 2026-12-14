@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change validator-rewarder-spec. Update Purpose after archive.
 ## Requirements
-### Requirement: The rewarder runs only with at least one rewarding module enabled
+### Requirement: NYM-REQ-00557 — The rewarder runs only with at least one rewarding module enabled
 
 `nym-validator-rewarder` SHALL host exactly two rewarding modules, block signing (`config.block_signing`) and ticketbook issuance (`config.ticketbook_issuance`), each independently switchable by its own `enabled` flag and independently restrictable by its own `monitor_only` flag. Construction MUST fail with `RewardingModulesDisabled` when both modules are disabled. A disabled module MUST NOT be constructed, MUST NOT measure anything, and its periodic handler MUST return immediately; the other module MUST continue to operate normally.
 
@@ -20,7 +20,7 @@ TBD - created by archiving change validator-rewarder-spec. Update Purpose after 
 - **WHEN** the daily issuance ticker fires while `ticketbook_issuance.enabled` is `false`
 - **THEN** the handler returns without querying issuers, sending a transaction, or writing an issuance epoch row
 
-### Requirement: An enabled module requires a non-empty whitelist
+### Requirement: NYM-REQ-00558 — An enabled module requires a non-empty whitelist
 
 Each module SHALL carry its own whitelist in its own address format: `block_signing.whitelist` holds `nvalcons1…` validator consensus addresses, and `ticketbook_issuance.whitelist` holds `n1…` operator accounts. Construction MUST fail with `EmptyBlockSigningWhitelist` or `EmptyTicketbookIssuanceWhitelist` when the corresponding module is enabled and its whitelist is empty. The whitelists MUST NOT be merged, shared, or defaulted from one another.
 
@@ -36,7 +36,7 @@ Each module SHALL carry its own whitelist in its own address format: `block_sign
 - **WHEN** `ticketbook_issuance.enabled` is `false` and its whitelist is empty, while block signing is enabled with a populated whitelist
 - **THEN** startup succeeds
 
-### Requirement: An ed25519 identity keypair is required unconditionally at startup
+### Requirement: NYM-REQ-00559 — An ed25519 identity keypair is required unconditionally at startup
 
 The rewarder SHALL load an ed25519 identity keypair from `storage_paths` before either module is constructed, and MUST fail startup when it cannot be loaded, regardless of which modules are enabled. The load failure MUST be logged with the remediation hint naming the `regenerate-identity` subcommand. The keypair is the identity with which the rewarder signs its ticketbook issuance challenges, so it MUST be stable across restarts: rotating it invalidates nothing already recorded, but any evidence blob referencing the retired public key can no longer be tied to the running instance.
 
@@ -48,7 +48,7 @@ The rewarder SHALL load an ed25519 identity keypair from `storage_paths` before 
 - **WHEN** the ticketbook issuance module issues a deposit challenge
 - **THEN** the request body is signed with the loaded private key and the corresponding public key is embedded in any evidence produced during that audit
 
-### Requirement: Configuration is validated before any rewarding, and rewarding ratios must sum to exactly 1.0
+### Requirement: NYM-REQ-00560 — Configuration is validated before any rewarding, and rewarding ratios must sum to exactly 1.0
 
 Configuration SHALL be validated on load and again by the subcommand wrapper before a `Rewarder` is constructed. Validation MUST reject a `rewarding.ratios` triple (`block_signing`, `ticketbook_issuance`, `ticketbook_verification`) whose sum is not exactly `1.0` with `InvalidRewardingRatios`, using exact floating-point comparison. Validation MUST also validate the scraper pruning configuration against the configured block-signing epoch duration. A configuration file that fails to parse MUST be passed through `try_upgrade_config`, which is currently a no-op returning success, before the load is retried and reported.
 
@@ -64,7 +64,7 @@ Configuration SHALL be validated on load and again by the subcommand wrapper bef
 - **WHEN** the configuration file cannot be read or parsed
 - **THEN** `try_upgrade_config` runs, the load is retried, and the failure is reported with the hint that `init` may not have been run
 
-### Requirement: Scraper pruning must retain enough blocks to cover a block-signing epoch
+### Requirement: NYM-REQ-00561 — Scraper pruning must retain enough blocks to cover a block-signing epoch
 
 Because block signing is measured from the embedded scraper's stored blocks and pre-commits, pruning configuration SHALL be constrained at startup. A `nothing` strategy MUST be accepted unconditionally. An `everything` strategy MUST be rejected with `EverythingPruningStrategy`. A `custom` strategy MUST be rejected with `TooSmallKeepRecent` unless `keep_recent >= ceil(epoch_duration_secs / TYPICAL_BLOCK_TIME * 1.5)`, where `TYPICAL_BLOCK_TIME` is 5 seconds. When the `pruning` field is absent from the configuration file it MUST default to `nothing`, preserving the behaviour of versions that had no pruning support. The scraper MUST be configured with `store_precommits` (default `true`), without which no signing measurement is possible.
 
@@ -80,7 +80,7 @@ Because block signing is measured from the embedded scraper's stored blocks and 
 - **WHEN** the configuration file contains no `pruning` section
 - **THEN** the strategy is `nothing` and validation succeeds
 
-### Requirement: A rewarder that will send rewards requires seven days of budget on hand
+### Requirement: NYM-REQ-00562 — A rewarder that will send rewards requires seven days of budget on hand
 
 When `will_attempt_to_send_rewards()` is true - that is, when at least one enabled module is not in `monitor_only` mode - startup SHALL query the rewarding account's balance in the budget denomination and MUST fail with `InsufficientRewarderBalance` unless the balance is at least seven times `rewarding.daily_budget`. The error MUST report the daily budget, the observed balance and the required minimum. When every enabled module is in `monitor_only` mode the balance MUST NOT be checked.
 
@@ -92,7 +92,7 @@ When `will_attempt_to_send_rewards()` is true - that is, when at least one enabl
 - **WHEN** every enabled module has `monitor_only = true`
 - **THEN** no balance query is made and startup proceeds regardless of the account's funds
 
-### Requirement: Category budgets are derived from the daily budget, and the issuance budget is split into equal per-operator slices
+### Requirement: NYM-REQ-00563 — Category budgets are derived from the daily budget, and the issuance budget is split into equal per-operator slices
 
 The rewarder SHALL derive every budget from `rewarding.daily_budget` and `rewarding.ratios`, in the budget's own denomination (default `24000000000 unym` per day):
 
@@ -114,7 +114,7 @@ The per-operator budget MUST be logged at computation time together with the tot
 - **WHEN** a period's computed rewards total less than the period's budget
 - **THEN** only the computed total is sent and the remainder stays in the rewarding account
 
-### Requirement: Monitor-only mode performs the full measurement and records it without sending a transaction
+### Requirement: NYM-REQ-00564 — Monitor-only mode performs the full measurement and records it without sending a transaction
 
 A module with `monitor_only = true` SHALL execute its entire measurement path, compute every reward amount, and persist the period and its per-participant rows exactly as it would when paying, but MUST NOT send a transaction. In that case the recorded transaction hash MUST be absent, the recorded spend MUST be zero, and the period MUST be flagged `monitor_only`. `monitor_only` is per module: one module MAY pay while the other only monitors.
 
@@ -127,7 +127,7 @@ A module with `monitor_only = true` SHALL execute its entire measurement path, c
 - **WHEN** `block_signing.monitor_only = true` and `ticketbook_issuance.monitor_only = false`
 - **THEN** block-signing rewards are only recorded while ticketbook issuance rewards are sent on chain
 
-### Requirement: The main loop services shutdown, scraper loss, the epoch ticker and the daily ticker, in that priority
+### Requirement: NYM-REQ-00565 — The main loop services shutdown, scraper loss, the epoch ticker and the daily ticker, in that priority
 
 The rewarder SHALL run a single biased `select!` loop over four events, evaluated in this order: the process shutdown signal, cancellation of the nyxd scraper, the block-signing epoch ticker, and the daily ticketbook issuance ticker. Cancellation of the scraper MUST break the loop, because a stalled scraper would otherwise yield measurements from an incomplete chain view. On exit the scraper MUST be stopped, cancellation MUST be propagated if it did not originate from the shutdown manager, and the process MUST wait for tasks to finish. The epoch ticker MUST be armed to fire at the current epoch's end and then at `epoch_duration` intervals; the daily ticker MUST be armed to fire at the next midnight UTC plus two hours of leeway and then every 24 hours.
 
@@ -143,7 +143,7 @@ The rewarder SHALL run a single biased `select!` loop over four events, evaluate
 - **WHEN** the process starts at 09:00 UTC
 - **THEN** the issuance ticker is armed for 02:00 UTC the next day and repeats every 24 hours
 
-### Requirement: Block-signing epochs are contiguous and resumed from storage, and finished epochs are replayed on startup
+### Requirement: NYM-REQ-00566 — Block-signing epochs are contiguous and resumed from storage, and finished epochs are replayed on startup
 
 Block signing SHALL be organised into contiguous epochs identified by a monotonically increasing `id`, where each epoch's `start_time` is the previous epoch's `end_time` and its `end_time` is `start_time + epoch_duration`. On startup the current epoch MUST be the successor of the newest epoch in storage, or, when storage holds none, epoch `0` starting at `now + 1 hour` truncated to the hour. Before entering the main loop the rewarder MUST replay every already-finished epoch that has no stored header, in order, rewarding each, until the current epoch is still in progress. The epoch marker is the header row, which MUST be written before any reward transaction is sent (see the persistence requirement), so an epoch whose header exists is resumed past and never replayed. A header written without a settled details row MUST be reported at startup as possibly unsettled, not replayed.
 
@@ -159,7 +159,7 @@ Block signing SHALL be organised into contiguous epochs identified by a monotoni
 - **WHEN** an epoch's rewarding fails
 - **THEN** the failure is recorded for that epoch id and the next epoch becomes current, with no retry of the failed one
 
-### Requirement: A startup replay that finds no blocks for an epoch aborts with the documented recovery runbook
+### Requirement: NYM-REQ-00567 — A startup replay that finds no blocks for an epoch aborts with the documented recovery runbook
 
 Before replaying a finished epoch the rewarder SHALL verify that the scraper holds at least one block after the epoch's start and at least one block before its end, and MUST abort startup with `NoBlocksProcessedInEpoch` when either is missing. On that failure the process MUST log the five-step operator runbook: determine the epoch's approximate first height, run `process-until --start-height=$STARTING_BLOCK`, temporarily set `pruning.strategy = nothing`, restart the rewarder until the missing rewards are sent, then re-enable pruning and restart again. Automatic backfill is explicitly not implemented.
 
@@ -168,7 +168,7 @@ Before replaying a finished epoch the rewarder SHALL verify that the scraper hol
 - **THEN** startup fails with `NoBlocksProcessedInEpoch` naming the epoch
 - **AND** the five-step recovery runbook is logged
 
-### Requirement: The ticketbook issuance day is resumed from the last processed expiration date and processed at most once
+### Requirement: NYM-REQ-00568 — The ticketbook issuance day is resumed from the last processed expiration date and processed at most once
 
 Ticketbook issuance SHALL be keyed by ticketbook expiration date, and each daily run MUST process the cohort whose expiration date is the day before the current ecash day. The last processed expiration date MUST be loaded from storage on startup, defaulting to yesterday when storage holds none. The marker is the header row, which MUST be written before any reward transaction for the day is sent (see the persistence requirement), so a day whose header exists is resumed past and never re-audited, and a header written without a settled details row MUST be reported at startup as possibly unsettled, not replayed. A run whose target date is not newer than the marker MUST log that the date was already processed and return without querying any issuer, which makes a crash-restart within the same day idempotent.
 
@@ -185,7 +185,7 @@ Ticketbook issuance SHALL be keyed by ticketbook expiration date, and each daily
 - **THEN** the 2026-09-20 cohort is never audited
 - **AND** the run at 02:00 UTC on 2026-09-22 is the first to process a cohort, namely 2026-09-21
 
-### Requirement: Each module settles a period with a single multi-recipient bank transaction
+### Requirement: NYM-REQ-00569 — Each module settles a period with a single multi-recipient bank transaction
 
 Settlement SHALL build a list of `(recipient, [coin])` pairs, omitting every participant whose computed amount is zero, and send it as one `send_multiple` bank transaction with a human-readable memo, recording the resulting hash against the period. An empty list MUST NOT be sent and MUST instead produce `NoValidatorsToReward` or `NoSignersToReward` for that period. Before sending, the rewarder MUST reject the whole transaction with `EmptyRewardingCoin`, logged as an error, if any coin list is empty or any amount is zero. The total spend recorded for a period MUST be the sum of the sent amounts, and MUST be zero whenever no transaction was sent.
 
@@ -202,7 +202,7 @@ Settlement SHALL build a list of `(recipient, [coin])` pairs, omitting every par
 - **THEN** the memo reads `block signing rewards for epoch <id>`
 - **AND** when an issuance cohort is settled the memo reads `ticketbook issuance rewards for expiration date <date>`, naming the cohort being paid
 
-### Requirement: Every period is persisted as a header row, a details row and one row per measured participant
+### Requirement: NYM-REQ-00570 — Every period is persisted as a header row, a details row and one row per measured participant
 
 Each processed period SHALL be written to the local sqlite audit database so that the payout is re-derivable from the database alone:
 
@@ -226,7 +226,7 @@ Amounts MUST be stored as their display strings (for example `670000000unym`). T
 - **THEN** its issuance row is flagged `banned` with a zero amount
 - **AND** a ban row is written carrying the reason and the serialised evidence blob
 
-### Requirement: A failure within a period is recorded against that period and the period is not retried
+### Requirement: NYM-REQ-00571 — A failure within a period is recorded against that period and the period is not retried
 
 A measurement or settlement failure SHALL NOT abort the process. When results could not be computed, the rewarder MUST record a details row with sentinel measurements (`-1`) and the error text, and MUST advance the period marker. When a non-zero spend is recorded together with a failure to send, the rewarder MUST log `BROKEN INVARIANT` and skip writing the details row rather than record a contradiction. A failed settlement's error text is recorded in the `rewarding_error` column with `rewarding_tx` left NULL, so a reader never sees an error string where a transaction hash belongs.
 
@@ -242,7 +242,7 @@ A measurement or settlement failure SHALL NOT abort the process. When results co
 - **WHEN** a period reports both a non-zero spend and a failure to send
 - **THEN** `BROKEN INVARIANT` is logged and no details row is written for that period
 
-### Requirement: The operator CLI provides initialisation, run, scraper backfill, identity regeneration and a dry-run audit
+### Requirement: NYM-REQ-00572 — The operator CLI provides initialisation, run, scraper backfill, identity regeneration and a dry-run audit
 
 The binary SHALL expose exactly these subcommands, each accepting the shared override flags and an optional custom configuration path: `init`, `run`, `process-block`, `process-until`, `regenerate-identity`, `build-info` and `dry-run-check-issuer`.
 
@@ -268,7 +268,7 @@ The binary SHALL expose exactly these subcommands, each accepting the shared ove
 - **WHEN** `process-until --start-height H` runs
 - **THEN** the scraper processes the requested block range into its database and the process exits without rewarding
 
-### Requirement: The configuration surface defines what every measurement means, and carries inert and unwired fields
+### Requirement: NYM-REQ-00573 — The configuration surface defines what every measurement means, and carries inert and unwired fields
 
 The rewarder SHALL read its behaviour from a single TOML file with these fields and defaults: `upstream_nyxd` and `mnemonic`; `storage_paths` (scraper database, reward history database, ed25519 key files); `rewarding.daily_budget` (`24000000000 unym`) and `rewarding.ratios` (`0.67` / `0.33` / `0.0`); `block_signing` (`enabled = true`, `epoch_duration = 1h`, `monitor_only = false`, `whitelist`); `ticketbook_issuance` (`enabled = false`, `monitor_only = false`, `minimum_daily_ticketbooks = 200`, `min_validate_per_issuer = 100`, `sampling_rate = 0.05`, `full_verification_ratio = 1.0`, `whitelist`); and `nyxd_scraper` (`websocket_url`, `pruning`, `store_precommits = true`). Every field MAY be overridden at startup by the documented environment variables and CLI flags. The following are current-state facts of the surface:
 
@@ -288,7 +288,7 @@ The rewarder SHALL read its behaviour from a single TOML file with these fields 
 - **WHEN** the process is started with `--epoch-duration 30m` while the file configures 1 hour
 - **THEN** the flag parses and the block-signing epoch duration becomes 30 minutes
 
-### Requirement: Pre-revamp rewarding tables are retained unread
+### Requirement: NYM-REQ-00574 — Pre-revamp rewarding tables are retained unread
 
 The audit database SHALL retain the tables of the pre-revamp combined-rewarding scheme, renamed rather than dropped, as `combined_rewarding_epoch_v1`, `epoch_block_signing_v1` and `block_signing_reward_v1`. No code path reads or writes them; they exist so the historical record of payouts made under the single-epoch scheme survives migration. The credential-issuance tables of that era (`epoch_credential_issuance`, `malformed_credential`, `credential_issuance_reward`, `validated_deposit`, `double_signing_evidence`, `issuance_evidence`, `issuance_validation_failure`) were dropped in the same migration because the issuance measurement changed shape entirely.
 

@@ -3,7 +3,7 @@
 ## Purpose
 The on-chain authorisation registry for the network-monitor stress-testing fleet: a three-tier admin/orchestrator/agent hierarchy that decides who may probe Nym nodes. It records authorised orchestrators (with their announced ed25519 identity keys) and authorised agents (by socket address and x25519 noise key), and is the shared, auditable source of truth that nym-api reads to authorise result submissions and that every nym-node reads to decide whose probe traffic to accept.
 ## Requirements
-### Requirement: The contract is a three-tier authorisation registry whose admin is fixed at instantiation
+### Requirement: NYM-REQ-00267 — The contract is a three-tier authorisation registry whose admin is fixed at instantiation
 
 The `network-monitors` contract SHALL maintain a chain-backed authorisation hierarchy with three tiers: a single contract admin (in production the Nymtech SA multisig / governance), a set of authorised network-monitor orchestrators, and a set of authorised network-monitor agents. The admin authorises and revokes orchestrators; an orchestrator authorises and revokes agents; an authorised agent is thereby permitted to send stress-test packets to Nym nodes. State MUST be held in exactly three stores: a cw-controllers `Admin` under storage key `contract-admin`, `authorised_orchestrators: Map<&OrchestratorAddress, AuthorisedNetworkMonitorOrchestrator>` under `authorised-orchestrators`, and `authorised_agents: Map<AgentStorageKey, AuthorisedNetworkMonitor>` under `authorised-network-monitors`.
 
@@ -20,7 +20,7 @@ An `AuthorisedNetworkMonitorOrchestrator` MUST carry `{ address, identity_key: O
 - **WHEN** the registry is inspected
 - **THEN** it exposes an admin, a set of orchestrators, and a set of agents, where each agent records which orchestrator authorised it
 
-### Requirement: Only the admin may authorise or revoke orchestrators, and revocation cascades to that orchestrator's agents
+### Requirement: NYM-REQ-00268 — Only the admin may authorise or revoke orchestrators, and revocation cascades to that orchestrator's agents
 
 `AuthoriseNetworkMonitorOrchestrator { address }` MUST be admin-only (else a cw-controllers admin error). It MUST be a no-op when `address` is already an orchestrator, preserving that entry's original `authorised_at` and `identity_key`; otherwise it MUST save a new entry with `identity_key = None` and `authorised_at = env.block.time`.
 
@@ -40,7 +40,7 @@ An `AuthorisedNetworkMonitorOrchestrator` MUST carry `{ address, identity_key: O
 - **WHEN** the admin revokes an orchestrator that had authorised some agents
 - **THEN** the orchestrator entry is removed and every agent it had authorised is deleted, while agents authorised by other orchestrators remain
 
-### Requirement: An authorised orchestrator self-announces its ed25519 identity key, validated by shape only
+### Requirement: NYM-REQ-00269 — An authorised orchestrator self-announces its ed25519 identity key, validated by shape only
 
 `UpdateOrchestratorIdentityKey { key }` MUST update only the calling account's own orchestrator entry. Authorisation is implicit: the sender MUST already have an orchestrator entry, otherwise the call fails with `NotAnOrchestrator`. The `key` MUST be validated as base58 decoding to exactly 32 bytes (an ed25519 public key), failing with `MalformedEd25519OrchestratorIdentityKey` otherwise; the key's validity as a curve point MUST NOT be checked on-chain (a malformed key simply fails downstream signature verification). The validated key MUST be stored verbatim, overwriting any previously announced key.
 
@@ -58,7 +58,7 @@ This announced identity key is the mechanism by which off-chain consumers (notab
 - **WHEN** an authorised orchestrator submits a well-formed 32-byte base58 key
 - **THEN** its own entry's `identity_key` is set to that value, replacing any prior key, without a curve-point check
 
-### Requirement: Only an authorised orchestrator may authorise agents, keyed by socket address as an upsert
+### Requirement: NYM-REQ-00270 — Only an authorised orchestrator may authorise agents, keyed by socket address as an upsert
 
 `AuthoriseNetworkMonitor { mixnet_address, bs58_x25519_noise, noise_version, bs58_ed25519_identity }` MUST be orchestrator-only, failing with `NotAnOrchestrator` for any other sender. `bs58_x25519_noise` MUST be validated as base58 decoding to exactly 32 bytes (an x25519 noise key), failing with `MalformedX25519AgentNoiseKey` otherwise. On success it MUST save an `AuthorisedNetworkMonitor` keyed by `mixnet_address`, recording `authorised_by = info.sender`, `authorised_at = env.block.time`, and the supplied noise key and version. The save MUST be an upsert: re-authorising the same socket address renews the entry (including `authorised_at`), in contrast to orchestrator authorisation which is a no-op for an existing entry.
 
@@ -96,7 +96,7 @@ An off-chain consumer that needs to recover which entries belong to one agent MU
 - **WHEN** an agent whose stored entry has no identity re-announces and is authorised again
 - **THEN** the upsert records its identity, with no data migration involved
 
-### Requirement: Agents may be revoked individually or wholesale by the admin or any orchestrator
+### Requirement: NYM-REQ-00271 — Agents may be revoked individually or wholesale by the admin or any orchestrator
 
 `RevokeNetworkMonitor { address }` MUST succeed for the admin or any authorised orchestrator and MUST fail with `Unauthorized` for anyone else; it removes the agent entry for `address` (a no-op if absent). `RevokeAllNetworkMonitors` MUST likewise be restricted to the admin or any authorised orchestrator (else `Unauthorized`) and MUST clear the entire agent map regardless of which orchestrator authorised each agent.
 
@@ -112,7 +112,7 @@ An off-chain consumer that needs to recover which entries belong to one agent MU
 - **WHEN** an account that is neither the admin nor an orchestrator sends `RevokeNetworkMonitor` or `RevokeAllNetworkMonitors`
 - **THEN** the call fails with `Unauthorized`
 
-### Requirement: A revoked orchestrator loses all agent-management authority
+### Requirement: NYM-REQ-00272 — A revoked orchestrator loses all agent-management authority
 
 Once an orchestrator's entry has been removed, that account MUST no longer be able to authorise agents, update an identity key, or revoke agents; such calls MUST fail with `NotAnOrchestrator` or `Unauthorized` as appropriate. Agent-management authority is derived solely from the presence of the caller's orchestrator entry, so revocation is immediate on the next call.
 
@@ -120,7 +120,7 @@ Once an orchestrator's entry has been removed, that account MUST no longer be ab
 - **WHEN** an orchestrator is revoked and then attempts `AuthoriseNetworkMonitor` or `UpdateOrchestratorIdentityKey`
 - **THEN** the call fails with `NotAnOrchestrator`
 
-### Requirement: The registry is read through three queries with no single-address membership lookup
+### Requirement: NYM-REQ-00273 — The registry is read through three queries with no single-address membership lookup
 
 The contract SHALL expose exactly three queries. `Admin {}` MUST return the current admin. `NetworkMonitorOrchestrators {}` MUST return all orchestrators ascending by address with NO pagination (the set is expected to stay small). `NetworkMonitorAgents { start_next_after, limit }` MUST be paginated with a default limit of 100 and a hard maximum of 200; `start_next_after` MUST be an exclusive cursor and the response MUST carry a next-page cursor equal to the last returned agent's `mixnet_address`, or `None` when the page is empty.
 
@@ -138,7 +138,7 @@ There MUST be no dedicated "is this address an authorised agent" query; a consum
 - **WHEN** a consumer needs to know whether a given socket address is authorised
 - **THEN** it must page through `NetworkMonitorAgents`, because no single-address membership query exists
 
-### Requirement: Migration refreshes build information only
+### Requirement: NYM-REQ-00274 — Migration refreshes build information only
 
 `MigrateMsg` MUST be an empty message. `migrate` MUST refresh build information and MUST guard against a downgrade or a wrong contract name via cw2 (`ensure_from_older_version`), and MUST perform no data migration. The `queued_migrations` module MUST contain no migration logic.
 
@@ -156,7 +156,7 @@ This MUST remain true across the addition of the optional agent identity key. Th
 - **WHEN** an agent entry stored before the migration is queried afterwards
 - **THEN** it deserialises with no identity key and every other field unchanged
 
-### Requirement: Schema evolution MUST remain parseable by un-upgraded consumers
+### Requirement: NYM-REQ-00275 — Schema evolution MUST remain parseable by un-upgraded consumers
 
 The contract's message and response types SHALL only ever be extended in ways that an un-upgraded third-party consumer can still parse. Concretely: a new field on an existing `ExecuteMsg` variant, or on a stored type carried in a query response, is PERMITTED and MUST be optional; introducing a NEW `ExecuteMsg` variant, or changing the type of an existing field, MUST be treated as a breaking fleet change and MUST NOT be used to deliver behaviour that un-upgraded nodes are required to keep observing.
 

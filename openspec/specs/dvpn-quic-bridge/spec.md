@@ -3,7 +3,7 @@
 ## Purpose
 Defines the WgPacketTransport data-plane abstraction and the QUIC bridge client used to front the two-hop entry gateway leg in nym-smoldvpn.
 ## Requirements
-### Requirement: WgPacketTransport abstraction with three data-plane modes
+### Requirement: NYM-REQ-00100 — WgPacketTransport abstraction with three data-plane modes
 
 The datapath SHALL send and receive one WireGuard packet per operation through a
 `WgPacketTransport` seam, supporting exactly three data-plane modes: one-hop,
@@ -21,7 +21,7 @@ mode.
 - **THEN** it is applied to the two-hop entry leg, and configuring QUIC for a one-hop
   tunnel is rejected
 
-### Requirement: QUIC bridge client reimplemented inline
+### Requirement: NYM-REQ-00101 — QUIC bridge client reimplemented inline
 
 The QUIC bridge client SHALL be implemented inline in `nym-smoldvpn` using `quinn`
 declared in the crate's own `Cargo.toml`, and SHALL NOT depend on the `nym_bridges`
@@ -45,7 +45,7 @@ length.
 - **WHEN** the crate is built
 - **THEN** `nym-smoldvpn` does not depend on the `nym_bridges` crate
 
-### Requirement: Bridge parameters from the gateway directory
+### Requirement: NYM-REQ-00102 — Bridge parameters from the gateway directory
 
 The client SHALL obtain bridge connection parameters — bridge addresses, SNI host,
 and the base64 ed25519 identity public key — from the gateway directory / VPN API per
@@ -62,7 +62,7 @@ gateway-selection handshake to the bridge.
 - **THEN** it opens the bi-stream and forwards WireGuard packets without sending any
   target-gateway control message
 
-### Requirement: Long-lived session tuning
+### Requirement: NYM-REQ-00103 — Long-lived session tuning
 
 The QUIC client SHALL configure a keep-alive interval, a max idle timeout, and the BBR
 congestion controller so the long-lived tunnel session does not drop on idle. The
@@ -76,7 +76,7 @@ connect operation SHALL be cancellable via the tunnel's `CancellationToken`.
 - **WHEN** the token is cancelled while the QUIC connection is being established
 - **THEN** the connect attempt is aborted
 
-### Requirement: Registration remains direct
+### Requirement: NYM-REQ-00104 — Registration remains direct
 
 LP registration SHALL run directly (TCP to the gateway LP port) and SHALL NOT be
 carried over the QUIC bridge. Only the WireGuard data plane may use the bridge.

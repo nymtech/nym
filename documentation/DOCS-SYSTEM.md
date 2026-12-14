@@ -124,7 +124,7 @@ A reader can go from a piece of code to the requirement that it keeps, and from 
  code item  --realises-->  requirement  --realises / mitigates-->  property or vector (threat model)
 ```
 
-Each OpenSpec requirement in `openspec/specs/` is a record (`lib/snippets/openspec.mts`). The links from a requirement to the threat model are authored edges in `.nym-codex/edges.json`, and the threat-model owner reviews each one. `coverage.mts` reports, for each requirement, the threat-model entities it links to and the code that realises it, so a reader sees where the chain is empty.
+Each OpenSpec requirement in `openspec/specs/` is a record with the id `nym/openspec/<number>`, built by the `@nymproject/retrieval-indexer/openspec` extractor ([`openspec/README.md`](../openspec/README.md) explains the numbers). The links from a requirement to the threat model are authored edges in `.nym-codex/edges.json`, and the threat-model owner reviews each one. `coverage.mts` reports, for each requirement, the threat-model entities it links to and the code that realises it, so a reader sees where the chain is empty.
 
 ### 7. The CI checks
 

@@ -4,7 +4,7 @@
 Application-layer traffic-shape obfuscation primitives (randomized delay scheduling, overlapping randomized range chunking, start-edge obfuscation) for privacy-preserving applications such as light-client wallets.
 ## Requirements
 
-### Requirement: Randomized delay scheduling of async work
+### Requirement: NYM-REQ-00442 — Randomized delay scheduling of async work
 
 The crate SHALL provide a `delay` primitive constructed with minimum and maximum delay bounds (and a distribution configuration, see the distributions requirement) that wraps a caller-supplied future or async closure. On each invocation it MUST sample a fresh delay within `[min, max]`, wait that long, then execute the wrapped future and return its output unchanged. The wrapped future MUST NOT be polled before its scheduled time. Successive invocations of the same configured instance MUST draw independent samples.
 
@@ -20,7 +20,7 @@ The crate SHALL provide a `delay` primitive constructed with minimum and maximum
 - **WHEN** the same delay instance is invoked repeatedly
 - **THEN** each invocation samples a new delay independently rather than reusing the first sample
 
-### Requirement: Configurable delay distributions with rejection-resampling
+### Requirement: NYM-REQ-00443 — Configurable delay distributions with rejection-resampling
 
 The delay sampler SHALL support at least three distributions: uniform over `[min, max]`; Poisson-process (exponential inter-arrival times with a configured mean, matching the mixnet's `sample_poisson_duration` construction); and normal with configured mean and standard deviation. For unbounded distributions, samples falling outside `[min, max]` MUST be discarded and redrawn (rejection-resampling) rather than clamped, so no probability spike accumulates at the bounds. A bounded retry count MUST guard against non-terminating resampling for pathological configurations. No termination fallback may concentrate probability mass on a single constant: for a min-truncated exponential with no upper bound, the sampler SHALL use the exact memoryless form (`min` plus a fresh exponential draw); for other unbounded-above configurations the exhaustion fallback SHALL be a continuous distribution anchored at `min` (e.g. a shifted half-normal); for bounded configurations the uniform in-bounds fallback remains. Reconfiguring both bounds together MUST validate the supplied pair against each other, not against previously configured values.
 
@@ -44,7 +44,7 @@ The delay sampler SHALL support at least three distributions: uniform over `[min
 - **WHEN** an existing sampler with bounds `[100s, 200s]` is reconfigured with the valid pair `[0s, 20s]`
 - **THEN** the reconfiguration succeeds; only a pair with `min > max` is rejected
 
-### Requirement: Range decomposition into overlapping randomized chunks
+### Requirement: NYM-REQ-00444 — Range decomposition into overlapping randomized chunks
 
 The crate SHALL provide a `range` primitive that decomposes a requested index range into chunks with randomly sampled sizes, where consecutive chunks (in index order) overlap by a randomly sampled amount within configured `[min_overlap, max_overlap]` bounds (e.g. `1..100` becomes `1..10, 8..12, 11..21, 19..50, 45..75, ...`). The union of all chunks MUST equal the (start-obfuscated) range exactly: full coverage, no spill past the end. Chunk-size bounds and overlap bounds MUST be configurable; when unset, the overlap default SHALL be derived as a clamped fraction of the total range so it degrades sensibly for both very small and very large ranges. Overlapping (duplicated) indexes are expected output; deduplication is the caller's responsibility.
 
@@ -60,7 +60,7 @@ The crate SHALL provide a `range` primitive that decomposes a requested index ra
 - **WHEN** any plan is generated
 - **THEN** no chunk extends beyond the requested end index
 
-### Requirement: Randomized execution order with pull and push styles
+### Requirement: NYM-REQ-00445 — Randomized execution order with pull and push styles
 
 The chunk plan SHALL be executable in a uniformly random permutation of chunk order, in two styles: a pull-style iterator yielding `(start, end)` pairs until all chunks have been yielded, and a push-style async driver to which the caller hands an async closure over `(start, end)` and which owns execution — sequential or with bounded concurrency — until every chunk has been executed. The push driver SHALL optionally compose with the delay primitive to insert sampled delays between chunk executions. A results-yielding form of the concurrent driver SHALL also be provided: given an async closure returning a value, it yields each chunk's output as that chunk completes, so callers can collect or short-circuit without side-channel state.
 
@@ -80,7 +80,7 @@ The chunk plan SHALL be executable in a uniformly random permutation of chunk or
 - **WHEN** the results-yielding driver runs an async closure returning a value, with bounded concurrency
 - **THEN** the caller receives exactly one output per chunk, as each completes, and the outputs correspond one-to-one with the plan's chunks
 
-### Requirement: Randomized start overlap (start-height obfuscation by noise)
+### Requirement: NYM-REQ-00446 — Randomized start overlap (start-height obfuscation by noise)
 
 The range primitive SHALL support extending the start of the requested range downward by a randomly sampled amount drawn from a configured distribution, clamped to a configurable floor (default 0), so the emitted start precedes the true resume point and previously held data is deliberately re-fetched. When no jitter distribution is configured, the default jitter magnitude SHALL be derived as a clamped percentage of the total range. This is the only sanctioned extension outside the caller's requested range; the end is never extended.
 
@@ -92,7 +92,7 @@ The range primitive SHALL support extending the start of the requested range dow
 - **WHEN** the sampled jitter would move the start below the configured floor
 - **THEN** the start is clamped to the floor
 
-### Requirement: Checkpoint snapping (start-height obfuscation by collision)
+### Requirement: NYM-REQ-00447 — Checkpoint snapping (start-height obfuscation by collision)
 
 The range primitive SHALL support deterministically rounding the plan's start down to a caller-supplied checkpoint grid, given either a fixed spacing or an explicit list of checkpoint indexes. Snapping MUST be a pure function of the true start and the grid: the random-number-generator state entering chunk planning MUST be identical whether or not snapping is enabled, so that independent clients resuming within the same checkpoint interval emit an identical start. When both jitter and snapping are enabled, the jitter magnitude is sampled in index units and snapping applies last (the emitted start is the greatest checkpoint not exceeding the jittered start), so the emitted start always lies on the grid; for fixed-spacing grids this is equivalent to jitter in whole checkpoint intervals. When the jittered start lies below the first checkpoint of an explicit list (or below the floor's grid cell), the smallest on-grid point within `[floor, true start]` SHALL be used, and if no such point exists the start remains unsnapped.
 
@@ -112,7 +112,7 @@ The range primitive SHALL support deterministically rounding the plan's start do
 - **WHEN** both start jitter and snapping (spacing `100`) are enabled for a true start of `1042`
 - **THEN** the emitted start is `1000 - 100k` for a sampled integer `k >= 0`, never an off-grid value
 
-### Requirement: Configurable and reproducible randomness
+### Requirement: NYM-REQ-00448 — Configurable and reproducible randomness
 
 All sampling SHALL require an RNG satisfying `Rng + CryptoRng`. The default source MUST be `OsRng`. The crate SHALL additionally accept a fixed seed (via a seedable ChaCha CSPRNG) such that two runs with the same seed and configuration produce byte-identical chunk plans and identical delay sequences — including seeds derived externally from a VRF, which the crate treats as opaque seed material. The crate SHALL also accept a caller-supplied generic RNG instance.
 
@@ -128,7 +128,7 @@ All sampling SHALL require an RNG satisfying `Rng + CryptoRng`. The default sour
 - **WHEN** no seed or RNG is supplied
 - **THEN** sampling uses `OsRng`
 
-### Requirement: Wasm compilability as a hard dependency constraint
+### Requirement: NYM-REQ-00449 — Wasm compilability as a hard dependency constraint
 
 The crate MUST compile for `wasm32-unknown-unknown`, and every non-dev dependency MUST be wasm-compilable, so that a separate `wasm-pack` wrapper crate can distribute it with JavaScript conveniences without modification. Time-based waiting MUST be isolated behind a single cfg-gated internal abstraction: `tokio` time gated to non-wasm targets, `wasmtimer` gated to `wasm32` (the convention used by `common/http-api-client` and `common/client-core`). Randomness on wasm MUST route through `getrandom` such that a wrapper enabling its `js` feature makes `OsRng` functional in the browser. A `wasm32-unknown-unknown` check MUST be part of the crate's test deliverable. Dev-dependencies are exempt from the constraint.
 
@@ -144,7 +144,7 @@ The crate MUST compile for `wasm32-unknown-unknown`, and every non-dev dependenc
 - **WHEN** a newly added non-dev dependency does not compile for `wasm32-unknown-unknown`
 - **THEN** the wasm check in the crate's test deliverable fails
 
-### Requirement: Runnable examples covering the primary use cases
+### Requirement: NYM-REQ-00450 — Runnable examples covering the primary use cases
 
 The crate SHALL ship runnable examples demonstrating: (1) delaying a broadcast by a sampled duration, (2) fetching an index range via overlapping shuffled chunks, (3) sampling delays from the Poisson-process distribution, and (4) seeded (VRF-style) deterministic sampling in which two identically seeded runs are shown to produce the same result.
 
@@ -152,7 +152,7 @@ The crate SHALL ship runnable examples demonstrating: (1) delaying a broadcast b
 - **WHEN** the crate's examples are executed
 - **THEN** each of the four examples compiles and runs to completion, and the seeded example prints two identical plans
 
-### Requirement: Development-time profiling harness with plot output
+### Requirement: NYM-REQ-00451 — Development-time profiling harness with plot output
 
 The crate SHALL include a development-time profiling harness (dev-dependencies only) that empirically validates, with rendered plots and backing numeric checks: (a) sampled delays follow each configured distribution within its bounds, with no boundary spike from resampling; (b) chunk sizes, overlaps, and start jitter follow their configured distributions, and generated plans satisfy the coverage invariant; (c) seeded runs are honoured — identically seeded runs produce identical output, rendered for visual confirmation and asserted for exact equality. Each plot MUST be paired with an automated tolerance check (e.g. sample moments vs theoretical moments) so the harness fails programmatically rather than only visually.
 

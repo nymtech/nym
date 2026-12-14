@@ -4,7 +4,7 @@
 
 Defines how nym-api starts: it builds the caches every route, reward and selection reads (the mixnet contract, describe, node families and node annotation caches) before it spawns any other task or serves HTTP, retries a failed first build every 30 seconds, and never serves a placeholder from a cache it has not built, so that a restart or fresh install never publishes, rewards or selects from data that does not exist yet.
 ## Requirements
-### Requirement: Startup builds its caches before spawning tasks or serving HTTP
+### Requirement: NYM-REQ-00393 — Startup builds its caches before spawning tasks or serving HTTP
 
 nym-api SHALL start the refreshers of its startup caches (the mixnet contract cache, the describe cache, the node families cache and the node annotation cache), with the attested snapshot producer running its startup production of every attested contract beside them, and SHALL wait until each of those four caches holds a value before spawning any other task (the performance contract window, the DKG controller, the ecash background cleaner, the network monitor and its uptime updater, the epoch operations, key rotation and the signers cache refresher) and before serving HTTP. A value loaded from a persisted file still within its age limit SHALL count. While waiting, nym-api MUST log the caches still pending, and the wait SHALL have no time limit: nothing correct can be served or rewarded before the caches exist. A shutdown signal during the startup production SHALL end it early, so that startup stops at the wait.
 
@@ -30,7 +30,7 @@ The signers cache is exempt: its refresher probes this nym-api's own HTTP after 
 - **WHEN** a shutdown signal arrives while the snapshot producer's startup production is retrieving a retained height
 - **THEN** the production stops at the height being retrieved and nym-api shuts down without spawning its other tasks
 
-### Requirement: A failed first build is retried every 30 seconds
+### Requirement: NYM-REQ-00394 — A failed first build is retried every 30 seconds
 
 While a startup cache holds no value, its refresher SHALL retry a failed build every 30 seconds, and SHALL refresh at its normal interval once the cache holds one, a value loaded from a persisted file counting, so that a transient failure at startup costs seconds rather than a whole refresh interval. The node annotation refresher SHALL retry every 30 seconds until its first refresh succeeds, whether its sources, its timer or a refresh request triggered it.
 
@@ -50,7 +50,7 @@ While a startup cache holds no value, its refresher SHALL retry a failed build e
 - **WHEN** the annotation cache was loaded from a persisted file, its first refresh has not succeeded, and a requested refresh fails
 - **THEN** the annotation refresher still retries 30 seconds later
 
-### Requirement: No cache serves a placeholder before its first build
+### Requirement: NYM-REQ-00395 — No cache serves a placeholder before its first build
 
 The node annotation cache SHALL be uninitialised until it is loaded from a persisted file within its age limit or refreshed once, and MUST NOT start from an empty map, which every route would serve as performance 0. Its refresher SHALL refresh as soon as the caches it reads hold values, a value loaded from a persisted file counting: in legacy mode the mixnet contract and describe caches, in contract mode the mixnet contract cache and the performance snapshots. Its first refresh MUST NOT wait for its rate limit.
 

@@ -10,7 +10,7 @@ Defines the background data-ingestion workers of the node status service: the ne
 
 ## Requirements
 
-### Requirement: The monitor SHALL execute one strictly ordered cycle per iteration and retry the whole cycle on failure
+### Requirement: NYM-REQ-00356 — The monitor SHALL execute one strictly ordered cycle per iteration and retry the whole cycle on failure
 
 The monitor loop MUST call one cycle, sleep the failure-retry delay (60s, fixed) when the cycle returns an error, and sleep `monitor_refresh_interval` (default 300s) when it succeeds. Any step that returns an error MUST abort the remaining steps, and the next attempt MUST restart the cycle from the beginning - there is no resume point and no per-step retry.
 
@@ -53,7 +53,7 @@ The cycle MUST NOT touch geolocation at all. No step reads or writes it, so no s
 - **WHEN** the monitor is run in one-shot mode (the `ScrapeNode` subcommand with `RUN_ONCE_INIT_NODES` set)
 - **THEN** it writes the nym-nodes and node-families snapshots and returns before gateways, delegations and summaries are touched, and no geolocation worker is started
 
-### Requirement: The monitor and metrics scraper SHALL target the nym-api from the network environment, not the `--nym-api` argument
+### Requirement: NYM-REQ-00357 — The monitor and metrics scraper SHALL target the nym-api from the network environment, not the `--nym-api` argument
 
 Both workers MUST build their nym-api client from the first endpoint of `NymNetworkDetails::new_from_env()`, using that endpoint's `api_url` and the configured `nym_api_client_timeout` (default 15s) with hickory DNS disabled. The process MUST panic at that point if the network details carry no endpoint or no `api_url`. The `--nym-api` / `NYM_API` argument MUST be accepted as a required configuration value but is never read: pointing it at a different nym-api has no effect on which directory is scraped, which is contrary to what its name and the Dockerfile suggest.
 
@@ -62,7 +62,7 @@ Both workers MUST build their nym-api client from the first endpoint of `NymNetw
 - **WHEN** a monitor cycle runs
 - **THEN** the directory data is still fetched from the network-environment endpoint
 
-### Requirement: Gateway records SHALL be derived from described nodes with bond-conditional enrichment
+### Requirement: NYM-REQ-00358 — Gateway records SHALL be derived from described nodes with bond-conditional enrichment
 
 For each described node classified as a gateway the monitor MUST write one gateway row keyed by base58 ed25519 identity, containing: `bonded` set from presence in the bonded-nym-nodes map; `self_described` as the serialized description (always present, the column is `NOT NULL`); `explorer_pretty_bond` as `{ identity_key, owner, pledge_amount }` for bonded nodes and `NULL` otherwise; `last_updated_utc` as the current unix timestamp; and `performance` as the matching skimmed node's performance rounded to an integer percent, defaulting to `0` when no skimmed node has that identity. Gateway classification MUST be independent of bonding, so unbonded described gateways are written with `bonded=false`.
 
@@ -85,7 +85,7 @@ Because a gateway with `performance == 0` or without `explorer_pretty_bond` is d
 - **WHEN** that row is read
 - **THEN** it parses successfully and the stored location is ignored in favour of the geolocation snapshot
 
-### Requirement: Nym-node records SHALL be built per skimmed node and skipped individually on failure
+### Requirement: NYM-REQ-00359 — Nym-node records SHALL be built per skimmed node and skipped individually on failure
 
 For every node in the basic-nodes response the monitor MUST build a record containing the node id, base58 ed25519 identity, base58 x25519 sphinx key, `ip_addresses`, `mix_port`, `node_role`, `supported_roles`, `entry`, `performance` (stored as the decimal string form of the percent), `total_stake` (`0` when the node is not bonded), `self_described` (the described-node JSON or `NULL`), `bond_info` (the contract bond JSON or `NULL`), and `http_api_port` (the operator's custom bond port, or `NULL`). A record that cannot be built MUST be logged as an error and skipped, leaving that node's previous row in place with its `self_described`/`bond_info` nulled by the refresh.
 
@@ -94,7 +94,7 @@ For every node in the basic-nodes response the monitor MUST build a record conta
 - **WHEN** the nym-nodes snapshot is prepared
 - **THEN** that node is skipped with an error log and every other node is still written
 
-### Requirement: Geolocation SHALL be refreshed by a dedicated worker
+### Requirement: NYM-REQ-00360 — Geolocation SHALL be refreshed by a dedicated worker
 
 Geolocation MUST be refreshed by its own timed worker rather than as a step of the monitor cycle. The worker MUST refresh once at start-up and then on its interval, and it MUST be independent of the monitor in both directions: a failing monitor cycle leaves it refreshing, and a failing or slow refresh delays nothing the monitor writes.
 
@@ -120,7 +120,7 @@ One-shot mode (`run_once`) MUST NOT start the worker at all.
 - **WHEN** the worker's interval elapses
 - **THEN** it refreshes normally, because it shares no step, client or failure path with the cycle
 
-### Requirement: Geolocation SHALL be read from the contract as one verified, height-pinned snapshot
+### Requirement: NYM-REQ-00361 — Geolocation SHALL be read from the contract as one verified, height-pinned snapshot
 
 The service MUST obtain node geolocation by reading the geolocation contract, not by querying any third-party geolocation service. Each refresh MUST read the whole record set at a single height through a trust anchor that proves the contract's on-chain digest, MUST verify the retrieved records against that digest by local recompute, and MUST resolve each subject to at most one entry using the retrieval client's default resolution policy. A read that cannot establish a trusted digest, or whose records do not recompute to it, MUST yield no records at all rather than partial ones.
 
@@ -152,7 +152,7 @@ An empty result MUST NOT replace a non-empty snapshot, and MUST be reported as a
 - **AND WHEN** the held snapshot is empty instead, as on a network whose geolocator has not written anything yet
 - **THEN** the empty result is published at that height and reported at warning level, rather than being retried as a fault
 
-### Requirement: Geolocation reads SHALL be pinned to the shared attestation cadence height
+### Requirement: NYM-REQ-00362 — Geolocation reads SHALL be pinned to the shared attestation cadence height
 
 The height each refresh reads at MUST be the greatest multiple of the directory contract's snapshot interval that is at or below the current chain tip minus a settle lag. The interval MUST be read from the directory contract on each refresh rather than cached at start-up or hardcoded, because it is mutable on chain and a stale value would desynchronise this service from every other consumer of that height grid.
 
@@ -175,7 +175,7 @@ Pinning to the cadence grid rather than to an arbitrary recent height is what le
 - **WHEN** a refresh attempts a proven read at the selected cadence height
 - **THEN** the read fails and is reported, rather than being retried at an unpinned or unproven height
 
-### Requirement: An unusable geolocation entry SHALL be distinguished by reason
+### Requirement: NYM-REQ-00363 — An unusable geolocation entry SHALL be distinguished by reason
 
 A subject that resolves to no usable location MUST be recorded as having no location, exactly as a node whose geolocation could not be determined was before this change. The three distinct reasons MUST be distinguishable in the service's logs rather than collapsed into one: the subject has no entries at all; the resolved entry carries a payload version this build has no decoder for; or the resolved entry carries a version this build understands whose content did not parse.
 
@@ -194,7 +194,7 @@ Each is reported where it is observable. A node with no entry at all is not visi
 - **WHEN** a node's resolved entry carries a known version whose content does not parse
 - **THEN** it resolves to no location and this is logged at error level
 
-### Requirement: The summary keys SHALL carry these exact meanings
+### Requirement: NYM-REQ-00364 — The summary keys SHALL carry these exact meanings
 
 Each cycle MUST upsert the eight summary keys with a single shared timestamp, sourced as follows:
 
@@ -222,7 +222,7 @@ The same cycle MUST also upsert one `summary_history` row per UTC date (refreshe
 - **WHEN** a cycle writes the summary and its history row
 - **THEN** `GET /v2/summary` shows `last_updated_utc` as RFC3339 while the matching `GET /v2/summary/history` entry carries it as a unix-seconds string inside `value_json`
 
-### Requirement: Delegations SHALL be refreshed per bonded node and swapped in one write
+### Requirement: NYM-REQ-00365 — Delegations SHALL be refreshed per bonded node and swapped in one write
 
 The monitor MUST query `nyxd` for delegations once per bonded node, sequentially, inserting an entry only for nodes whose query succeeded (a node with no delegators gets an empty vector). It MUST then replace the whole shared delegations map under a single write-lock acquisition. Unbonded nodes and nodes whose query failed MUST have no entry, which is what makes the delegations endpoint answer 404 for them.
 
@@ -231,7 +231,7 @@ The monitor MUST query `nyxd` for delegations once per bonded node, sequentially
 - **WHEN** the refresh completes
 - **THEN** the node has no map entry and `GET /explorer/v3/nym-nodes/{id}/delegations` returns 404 until a later cycle succeeds
 
-### Requirement: The description scraper SHALL sanitize descriptions and write them to both description tables
+### Requirement: NYM-REQ-00366 — The description scraper SHALL sanitize descriptions and write them to both description tables
 
 The description scraper MUST run every 4 hours with at most 5 concurrent in-flight tasks, over the nodes returned by the shared scraping query (described **and** bonded nym-nodes only). Per node it MUST try each candidate contact URL with `/description` appended, using a 3-second-timeout HTTP client that accepts invalid TLS certificates (the nodes are addressed by IP and many serve self-signed certificates, so validation is disabled deliberately - the trust boundary is that anything a node or an on-path attacker returns for `/description`, `/stats` or the bridge endpoint is persisted and then served publicly, unauthenticated), and MUST take the first response that deserializes into `{ moniker, website, security_contact, details }`. It MUST then sanitize every field with `ammonia` configured to allow no tags, no attributes and no URL schemes (stripping all markup), MUST replace empty or whitespace-only fields with the literal `N/A`, and MUST replace an `N/A` moniker with a deterministic three-word name derived from the node id. The result MUST be upserted into `nym_node_descriptions`, and for entry/exit nodes additionally into `gateway_description` so the `/v2/gateways` join sees it.
 
@@ -252,7 +252,7 @@ The scraper MUST NOT wait for its spawned tasks: a cycle is considered finished 
 - **WHEN** its description is stored
 - **THEN** it is upserted into both `nym_node_descriptions` and `gateway_description`
 
-### Requirement: The packet-stats scraper SHALL fetch per-node counters and commit deltas in one transaction
+### Requirement: NYM-REQ-00367 — The packet-stats scraper SHALL fetch per-node counters and commit deltas in one transaction
 
 The packet-stats scraper MUST run every hour over the same node set, with at most `packet_stats_max_concurrent_tasks` (default 10) concurrent tasks, and MUST wait for all tasks before storing. Per node it MUST try each candidate contact URL with `/stats`, accepting either the legacy mixnode counter names (`packets_*_since_startup`) or the nym-node names (`received_since_startup`, `sent_since_startup`, `dropped_since_startup`), and MUST tolerate counters reported as floats by truncating them. When a URL yields stats it MUST additionally fetch `/api/v1/bridges/client-params` from that same URL. The bridges write MUST be tri-state for entry/exit gateways: a successful parse MUST overwrite `gateways.bridges`; an HTTP 404 MUST set `gateways.bridges` to `NULL` (the node stopped publishing); timeouts, other non-success statuses and deserialize failures MUST leave the stored value unchanged. When the monitor marks a gateway `bonded = false`, it MUST also clear that row's `bridges` so departed nodes stop advertising stale client-params.
 
@@ -288,7 +288,7 @@ Counters MUST be taken at face value: they are self-reported by the node over it
 - **WHEN** the monitor refreshes bonded gateways
 - **THEN** that row has `bonded = false` and `bridges = NULL`
 
-### Requirement: Candidate contact URLs SHALL be derived from declared IPs, with a custom bond port overriding all fallbacks
+### Requirement: NYM-REQ-00368 — Candidate contact URLs SHALL be derived from declared IPs, with a custom bond port overriding all fallbacks
 
 For a node with no custom HTTP API port in its bond, the candidate list MUST be, per declared IP: `http://{ip}:8080`, `http://{ip}:8000`, `https://{ip}`, `http://{ip}`. When the bond declares a custom HTTP API port, the candidate list MUST be replaced by exactly `http://{ip}:{custom_port}` per declared IP with **no** fallback to the default ports, so a wrong custom port makes both scrapers fail for that node by design (it disambiguates multiple nodes sharing one IP).
 
@@ -297,7 +297,7 @@ For a node with no custom HTTP API port in its bond, the candidate list MUST be,
 - **WHEN** either scraper tries to reach it
 - **THEN** only the custom-port URL is attempted and the node is skipped for that cycle
 
-### Requirement: The metrics scraper SHALL collect session metrics sequentially and record one immutable row per node-day
+### Requirement: NYM-REQ-00369 — The metrics scraper SHALL collect session metrics sequentially and record one immutable row per node-day
 
 The metrics scraper MUST run every 6 hours (60s retry on failure). Its node set MUST be the union of all bonded nym-nodes (addressed by their bond host and custom HTTP port) and all described nodes that are not legacy mixnodes (addressed by their first declared IP), keyed by node id with the bonded entry taking precedence. It MUST visit nodes **strictly sequentially**, connecting to each node's own API, and MUST treat a session-metrics response whose `update_time` is the unix epoch as "no data" and drop it.
 

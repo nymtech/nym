@@ -4,7 +4,7 @@
 The network monitor's route test: agents run ordinary client sessions, without the monitor exemption, through gateways drawn at random among the fit ones, sending traffic a mixnode cannot tell from a client's along full routes of the active set. The orchestrator stores each session's records as one batch, discards a session whose gateway is suspected, scores the rest into each active mixnode's five-hop liveness as an epoch begins, carries the last measured value forward with decay, multiplies it into the mixnode's submitted liveness, and serves it beside the other aggregates with the sessions it came from. This capability covers the hand-out of a route run, the session and its records, the rules that turn records into test messages, the discard rule, the scoring strategy, the materialisation and its use, the configuration, and the manual `test-five-hop-liveness` command. In the code a route run and a route session are named `five_hop_mixnet_run` and `five_hop_mixnet_session`, and its logs call them a five-hop mixnet run and a five-hop mixnet session.
 
 ## Requirements
-### Requirement: The route test measures active mixnodes with traffic a mixnode cannot tell from a client's
+### Requirement: NYM-REQ-00251 — The route test measures active mixnodes with traffic a mixnode cannot tell from a client's
 
 The subsystem SHALL test the mixnodes of the current active set by sending packets along full client routes: from a client session at a gateway, through one mixnode of each of the three layers, back to the same gateway and on to the same client. This is the route a client's loop cover traffic takes, and the score it produces for a mixnode is that mixnode's five-hop liveness.
 
@@ -26,7 +26,7 @@ The one-hop tests cannot serve this purpose, because their packets arrive from a
 - **WHEN** five-hop liveness is computed for an epoch in which a gateway carried sessions
 - **THEN** carrying them stores no five-hop liveness for that gateway and changes nothing in its submitted liveness
 
-### Requirement: A route session is an ordinary client session without the monitor exemption
+### Requirement: NYM-REQ-00252 — A route session is an ordinary client session without the monitor exemption
 
 Each gateway of a route run SHALL be used through one client session of its own, opened with a client identity generated for that session and never with the agent's announced identity, so that the gateway grants it no monitor exemption. The session MUST register with the gateway and obtain bandwidth the way a client configured without tickets does. The active set MUST come from nym-api as a client learns it, with the client stack's default topology settings, and MUST NOT be taken from the orchestrator. It MUST be read once per route run, when the run starts, and every session of the run MUST use that one reading for every packet it sends, so that the sessions of a run name one epoch and draw from the same layers.
 
@@ -68,7 +68,7 @@ Working without the exemption is what lets the same test run as a plain client b
 - **WHEN** every payload and ack of a session has come back before its straggler time has passed
 - **THEN** the session stops waiting at once
 
-### Requirement: A route run is handed out on its own cadence, ahead of every per-node test
+### Requirement: NYM-REQ-00253 — A route run is handed out on its own cadence, ahead of every per-node test
 
 A route run SHALL be due when five-hop liveness is enabled, no route run is in flight, and either no run has ever had its sessions submitted or the last such run started at least the configured interval ago. When an agent requests work while a run is due, the orchestrator MUST hand it that run before choosing a test kind.
 
@@ -96,7 +96,7 @@ The run comes first because it is tied to the clock: a backlog of per-node work,
 - **WHEN** five-hop liveness is disabled
 - **THEN** no route run is ever handed out
 
-### Requirement: A run's gateways are drawn at random from the gateways fit to carry it
+### Requirement: NYM-REQ-00254 — A run's gateways are drawn at random from the gateways fit to carry it
 
 A route run SHALL carry up to the configured number of gateways, drawn uniformly at random and without repetition from the gateways that are fit to carry it.
 
@@ -158,7 +158,7 @@ A route run MUST NOT take an in-flight row for its gateways. A per-node test may
 - **WHEN** no gateway is fit
 - **THEN** the request is answered as if no run were due, and the run stays due
 
-### Requirement: Every test packet and its ack are recorded in the order sent
+### Requirement: NYM-REQ-00255 — Every test packet and its ack are recorded in the order sent
 
 For every test packet a session sends, it SHALL record, in the order sent: when it was sent, the three mixnodes of the packet's route, the three mixnodes of its ack's route, whether the packet's payload came back, and whether its ack came back. A payload or ack counts as back only if it arrived before the session's straggler wait ended, and one that arrives more than once counts once.
 
@@ -180,7 +180,7 @@ A returning payload and a returning ack MUST be matched to their record by an id
 - **WHEN** a payload or an ack returns with an identifier the session did not draw
 - **THEN** no record is marked back
 
-### Requirement: A session's records are submitted as one binary batch, and the orchestrator stores it as received
+### Requirement: NYM-REQ-00256 — A session's records are submitted as one binary batch, and the orchestrator stores it as received
 
 A session's records SHALL be packed into one binary batch that states the gateway's node id and the mixnet epoch of the active set the session used, and then one fixed-width record per packet in the order sent. A record names its mixnodes by their node ids.
 
@@ -210,7 +210,7 @@ The orchestrator MUST store each accepted batch exactly as it was received, besi
 - **WHEN** a run in flight is submitted with one entry carrying a batch and one carrying an error
 - **THEN** one session is stored, the orchestrator logs the run, the gateway and the error of the other, and the run is no longer in flight
 
-### Requirement: Records become test messages by two rules about the ack
+### Requirement: NYM-REQ-00257 — Records become test messages by two rules about the ack
 
 Before scoring, each record SHALL be turned into test messages, a test message being the time it was sent, the three mixnodes on its path in path order, and whether it came back. The session's gateway is not on a test message as the gateway: a gateway is never blamed for a loss, and a session whose gateway is suspected is discarded whole instead (see the next requirement). A node that is the session's gateway and also sits in a mix layer of the epoch, which a client allows, appears only on the test messages on which it was drawn as a mixnode, and is scored there as one. Two rules apply. An ack is a test message only if its packet reached the gateway, which is known when the payload or the ack came back. And when the ack came back while the payload did not, the three mixnodes of the test packet delivered it, so the packet counts as delivered.
 
@@ -243,7 +243,7 @@ Every test message of a record carries the record's send time. These rules belon
 - **WHEN** a session's records are turned into test messages
 - **THEN** every test message names the three mixnodes of its path, and the session's gateway appears only where it was drawn as one of them
 
-### Requirement: A session whose gateway is suspected is discarded before scoring
+### Requirement: NYM-REQ-00258 — A session whose gateway is suspected is discarded before scoring
 
 A gateway is assumed reliable and is not a suspect in any loss. To keep a gateway's faults, or a fault on the measuring side, from being charged to mixnodes, the orchestrator SHALL discard a whole session, before scoring, when either of these holds. The rule is applied when the run is submitted, since a run's sessions arrive together, and its verdict is stored with each session. A session's loss rate is the share of its test messages that were lost.
 
@@ -276,7 +276,7 @@ Two things this does not catch are accepted: two gateways of one run that are ba
 - **WHEN** a session is discarded
 - **THEN** its batch is still stored, and its epoch's count of discarded sessions rises by one
 
-### Requirement: Five-hop liveness is computed by a replaceable scoring strategy, initially the fail-sequence rule
+### Requirement: NYM-REQ-00259 — Five-hop liveness is computed by a replaceable scoring strategy, initially the fail-sequence rule
 
 Scoring SHALL sit behind one interface with two inputs and one output. The inputs are the test messages, ordered by the time they were sent, each with its send time, the nodes on its path in path order and whether it came back; and, for each node, the scores of its most recent one-hop liveness test and its most recent one-hop stress test, each when it has one. The output is each node's five-hop liveness, for the nodes on the test messages that the strategy can score. Anything a strategy counts on the way, such as the first strategy's samples, stays inside it.
 
@@ -302,7 +302,7 @@ The first strategy is the fail-sequence rule of the performance monitor specific
 - **WHEN** the same test messages are scored once with one-hop scores for their nodes and once with none
 - **THEN** the two results are identical
 
-### Requirement: Five-hop liveness is materialised as an epoch begins, from the sessions of the epoch that just ended
+### Requirement: NYM-REQ-00260 — Five-hop liveness is materialised as an epoch begins, from the sessions of the epoch that just ended
 
 As an epoch begins, in the pass that materialises its aggregates, the orchestrator SHALL compute the five-hop liveness filed under that epoch from the stored sessions whose batch names the epoch that just ended, and from no others. It MUST first leave out the sessions the discard rule did not keep, then unpack the rest into test messages and order them by the time they were sent (the test messages of one record keeping their order, and equal times ordered by gateway node id). It MUST give the strategy, as each mixnode's most recent one-hop score, the score of that mixnode's most recent mixnode liveness run, and none for a mixnode that has no such run. It MUST store, for every mixnode the strategy gave a five-hop liveness, that value, marked as measured. A mixnode the strategy could not score has no measured value: when a value is filed for it under the epoch that just ended and can still be carried forward, as the requirement on submitted liveness defines, the carried value is stored under the epoch, marked as carried forward, and otherwise nothing is stored for it. A carried value is carried forward again like a measured one.
 
@@ -334,7 +334,7 @@ Taking the epoch from the batch rather than from the clock ties a session to the
 - **WHEN** a mixnode on an epoch's test messages has mixnode liveness runs stored
 - **THEN** the strategy receives the score of the most recent of them for that mixnode, and receives none for a mixnode with no such run
 
-### Requirement: An epoch without usable sessions is unmeasured, and the session counts show it
+### Requirement: NYM-REQ-00261 — An epoch without usable sessions is unmeasured, and the session counts show it
 
 There SHALL be no guard over an epoch's scored values. An epoch for which no session is stored, or whose sessions were all discarded, simply has no measured five-hop liveness, and every mixnode's last measured value is carried forward as for any other unmeasured epoch. The orchestrator MUST expose, per epoch, how many sessions it kept and how many it discarded, so that a missing or thin epoch is visible and its cause can be read off.
 
@@ -352,7 +352,7 @@ A guard is not needed because a kept session is never thin: it delivered at leas
 - **WHEN** an epoch had twenty-two sessions kept and two discarded
 - **THEN** the orchestrator exposes both numbers for that epoch
 
-### Requirement: A mixnode's submitted liveness is its one-hop liveness times its five-hop liveness
+### Requirement: NYM-REQ-00262 — A mixnode's submitted liveness is its one-hop liveness times its five-hop liveness
 
 The orchestrator SHALL multiply the liveness it is about to submit for a node by that node's five-hop liveness filed under the epoch being submitted, before converting it to a percent. A node's five-hop liveness filed under an epoch is:
 
@@ -392,7 +392,7 @@ While five-hop liveness is disabled nothing is filed under the epochs that begin
 - **WHEN** five-hop liveness is disabled while values are stored
 - **THEN** from the next epoch every node's submitted liveness is its one-hop liveness
 
-### Requirement: The measured five-hop liveness is served beside the other aggregates
+### Requirement: NYM-REQ-00263 — The measured five-hop liveness is served beside the other aggregates
 
 The orchestrator's aggregates API SHALL carry, for a node and an epoch, a five-hop liveness entry of its own holding the stored value. The entry MUST be the value measured and filed under that epoch, not a value carried forward, and MUST be absent when none is filed under it.
 
@@ -404,7 +404,7 @@ The orchestrator's aggregates API SHALL carry, for a node and an epoch, a five-h
 - **WHEN** a consumer requests the aggregates of a node with no five-hop liveness filed under that epoch
 - **THEN** the response carries no five-hop liveness entry, rather than a carried-forward value or zero
 
-### Requirement: An epoch's route sessions can be exported as test messages
+### Requirement: NYM-REQ-00264 — An epoch's route sessions can be exported as test messages
 
 The orchestrator SHALL serve the route sessions of a given mixnet epoch at `GET /v1/results/five-hop-mixnet-sessions/epoch/{mixnet_epoch}`, on its results surface and behind the `metrics_and_results_token`. The epoch is the one the sessions ran in, which is the epoch before the one their five-hop liveness is filed under. A session is of the epoch its batch names. A session that failed is not stored, so it is not served, and a run whose sessions all failed is in no epoch's response.
 
@@ -430,7 +430,7 @@ An epoch's test messages and each node's one-hop runs, which the results surface
 - **WHEN** a consumer requests the route sessions of an epoch for which none is stored
 - **THEN** the response is an empty list, not an error
 
-### Requirement: Five-hop liveness is governed by configuration with defined defaults
+### Requirement: NYM-REQ-00265 — Five-hop liveness is governed by configuration with defined defaults
 
 The orchestrator SHALL be configured with: an enable flag for five-hop liveness, expressible as an explicit value and defaulting to on; the interval between route runs, 5 minutes; the number of gateways a run carries, 2; a run's timeout, 3 minutes; the minimum score a gateway's latest gateway liveness run and latest gateway stress run must each reach, 1.0; the share of candidate gateways that must reach that minimum for it to be the bar, 40%; and the fallback minimum that is the bar otherwise, 0.98. Nearly every mainnet gateway's liveness is 1.0, so the minimum starts there. The share and the fallback are for when that stops being true, which is expected now that gateway stress is part of the filter. It SHALL also be configured with the margin by which a session's loss rate may exceed that of the other session of its run before it is discarded, 5 percentage points; and the rate per epoch at which a carried value fades, 0.1. A decay rate that is zero, negative or not a finite number MUST be rejected: at zero a carried value would never fade, so it would be carried forever. Five-hop liveness enabled while liveness is disabled MUST be rejected too: a run's gateways are drawn among those with a gateway liveness run, and five-hop liveness only multiplies a liveness the node already has, so without liveness it would hand out nothing and change nothing. Five-hop liveness enabled while gateway stress is disabled MUST be rejected as well: a run's gateways also need a gateway stress run, so without gateway stress no gateway is a candidate once the retained stress runs age out, and runs would stop without a word.
 
@@ -454,7 +454,7 @@ Every knob MUST be overridable by CLI flag or environment variable.
 - **WHEN** the agent is started without a nym-api url
 - **THEN** configuration construction fails
 
-### Requirement: The route test can be run by hand without being a network monitor
+### Requirement: NYM-REQ-00266 — The route test can be run by hand without being a network monitor
 
 The agent binary SHALL provide a `test-five-hop-liveness` command that takes a nym-api url, the gateways to use and the agent's route session settings with their defaults, runs one session through each as a route run does, and prints the scores computed with the same rules for test messages and the same scoring strategy the orchestrator uses. The gateways are given by node id, with their identity keys read from nym-api's gateways; when none is given, the command draws a number of them at random among nym-api's gateways whose performance reaches a minimum, 2 gateways at 99% by default. Before scoring, the command discards a suspected session as the orchestrator does, by a margin it takes as a setting of its own, 5 percentage points by default, and it prints each session's loss rate and whether it was kept. The command MUST need no orchestrator, no noise key and no on-chain authorisation.
 

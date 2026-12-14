@@ -3,7 +3,7 @@
 ## Purpose
 Defines how a client that buys its own ticketbooks obtains its ecash user key from the payment mnemonic, which inputs the bandwidth fetcher accepts, and the guarantee that ticketbooks and pending deposits issued before a change of key source remain usable.
 ## Requirements
-### Requirement: A client that buys its own ticketbooks derives its ecash user key from the payment mnemonic
+### Requirement: NYM-REQ-00166 — A client that buys its own ticketbooks derives its ecash user key from the payment mnemonic
 
 The ecash user keypair that a client in this repository uses for issuing new ticketbooks SHALL be derived from the payment mnemonic by one shared helper. The helper SHALL compute a seed as SHA-256 over a fixed purpose label followed by the mnemonic's entropy, and SHALL turn that seed into the keypair with the existing seeded ecash key generation.
 
@@ -27,7 +27,7 @@ The ecash user key MUST NOT be derived from a mixnet client's identity key or fr
 - **WHEN** the helper is run on a fixed mnemonic
 - **THEN** the resulting ecash public key equals a known-answer vector recorded with the implementation, so that an unintended change of the label or the construction is detected
 
-### Requirement: The bandwidth fetcher accepts a mnemonic or a ready ecash keypair
+### Requirement: NYM-REQ-00167 — The bandwidth fetcher accepts a mnemonic or a ready ecash keypair
 
 `NyxdCredentialFetcher` SHALL be constructible in exactly two ways with respect to the ecash user key: from a mnemonic, in which case it derives the keypair with the shared helper, or from a caller-supplied ecash keypair, which it SHALL use unchanged. It MUST NOT offer a constructor that takes arbitrary seed bytes.
 
@@ -45,7 +45,7 @@ A fetcher that only recovers pending deposits and never makes a new one SHALL NO
 - **WHEN** a recovery-only fetcher completes a pending deposit
 - **THEN** it uses the keypair stored with that pending deposit and is constructed without any ecash user key
 
-### Requirement: Self-funding callers do not read mixnet client keys for issuance
+### Requirement: NYM-REQ-00168 — Self-funding callers do not read mixnet client keys for issuance
 
 The SDK's `create_bandwidth_client` SHALL derive the ecash user key from the mnemonic it is given and MUST NOT read the mixnet client's keys. It SHALL therefore work before the client's keys have been generated.
 
@@ -63,7 +63,7 @@ nym-cli's ticketbook issuance for a client configuration SHALL derive the ecash 
 - **WHEN** nym-cli issues a ticketbook to a file with the same explicit secret before and after this change
 - **THEN** both ticketbooks are issued under the same ecash public key
 
-### Requirement: Ticketbooks and pending deposits issued before a change of key source remain usable
+### Requirement: NYM-REQ-00169 — Ticketbooks and pending deposits issued before a change of key source remain usable
 
 Every ticketbook held in a credential store written by an earlier version SHALL deserialise and SHALL be spendable after an upgrade to a version with this change. This holds for every client, and for nym-vpn-client in particular once it upgrades its dependency on this repository.
 

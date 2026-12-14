@@ -3,7 +3,7 @@
 ## Purpose
 Defines nym-sdk-session responsibilities: mnemonic-funded zk-nym ticketbook issuance, credential storage, gateway selection/registration, and QUIC-bridge entry selection.
 ## Requirements
-### Requirement: Mnemonic-funded zk-nym ticketbook issuance
+### Requirement: NYM-REQ-00105 — Mnemonic-funded zk-nym ticketbook issuance
 
 `nym-sdk-session` SHALL, from a caller-supplied mnemonic, deposit NYM on-chain and obtain issued zk-nym ticketbooks from the Nym API signers, reusing `nym-bandwidth-controller`/`nym-bandwidth-fetcher`. It SHALL support the wireguard ticket types `V1WireguardEntry` and `V1WireguardExit`, and it MUST NOT deposit for any other ticket type (enforced by scoping the controller's `managed_ticket_types` to the WireGuard types and only ever requesting those). The session SHALL run the bandwidth controller event loop and perform all ticket spending through its request sender (the single-writer pattern); a caller already running a controller MAY supply its own `BandwidthTicketProvider` instead, in which case the session spawns no controller.
 
@@ -35,7 +35,7 @@ Moving to the shared helper changes the label, so a session issues new ticketboo
 - **WHEN** a session holds ticketbooks issued under its previous, session-specific derivation and is upgraded
 - **THEN** it spends tickets from those ticketbooks successfully
 
-### Requirement: Persistent credential storage for reuse
+### Requirement: NYM-REQ-00106 — Persistent credential storage for reuse
 
 Issued ticketbooks SHALL be persisted in a credential store (`nym-credential-storage`)
 so a subsequent tunnel bring-up reuses stocked tickets without re-depositing. A
@@ -53,7 +53,7 @@ trigger a redundant paid issuance).
 - **THEN** the session fails with a storage error instead of depositing for a new
   ticketbook
 
-### Requirement: Gateway selection by identity, country, or random
+### Requirement: NYM-REQ-00107 — Gateway selection by identity, country, or random
 
 The session SHALL select gateways by one of: exact identity key, two-letter ISO 3166
 country code, or uniformly random, filtered to nodes that support the required
@@ -80,7 +80,7 @@ WireGuard role.
   resolve to the same gateway; if the exit spec can only match the entry gateway,
   registration fails with a distinct-gateways error
 
-### Requirement: Gateway registration producing WireGuard configuration
+### Requirement: NYM-REQ-00108 — Gateway registration producing WireGuard configuration
 
 The session SHALL register selected gateways via `nym-registration-client` and return,
 per hop, a WireGuard configuration containing the gateway public key, the
@@ -103,7 +103,7 @@ two-hop (`entry=…`/`exit=…`) SHALL register both hops.
 - **THEN** the corresponding `V1WireguardEntry`/`V1WireguardExit` ticket is spent from
   the store
 
-### Requirement: Optional dVPN directory for gateway metadata
+### Requirement: NYM-REQ-00109 — Optional dVPN directory for gateway metadata
 
 The session SHALL accept an optional dVPN gateway-directory URL and, when set, fetch
 it best-effort (a fetch/parse failure is logged and treated as an empty directory) to
@@ -119,7 +119,7 @@ identity, directory node id, country, IP, and moniker (when known).
 - **WHEN** a directory URL is configured but the fetch or parse fails
 - **THEN** the session still provisions and registers gateways, with monikers absent
 
-### Requirement: QUIC-bridge entry gateway selection
+### Requirement: NYM-REQ-00110 — QUIC-bridge entry gateway selection
 
 The session SHALL provide a two-hop registration that requires the entry gateway to be
 QUIC-bridge-capable per the dVPN directory, honoring the entry `GatewaySpec`
@@ -143,7 +143,7 @@ may carry bridge parameters; single-hop and non-QUIC two-hop registrations carry
 - **WHEN** a single-hop or non-QUIC two-hop registration completes
 - **THEN** no hop carries QUIC bridge parameters
 
-### Requirement: Opt-in automatic chain-side restock
+### Requirement: NYM-REQ-00111 — Opt-in automatic chain-side restock
 
 Automatic on-chain ticketbook restocking SHALL be disabled by default. The session
 SHALL offer an opt-in (e.g. `with_automatic_topups(policy)`) whose policy sets the
@@ -165,7 +165,7 @@ background.
 - **THEN** the controller deposits and issues new ticketbooks of the needed
   WireGuard type(s) without caller involvement
 
-### Requirement: Efficient topology retrieval for selection
+### Requirement: NYM-REQ-00112 — Efficient topology retrieval for selection
 
 A registration that selects multiple gateways SHALL fetch the node topology once
 and reuse it across the selections, rather than fetching per selection.
@@ -175,7 +175,7 @@ and reuse it across the selections, rather than fetching per selection.
 - **THEN** the described-nodes topology is fetched a single time and both
   selections evaluate against it
 
-### Requirement: dVPN gateway eligibility ignores mixnet role declarations
+### Requirement: NYM-REQ-00113 — dVPN gateway eligibility ignores mixnet role declarations
 
 Gateway eligibility for dVPN SHALL require WireGuard, authenticator, and LP data,
 and SHALL NOT be restricted by the node's declared mixnet entry/exit role (that
@@ -185,7 +185,7 @@ role distinction applies to mixnet mode only).
 - **WHEN** a WireGuard-capable node declares only the mixnet exit role
 - **THEN** it is still eligible for selection as a dVPN entry hop
 
-### Requirement: Registration is not cancellable once a ticket is spent
+### Requirement: NYM-REQ-00114 — Registration is not cancellable once a ticket is spent
 
 Gateway registration SHALL check cancellation before starting the LP registration
 exchange, but once the exchange (which spends a WireGuard ticket) has begun it MUST
@@ -204,7 +204,7 @@ returned. Gateway selection (before any spend) SHALL remain promptly cancellable
 - **THEN** the exchange still runs to completion (or its own error) and the resulting
   WireGuard configuration is returned rather than being discarded mid-spend
 
-### Requirement: QUIC-bridge selection requires a non-empty identity pin
+### Requirement: NYM-REQ-00115 — QUIC-bridge selection requires a non-empty identity pin
 
 A dVPN directory entry SHALL only be treated as QUIC-bridge-capable if it carries a
 non-empty `id_pubkey` identity pin. An entry with a blank pin MUST NOT be advertised
@@ -215,7 +215,7 @@ certificate is verified against.
 - **WHEN** a directory entry has an empty `id_pubkey`
 - **THEN** it is not offered as a QUIC bridge and QUIC selection does not pick it
 
-### Requirement: Tolerance to unresponsive ecash signers
+### Requirement: NYM-REQ-00116 — Tolerance to unresponsive ecash signers
 
 `nym-sdk-session` SHALL treat unresponsive or partially available ecash
 signers/nym-apis as a normal operating condition, not an error to hang on.
@@ -282,7 +282,7 @@ unresponsive signers as the likely cause, rather than blocking indefinitely.
   or funds: the pre-fix hang and empty store, the post-fix persisted
   ticketbook and resolved readiness, and the zero-re-deposit retry property
 
-### Requirement: Gateway registration persistence and reuse
+### Requirement: NYM-REQ-00117 — Gateway registration persistence and reuse
 
 `nym-sdk-session` SHALL persist each successful gateway registration —
 client WireGuard keypair, the gateway-returned WireGuard configuration

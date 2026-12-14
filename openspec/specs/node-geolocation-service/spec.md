@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change verifiable-node-geolocation. Update Purpose after archive.
 ## Requirements
-### Requirement: The service SHALL discover its subject set from the mixnet contract
+### Requirement: NYM-REQ-00316 — The service SHALL discover its subject set from the mixnet contract
 
 Each cycle the service MUST query the mixnet contract for the set of bonded nym-nodes and treat those node ids as its subject set. Bonded nym-nodes are the only subject class the contract defines, so the service needs no other subject source; the discovery path MUST be structured so that adding a class later extends the subject set rather than reshaping the measurement, batching and submission paths.
 
@@ -19,7 +19,7 @@ A node that unbonds MUST drop out of the subject set on the next cycle, and the 
 - **WHEN** the next cycle runs
 - **THEN** the service submits no measurement for it
 
-### Requirement: The service SHALL discover addresses from node HTTP endpoints, and later from the directory contract
+### Requirement: NYM-REQ-00317 — The service SHALL discover addresses from node HTTP endpoints, and later from the directory contract
 
 The service MUST determine each node's announced addresses by querying the node's own HTTP endpoint. A node MUST announce its addresses explicitly, so one that announces only a hostname is misconfigured and MUST be skipped rather than resolved: neither this service nor a client should be performing DNS lookups on a node's behalf.
 
@@ -37,7 +37,7 @@ A node whose addresses cannot be discovered MUST be skipped for that cycle, MUST
 - **WHEN** the cycle runs
 - **THEN** the service submits no measurement for it and every other node is still measured
 
-### Requirement: Discovered addresses SHALL NOT be persisted or exposed
+### Requirement: NYM-REQ-00318 — Discovered addresses SHALL NOT be persisted or exposed
 
 Addresses obtained by the service MUST be held in memory only. They MUST NOT be persisted, MUST NOT be written to the contract, MUST NOT appear in durable logs, and MUST NOT be exposed on any service endpoint. The service does retain them in memory across cycles, because the address-change detection below compares against them, but that baseline MUST NOT outlive the process.
 
@@ -46,7 +46,7 @@ Addresses obtained by the service MUST be held in memory only. They MUST NOT be 
 - **WHEN** the service's persisted state and durable logs are inspected
 - **THEN** the resolved address appears in neither
 
-### Requirement: The service SHALL run a regular sweep and re-submit unchanged results
+### Requirement: NYM-REQ-00319 — The service SHALL run a regular sweep and re-submit unchanged results
 
 Freshness is a per-subject deadline rather than a whole-set cadence: a subject MUST be measured again once the `checked_at` stored for it is older than a configurable time-to-live, defaulting to approximately one month. The service MUST poll for subjects past that deadline on a much shorter interval, so one falling due is picked up by the next poll rather than waiting on a set-wide cycle.
 
@@ -64,7 +64,7 @@ It MUST submit a result even when the measured location is identical to the valu
 - **WHEN** successive polls run
 - **THEN** each measures a further batch, and those it measured are no longer due, so the backlog drains rather than any subject being starved
 
-### Requirement: The service SHALL trigger an explicit measurement when a subject's announced addresses change
+### Requirement: NYM-REQ-00320 — The service SHALL trigger an explicit measurement when a subject's announced addresses change
 
 The service MUST maintain a local baseline of the announced addresses it last measured for each subject and MUST trigger an out-of-band measurement when that set changes, without waiting for the next regular sweep.
 
@@ -80,7 +80,7 @@ Because addresses are not stored on-chain, this baseline is local to each agent 
 - **WHEN** its first sweep runs
 - **THEN** it records the baseline and does not treat every subject as changed
 
-### Requirement: The service SHALL submit results in batches sized to the contract limit
+### Requirement: NYM-REQ-00321 — The service SHALL submit results in batches sized to the contract limit
 
 Results MUST be submitted in batches not exceeding the contract's `MAX_BATCH_SIZE`. The service MUST pre-validate entries against the contract's rules before submission, since batches are all-or-nothing.
 
@@ -93,7 +93,7 @@ The service MUST NOT rely on any particular ordering of entries within a batch.
 - **WHEN** it is rejected
 - **THEN** no measurement batch is affected, because the relay was never part of one
 
-### Requirement: The service SHALL relay node-signed self-declarations without modification
+### Requirement: NYM-REQ-00322 — The service SHALL relay node-signed self-declarations without modification
 
 The service MUST expose an endpoint on which a node submits its own signed `NymNodeLocation` artifact, and MUST relay what it receives to the contract verbatim, preserving the node's signature and its `declared_at`. The service MUST NOT synthesise, re-sign or alter a self-declaration.
 
@@ -117,7 +117,7 @@ The service MUST tolerate the contract rejecting a relay as stale, since another
 - **WHEN** this agent's relay is rejected as stale
 - **THEN** the service reports the conflict to the caller and stays healthy
 
-### Requirement: The service SHALL expose an authenticated re-test endpoint with two authentication modes
+### Requirement: NYM-REQ-00323 — The service SHALL expose an authenticated re-test endpoint with two authentication modes
 
 The service MUST expose an HTTP endpoint that requests an out-of-band measurement of a given subject.
 
@@ -136,7 +136,7 @@ An unauthenticated request MUST be rejected.
 - **WHEN** a bearer-token request names that node
 - **THEN** the measurement is performed
 
-### Requirement: Node-signed re-test requests SHALL be replay-protected
+### Requirement: NYM-REQ-00324 — Node-signed re-test requests SHALL be replay-protected
 
 A node-signed re-test request MUST carry a timestamp inside the signed payload and MUST be rejected when that timestamp falls outside a short validity window. The service MUST additionally reject a request whose signature it has already seen within that window.
 
@@ -151,7 +151,7 @@ Without this, a captured request could be replayed to exhaust the target node's 
 - **WHEN** a node-signed request whose timestamp is older than the validity window is submitted
 - **THEN** it is rejected
 
-### Requirement: Node-signed re-test requests SHALL be burst-limited per node and reset on a changed result
+### Requirement: NYM-REQ-00325 — Node-signed re-test requests SHALL be burst-limited per node and reset on a changed result
 
 The service MUST count, per subject node, consecutive node-requested measurements that produced no change against the value currently stored under this agent's key. On reaching a configurable threshold, defaulting to three, the service MUST reject further node-signed requests for that node for a configurable cooldown, defaulting to one week.
 
@@ -178,7 +178,7 @@ The limit applies per agent. Each agent is an independent deployment holding its
 - **WHEN** several regular sweeps measure it and return an unchanged result each time
 - **THEN** its burst allowance is untouched
 
-### Requirement: A geolocation lookup failure SHALL NOT be submitted as a result
+### Requirement: NYM-REQ-00326 — A geolocation lookup failure SHALL NOT be submitted as a result
 
 When every address for a subject fails to geolocate, the service MUST NOT write an empty or placeholder location to the contract. It MUST leave the previous entry untouched, log the failure, and retry on the next cycle.
 
@@ -189,7 +189,7 @@ This is deliberately unlike the behaviour it replaces, where an unresolvable nod
 - **WHEN** the cycle runs
 - **THEN** no write is submitted for that node and its stored entry, including its `checked_at`, is unchanged
 
-### Requirement: The service SHALL bound its consumption of the metered lookup provider
+### Requirement: NYM-REQ-00327 — The service SHALL bound its consumption of the metered lookup provider
 
 The service MUST apply a configurable ceiling on the subjects measured per sweep. Exhausting the provider's allowance MUST degrade to skipping measurements rather than aborting the cycle or crashing.
 

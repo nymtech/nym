@@ -3,7 +3,7 @@
 ## Purpose
 Defines the nym-smoldvpn example CLIs and tools: config export, bandwidth top-up, gRPC-through-tunnel, public-IP relocation, and Zcash sync benchmarks.
 ## Requirements
-### Requirement: WireGuard config export CLI (single-hop)
+### Requirement: NYM-REQ-00121 — WireGuard config export CLI (single-hop)
 
 `nym-smoldvpn` SHALL provide a `smoldvpn-config` example CLI that performs an LP
 registration against a single gateway (`--gateway <spec>`) and prints a plain
@@ -21,7 +21,7 @@ preshared key, endpoint, and allowed IPs.
 - **THEN** it works only until the registered zk-nym bandwidth is exhausted, after
   which it disconnects (stock WireGuard performs no top-up)
 
-### Requirement: Bandwidth top-up CLI
+### Requirement: NYM-REQ-00122 — Bandwidth top-up CLI
 
 `nym-smoldvpn` SHALL provide a `smoldvpn-topup` example CLI that spends a stored ticket
 against the gateway `metadata` endpoint to extend the available bandwidth of an
@@ -32,7 +32,7 @@ existing registration.
 - **THEN** the CLI submits the ticket to the gateway metadata endpoint and reports the
   updated available bandwidth
 
-### Requirement: gRPC-through-tunnel example
+### Requirement: NYM-REQ-00123 — gRPC-through-tunnel example
 
 `nym-smoldvpn` SHALL provide a `smoldvpn-grpc` example that brings up a tunnel and
 issues a real `tonic` gRPC request through it via the tunnel connector.
@@ -42,7 +42,7 @@ issues a real `tonic` gRPC request through it via the tunnel connector.
 - **THEN** the example brings up a tunnel and completes a gRPC call through the tunnel
   connector
 
-### Requirement: Public-IP relocation examples
+### Requirement: NYM-REQ-00124 — Public-IP relocation examples
 
 `nym-smoldvpn` SHALL provide `two-hop-ip` and `two-hop-quic` examples that query a public
 IP-echo service directly and then through the tunnel, demonstrating that the observed
@@ -59,7 +59,7 @@ leg with a QUIC bridge (selecting a QUIC-capable entry gateway).
 - **THEN** the entry gateway is QUIC-bridge-capable and the entry leg is carried over
   the QUIC bridge
 
-### Requirement: Zcash compact-block sync benchmark example
+### Requirement: NYM-REQ-00125 — Zcash compact-block sync benchmark example
 
 `nym-smoldvpn` SHALL provide a `zcash-sync` example that syncs a configurable number of
 Zcash compact blocks (default 10,000, selectable with `--blocks <N>`) from a public
@@ -71,7 +71,7 @@ throughput of each.
 - **THEN** the example reports blocks synced and elapsed time for both the direct and
   the through-tunnel path
 
-### Requirement: Shared example selection CLI
+### Requirement: NYM-REQ-00126 — Shared example selection CLI
 
 The configurable examples (`two-hop-ip`, `two-hop-quic`, `zcash-sync`) SHALL share a
 command-line interface for choosing hop mode (`--one-hop`/`--two-hop`), gateways

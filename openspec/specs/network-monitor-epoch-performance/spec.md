@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change network-monitor-epoch-aggregates. Update Purpose after archive.
 ## Requirements
-### Requirement: An epoch aggregate is the mean of per-run scores over a window anchored at the epoch's start
+### Requirement: NYM-REQ-00239 — An epoch aggregate is the mean of per-run scores over a window anchored at the epoch's start
 
 For a given `(node, epoch, test kind)` the orchestrator SHALL compute the aggregate as the arithmetic mean of the scores of the completed test runs of that kind for that node whose test timestamp falls in the half-open window `[epoch_start - window, epoch_start)`. It MUST average the per-run scores rather than pooling the underlying packet counts.
 
@@ -25,7 +25,7 @@ A run's test timestamp is the moment its result was stored. Timestamps are compa
 - **WHEN** no completed run of that kind falls in the window for that node
 - **THEN** no aggregate row is written for that `(node, epoch, kind)` and the absence is distinguishable from a score of 0.0
 
-### Requirement: Aggregation windows are configured per kind
+### Requirement: NYM-REQ-00240 — Aggregation windows are configured per kind
 
 The two liveness kinds SHALL share one aggregation window, defaulting to 6 hours, and the two stress kinds SHALL share another, defaulting to 24 hours. The orchestrator MUST apply each kind's window when computing that kind's aggregate.
 
@@ -41,7 +41,7 @@ No startup validation ties a window to its kind's cadence, deliberately. Such a 
 - **WHEN** only one run of a kind falls in that kind's window for a node
 - **THEN** the aggregate is materialised from that single run and its evidence records one sample, leaving the consumer to decide whether that is enough
 
-### Requirement: Aggregates are materialised once per epoch transition and never recomputed
+### Requirement: NYM-REQ-00241 — Aggregates are materialised once per epoch transition and never recomputed
 
 The orchestrator SHALL compute and persist every node's aggregates at the moment an epoch begins, and MUST serve the persisted value thereafter rather than recomputing it per request. Re-running materialisation for an epoch that already has values MUST NOT duplicate or alter them.
 
@@ -55,7 +55,7 @@ Recomputation on read would make a published value unstable: eviction eventually
 - **WHEN** materialisation runs twice for the same epoch
 - **THEN** the stored aggregates are identical to those written by the first run
 
-### Requirement: Epochs missed while the orchestrator was down are backfilled where the data still supports it
+### Requirement: NYM-REQ-00242 — Epochs missed while the orchestrator was down are backfilled where the data still supports it
 
 On startup the orchestrator SHALL materialise any epoch that has begun since its last materialised epoch, provided that epoch's window is still covered by retained test runs. An epoch whose window has aged out of retention MUST be left without aggregates rather than computed from truncated data.
 
@@ -75,7 +75,7 @@ A backfilled value may differ from the one that would have been written at the t
 - **WHEN** an orchestrator starts having never materialised an epoch
 - **THEN** it materialises the epoch currently in progress by the same backfill path, rather than waiting for the next transition
 
-### Requirement: Every aggregate carries the evidence behind it
+### Requirement: NYM-REQ-00243 — Every aggregate carries the evidence behind it
 
 Each materialised aggregate SHALL record how many runs contributed to it, and no aggregate MAY exist for a node and kind that returned no run at all, so that an absent value can never be read as a measured one.
 
@@ -95,7 +95,7 @@ A node that was never assigned work and one whose assignments never came back bo
 - **WHEN** a consumer reads an epoch's aggregates
 - **THEN** a node with no value is absent from them rather than present with a score of zero
 
-### Requirement: A run that failed counts as a sample rather than being excluded
+### Requirement: NYM-REQ-00244 — A run that failed counts as a sample rather than being excluded
 
 A completed run carrying a run-level error SHALL be scored the same way as any other and MUST NOT be dropped from the aggregate.
 
@@ -111,7 +111,7 @@ Its score does not need forcing to zero to achieve that. An interface that sent 
 - **WHEN** a run exceeds its deadline having already had half its packets returned
 - **THEN** it contributes 0.5 rather than zero, and the nym-api receives the same 0.5 for that run
 
-### Requirement: One aggregate per node and kind, with both liveness kinds reported as one
+### Requirement: NYM-REQ-00245 — One aggregate per node and kind, with both liveness kinds reported as one
 
 The orchestrator SHALL store exactly one aggregate per `(node, epoch, kind)`, averaging across every announced address that kind exercised for that node in the window. It SHALL report the two liveness kinds as a single liveness figure: the mean over both kinds' runs, obtained by weighting each kind's aggregate by its sample count. It SHALL report the two stress kinds the same way, as a single stress figure.
 
@@ -135,7 +135,7 @@ A dual-role node is tested by both kinds of each family, one per role. Storing t
 - **WHEN** a gateway-only node had gateway stress runs within the window
 - **THEN** its reported stress aggregate is the mean of those runs, with their count as its samples
 
-### Requirement: Epoch boundaries are resolved from the mixnet contract
+### Requirement: NYM-REQ-00246 — Epoch boundaries are resolved from the mixnet contract
 
 The orchestrator SHALL determine epoch identity and timing by querying the mixnet contract, and MUST NOT derive them from local wall-clock arithmetic. When the contract cannot be reached the orchestrator MUST decline to materialise rather than materialise against a guessed boundary.
 
@@ -151,7 +151,7 @@ The identifier MUST be named so that it is not confused with the sphinx key rota
 - **WHEN** the mixnet contract cannot be queried at an epoch transition
 - **THEN** no aggregate is materialised for that epoch, and it becomes a candidate for backfill once the chain is reachable again
 
-### Requirement: Test-run retention must exceed the longest window
+### Requirement: NYM-REQ-00247 — Test-run retention must exceed the longest window
 
 The orchestrator MUST reject at startup any configuration in which `testrun_eviction_age` does not exceed the longest configured aggregation window.
 
@@ -163,7 +163,7 @@ The floor that is enforced is strict: retention greater than the longest window.
 - **WHEN** `testrun_eviction_age` is configured at or below the longest aggregation window
 - **THEN** startup fails with an error naming both values
 
-### Requirement: Aggregates are served per kind on the orchestrator's HTTP API
+### Requirement: NYM-REQ-00248 — Aggregates are served per kind on the orchestrator's HTTP API
 
 The orchestrator SHALL expose materialised aggregates over HTTP, keyed by node and epoch, with one-hop liveness and stress reported separately alongside their evidence. The one-hop liveness entry is the liveness aggregate of the node's one-hop runs and is named so because it is not scaled by five-hop liveness: `network-monitor-five-hop-liveness` serves five-hop liveness beside it as an entry of its own, and the product of the two exists only in what is submitted. The response shape MUST admit further entries without a breaking change.
 
@@ -179,7 +179,7 @@ The runs an aggregate was computed from are served per node and kind by the orch
 - **WHEN** a node has a stress aggregate and no liveness aggregate of either kind
 - **THEN** the response omits the one-hop liveness entry rather than reporting it as 0.0
 
-### Requirement: Materialised aggregates are a rebuildable cache rather than durable state
+### Requirement: NYM-REQ-00249 — Materialised aggregates are a rebuildable cache rather than durable state
 
 The materialised aggregate table SHALL be treated as reconstructible. Discarding it MUST NOT prevent the orchestrator from starting, and MUST NOT require a data migration to preserve it. An aggregate SHALL be evicted once its epoch began longer ago than the aggregate retention, 30 days by default, which is independent of `testrun_eviction_age`.
 
@@ -197,7 +197,7 @@ This keeps the property the orchestrator's storage already relies on, that its d
 - **WHEN** an epoch's window is only partially covered because measurement recently restarted
 - **THEN** the aggregate is computed from the runs that exist and its evidence reports the reduced sample count
 
-### Requirement: A failed materialisation pass is retried within the epoch
+### Requirement: NYM-REQ-00250 — A failed materialisation pass is retried within the epoch
 
 When any step of a materialisation pass fails, whether materialising the aggregates, materialising the config scores, or the contract submission that follows them, the orchestrator SHALL start the next pass after the one-minute floor between looks at the chain rather than when the epoch in progress is due to end, and SHALL keep doing so until a pass completes. Each pass SHALL repeat every step. Only a pass in which every step succeeded SHALL wait for the epoch's end. A pass that skips its submission because the epoch's transition has already begun has not failed.
 

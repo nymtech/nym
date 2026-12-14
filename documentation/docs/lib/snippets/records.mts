@@ -3,9 +3,10 @@
 //   node lib/snippets/records.mts [--root <repo root>] [--out <dir>]
 //
 // Reads the snippets and the pages of each site in the manifest, checks them,
-// and builds one record for each snippet. With --out, writes prose.jsonl and
-// diagram.jsonl there, one record on each line, sorted by id. Prints every
-// error and warning; exits 1 on an error.
+// and builds one record for each snippet. With --out, writes prose.jsonl,
+// diagram.jsonl, code.jsonl, model.jsonl and openspec.jsonl (the requirement
+// records) there, one record on each line, sorted by id. Prints every error and
+// warning; exits 1 on an error.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -20,7 +21,7 @@ import { extractCode } from './extract.mts';
 import type { PathCheck } from './paths.mts';
 import { checkPaths } from './paths.mts';
 import { buildThreatModel } from './threat-model.mts';
-import { buildRequirements } from './openspec.mts';
+import { buildRequirements } from '@nymproject/retrieval-indexer/openspec';
 import { loadEdges, applyEdges } from './edges.mts';
 import { lintSnippets } from './standalone.mts';
 
@@ -393,7 +394,7 @@ function checkPages(repo: Repo, { kinds, info, errors, warnings }: PageCheckInpu
 }
 
 export interface AllRecords extends BuiltRecords {
-  /** The OpenSpec requirement records, which are prose too and go to prose.jsonl with them. */
+  /** The OpenSpec requirement records, with their authored edges. The push writes them to codex `records/<repo>/openspec.jsonl`. */
   requirement: Snippet[];
   model: Snippet[];
   paths: PathCheck;
@@ -408,7 +409,7 @@ export async function buildAll(repo: Repo): Promise<AllRecords> {
   const extracted = await extractCode(repo);
   const model = await buildThreatModel({ repo: repo.repo });
   const built = buildRecords(repo, { code: extracted.code, failed: extracted.failed, models: new Set(model.records.map((r) => r.id)) });
-  const requirements = buildRequirements(repo);
+  const requirements = buildRequirements({ repo: repo.repo, specsDir: path.join(repo.root, 'openspec', 'specs'), enforced: repo.manifest.enforced ?? [] });
   const errors = [
     ...extracted.errors,
     ...built.errors,
@@ -443,11 +444,12 @@ async function main(argv: string[]): Promise<void> {
   if (out && errors.length === 0) {
     fs.mkdirSync(out, { recursive: true });
     const jsonl = (records: Snippet[]): string => records.map((r) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : '');
-    fs.writeFileSync(path.join(out, 'prose.jsonl'), jsonl([...prose, ...requirement].sort(byId)));
+    fs.writeFileSync(path.join(out, 'prose.jsonl'), jsonl(prose));
     fs.writeFileSync(path.join(out, 'diagram.jsonl'), jsonl(diagram));
     fs.writeFileSync(path.join(out, 'code.jsonl'), jsonl(code));
     fs.writeFileSync(path.join(out, 'model.jsonl'), jsonl(model));
-    console.log(`wrote prose.jsonl, diagram.jsonl, code.jsonl, and model.jsonl to ${out}`);
+    fs.writeFileSync(path.join(out, 'openspec.jsonl'), jsonl(requirement));
+    console.log(`wrote prose.jsonl, diagram.jsonl, code.jsonl, model.jsonl, and openspec.jsonl to ${out}`);
   }
   process.exitCode = errors.length > 0 ? 1 : 0;
 }

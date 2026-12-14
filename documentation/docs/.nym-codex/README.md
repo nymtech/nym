@@ -85,7 +85,7 @@ node lib/snippets/text-outputs.mts --compare /tmp/before /tmp/after
 
 ## Link a requirement to the threat model
 
-1. Find the id of the requirement: `nym/openspec/<spec>/<slug of the requirement title>`.
+1. Find the id of the requirement: `nym/openspec/<number>`, where the number starts its title, for example `nym/openspec/NYM-REQ-00001`.
 2. Find the id of the threat-model entity: `nym/threat-model/property/P1`, `nym/threat-model/vector/V2`, and so on.
 3. Add `{ "from": "<requirement id>", "to": "<entity id>", "rel": "realises" }` to `edges.json`. Use `mitigates` for a vector.
 4. To link code to the requirement, add `{ "from": "nym/<path>#<symbol>", "to": "<requirement id>", "rel": "realises" }`. The extractor fails when the symbol does not exist.

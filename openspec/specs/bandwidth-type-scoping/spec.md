@@ -3,7 +3,7 @@
 ## Purpose
 TBD - created by archiving change fix-dvpn-review-6953. Update Purpose after archive.
 ## Requirements
-### Requirement: Controller-scoped proactive restock
+### Requirement: NYM-REQ-00005 — Controller-scoped proactive restock
 
 `BandwidthController` SHALL restrict the ticket types it proactively restocks — the
 periodic sweep, the post-spend top-up, and the restock triggered when a credential

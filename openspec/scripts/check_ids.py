@@ -186,7 +186,7 @@ def cmd_assign() -> int:
             rel = f.relative_to(OPENSPEC.parent)
             for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
                 for p, (marker, _) in KINDS.items():
-                    if line.startswith(marker) and not ID_RE[p].match(line) and TOKEN_RE.search(line[len(marker):]):
+                    if line.startswith(marker) and not ID_RE[p].match(line) and TOKEN_RE.match(line[len(marker):].lstrip()):
                         malformed.append(f"{rel}:{i}: malformed id in heading; fix it by hand")
         if malformed:
             for e in malformed:

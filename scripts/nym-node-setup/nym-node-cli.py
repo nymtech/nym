@@ -8,6 +8,7 @@ import re
 import sys
 import subprocess
 import argparse
+import ipaddress
 import tempfile
 import shlex
 import time
@@ -15,6 +16,14 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional, Mapping, Tuple
+
+
+def ipv6_address(value: str) -> str:
+    """argparse type for --public-ipv6: a valid IPv6 address, in canonical form"""
+    try:
+        return str(ipaddress.IPv6Address(value))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an IPv6 address")
 
 
 # ---------------------------------------------------------------------------
@@ -1147,7 +1156,9 @@ class NodeSetupCLI:
             print(
                 f"\n[WARN] nginx/WSS setup failed (exit code {rc}); {outcome}.\n"
                 "Check that port 80 is reachable on every public address of this server and, with a hostname,\n"
-                "that your DNS A/AAAA records point to it, then rerun:\n"
+                "that your DNS A/AAAA records point to it. On an exit or WireGuard gateway this install sets up the\n"
+                "host firewall (Network Tunnel Manager) after this step: if a host firewall blocked port 80,\n"
+                "rerun the command below once the install has finished. Then rerun:\n"
                 f"  curl -fsSL {url} -o setup-nginx-proxy-wss.sh\n"
                 "  set -a && source env.sh && set +a && bash setup-nginx-proxy-wss.sh"
             )
@@ -1266,6 +1277,7 @@ class ArgParser:
         install_parser.add_argument("--public-ip", help="External IPv4 address (autodetected if omitted)")
         install_parser.add_argument(
             "--public-ipv6",
+            type=ipv6_address,
             help="Public IPv6 address to announce and to put in the IP address certificate "
                  "(set it only when port 80 is reachable on it)",
         )

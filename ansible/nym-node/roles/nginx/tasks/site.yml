@@ -122,6 +122,19 @@
 # with a certificate the TLS vhosts stay enabled, so the restart below and the ACME
 # clients (re-issue included) keep HTTPS and WSS up, and the HTTP-stage nginx -t also
 # checks them with the current SSL snippet. tls-state.yml also deploys the HTTP vhosts.
+# nginx cannot serve a certificate without its key, and nginx -t would fail before lego on
+# every run; without the certificate file lego orders a new pair
+- name: Check the IP address certificate key
+  stat:
+    path: "{{ nginx_ip_site.privkey }}"
+  register: nginx_ip_key_stat
+
+- name: Move an IP address certificate without its key aside
+  command:
+    cmd: mv -f {{ nginx_ip_site.fullchain }} {{ nginx_ip_site.fullchain }}.nokey
+    removes: "{{ nginx_ip_site.fullchain }}"
+  when: not nginx_ip_key_stat.stat.exists or nginx_ip_key_stat.stat.size == 0
+
 - name: Set the TLS vhosts for the existing certificates
   import_tasks: tls-state.yml
 

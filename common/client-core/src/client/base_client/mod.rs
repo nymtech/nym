@@ -33,7 +33,7 @@ use crate::config::{Config, DebugConfig};
 use crate::error::ClientCoreError;
 use crate::init::{
     setup_gateway,
-    types::{GatewaySetup, InitialisationResult, connect_listeners},
+    types::{GatewaySetup, InitialisationResult, ListenerOptions, connect_listeners},
 };
 use futures::channel::mpsc;
 use nym_bandwidth_controller::{BandwidthController, BandwidthTicketProvider};
@@ -234,21 +234,11 @@ pub struct BaseClientBuilder<C, S: MixnetClientStorage> {
 
     setup_method: GatewaySetup,
 
-    // the listener rules for a stored gateway; the address family setting is in the config
-    gateway_listener_rules: GatewayListenerRules,
+    // the listener rules for a stored gateway
+    listener_options: ListenerOptions,
 
     #[cfg(unix)]
     connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
-}
-
-/// The listener rules that a client applies to its stored gateway when it connects.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct GatewayListenerRules {
-    /// Leave out the `ws://` listeners.
-    pub force_tls: bool,
-
-    /// Leave out the hostname listeners.
-    pub no_hostname: bool,
 }
 
 impl<C, S> BaseClientBuilder<C, S>
@@ -261,6 +251,10 @@ where
         client_store: S,
         dkg_query_client: Option<C>,
     ) -> BaseClientBuilder<C, S> {
+        let listener_options = ListenerOptions {
+            address_family: base_config.debug.gateway_connection.address_family,
+            ..ListenerOptions::default()
+        };
         BaseClientBuilder {
             config: base_config,
             client_store,
@@ -276,7 +270,7 @@ where
             event_tx: None,
             user_agent: None,
             setup_method: GatewaySetup::MustLoad { gateway_id: None },
-            gateway_listener_rules: GatewayListenerRules::default(),
+            listener_options,
             #[cfg(unix)]
             connection_fd_callback: None,
         }
@@ -319,9 +313,11 @@ where
         self
     }
 
+    /// The listener rules for the stored gateway. By default the address family comes from the
+    /// config, with hostname and `ws://` entries permitted.
     #[must_use]
-    pub fn with_gateway_listener_rules(mut self, rules: GatewayListenerRules) -> Self {
-        self.gateway_listener_rules = rules;
+    pub fn with_listener_options(mut self, options: ListenerOptions) -> Self {
+        self.listener_options = options;
         self
     }
 
@@ -569,7 +565,7 @@ where
     async fn start_gateway_client(
         config: &Config,
         topology_accessor: &TopologyAccessor,
-        listener_rules: GatewayListenerRules,
+        listener_options: ListenerOptions,
         initialisation_result: InitialisationResult,
         bandwidth_provider: Box<dyn BandwidthTicketProvider>,
         packet_router: PacketRouter,
@@ -602,9 +598,7 @@ where
                 let listeners = connect_listeners(
                     &details.published_data.listeners,
                     &topology_node,
-                    listener_rules.force_tls,
-                    listener_rules.no_hostname,
-                    gateway_connection.address_family,
+                    listener_options,
                 )
                 .ok_or_else(|| ClientCoreError::NoUsableListener {
                     gateway_id: details.gateway_id.to_base58_string(),
@@ -662,7 +656,7 @@ where
         custom_gateway_transceiver: Option<Box<dyn GatewayTransceiver + Send>>,
         config: &Config,
         topology_accessor: &TopologyAccessor,
-        listener_rules: GatewayListenerRules,
+        listener_options: ListenerOptions,
         initialisation_result: InitialisationResult,
         bandwidth_provider: Box<dyn BandwidthTicketProvider>,
         packet_router: PacketRouter,
@@ -689,7 +683,7 @@ where
         let gateway_client = Self::start_gateway_client(
             config,
             topology_accessor,
-            listener_rules,
+            listener_options,
             initialisation_result,
             bandwidth_provider,
             packet_router,
@@ -1127,7 +1121,7 @@ where
             self.custom_gateway_transceiver,
             &self.config,
             &shared_topology_accessor,
-            self.gateway_listener_rules,
+            self.listener_options,
             init_res,
             bandwidth_provider,
             gateway_packet_router,

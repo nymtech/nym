@@ -12,18 +12,18 @@ use nym_client_core::client::base_client::lp_client::LpBaseClientBuilder;
 use nym_client_core::client::base_client::storage::gateways_storage::GatewayRegistration;
 use nym_client_core::client::base_client::storage::helpers::{
     get_active_gateway_identity, get_all_registered_identities, has_gateway_details,
-    load_active_gateway_details, set_active_gateway,
+    set_active_gateway,
 };
 use nym_client_core::client::base_client::storage::{
     Ephemeral, GatewaysDetailsStore, MixnetClientStorage,
 };
 use nym_client_core::client::base_client::BaseClientBuilder;
-use nym_client_core::client::base_client::{BaseClient, EventSender, GatewayListenerRules};
+use nym_client_core::client::base_client::{BaseClient, EventSender};
 use nym_client_core::client::key_manager::persistence::{KeyStore, KeyStoreError};
 use nym_client_core::config::{DebugConfig, ForgetMe, RememberMe, StatsReporting};
 use nym_client_core::error::ClientCoreError;
 use nym_client_core::init::helpers::gateways_for_init;
-use nym_client_core::init::types::{listener_options, GatewaySelectionSpecification, GatewaySetup};
+use nym_client_core::init::types::{GatewaySelectionSpecification, GatewaySetup, ListenerOptions};
 use nym_client_core::init::{refresh_gateway_published_data, setup_gateway};
 use nym_sphinx::addressing::nodes::NodeIdentity;
 use nym_task::ShutdownTracker;
@@ -650,6 +650,14 @@ where
             .collect()
     }
 
+    fn listener_options(&self) -> ListenerOptions {
+        ListenerOptions {
+            address_family: self.config.debug_config.gateway_connection.address_family,
+            no_hostname: self.no_hostname,
+            plain_ws: !self.force_tls,
+        }
+    }
+
     fn get_nyxd_endpoints(&self) -> Vec<Url> {
         self.config
             .network_details
@@ -758,9 +766,7 @@ where
         let selection_spec = GatewaySelectionSpecification::new(
             self.config.user_chosen_gateway.clone(),
             None,
-            self.force_tls,
-            self.no_hostname,
-            self.config.debug_config.gateway_connection.address_family,
+            self.listener_options(),
         );
 
         let available_gateways = self.available_gateways().await?;
@@ -791,22 +797,16 @@ where
             return Ok(GatewaySetup::MustLoad { gateway_id: None });
         }
 
-        // a refresh dials the stored listeners, so expired ones are replaced before it, not after
-        let registration = load_active_gateway_details(self.storage.gateway_details_store())
-            .await?
-            .registration
-            .ok_or(ClientCoreError::NoActiveGatewaySet)?;
-        if registration.details.published_data_expired() {
-            self.refresh_gateway_published_data(registration).await?;
-        }
+        // without the gateways the refresh dials the stored listeners
+        let available_gateways = self.available_gateways().await.unwrap_or_else(|err| {
+            warn!("could not get the gateways for the key refresh: {err}");
+            Vec::new()
+        });
 
         Ok(GatewaySetup::RefreshKeys {
             gateway_id: None,
-            listener_options: listener_options(
-                self.force_tls,
-                self.no_hostname,
-                self.config.debug_config.gateway_connection.address_family,
-            ),
+            available_gateways,
+            options: self.listener_options(),
             listener_connect_timeout: self
                 .config
                 .debug_config
@@ -826,9 +826,7 @@ where
             self.storage.gateway_details_store(),
             gateway_registration,
             available_gateways,
-            self.force_tls,
-            self.no_hostname,
-            self.config.debug_config.gateway_connection.address_family,
+            self.listener_options(),
         )
         .await
     }
@@ -1011,6 +1009,7 @@ where
             self.config.network_details.nym_api_urls().len()
         );
 
+        let listener_options = self.listener_options();
         let mut base_builder: BaseClientBuilder<_, _> =
             BaseClientBuilder::new(base_config, self.storage, self.dkg_query_client)
                 .with_wait_for_gateway(self.wait_for_gateway)
@@ -1018,10 +1017,7 @@ where
                 .with_forget_me(&self.forget_me)
                 .with_remember_me(&self.remember_me)
                 .with_nym_api_urls(self.config.network_details.nym_api_urls())
-                .with_gateway_listener_rules(GatewayListenerRules {
-                    force_tls: self.force_tls,
-                    no_hostname: self.no_hostname,
-                });
+                .with_listener_options(listener_options);
 
         if let Some(user_agent) = self.user_agent {
             base_builder = base_builder.with_user_agent(user_agent);

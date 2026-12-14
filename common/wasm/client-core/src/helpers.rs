@@ -9,10 +9,9 @@ use nym_client_core::client::base_client::storage::helpers::set_active_gateway;
 use nym_client_core::client::base_client::storage::GatewaysDetailsStore;
 use nym_client_core::client::replies::reply_storage::browser_backend;
 use nym_client_core::config;
-use nym_client_core::config::AddressFamily;
 use nym_client_core::error::ClientCoreError;
 use nym_client_core::init::helpers::gateways_for_init;
-use nym_client_core::init::types::GatewaySelectionSpecification;
+use nym_client_core::init::types::{GatewaySelectionSpecification, ListenerOptions};
 use nym_client_core::init::{
     self, setup_gateway,
     types::{GatewaySetup, InitialisationResult},
@@ -143,9 +142,10 @@ pub async fn setup_gateway_wasm(
         let selection_spec = GatewaySelectionSpecification::new(
             chosen_gateway.clone(),
             None,
-            force_tls,
-            false,
-            AddressFamily::default(),
+            ListenerOptions {
+                plain_ws: !force_tls,
+                ..ListenerOptions::default()
+            },
         );
 
         GatewaySetup::New {
@@ -225,9 +225,10 @@ pub async fn add_gateway(
     let selection_spec = GatewaySelectionSpecification::new(
         preferred_gateway.clone(),
         latency_based_selection,
-        force_tls,
-        false,
-        AddressFamily::default(),
+        ListenerOptions {
+            plain_ws: !force_tls,
+            ..ListenerOptions::default()
+        },
     );
 
     let preferred_gateway = preferred_gateway

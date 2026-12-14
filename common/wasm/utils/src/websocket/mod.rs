@@ -92,7 +92,7 @@ impl JSWebsocket {
     }
 
     /// Waits for the open event or the error event of the socket.
-    pub async fn wait_until_open(&mut self) -> Result<(), WsError> {
+    async fn wait_until_open(&mut self) -> Result<(), WsError> {
         futures::future::poll_fn(|cx| Pin::new(&mut self.inner).poll_ready(cx))
             .await
             .map_err(map_ws_error)?;

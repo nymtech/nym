@@ -29,7 +29,9 @@
   # the nginx role (every gateway, or a mixnode with nginx_enabled=true), and points at
   # the hostname web root, or at the IP web root on a node without a hostname
   # --wireguard-enabled is always passed and forced false on mixnodes, so -w also
-  # corrects existing configs. --announce-wss-port is gateway-only. Here it is passed only
+  # corrects existing configs. --wireguard-bind-address is an expression, not an {% if %}
+  # block: Ansible drops the newline after a block tag, and the blank line after it would
+  # glue the address to the next flag. --announce-wss-port is gateway-only. Here it is passed only
   # with announce_wss=true, for an operator who runs their own WSS proxy. Otherwise the
   # nginx role announces WSS (announce_tls.yml) once the IP address certificate exists and
   # covers every announced address
@@ -47,7 +49,7 @@
 
       {% if hostname | default('') | length > 0 %}--hostname {{ hostname }}{% endif %}
       --wireguard-enabled {{ (mode != 'mixnode' and (wireguard_enabled | default(false) | bool)) | ternary('true','false') }}
-      {% if mode != 'mixnode' and (wireguard_enabled | default(false) | bool) %}--wireguard-bind-address {{ wireguard_bind_address }}{% endif %}
+      {{ ('--wireguard-bind-address ' ~ wireguard_bind_address) if (mode != 'mixnode' and (wireguard_enabled | default(false) | bool)) else '' }}
 
       {% if nginx_enabled | default(mode != 'mixnode') | bool %}--landing-page-assets-path
       {{ landing_page_assets_base_dir }}/{{ hostname if (hostname | default('') | length > 0) else 'nym-ip' }}/{% endif %}

@@ -47,6 +47,22 @@
       The backup is {{ dist_upgrade_backup_file }}.
   when: dist_upgrade_active.results | rejectattr('stdout', 'equalto', 'active') | list | length > 0
 
+- name: Read the INPUT policies after the upgrade
+  shell: iptables -S INPUT 2>/dev/null | head -1; ip6tables -S INPUT 2>/dev/null | head -1
+  register: dist_upgrade_input_after
+  changed_when: false
+
+# A node that had a DROP policy and boots with ACCEPT runs without its firewall
+- name: Stop when the saved firewall did not load after the upgrade
+  fail:
+    msg: >-
+      {{ inventory_hostname }} had {{ dist_upgrade_input_before.stdout_lines | join(' / ') }} before the upgrade
+      and has {{ dist_upgrade_input_after.stdout_lines | join(' / ') }} now: the saved firewall did not load at boot.
+      Check dpkg -l iptables-persistent netfilter-persistent on the node. To load the saved rules:
+      apt-get install iptables-persistent, then netfilter-persistent reload.
+      The backup is {{ dist_upgrade_backup_file }}.
+  when: dist_upgrade_input_before.stdout_lines != dist_upgrade_input_after.stdout_lines
+
 - name: Read the OpenSSL version of nginx
   command: nginx -V
   register: dist_upgrade_nginx
@@ -60,6 +76,7 @@
       - "nginx: {{ (dist_upgrade_nginx.stderr | default('') | regex_search('running with OpenSSL [0-9.]+'))
                    or (dist_upgrade_nginx.stderr | default('') | regex_search('built with OpenSSL [0-9.]+'))
                    or 'not installed' }}"
+      - "Firewall: {{ dist_upgrade_input_after.stdout_lines | join(' / ') or 'no iptables rules' }}"
       - "Backup: {{ dist_upgrade_backup_file }}"
       - >-
         {{ 'Next: run this playbook again for Ubuntu 26.04.' if dist_upgrade_now == 'Ubuntu 24.04'

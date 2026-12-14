@@ -26,6 +26,43 @@
     - network_tunnel_manager
     - ntm
     
+# NTM saves its rules to /etc/iptables, and netfilter-persistent loads them at boot. NTM only
+# checks dpkg -s, which also passes for a removed package whose config is still on disk, so
+# install the loader here: without saving the live rules over the saved ones, and with its
+# boot unit enabled. Where ufw is installed and breaks iptables-persistent, apt removes ufw
+- name: Keep the saved rules when iptables-persistent installs
+  debconf:
+    name: iptables-persistent
+    question: "{{ item }}"
+    vtype: boolean
+    value: "false"
+  loop:
+    - iptables-persistent/autosave_v4
+    - iptables-persistent/autosave_v6
+  tags:
+    - tunnel
+    - network_tunnel_manager
+    - ntm
+
+- name: Install the boot-time loader for the saved rules
+  apt:
+    name: iptables-persistent
+    state: present
+  tags:
+    - tunnel
+    - network_tunnel_manager
+    - ntm
+
+- name: Load the saved rules at boot
+  systemd:
+    name: netfilter-persistent
+    enabled: true
+    daemon_reload: true
+  tags:
+    - tunnel
+    - network_tunnel_manager
+    - ntm
+
 - name: Run network tunnel manager
   command: "/root/nym-binaries/network-tunnel-manager.sh {{ item }}"
   loop:

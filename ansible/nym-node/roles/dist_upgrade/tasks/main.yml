@@ -22,6 +22,30 @@
       {{ ansible_facts.virtualization_role | default('') == 'guest'
          and ansible_facts.virtualization_type | default('') in ['lxc', 'openvz', 'docker', 'podman', 'container', 'systemd-nspawn', 'containerd'] }}
 
+# ufw breaks iptables-persistent and netfilter-persistent from Ubuntu 24.04 and Debian 13 on.
+# With both installed, the upgrade removes the persistent packages, and the node boots without
+# its saved firewall: Ubuntu's release upgrader keeps them, plain apt on Debian doesn't. NTM
+# leaves ufw installed but disabled when it takes over the firewall
+- name: Read the firewall packages
+  shell: dpkg-query -W -f='${Package} ${db:Status-Abbrev}\n' ufw iptables-persistent netfilter-persistent 2>/dev/null || true
+  register: dist_upgrade_fw_pkgs
+  changed_when: false
+
+- name: Read the ufw status
+  command: ufw status
+  register: dist_upgrade_ufw_status
+  changed_when: false
+  failed_when: false
+  when: "'ufw ii' in dist_upgrade_fw_pkgs.stdout"
+
+- name: Keep the firewall package state
+  set_fact:
+    dist_upgrade_persistent: >-
+      {{ 'iptables-persistent ii' in dist_upgrade_fw_pkgs.stdout
+         or 'netfilter-persistent ii' in dist_upgrade_fw_pkgs.stdout }}
+    dist_upgrade_ufw_installed: "{{ 'ufw ii' in dist_upgrade_fw_pkgs.stdout }}"
+    dist_upgrade_ufw_active: "{{ 'Status: active' in (dist_upgrade_ufw_status.stdout | default('')) }}"
+
 # Why this node can't be upgraded, or an empty string
 - name: Check whether the node can be upgraded
   set_fact:
@@ -32,6 +56,8 @@
       it is a container ({{ ansible_facts.virtualization_type }}). It runs on the host's kernel, which this upgrade does not replace and which can be too old for {{ dist_upgrade_to }}. Set dist_upgrade_allow_container=true for this node only if the host kernel is recent enough.
       {%- elif dist_upgrade_root_free_mb | int < dist_upgrade_min_free_mb | int -%}
       it has {{ dist_upgrade_root_free_mb }} MiB free on /, and the upgrade needs {{ dist_upgrade_min_free_mb }} MiB. Free space first, for example with system-maintenance.yml.
+      {%- elif dist_upgrade_persistent | bool and dist_upgrade_ufw_active | bool -%}
+      ufw is active and iptables-persistent is installed. {{ dist_upgrade_to }} doesn't allow both, and the upgrade would remove the saved firewall. Keep one: disable ufw (ufw disable) if NTM manages the firewall, or remove iptables-persistent if ufw does.
       {%- endif -%}
 
 - name: Report the plan
@@ -67,6 +93,20 @@
 - name: Wait for the package locks and finish an interrupted dpkg run
   include_role:
     name: apt_ready
+
+- name: Remove the disabled ufw, so the upgrade keeps the saved firewall
+  apt:
+    name: ufw
+    state: absent
+  environment: "{{ dist_upgrade_env }}"
+  when:
+    - dist_upgrade_persistent | bool
+    - dist_upgrade_ufw_installed | bool
+
+- name: Read the INPUT policies before the upgrade
+  shell: iptables -S INPUT 2>/dev/null | head -1; ip6tables -S INPUT 2>/dev/null | head -1
+  register: dist_upgrade_input_before
+  changed_when: false
 
 # Both distributions upgrade from a current system: do-release-upgrade refuses to start
 # with pending updates or a pending reboot, and Debian's release notes ask for it

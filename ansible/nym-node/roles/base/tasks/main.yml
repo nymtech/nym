@@ -26,9 +26,17 @@
 # only name/state/use, so it cannot inherit lock_timeout from module_defaults
 # and would still fail on a held dpkg lock. Every node this playbook targets is
 # Debian-based (apt, ufw and netplan are assumed throughout).
+# NTM owns the firewall on exit and WireGuard gateways and keeps it with iptables-persistent.
+# From Ubuntu 24.04 and Debian 13 on, ufw breaks iptables-persistent: installing ufw removes the
+# boot-time loader, and the node boots without its firewall and NAT. ufw stays where the nym
+# role uses it (mixnodes and entry gateways without WireGuard)
 - name: Install essential packages
   apt:
-    name: "{{ packages }}"
+    name: "{{ packages | reject('equalto', 'ufw') | list if base_ntm_firewall | bool else packages }}"
     state: latest
     update_cache: yes
     cache_valid_time: 3600
+  vars:
+    base_ntm_firewall: >-
+      {{ mode | default('') == 'exit-gateway'
+         or (mode | default('') == 'entry-gateway' and (wireguard_enabled | default(false) | bool)) }}

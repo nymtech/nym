@@ -4,7 +4,7 @@
 
 ### Requirement: A client builds one ordered list of listeners from the address family setting
 
-A client SHALL hold a gateway's listeners as one ordered list of up to six URLs, in place of the two slots `primary` and `fallback`. This applies to the SDK, the native clients, the wasm client and NymVPN. A client setting, `address family`, SHALL select the announced addresses that the list uses, with three values: `IPv4 only` (the default), `IPv4 and IPv6`, and `IPv6 only`. The setting is client configuration only: no wire field and no announcement field changes. During the transition (while gateways still serve `ws://`) the list SHALL be:
+A client SHALL hold a gateway's listeners as one ordered list of up to six URLs, in place of the two slots `primary` and `fallback`. This applies to the SDK, the native clients, the wasm client and NymVPN. A client setting, `address family`, SHALL select the announced addresses that the list uses; it does not filter the addresses that a hostname entry resolves to, so a hostname entry can connect over either family (stated on 2026-12-14), with three values: `IPv4 only` (the default), `IPv4 and IPv6`, and `IPv6 only`. The setting is client configuration only: no wire field and no announcement field changes. During the transition (while gateways still serve `ws://`) the list SHALL be:
 
 - `IPv4 only`: `wss://<IPv4>`, `wss://<hostname>`, `ws://<IPv4>`, `ws://<hostname>`.
 - `IPv4 and IPv6`: `wss://[<IPv6>]`, `wss://<IPv4>`, `wss://<hostname>`, `ws://[<IPv6>]`, `ws://<IPv4>`, `ws://<hostname>`.
@@ -42,7 +42,7 @@ A client SHALL hold a gateway's listeners as one ordered list of up to six URLs,
 
 ### Requirement: The client tries the entries in order and moves on after any error
 
-When connecting, the client SHALL try the entries of the list in order and SHALL use the first that connects. Any error on an entry, a TCP error or a TLS error, MUST move the client to the next entry. Each entry MUST have its own connect timeout, which covers the TCP connect, the TLS handshake and the WebSocket upgrade, and a timeout MUST count as an error. The timeout MUST be the same for every entry and every address family, 2 seconds by default, and registration and key refresh MUST use the configured value. The wasm client MUST connect through the same list.
+When connecting, the client SHALL try the entries of the list in order and SHALL use the first that connects. Any error on an entry, a TCP error, a TLS error or a failed WebSocket upgrade, MUST move the client to the next entry. Each entry MUST have its own connect timeout, which covers the TCP connect, the TLS handshake and the WebSocket upgrade, and a timeout MUST count as an error. The timeout MUST be the same for every entry and every address family, 2 seconds by default, and registration and key refresh MUST use the configured value. The wasm client MUST connect through the same list.
 
 #### Scenario: A refused entry moves to the next
 - **WHEN** the first entry refuses the TCP connection and the second accepts

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 // Rows of the system-map grid, top to bottom. Each has a group file under
-// data/system-map/groups/<operator>.mdx.
+// .nym-codex/snippets/network/infrastructure/system-map/groups/<operator>.mdx.
 export const OPERATORS = [
   "nym-api",
   "nyx-blockchain",

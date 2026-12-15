@@ -262,8 +262,12 @@ export function buildRecords(repo: Repo, { code = new Map(), failed = new Set(),
   const authority: Authority = 'descriptive';
   const codeRecords: Snippet[] = [...code.values()].map((c) => Object.assign(c, { authority }));
 
-  // In use: a page imports it, or an imported prose snippet cites it.
-  const imported = new Set(pages.flatMap((p) => p.imports.map((i) => i.id)));
+  // In use: a page imports it, a page's component reads it, or an imported prose snippet cites it.
+  const read = Object.values(repo.manifest.sites ?? {}).flatMap((conf) => Object.values(conf.reads ?? {}).flat());
+  const imported = new Set([
+    ...pages.flatMap((p) => p.imports.map((i) => i.id)),
+    ...[...kinds.keys()].filter((id) => read.some((dir) => id.startsWith(`${repo.repo}/${dir}/`))),
+  ]);
   const cited = new Set(prose.filter((p) => imported.has(p.id)).flatMap((p) => p.refs.filter((r) => r.rel === 'cites').map((r) => r.id)));
   for (const [id, kind] of kinds) {
     if (!imported.has(id) && !cited.has(id)) errors.push(`${id}: not in use; no page imports it and no imported snippet cites it`);

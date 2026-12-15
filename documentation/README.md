@@ -13,7 +13,6 @@ All paths are under `documentation/docs/`.
 | `.nym-codex/manifest.json` | The sites that import snippets, with the page root and the components of each. |
 | `components/` | React components, and the `.mdx` partials that pages import (operator partials are in `components/operators/snippets/`). `components/outputs/` holds generated files: do not edit them. |
 | `data/csv/` | The CSV files that the prebuild turns into tables. |
-| `data/system-map/` | The blocks and row texts of the System Map page, one `.mdx` file each. |
 | `app/` | The Next.js app router: the layout and the SEO metadata (`app/(docs)/seo.ts`). |
 | `pages/api/mcp.ts` | The MCP server route. |
 | `lib/privacy-model/` | The threat model as typed data: actors, vectors, properties, scenarios, and the worked examples. |

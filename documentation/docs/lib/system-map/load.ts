@@ -4,11 +4,11 @@ import matter from "gray-matter";
 import { compileMdx } from "nextra/compile";
 import { AREAS, OPERATORS, type Block, type Operator } from "./types";
 
-// Reads data/system-map/ at build time. Server only. A malformed file throws, so
-// a typo fails the build and cannot drop a block from the map. These bodies sit
-// outside .nym-codex/snippets, so the snippet prose and link checks do not cover them.
+// Reads the system-map blocks and groups from the snippets at build time. Server
+// only. A malformed file throws, so a typo fails the build and cannot drop a block
+// from the map.
 
-const ROOT = path.join(process.cwd(), "data", "system-map");
+const ROOT = path.join(process.cwd(), ".nym-codex", "snippets", "network", "infrastructure", "system-map");
 
 export type Compiled<T> = Omit<T, "body"> & { compiledSource: string };
 

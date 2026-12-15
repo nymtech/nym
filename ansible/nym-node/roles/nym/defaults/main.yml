@@ -41,7 +41,8 @@ nym_ufw_rules:
   - { port: 9001,  proto: tcp }
   - { port: 51822, proto: udp }
   # no bridge ports here: bridges run on WireGuard gateways only, where NTM owns the firewall
-  # Lewes Protocol (registration + data), also opened by NTM on exit/WG gateways.
-  - { port: 41264, proto: tcp, comment: "LP registration", when: "{{ mode == 'entry-gateway' }}" }
-  - { port: 51264, proto: udp, comment: "LP data",         when: "{{ mode == 'entry-gateway' }}" }
+  # Lewes Protocol (registration + data): mixnodes need it for the LP handshake between
+  # nodes and the data plane. NTM opens the same ports on exit/WG gateways.
+  - { port: 41264, proto: tcp, comment: "LP registration" }
+  - { port: 51264, proto: udp, comment: "LP data" }
   

@@ -14,7 +14,7 @@
 import { GENERIC_SCENARIOS } from "./examples/generic";
 
 /**
- * The configurations sub-nav (`network/threat-model/configurations/_meta.json`),
+ * The configurations sub-nav (`threat-model/configurations/_meta.js`),
  * derived from GENERIC_SCENARIOS: ordered by the array, labelled by shortTitle,
  * with a "(recommended)" suffix on the recommended configuration.
  */
@@ -27,7 +27,7 @@ export function configNavMeta(): Record<string, string> {
 }
 
 /**
- * The worked-examples sub-nav (`network/threat-model/examples/_meta.json`). The
+ * The worked-examples sub-nav (`threat-model/examples/_meta.js`). The
  * examples live in separate datasets (wallet.ts, messaging.ts, browsing.ts)
  * rather than one array, so this ordered registry is their canonical nav source.
  */

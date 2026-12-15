@@ -3,19 +3,19 @@
   "query": "what does the exit gateway learn about my traffic",
   "expect": [
    "network/infrastructure/exit-services",
-   "network/threat-model/actors",
-   "network/threat-model/configurations/mixnet",
+   "threat-model/actors",
+   "threat-model/configurations/mixnet",
    "developers/exit-security",
-   "network/threat-model/two-layer-model"
+   "threat-model/two-layer-model"
   ]
  },
  {
   "query": "how can someone watching the whole internet link my packets",
   "expect": [
-   "network/threat-model/actors",
-   "network/threat-model/vectors",
+   "threat-model/actors",
+   "threat-model/vectors",
    "network/mixnet-mode/cover-traffic",
-   "network/threat-model/two-layer-model",
+   "threat-model/two-layer-model",
    "network/mixnet-mode"
   ]
  },
@@ -41,15 +41,15 @@
   "expect": [
    "network/dvpn-mode",
    "network/mixnet-mode",
-   "network/threat-model/choose-config",
-   "network/threat-model/two-layer-model"
+   "threat-model/choose-config",
+   "threat-model/two-layer-model"
   ]
  },
  {
   "query": "which setup should I pick if I want to hide who I talk to from my ISP",
   "expect": [
-   "network/threat-model/choose-config",
-   "network/threat-model/two-layer-model"
+   "threat-model/choose-config",
+   "threat-model/two-layer-model"
   ]
  },
  {
@@ -167,8 +167,8 @@
  {
   "query": "connect an AI coding agent to the documentation",
   "expect": [
-   "use-with-ai/mcp",
-   "use-with-ai"
+   "about/use-with-ai/mcp",
+   "about/use-with-ai"
   ]
  },
  {
@@ -427,7 +427,7 @@
  {
   "query": "run NymVPN on a server with no desktop app",
   "expect": [
-   "developers/nymvpncli"
+   "nymvpn/cli"
   ]
  },
  {

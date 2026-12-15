@@ -5,18 +5,18 @@ config:
 ---
 flowchart LR
   client["Client"]
-  entry_a["GW A · family X"]
-  entry_b["GW B · family X"]
-  exit_e["GW E"]
-  exit_c["GW C · family Z"]
+  entry_a["GW A · family X · AS100"]
+  entry_b["GW B · family X · AS200"]
+  exit_e["GW E · family Y · AS300"]
+  exit_c["GW C · family Z · AS200"]
+  exit_d["GW D · family X · AS400"]
   dest["Destination"]
-  client -->|"Allowed pair"| entry_a
-  entry_a --> exit_e
+  client --> entry_a
+  entry_a -->|"Allowed: different family and ASN"| exit_e
   exit_e --> dest
-  entry_b ---|"Forbidden pair"| exit_c
+  entry_b ---|"Forbidden: same ASN (co-located)"| exit_c
+  entry_a ---|"Forbidden: same family"| exit_d
   classDef familyX fill:#fbe7b5,stroke:#a86b00
-  class entry_a,entry_b familyX
+  class entry_a,entry_b,exit_d familyX
   classDef familyZ fill:#fbd5b5,stroke:#b34700
   class exit_c familyZ
-  classDef watched stroke:#b00020,stroke-width:3px,stroke-dasharray:4 3
-  class entry_b,exit_c watched

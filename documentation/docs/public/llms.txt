@@ -16,18 +16,28 @@
 - The Nym blockchain is called **Nyx** and runs on Cosmos SDK. The native token is **NYM**.
 - Code examples in the Rust SDK tutorials are verified against `nym-sdk` vX.Y.Z. If in doubt, check the runnable examples in `sdk/rust/nym-sdk/examples/` in the repo.
 
+## Threat Model
+
+- [Threat Model](https://nym.com/docs/threat-model): The organising spine: adversaries by vantage point, the vectors that link requests, and the properties Nym defends
+- [Threat Actors](https://nym.com/docs/threat-model/actors): L1/L2/L3L/L3G, what each observes, and why the destination (L2) is the primary adversary
+- [Linkage Vectors](https://nym.com/docs/threat-model/vectors): V1 session state, V2 timing, V3 content, and the countermeasures that close each
+- [The Two-Layer Model](https://nym.com/docs/threat-model/two-layer-model): Transport vs hygiene, and why mixing protects transit but not the destination
+- [Choose a Defence](https://nym.com/docs/threat-model/choose-config): Interactive comparison of every configuration against each adversary; pick by who you are hiding from
+- [Nym vs Other Systems](https://nym.com/docs/threat-model/comparisons): How Nym compares to VPNs, Tor, I2P, and E2EE, framed by which actors each defends against
+
+## NymVPN
+
+- [NymVPN on the Nym network](https://nym.com/docs/nymvpn): How NymVPN uses the network: comparison with a centralised VPN, what each node learns, payment, and censorship resistance
+- [NymVPN CLI](https://nym.com/docs/nymvpn/cli): Run NymVPN from the command line
+- [NymVPN threat analysis](https://nym.com/docs/nymvpn/threat-analysis): The Nym threat model applied to NymVPN: adversaries, traffic-analysis attacks, independence rules, limitations and availability
+
 ## Network
 
-- [Threat Model](https://nym.com/docs/network/threat-model): The organising spine: adversaries by vantage point, the vectors that link requests, and the properties Nym defends
-- [Threat Actors](https://nym.com/docs/network/threat-model/actors): L1/L2/L3L/L3G, what each observes, and why the destination (L2) is the primary adversary
-- [Linkage Vectors](https://nym.com/docs/network/threat-model/vectors): V1 session state, V2 timing, V3 content, and the countermeasures that close each
-- [The Two-Layer Model](https://nym.com/docs/network/threat-model/two-layer-model): Transport vs hygiene, and why mixing protects transit but not the destination
-- [Choose a Defence](https://nym.com/docs/network/threat-model/choose-config): Interactive comparison of every configuration against each adversary; pick by who you are hiding from
-- [Nym vs Other Systems](https://nym.com/docs/network/threat-model/comparisons): How Nym compares to VPNs, Tor, I2P, and E2EE, framed by which actors each defends against
 - [Deep Dives](https://nym.com/docs/network/deep-dives/packet-anatomy): Animated explainers: packet anatomy (Sphinx vs WireGuard), packet mixing, dVPN cover, and SURBs vs Tor hidden services
 - [Mixnet Mode](https://nym.com/docs/network/mixnet-mode): How the 5-hop mixnet works: Sphinx packets, mixing, cover traffic, anonymous replies
 - [dVPN Mode](https://nym.com/docs/network/dvpn-mode): How the 2-hop dVPN mode works, protocol details, censorship resistance
 - [Infrastructure](https://nym.com/docs/network/infrastructure): Nym nodes, validators, the Nyx blockchain, and the Nym API
+- [System Map](https://nym.com/docs/network/infrastructure/system-map): Who runs each part of the network, by function, including the services that Nym Technologies SA runs centrally
 - [Cryptography](https://nym.com/docs/network/cryptography): Sphinx packet format, encryption standards, zk-nym credentials
 
 ## Developers
@@ -78,8 +88,8 @@
 
 ## Using these docs
 
-- [Use these docs with AI](https://nym.com/docs/use-with-ai): The MCP server, the Markdown copy of each page, and llms.txt
-- [MCP server](https://nym.com/docs/use-with-ai/mcp): Tool catalogue and client setup for the docs MCP server
+- [Use these docs with AI](https://nym.com/docs/about/use-with-ai): The MCP server, the Markdown copy of each page, and llms.txt
+- [MCP server](https://nym.com/docs/about/use-with-ai/mcp): Tool catalogue and client setup for the docs MCP server
 - [How these docs are checked](https://nym.com/docs/about/how-these-docs-are-checked): How the docs build checks pages against the code and the threat model, and the limits of the checks
 
 ## Optional

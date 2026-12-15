@@ -1,13 +1,3 @@
 ## Vocabulary [#vocabulary]
 
-The NymVPN threat analysis uses the shared actor, vector, and property vocabulary from the [Nym network threat model](/threat-model). An actor observes through linkage vectors to threaten the properties. The actors that matter for NymVPN:
-
-<Snippet id="nym/threat-model/actor" view="reference" />
-
-The linkage vectors are the channels through which an actor attributes or links requests. NymVPN's routing defences are chiefly about denying **V2** flow correlation between the two ends of a route:
-
-<Snippet id="nym/threat-model/vector" view="reference" />
-
-The properties that every configuration is measured against:
-
-<Snippet id="nym/threat-model/property" view="reference" />
+The NymVPN threat analysis uses the shared vocabulary of the [Nym threat model](/threat-model). An [actor](/threat-model/actors) observes through [linkage vectors](/threat-model/vectors) to threaten the [properties](/threat-model/properties). NymVPN's routing defences aim to deny [V2](/threat-model/vectors#vector-V2) flow correlation between the two ends of a route. The actors that matter most are the local network observer ([L3L](/threat-model/actors#actor-L3L)), the global network observer ([L3G](/threat-model/actors#actor-L3G)) and the destination ([L2](/threat-model/actors#actor-L2)).

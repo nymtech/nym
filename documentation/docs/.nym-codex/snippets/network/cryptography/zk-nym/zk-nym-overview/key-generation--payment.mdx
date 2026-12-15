@@ -1,5 +1,5 @@
 ## Key Generation & Payment [#key-generation--payment]
 - First, the Requester creates a Cosmos [Bech32 address](https://docs.cosmos.network/sdk/latest/guides/reference/bech32#performance-address-caching) on the Nyx blockchain. This address holds the NYM tokens that pay for zk-nyms. **Blind signing means that the Quorum cannot link this address to the zk-nyms that the Requester later spends.** No email or personal details are needed. If the Requester already has an address, for example when they top up, they reuse it.
 - The Requester also generates an ed25519 keypair. This keypair identifies and authenticates the Requester when they use zk-nyms across several devices. **It is never used in the clear**: its keys are private attribute values within the credentials, which are verified in zero knowledge and not publicly exposed.
-- The Requester deposits NYM tokens into the deposit contract on the Nyx blockchain, which the NymAPI Quorum manages.
+- The Requester deposits NYM tokens into the ecash contract on the Nyx blockchain, which the NymAPI Quorum manages.
 - The Requester sends a request to each member of the Quorum for a zk-nym credential. The request is signed with the Requester's ed25519 private key and includes the transaction hash of the deposit.

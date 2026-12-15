@@ -33,14 +33,13 @@ export const AREA_LABELS: Record<Area, string> = {
   "network-infrastructure": "Network infrastructure",
 };
 
-// One card. Consumers have no operator and sit in the rail; `connects` names the
-// rows a consumer draws a line to.
+// One card. Consumers have no operator and sit in the rail. `text` is the body as
+// plain text, for the filter.
 export interface Block {
   id: string;
   title: string;
-  description?: string;
   operator: Operator | null;
   area: Area | "consumers";
-  connects: Operator[];
+  text: string;
   body: ReactNode;
 }

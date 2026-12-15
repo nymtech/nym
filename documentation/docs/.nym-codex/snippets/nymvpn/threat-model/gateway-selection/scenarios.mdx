@@ -18,4 +18,4 @@ Notes on the rules:
 
 - **Low performance** is a cut for each **gateway**, not a rule for each pair. A client uses the two gateways in sequence, so one slow gateway limits the pair.
 - **Same family** uses the declared node families. A measurement that approximates families by squad or domain takes the connected components of a graph that links gateways which share a squad or a domain. A gateway in no family is never excluded by this rule.
-- **Both anonymous** requires at least one end to be a verified operator. Operator verification is not deployed, so a measurement must state which operators it treats as verified.
+- **Both anonymous** requires at least one end to be a verified operator. A measurement must state which operators it treats as verified (see [Implementation status](/nymvpn/threat-analysis/defences#implementation-status)).

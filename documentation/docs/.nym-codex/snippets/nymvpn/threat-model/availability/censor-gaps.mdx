@@ -2,7 +2,7 @@
 
 Three censor techniques have no client-side answer.
 
-- **IP-range blocking.** A censor that blocks the published gateway addresses stops the client before any obfuscation applies. Bridge transports and Stealth API Connect do not hide the gateway addresses: the client still connects to a published address, and Stealth API Connect covers only the API requests. Bridges with addresses that are not published, given out through a censorship-resistant channel, are a network-side design that is not built.
+- **IP-range blocking.** A censor that blocks the published gateway addresses stops the client before any obfuscation applies. Bridge transports and Stealth API Connect do not hide the gateway addresses: the client still connects to a published address, and Stealth API Connect covers only the API requests. Bridges with addresses that are not published, given out through a censorship-resistant channel, are a planned network-side design.
 - **Active probing.** A censor that probes a suspected gateway and reads its reply is not defeated by the junk-packet handshake obfuscation.
 - **Statistical fingerprinting.** Timing and size analysis of the obfuscated flow is not addressed. Mixnet mode reshapes traffic for unlinkability, which raises the cost of this analysis as a side effect, but it is not a censorship countermeasure.
 

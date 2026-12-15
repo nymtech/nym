@@ -10,7 +10,7 @@
   --nym-border: #d6ded9;
   --nym-text: #1a2321;
   --nym-text-dim: #4a5b57;
-  --nym-text-faint: #7c8a86;
+  --nym-text-faint: #5c6b67;
   --nym-bg: #f6f8f7;
 
   margin: 1.5rem 0;
@@ -23,7 +23,7 @@ html.dark .nym-system-map {
   --nym-border: #3c4548;
   --nym-text: #e6ecec;
   --nym-text-dim: #9fb0af;
-  --nym-text-faint: #6f8180;
+  --nym-text-faint: #a0b1b0;
   --nym-bg: #242b2d;
 }
 
@@ -44,10 +44,11 @@ html.dark .nym-system-map {
   background: var(--nym-surface);
   border: 1px solid var(--nym-border);
   border-radius: 0.4rem;
-  outline: none;
 }
-.system-map-search:focus {
+.system-map-search:focus-visible {
   border-color: var(--nym-accent);
+  outline: 2px solid var(--nym-accent);
+  outline-offset: 2px;
 }
 
 .system-map-hint {
@@ -75,25 +76,6 @@ html.dark .nym-system-map {
   border-color: var(--nym-text-dim);
 }
 
-/* Scroll host. On desktop the matrix is wider than Nextra's content column, so
-   it scrolls horizontally rather than squashing. The stage inside carries the
-   connector overlay and hugs the full content width. */
-.system-map-scroll {
-  position: relative;
-}
-.system-map-stage {
-  position: relative;
-}
-/* Connector overlay: SVG lines from consumer boxes to swimlane headers, sized to
-   the stage. pointer-events none so it never blocks a click. */
-.system-map-connectors {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
 
 /* Fullscreen: the widget fills the viewport so the wide matrix has room. */
 .nym-system-map.fullscreen {
@@ -265,11 +247,6 @@ html.dark .nym-system-map {
   font-weight: 600;
   color: var(--nym-text);
 }
-.system-map-block-desc {
-  font-size: 0.82rem;
-  color: var(--nym-text-dim);
-  line-height: 1.5;
-}
 .system-map-op-tag {
   font-size: 0.7rem;
   padding: 0.05rem 0.4rem;
@@ -298,8 +275,7 @@ html.dark .nym-system-map {
 }
 
 @media (min-width: 1024px) {
-  /* The matrix is wider than the content column, so scroll it horizontally and
-     let the stage hug the full content width for the connector overlay. */
+  /* The matrix is wider than the content column, so scroll it horizontally. */
   .system-map-scroll {
     overflow-x: auto;
   }
@@ -310,19 +286,12 @@ html.dark .nym-system-map {
   .system-map-body {
     display: flex;
     align-items: flex-start;
-    gap: 4.5rem;
+    gap: 2rem;
   }
   .system-map-rail {
     flex: 0 0 13rem;
     margin-bottom: 0;
     padding-top: 2rem;
-  }
-  /* Much taller gaps between consumers so the connector fan reads clearly. */
-  .system-map-rail .system-map-block {
-    margin-bottom: 6rem;
-  }
-  .system-map-rail .system-map-block:last-child {
-    margin-bottom: 0;
   }
   /* Fixed tracks: a wide swimlane-header column plus four equal area columns.
      Fixed widths keep the layout legible and predictable inside the scroll. */

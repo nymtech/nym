@@ -183,7 +183,7 @@ const config = {
         permanent: true,
         basePath: false,
       },
-      // comparisons moved: network/overview → network/threat-model (2026-07-29)
+      // comparisons moved from network/overview to threat-model
       {
         source: "/network/overview/comparisons",
         destination: "/docs/threat-model/comparisons",
@@ -1320,6 +1320,25 @@ const config = {
         permanent: true,
         basePath: false,
       },
+      // A top-bar dropdown links each folder to its own route. These folders have no
+      // index page, so the route goes to the first page. Temporary, so that an index
+      // page added later takes over.
+      ...[
+        ["threat-model/configurations", "threat-model/configurations/unprotected"],
+        ["threat-model/examples", "threat-model/examples/wallet"],
+        ["network/deep-dives", "network/deep-dives/packet-anatomy"],
+        ["developers/demos", "developers/demos/ens"],
+        ["developers/archive", "developers/archive/nym-connect"],
+        ["operators/binaries", "operators/binaries/pre-built-binaries"],
+        ["operators/troubleshooting", "operators/troubleshooting/vps-isp"],
+        ["operators/faq", "operators/faq/general-faq"],
+        ["operators/misc", "operators/misc/coc"],
+      ].map(([from, to]) => ({
+        source: `/docs/${from}`,
+        destination: `/docs/${to}`,
+        permanent: false,
+        basePath: false,
+      })),
     ];
   },
   images: {

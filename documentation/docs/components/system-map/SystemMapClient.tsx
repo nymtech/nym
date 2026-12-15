@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   AREAS,
   AREA_LABELS,
@@ -11,10 +11,7 @@ import {
   type Block,
 } from "lib/system-map/types";
 
-// Connector colours, assigned per consumer in canonical order.
-const CONSUMER_COLOURS = ["#8b5cf6", "#ec4899", "#0ea5e9", "#f59e0b"];
-
-// Text match on title, description, operator and area, all case-insensitive.
+// Text match on title, body text, operator and area, all case-insensitive.
 function matches(block: Block, q: string): boolean {
   if (!q) return true;
   const opLabel = block.operator ? OPERATOR_LABELS[block.operator] : "";
@@ -22,7 +19,7 @@ function matches(block: Block, q: string): boolean {
     block.area === "consumers" ? "consumers" : AREA_LABELS[block.area];
   return [
     block.title,
-    block.description ?? "",
+    block.text,
     block.operator ?? "",
     opLabel,
     block.area,
@@ -37,15 +34,13 @@ function BlockCard({
   block,
   expanded,
   onToggle,
-  rootRef,
 }: {
   block: Block;
   expanded: boolean;
   onToggle: (id: string) => void;
-  rootRef?: (el: HTMLDivElement | null) => void;
 }) {
   return (
-    <div className="system-map-block" ref={rootRef}>
+    <div className="system-map-block">
       <button
         type="button"
         className="system-map-block-head"
@@ -64,24 +59,14 @@ function BlockCard({
               </span>
             )}
           </span>
-          {block.description && (
-            <span className="system-map-block-desc">{block.description}</span>
-          )}
         </span>
       </button>
-      {expanded && (
-        <div className="system-map-block-body">
-          {block.body}
-        </div>
-      )}
+      {/* Always in the DOM, so the static HTML and the site search hold the text. */}
+      <div className="system-map-block-body" hidden={!expanded}>
+        {block.body}
+      </div>
     </div>
   );
-}
-
-interface Connector {
-  key: string;
-  d: string;
-  colour: string;
 }
 
 export default function SystemMapClient({
@@ -98,13 +83,8 @@ export default function SystemMapClient({
     new Set(),
   );
   const [fullscreen, setFullscreen] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(false);
-  const [connectors, setConnectors] = useState<Connector[]>([]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const consumerRefs = useRef<Map<string, HTMLElement>>(new Map());
-  const rowheadRefs = useRef<Map<Operator, HTMLElement>>(new Map());
 
   const q = query.trim().toLowerCase();
 
@@ -132,99 +112,18 @@ export default function SystemMapClient({
       return next;
     });
 
-  const filtered = useMemo(() => blocks.filter((b) => matches(b, q)), [blocks, q]);
+  const filtered = blocks.filter((b) => matches(b, q));
+  const consumers = filtered.filter((b) => b.area === "consumers");
+  const matrix = filtered.filter((b) => b.area !== "consumers");
 
-  // Memoised so their identity is stable between renders (only changing when the
-  // filter changes). recompute depends on `consumers`, so an unstable identity
-  // would loop setConnectors -> render -> recompute -> setConnectors.
-  const consumers = useMemo(
-    () => filtered.filter((b) => b.area === "consumers"),
-    [filtered],
-  );
-  const matrix = useMemo(
-    () => filtered.filter((b) => b.area !== "consumers"),
-    [filtered],
-  );
-
-  // Stable colour per consumer, keyed on canonical order so filtering never
-  // shifts a consumer's colour.
-  const consumerColour = useMemo(() => {
-    const order = blocks.filter((b) => b.area === "consumers");
-    const map = new Map<string, string>();
-    order.forEach((b, i) =>
-      map.set(b.id, CONSUMER_COLOURS[i % CONSUMER_COLOURS.length]),
-    );
-    return map;
-  }, [blocks]);
-
-  const presentOperators = useMemo(
-    () =>
-      OPERATORS.filter((op) =>
-        blocks.some((b) => b.area !== "consumers" && b.operator === op),
-      ),
-    [blocks],
+  const presentOperators = OPERATORS.filter((op) =>
+    blocks.some((b) => b.area !== "consumers" && b.operator === op),
   );
   const rowOf = (op: Operator) => presentOperators.indexOf(op) + 2;
   const colOf = (area: Area) => AREAS.indexOf(area) + 2;
 
   const cellBlocks = (op: Operator, area: Area) =>
     matrix.filter((b) => b.operator === op && b.area === area);
-
-  // Track desktop vs mobile so connectors are drawn only for the grid layout.
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const update = () => setIsDesktop(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-
-  // Measure consumer boxes and swimlane headers, then build connector paths in
-  // the stage's coordinate space. Recomputed whenever layout can shift.
-  const recompute = useCallback(() => {
-    const stage = stageRef.current;
-    if (!stage || !isDesktop) {
-      setConnectors([]);
-      return;
-    }
-    const sRect = stage.getBoundingClientRect();
-    const paths: Connector[] = [];
-    for (const consumer of consumers) {
-      const cEl = consumerRefs.current.get(consumer.id);
-      if (!cEl) continue;
-      const cRect = cEl.getBoundingClientRect();
-      const x1 = cRect.right - sRect.left;
-      const y1 = cRect.top + cRect.height / 2 - sRect.top;
-      for (const op of consumer.connects) {
-        const rEl = rowheadRefs.current.get(op);
-        if (!rEl) continue;
-        const rRect = rEl.getBoundingClientRect();
-        const x2 = rRect.left - sRect.left;
-        const y2 = rRect.top + rRect.height / 2 - sRect.top;
-        const dx = Math.max(24, (x2 - x1) / 2);
-        paths.push({
-          key: `${consumer.id}-${op}`,
-          d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`,
-          colour: consumerColour.get(consumer.id) ?? CONSUMER_COLOURS[0],
-        });
-      }
-    }
-    setConnectors(paths);
-  }, [consumers, consumerColour, isDesktop]);
-
-  useEffect(() => {
-    const raf = requestAnimationFrame(recompute);
-    return () => cancelAnimationFrame(raf);
-    // Redraw when anything that moves a box changes.
-  }, [recompute, expanded, collapsedAreas, collapsedOperators, fullscreen]);
-
-  useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const ro = new ResizeObserver(() => recompute());
-    ro.observe(stage);
-    return () => ro.disconnect();
-  }, [recompute]);
 
   // Fullscreen acts as a modal dialog: Escape closes it, and Tab cycles through
   // the map's own controls so focus cannot reach the page hidden behind it.
@@ -234,7 +133,11 @@ export default function SystemMapClient({
       if (e.key === "Escape") return setFullscreen(false);
       const root = rootRef.current;
       if (e.key !== "Tab" || !root) return;
-      const items = root.querySelectorAll<HTMLElement>("button, input, a[href]");
+      // Only visible controls: hidden area heads and collapsed cells must not end the cycle.
+      const items = [...root.querySelectorAll<HTMLElement>("button, input, a[href]")].filter(
+        (el) => el.getClientRects().length > 0,
+      );
+      if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];
       if (e.shiftKey && document.activeElement === first) {
@@ -250,15 +153,6 @@ export default function SystemMapClient({
   }, [fullscreen]);
 
   const isEmpty = consumers.length === 0 && matrix.length === 0;
-
-  const setConsumerRef = (id: string) => (el: HTMLDivElement | null) => {
-    if (el) consumerRefs.current.set(id, el);
-    else consumerRefs.current.delete(id);
-  };
-  const setRowheadRef = (op: Operator) => (el: HTMLDivElement | null) => {
-    if (el) rowheadRefs.current.set(op, el);
-    else rowheadRefs.current.delete(op);
-  };
 
   return (
     <div
@@ -297,20 +191,7 @@ export default function SystemMapClient({
         </p>
       ) : (
         <div className="system-map-scroll">
-          <div className="system-map-stage" ref={stageRef}>
-            <svg className="system-map-connectors" aria-hidden="true">
-              {connectors.map((c) => (
-                <path
-                  key={c.key}
-                  d={c.d}
-                  fill="none"
-                  stroke={c.colour}
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                />
-              ))}
-            </svg>
-
+          <div className="system-map-stage">
             <div className="system-map-body">
               {consumers.length > 0 && (
                 <aside className="system-map-rail" aria-label="Consumers">
@@ -321,7 +202,6 @@ export default function SystemMapClient({
                       block={block}
                       expanded={expanded.has(block.id)}
                       onToggle={toggle}
-                      rootRef={setConsumerRef(block.id)}
                     />
                   ))}
                 </aside>
@@ -356,7 +236,6 @@ export default function SystemMapClient({
                       className="system-map-rowhead"
                       data-collapsed={collapsed}
                       style={{ gridColumn: 1, gridRow: rowOf(op) }}
-                      ref={setRowheadRef(op)}
                     >
                       <button
                         type="button"

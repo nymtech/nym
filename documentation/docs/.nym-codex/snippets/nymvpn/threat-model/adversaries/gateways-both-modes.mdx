@@ -1,17 +1,17 @@
 ### Gateways (both modes) [#gateways-both-modes]
 
-An entity that runs **two or more [gateways](/network/infrastructure/nym-nodes#node-modes)** may have both the entry and the exit of a connection. If it does, it sees the client IP at the entry and the destination at the exit, and joins them.
+An entity that runs **two or more [gateways](/network/infrastructure/nym-nodes#node-modes)** may have both the entry and the exit of a connection. If it does, it sees the client IP at the entry and the destination at the exit. In dVPN mode it can join them. In mixnet mode the mixnet sits between the two gateways, so it must also [correlate the two flows across the mixnet](/nymvpn/threat-analysis/traffic-analysis#end-to-end-correlation-passive).
 
 <Snippet id="nym/nymvpn/threat-model/adversaries/gateways-both-modes-d1" />
 
-By contrast, a **single** adversarial gateway cannot link the two ends. The entry sees the client IP but not the destination; the honest exit sees the destination but not the client IP. This is why the two gateways must be independent.
+A **single** adversarial gateway cannot link the two ends: the entry sees the client IP but not the destination, and the honest exit sees the destination but not the client IP.
 
 <Snippet id="nym/nymvpn/threat-model/adversaries/gateways-both-modes-d2" />
 
-In both cases the gateways observe connection **metadata** (the client IP, the destination), never the encrypted contents. The Nym [cryptography docs](/network/cryptography) cover the [Sphinx packet](/network/cryptography/sphinx) format and the [zk-nym](/network/cryptography/zk-nym/zk-nym-overview) credential scheme that protect the payload.
+The entry gateway sees connection **metadata** (the client IP), not the contents: WireGuard encrypts the traffic in dVPN mode, and [Sphinx packets](/network/cryptography/sphinx) encrypt it in mixnet mode. The exit gateway sends the traffic to the internet, so it can read any traffic that is not encrypted end to end, such as plain HTTP.
 
 A both-gateways adversary joins the two ends by [traffic analysis](/nymvpn/threat-analysis/traffic-analysis), either passively (end-to-end correlation) or actively (traffic confirmation).
 
 By default the client excludes exit gateways that share the entry gateway's family, ASN, or subnet, so it does not pair two gateways from the same operator, even for country-only selection. The ASN and subnet come from the node's directory entry and are derived from its IP, so co-location is caught even when an operator does not declare the link; only the family axis relies on the operator's own declaration. When no independent pair is available, the client does not connect. It asks the user to accept a pair that is not independent (see [Manual override](/nymvpn/threat-analysis/defences#manual-override)).
 
-Two gaps remain. An operator who declares no shared family and runs its two gateways on distinct ASNs and subnets is not caught (the [sock puppet](/nymvpn/threat-analysis/limitations#sock-puppets) limitation). And the rule forbidding a pair of two anonymous operators is not enforced, because it needs operator verification, which is not deployed. See [Defences](/nymvpn/threat-analysis/defences#implementation-status) for the status of each rule.
+Two gaps remain. An operator who declares no shared family and runs its two gateways on distinct ASNs and subnets is not caught (the [sock puppet](/nymvpn/threat-analysis/limitations#sock-puppets) limitation). And the rule forbidding a pair of two anonymous operators needs operator verification. See [Defences](/nymvpn/threat-analysis/defences#implementation-status) for the status of each rule.

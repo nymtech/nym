@@ -1,6 +1,6 @@
 ### Obtain Ticketbooks [#obtain-ticketbooks]
 
-Deposit `$NYM` into the ticketbook smart contract and receive zk-nym credentials:
+Deposit `$NYM` into the ecash contract and receive zk-nym credentials:
 
 ```sh
 nym-vpnc account obtain-ticketbooks --amount 1 --source smartcontract
@@ -19,15 +19,15 @@ Each ticketbook contains **50 tickets** and is valid for **7 days**. Each ticket
 | Kind | Ticket size | Ticketbook capacity | Used for |
 |------|-------------|---------------------|----------|
 | Mixnet Entry | 200 MB | 10 GB (200 MB × 50) | 5-hop mixnet mode |
-| WireGuard Entry | 500 MB | 25 GB (500 MB × 50) | 2-hop WireGuard mode (entry side) |
-| WireGuard Exit | 500 MB | 25 GB (500 MB × 50) | 2-hop WireGuard mode (exit side) |
+| WireGuard Entry | 500 MB | 25 GB (500 MB × 50) | dVPN mode (entry side) |
+| WireGuard Exit | 500 MB | 25 GB (500 MB × 50) | dVPN mode (exit side) |
 
 <Callout type="info">
-  If you only use two-hop (WireGuard) mode, the Mixnet Entry ticketbooks will go unused. There is currently no way to obtain ticketbooks for a single type.
+  If you only use dVPN mode, the Mixnet Entry ticketbooks go unused. You cannot obtain ticketbooks for a single type.
 </Callout>
 
 This command:
 
-- Deposits `$NYM` into the ticketbook smart contract (plus a small fee buffer per deposit)
-- Requests credential issuance from the decentralised Nym API validators
+- Deposits `$NYM` into the ecash contract (plus a small fee buffer per deposit)
+- Requests credential issuance from the Nym API signing authorities
 - Stores the resulting zk-nym ticketbooks locally on the device

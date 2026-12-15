@@ -2,10 +2,10 @@ export default {
   "index": "Introduction",
   "overview": "How NymVPN Works",
   "adversaries": "Adversaries",
-  "traffic-analysis": "Traffic Analysis",
+  "traffic-analysis": "Traffic-Analysis Attacks",
   "definitions": "Definitions",
-  "limitations": "Limitations",
   "defences": "Defences",
+  "limitations": "Limitations",
   "gateway-selection": "Gateway Selection",
-  "availability": "Availability"
+  "availability": "Availability Adversaries"
 }

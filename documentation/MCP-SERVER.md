@@ -4,7 +4,7 @@ The docs are built to be read by AI agents as well as by people. This file is th
 
 Read it before you change anything under `docs/lib/retrieval/`, `docs/lib/mcp/`, `docs/pages/api/`, `scripts/next-scripts/generate-*`, `mcp-probes/` or `indexed-sources.mjs`.
 
-Two pages cover the same ground for readers: [`/docs/use-with-ai/mcp`](docs/content/use-with-ai/mcp.mdx) is the tool catalogue and the client setup, and [`/docs/use-with-ai`](docs/content/use-with-ai/index.mdx) is the guide for consumers. To run a store on your machine, follow [`MCP-STORE-LOCAL.md`](MCP-STORE-LOCAL.md).
+Two pages cover the same ground for readers: [`/docs/about/use-with-ai/mcp`](docs/content/about/use-with-ai/mcp.mdx) is the tool catalogue and the client setup, and [`/docs/about/use-with-ai`](docs/content/about/use-with-ai/index.mdx) is the guide for consumers. To run a store on your machine, follow [`MCP-STORE-LOCAL.md`](MCP-STORE-LOCAL.md).
 
 ## What ships
 
@@ -374,7 +374,7 @@ The docs build makes three static surfaces that need no key:
 - **Per-page Markdown.** Append `.md` to a docs URL.
 - **`llms.txt`** for page discovery, and **`llms-full.txt`** for the whole corpus in one file. Both follow [Cloudflare's approach](https://developers.cloudflare.com/style-guide/how-we-docs/ai-consumability/).
 
-They are build output and are gitignored. See [Use these docs with AI](docs/content/use-with-ai/index.mdx). Locally they are at `http://localhost:3000/docs/llms.txt` and `.../llms-full.txt`; in production at [nym.com/docs/llms.txt](https://nym.com/docs/llms.txt) and [nym.com/docs/llms-full.txt](https://nym.com/docs/llms-full.txt).
+They are build output and are gitignored. See [Use these docs with AI](docs/content/about/use-with-ai/index.mdx). Locally they are at `http://localhost:3000/docs/llms.txt` and `.../llms-full.txt`; in production at [nym.com/docs/llms.txt](https://nym.com/docs/llms.txt) and [nym.com/docs/llms-full.txt](https://nym.com/docs/llms-full.txt).
 
 ## Testing
 

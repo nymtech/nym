@@ -8,7 +8,7 @@ title: "Generating and using zk-nym anonymous credentials"
 
 Generation of zk-nyms involves the following actors / pieces of infrastructure:
 - **Requester needing a zk-nym** for example a single user using the NymVPN app, or an integrator that deposits NYM for the users of an app that runs a Mixnet client through one of the SDKs. The Requester is represented by a Bech32 address on the Nyx blockchain.
-- [NymAPI](snippet:nym/network/infrastructure/nyx/nym-api) instances working together on signature generation and spent credential validation, referred to as the **NymAPI Quorum**. Members of the Quorum are a subset of the Nyx chain Validator set. They also maintain the global Bloom Filter for double-spend protection.
+- [NymAPI](snippet:nym/network/infrastructure/nyx/nym-api) instances working together on signature generation and spent credential validation, referred to as the **NymAPI Quorum** (the Nym API signing authorities). Members of the Quorum are a subset of the Nyx chain Validator set. They also maintain the global Bloom Filter for double-spend protection.
 
 Generation happens in 3 distinct stages:
 - Key Generation & payment

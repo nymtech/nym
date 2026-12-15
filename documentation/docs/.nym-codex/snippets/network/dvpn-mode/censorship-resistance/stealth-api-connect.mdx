@@ -1,5 +1,5 @@
 ## Stealth API Connect [#stealth-api-connect]
 
-Before the app can connect, it must fetch the list of gateways and the network state from Nym's APIs. If a censor blocks these APIs, the app cannot connect at all, even where it could build a tunnel. Stealth API Connect sends these API requests through a shared content delivery network (CDN), with a harmless name on the outside. A censor who blocks this route also blocks many popular sites, which raises the cost of censorship. Stealth API Connect covers only the API requests, not the connection to a gateway.
+Before the app can connect, it must fetch the list of gateways and the network state from Nym's APIs. If a censor blocks these APIs, the app cannot connect at all, even where it could build a tunnel. Stealth API Connect sends these API requests through a shared content delivery network (CDN), with a harmless name on the outside. A censor who blocks this route also blocks many popular sites, which raises the cost of censorship. Stealth API Connect covers only the API requests, not the connection to a gateway, and it works in both dVPN mode and mixnet mode.
 
 Stealth API Connect is in the NymVPN application only. The [`nym-smoldvpn`](/developers/smoldvpn) SDK package does not include it.

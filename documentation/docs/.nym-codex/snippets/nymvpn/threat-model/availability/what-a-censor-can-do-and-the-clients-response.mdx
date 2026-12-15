@@ -4,7 +4,7 @@ The table gives each censor technique, what it attacks, and the response of the 
 
 | Censor technique | What it attacks | Client response | Status |
 |---|---|---|---|
-| Handshake fingerprinting (DPI on the WireGuard entry hop) | The recognisable WireGuard handshake | AmneziaWG junk packets before the handshake (4 packets, 40 to 70 bytes) on the entry hop | dVPN mode only; active on each attempt without a bridge, including the default (bridges off) |
+| Handshake fingerprinting (DPI on the WireGuard entry hop) | The recognisable WireGuard handshake | AmneziaWG junk packets before the handshake on the entry hop | dVPN mode only; active on each attempt without a bridge, including the default (bridges off) |
 | Protocol identification of the tunnel transport | The transport that carries the tunnel | Bridge transports that wrap the tunnel to look like other traffic: QUIC, TLS, or SSH | dVPN mode only; opt-in (bridges On or Auto), gateway-advertised |
 | IP-range blocking of known gateways | The published gateway addresses | None in the client | Gap |
 | Active probing of a suspected server | The server's reply to an unsolicited probe | None in the client | Gap |

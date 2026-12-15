@@ -14,7 +14,7 @@ export default async function SystemMap() {
       blocks={blocks.map(({ compiledSource, ...b }) => ({ ...b, body: <MDXRemote compiledSource={compiledSource} /> }))}
       groups={
         Object.fromEntries(
-          Object.entries(groups).map(([op, src]) => [op, <MDXRemote key={op} compiledSource={src} />]),
+          Object.entries(groups).map(([op, src]) => [op, <MDXRemote compiledSource={src} />]),
         ) as Record<Operator, ReactNode>
       }
     />

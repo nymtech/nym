@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
 import { compileMdx } from "nextra/compile";
-import { AREAS, OPERATORS, type Area, type Block, type Operator } from "./types";
+import { AREAS, OPERATORS, type Block, type Operator } from "./types";
 
 // Reads data/system-map/ at build time. Server only. A malformed file throws, so
 // a typo fails the build and cannot drop a block from the map. These bodies sit
@@ -30,43 +30,36 @@ function walk(dir: string): string[] {
 
 async function read(file: string) {
   const { data, content } = matter(fs.readFileSync(file, "utf8"));
-  return { data, compiledSource: await compileMdx(content, { filePath: file }) };
+  return { data, content, compiledSource: await compileMdx(content, { filePath: file }) };
 }
+
+// Markdown to plain text for the filter: link targets and markup characters go.
+const plain = (md: string) =>
+  md.replace(/\]\([^)]*\)/g, "]").replace(/^\s*[-*]\s+/gm, " ").replace(/[[\]*_`#>]/g, " ").replace(/\s+/g, " ").trim();
 
 export async function loadBlocks(): Promise<Compiled<Block>[]> {
   const dir = path.join(ROOT, "blocks");
   const blocks = await Promise.all(
     walk(dir).map(async (file) => {
-      const { data, compiledSource } = await read(file);
+      const { data, content, compiledSource } = await read(file);
       if (typeof data.title !== "string" || !data.title) fail(file, "title is missing");
       const area = oneOf(file, "area", data.area, [...AREAS, "consumers"] as const);
-      const consumer = area === "consumers";
-      const operator = consumer ? null : oneOf(file, "operator", data.operator, OPERATORS);
-      const connects = consumer ? ((data.connects ?? []) as unknown[]).map((op) => oneOf(file, "connects", op, OPERATORS)) : [];
+      const operator = area === "consumers" ? null : oneOf(file, "operator", data.operator, OPERATORS);
       return {
         block: {
           id: path.relative(dir, file).replace(/\.mdx$/, "").split(path.sep).join("/"),
           title: data.title as string,
-          description: data.description as string | undefined,
           operator,
           area,
-          connects,
+          text: plain(content),
           compiledSource,
         },
         order: typeof data.order === "number" ? data.order : 1,
       };
     }),
   );
-  const rank = (area: Area | "consumers") => (area === "consumers" ? AREAS.length : AREAS.indexOf(area));
-  return blocks
-    .sort(
-      (a, b) =>
-        rank(a.block.area) - rank(b.block.area) ||
-        OPERATORS.indexOf(a.block.operator ?? OPERATORS[0]) - OPERATORS.indexOf(b.block.operator ?? OPERATORS[0]) ||
-        a.order - b.order ||
-        a.block.title.localeCompare(b.block.title),
-    )
-    .map((b) => b.block);
+  // The client places each block in its grid cell, so only the order within a cell matters.
+  return blocks.sort((a, b) => a.order - b.order || a.block.title.localeCompare(b.block.title)).map((b) => b.block);
 }
 
 // One group file per row, named after the operator key.

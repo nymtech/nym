@@ -1,6 +1,6 @@
 ## Bridges [#bridges]
 
-A bridge carries the WireGuard connection to the entry gateway inside a different transport, so a DPI system sees ordinary traffic and not a VPN tunnel. The client tries [QUIC](https://datatracker.ietf.org/doc/html/rfc9000) first. QUIC carries a large share of ordinary web traffic as HTTP/3, so a censor who blocks all QUIC also breaks much of the web. TLS and SSH are fall-backs, used only when the network turns them on.
+A bridge carries the WireGuard connection to the entry gateway inside a different transport, so a DPI system sees ordinary traffic and not a VPN tunnel. The client tries [QUIC](https://datatracker.ietf.org/doc/html/rfc9000) first. QUIC carries a large share of ordinary web traffic as HTTP/3, so a censor who blocks all QUIC also breaks much of the web. TLS and SSH are fall-backs, used only when the discovery data that the client downloads turns them on.
 
 Bridges apply to the entry gateway connection only (the first hop). When an attempt uses a bridge, the client selects only entry gateways that advertise bridge parameters. If you choose an entry gateway that advertises none and set bridges to On, the connection fails.
 

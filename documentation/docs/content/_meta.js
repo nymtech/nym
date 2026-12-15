@@ -9,18 +9,23 @@ import about from "./about/_meta.js";
 
 // Each top-bar entry opens a dropdown of its section's pages. The items come from
 // the section's own _meta, so the dropdown and the sidebar keep the same titles.
-// Separators and hidden entries are left out: a menu item must name a page or an href.
-const menu = (title, meta) => ({
-  title,
-  type: "menu",
-  items: Object.fromEntries(
-    Object.entries(meta).flatMap(([key, value]) => {
-      if (typeof value === "string") return [[key, { title: value }]];
-      if (value.type === "separator" || value.display === "hidden" || !value.title) return [];
-      return [[key, value.href ? { title: value.title, href: value.href } : { title: value.title }]];
-    }),
-  ),
-});
+// A menu item must name a page or an href, so separators are left out; a titled
+// separator becomes a prefix on the items of its group ("Rust: nym-sdk"), up to
+// the next separator.
+const menu = (title, meta) => {
+  let group = "";
+  const items = Object.entries(meta).flatMap(([key, value]) => {
+    if (typeof value === "string") return [[key, { title: group + value }]];
+    if (value.type === "separator") {
+      group = value.title ? `${value.title}: ` : "";
+      return [];
+    }
+    if (value.display === "hidden" || !value.title) return [];
+    const item = { title: group + value.title };
+    return [[key, value.href ? { ...item, href: value.href } : item]];
+  });
+  return { title, type: "menu", items: Object.fromEntries(items) };
+};
 
 export default {
   index: {

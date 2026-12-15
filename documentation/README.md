@@ -8,11 +8,12 @@ All paths are under `documentation/docs/`.
 
 | Path | Content |
 |------|---------|
-| `content/` | The pages, one `.mdx` or `.md` file each: `network/` (key concepts, cryptosystems, architecture), `developers/` (SDKs, clients, tools), `operators/` (node setup and maintenance guides), `apis/` (API reference), `use-with-ai/` (the guide for AI tools and the MCP server page), and `about/` (how the docs are checked). The sidebar order is in the `_meta.js` file of each directory. |
+| `content/` | The pages, one `.mdx` or `.md` file each: `specifications/` (placeholder for the specs), `threat-model/` (actors, vectors, configurations and comparisons), `nymvpn/` (NymVPN on the network, the CLI and the NymVPN threat analysis), `network/` (key concepts, cryptosystems, architecture and the System Map), `developers/` (SDKs, clients, tools), `operators/` (node setup and maintenance guides), `apis/` (API reference), and `about/` (how the docs are checked, and the guide for AI tools and the MCP server page). The sidebar order is in the `_meta.js` file of each directory. |
 | `.nym-codex/snippets/` | Snippets: the sections that pages import (see [Snippets and records](#snippets-and-records)). |
 | `.nym-codex/manifest.json` | The sites that import snippets, with the page root and the components of each. |
 | `components/` | React components, and the `.mdx` partials that pages import (operator partials are in `components/operators/snippets/`). `components/outputs/` holds generated files: do not edit them. |
 | `data/csv/` | The CSV files that the prebuild turns into tables. |
+| `data/system-map/` | The blocks and row texts of the System Map page, one `.mdx` file each. |
 | `app/` | The Next.js app router: the layout and the SEO metadata (`app/(docs)/seo.ts`). |
 | `pages/api/mcp.ts` | The MCP server route. |
 | `lib/privacy-model/` | The threat model as typed data: actors, vectors, properties, scenarios, and the worked examples. |
@@ -268,7 +269,7 @@ The docs are built for AI agents and LLMs as well as for people. There is an MCP
 
 [MCP-SERVER.md](MCP-SERVER.md) documents all of it: what goes into the retrieval index, how producers write it to the public store, how the route answers a call, where to set the API key, each tunable, and how to test a deployment. Read it before you change anything under `docs/lib/retrieval/`, `docs/lib/mcp/`, `docs/pages/api/`, or `scripts/next-scripts/generate-*`. The chunking, embedding, store and search code is in the shared package; its [README](https://github.com/nymtech/retrieval-indexer/blob/v0.6.1/README.md) and docs explain it at the version that `docs/package.json` pins.
 
-For readers rather than contributors: `/docs/use-with-ai/mcp` is the tool catalogue and client setup, `/docs/use-with-ai` is the guide for users, and `/docs/about/how-these-docs-are-checked` explains the checks.
+For readers rather than contributors: `/docs/about/use-with-ai/mcp` is the tool catalogue and client setup, `/docs/about/use-with-ai` is the guide for users, and `/docs/about/how-these-docs-are-checked` explains the checks.
 
 [`DOCS-SYSTEM.md`](DOCS-SYSTEM.md) explains how the parts of the docs system fit together, and the checks that keep them true to their sources.
 

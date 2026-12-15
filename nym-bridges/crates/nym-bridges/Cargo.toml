@@ -53,15 +53,13 @@ quinn-proto.workspace = true
 quinn.workspace = true
 rand = { workspace = true, features = ["thread_rng", "sys_rng"] }
 rcgen.workspace = true
-ring.workspace = true
 russh.workspace = true
 rustc-hash.workspace = true
 time.workspace = true
 rustls = { workspace = true, default-features = false, features = [
     "std",
-    "ring",
-    "logging",
     "aws_lc_rs",
+    "logging",
 ] }
 rustls-pki-types.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -72,7 +70,7 @@ thiserror.workspace = true
 tinyvec = { workspace = true, features = ["alloc"] }
 tokio = { workspace = true, features = ["full"] }
 tokio-rustls = { workspace = true, default-features = false, features = [
-    "ring",
+    "aws_lc_rs",
     "tls12",
     "logging",
 ] }
@@ -80,7 +78,7 @@ tokio-util = { workspace = true, features = ["full"] }
 toml.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-x509-parser = { workspace = true, features = ["verify"] }
+x509-parser = { workspace = true, features = ["verify-aws"] }
 webpki-roots.workspace = true
 
 nym-bridges-types = { path = "../nym-bridges-types", version = "0.4.0" }

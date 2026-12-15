@@ -338,9 +338,7 @@ async fn connect_one(
 ///
 /// All other properties are default.
 fn create_quic_config(options: &InnerClientOptions) -> Result<quinn::ClientConfig, TransportError> {
-    let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-        .unwrap_or(&Arc::new(rustls::crypto::ring::default_provider()))
-        .clone();
+    let crypto_provider = crate::transport::tls::crypto_provider();
 
     let alt_names = options.host.clone().map(|h| vec![h]);
     let verifier = IdentityBasedVerifier::builder(&options.id_pubkey)

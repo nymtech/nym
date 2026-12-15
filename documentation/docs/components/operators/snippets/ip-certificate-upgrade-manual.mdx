@@ -15,7 +15,7 @@ curl -sI https://github.com | head -1
 ```sh
 ./network-tunnel-manager.sh configure_network_firewall
 ```
-- On a node with `ufw`, open `80` and `8443`: `ufw allow 80/tcp && ufw allow 8443/tcp`.
+- On a node with `ufw`, open `80`, `8443` and `9001`: `ufw allow 80/tcp && ufw allow 8443/tcp && ufw allow 9001/tcp`.
 - At your provider, open `tcp/9001` and `tcp/8443` next to `tcp/80`.
 - Keep `tcp/9000` open. Clients older than the next client release, which is not out yet, reach a gateway without a hostname over `ws://` only.
 

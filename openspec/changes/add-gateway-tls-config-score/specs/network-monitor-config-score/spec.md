@@ -90,7 +90,7 @@ A node scores zero for several distinct reasons, and the decomposition is what l
 
 ### Requirement: Gateway TLS facts are probed and cached, never read at score time
 
-The network-monitor-v3 orchestrator SHALL establish the gateway TLS facts by probes and hold them in a cache (`node_gateway_tls_capability`) keyed by node, kept warm by a background sweep with its own interval, jitter and bounded concurrency, so that materialisation reads the cache and the scoring logic never contacts a node. The sweep MUST consider every described node that reports the entry-gateway role, with no condition on the binary it runs, and MUST be off unless it is enabled explicitly. nym-api's own network monitor MUST NOT run these checks.
+The network-monitor-v3 orchestrator SHALL establish the gateway TLS facts by probes and hold them in a cache (`node_gateway_tls_capability`) keyed by node, kept warm by a background sweep with its own interval, jitter and bounded concurrency, so that materialisation reads the cache and the scoring logic never contacts a node. The sweep MUST consider every described node that reports the entry-gateway role, with no condition on the binary it runs, and MUST be off unless it is enabled explicitly. The jitter MUST NOT exceed half the interval, and the orchestrator MUST refuse to start otherwise. nym-api's own network monitor MUST NOT run these checks.
 
 The IP address certificate check SHALL run on each announced IP address of the gateway. It SHALL open a TLS connection, with the default key-exchange groups and certificate validation on, to `<ip>:<wss_port>`, with that IP address as the name the certificate is validated against and no SNI. An address passes only when the certificate chain is trusted, the IP address is in the certificate's subject alternative names, and the certificate has not expired. `uncovered_wss_address` SHALL be true when one announced address does not pass: a failed handshake, a failed validation, an expired certificate, a refused connection or a timeout. An address that does not answer counts as no valid certificate. `uncovered_wss_address` SHALL be true for a gateway that announces no WSS port, and false when every announced address passes. A present certificate that is not valid MUST NOT pass.
 
@@ -160,7 +160,7 @@ The plain `ws://` probe SHALL attempt a WebSocket client handshake to `ws://<ann
 
 ### Requirement: The orchestrator reports the IP address certificate coverage of entry gateways
 
-After each sweep the orchestrator SHALL record the number of all current entry gateways and the number whose latest cached result passed the IP address certificate check on every announced IP address, and SHALL count a current entry gateway with no cached result as not passing. A sweep probes only the gateways that are due, so the counts MUST come from the cached results of all entry gateways and not from the gateways of that sweep. The orchestrator SHALL serve the latest share and the history of the last 28 days on its HTTP API and the latest share as a Prometheus gauge. This share is the measure of the transition: above 50% NymVPN mixnet mode can rely on `wss://<ip>`, and at 80% or more for 4 weeks in a row the removal of plain `ws://` starts (`deprecate-gateway-plain-ws`).
+After each sweep the orchestrator SHALL record the number of all current entry gateways and the number whose latest cached result passed the IP address certificate check on every announced IP address, and SHALL count as not passing a current entry gateway that has no cached result, or whose cached result is older than twice the sweep interval. A sweep probes only the gateways that are due, so the counts MUST come from the cached results of all entry gateways and not from the gateways of that sweep. The orchestrator SHALL serve the latest share and the history of the last 28 days on its HTTP API and the latest share as a Prometheus gauge. This share is the measure of the transition: above 50% NymVPN mixnet mode can rely on `wss://<ip>`, and at 80% or more for 4 weeks in a row the removal of plain `ws://` starts (`deprecate-gateway-plain-ws`).
 
 #### Scenario: The coverage share is recorded after a sweep
 - **WHEN** there are three entry gateways, a sweep probes one of them because only that one is due, and the cached results of two of the three pass the IP address certificate check on every announced IP address
@@ -169,6 +169,10 @@ After each sweep the orchestrator SHALL record the number of all current entry g
 #### Scenario: A gateway without a result counts as not passing
 - **WHEN** there are four entry gateways, two have a passing cached result, one has a failing result and one has no result yet
 - **THEN** the orchestrator records a coverage row with four gateways and two passing
+
+#### Scenario: An old result does not count as passing
+- **WHEN** there are two entry gateways with passing cached results, one probed less than twice the interval ago and one probed earlier
+- **THEN** the orchestrator records a coverage row with two gateways and one passing
 
 ### Requirement: A gateway without a probe result is scored without gateway penalties
 

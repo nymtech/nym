@@ -131,7 +131,8 @@ pub fn connect_listeners(
 /// The listeners a key refresh dials, with their expiry. When the gateway is in the topology, the
 /// list comes from its current entry, as at start. Otherwise (nym-api could not be reached, or the
 /// gateway is not listed) it is the stored list without its `ws://` entries when the options leave
-/// them out. `None` when no listener is left.
+/// them out, and without its hostname entries when `no_hostname` is set. `None` when no listener
+/// is left.
 pub(super) fn key_refresh_published_data(
     stored: &GatewayPublishedData,
     topology_node: Option<&RoutingNode>,
@@ -149,6 +150,9 @@ pub(super) fn key_refresh_published_data(
         .listeners
         .entries()
         .filter(|listener| options.plain_ws || listener.scheme() != "ws")
+        .filter(|listener| {
+            !(options.no_hostname && matches!(listener.host(), Some(url::Host::Domain(_))))
+        })
         .cloned()
         .collect();
     Some(GatewayPublishedData {
@@ -898,6 +902,38 @@ mod tests {
             vec!["wss://[2001:db8::1]:9001/", "wss://1.2.3.4:9001/"]
         );
         assert_eq!(key_refresh_list(&["ws://1.2.3.4:9000"], None, tls), None);
+
+        // `no_hostname` drops stored hostname entries, so the fallback makes no DNS query
+        let no_hostname = ListenerOptions {
+            no_hostname: true,
+            ..ListenerOptions::default()
+        };
+        let stored = [
+            "wss://[2001:db8::1]:9001",
+            "wss://1.2.3.4:9001",
+            "wss://gateway.example:9001",
+        ];
+        assert_eq!(
+            key_refresh_list(&stored, None, no_hostname).unwrap(),
+            vec!["wss://[2001:db8::1]:9001/", "wss://1.2.3.4:9001/"]
+        );
+        assert_eq!(
+            key_refresh_list(&["wss://gateway.example:9001"], None, no_hostname),
+            None
+        );
+        let both = ListenerOptions {
+            no_hostname: true,
+            plain_ws: false,
+            ..ListenerOptions::default()
+        };
+        assert_eq!(
+            key_refresh_list(
+                &["ws://1.2.3.4:9000", "wss://gateway.example:9001"],
+                None,
+                both
+            ),
+            None
+        );
     }
 
     fn remote_registration(

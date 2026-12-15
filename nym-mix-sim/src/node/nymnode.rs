@@ -16,7 +16,7 @@ use nym_sphinx_addressing::nodes::{NodeIdentity, NymNodeRoutingAddress};
 use rand::rngs::StdRng;
 
 use crate::{
-    node::BaseNode,
+    node::{BaseNode, NodeId},
     peers::random_peer_mlkem_only,
     sim::env::SimEnv,
     topology::{SPHINX_KEY_ROTATION_ID, TopologyNode, directory::Directory},
@@ -35,9 +35,10 @@ pub type SimNymNode =
 
 /// What a node has to expose for the driver to pair it with its peers.
 ///
-/// The handshake needs the local keys and the address the peer will be reached at; storing the
-/// session afterwards needs the state the data plane reads.
+/// Peers file their session with it by the address they reach it at, and it files its own in the
+/// state the data plane reads.
 pub struct SimNymNodeLpIdentity {
+    pub node_id: NodeId,
     pub local_peer: LpLocalPeer,
     pub shared_state: Arc<SharedLpDataState>,
     pub socket_address: SocketAddr,
@@ -86,7 +87,8 @@ impl SimNymNode {
         };
 
         let identity = SimNymNodeLpIdentity {
-            local_peer: local_peer.clone(),
+            node_id: topology_node.node_id,
+            local_peer,
             shared_state: shared.clone(),
             socket_address: topology_node.socket_address,
             identity: directory_node.identity_public_key,

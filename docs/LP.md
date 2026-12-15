@@ -132,9 +132,20 @@ Two round trips on the same session:
 
 ### Mixnet
 
-One round trip. The request names the client's ed25519 identity and the node it is meant for, with
-a timestamp, all signed with the client's identity key. The node checks the signature, that it is
-the node named, and the timestamp, then binds the client's address to the session.
+Two round trips on the same session:
+
+1. `Initial { client_ed25519_pubkey }`: unsigned. The node answers with a 32-byte nonce issued to
+   that identity, good for 15 seconds (`NONCE_TTL`). The nonce is all it stores.
+2. `Finalisation`: the client's ed25519 and x25519 keys, the identity of the node it is meant for,
+   and the nonce, all signed with the client's identity key. The node checks the signature, that
+   it is the node named, and then redeems the nonce, which fails if this node did not issue it to
+   that identity, if it has expired, or if it was already spent. The nonce is checked last, so a
+   request refused for another reason does not cost the client its nonce. The node then binds the
+   client's `ClientAddress`, derived from both keys, to the session.
+
+The nonce stops a captured finalisation being replayed: a signature over the client's own keys alone
+would bind the same name for anyone who presents a copy. The finalisation also has an optional
+`bandwidth_claim` field, unused for now and outside the signature.
 
 Until that binding the session can only decrypt; it is what lets the node send to the client. After
 registering, the client closes the control connection and the data plane carries on with the
@@ -156,8 +167,11 @@ The entry caps concurrent outbound forward connections (`max_concurrent_forwards
   first mix.
 - **Unknown sessions.** A packet naming a session the node does not hold usually means the peer
   restarted, so the node re-dials it. Only known LP nodes are dialled, dials to one peer are
-  coalesced, and a session the node just set up is not replaced within `redial_cooldown`, so
-  forged packets cannot cost more than one handshake per peer per cooldown.
+  coalesced, and a session the node just set up is not replaced within `redial_cooldown`. So
+  against a peer the node can reach, forged packets cost at most one handshake per cooldown.
+  The cooldown only starts on a successful dial, though: if the dial fails, the next forged packet
+  triggers another handshake once the backoff expires (`dial_backoff_initial`, growing to
+  `dial_backoff_max`), which can be sooner than `redial_cooldown`.
 - **Release.** Processed frames wait unencrypted in per-peer queues until their release time (when
   they arrived plus their sphinx delay). They are encrypted at release, so the cleartext counter
   follows send order and gives nothing away about each packet's delay.

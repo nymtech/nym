@@ -2,18 +2,38 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use nym_common::debug::format_debug_bytes;
-use nym_sphinx::{Delay, SphinxPacketBuilder};
+use nym_sphinx::{Delay, DestinationAddressBytes, SphinxPacketBuilder};
 
 use rand::Rng;
 
 use std::fmt::Debug;
 
 use crate::{
+    client::ClientId,
     helpers,
     node::NodeId,
     packet::{SimDisplay, WirePacketFormat},
     topology::directory::{Directory, DirectoryClient},
 };
+
+/// A client id standing in for a sphinx destination address.
+///
+/// The simulation has no real client addresses: the id repeated over all 32 bytes takes the place
+/// of one, so any byte reads it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SimDestinationAddress(pub ClientId);
+
+impl From<SimDestinationAddress> for DestinationAddressBytes {
+    fn from(address: SimDestinationAddress) -> Self {
+        DestinationAddressBytes::from_bytes([address.0; 32])
+    }
+}
+
+impl From<&DestinationAddressBytes> for SimDestinationAddress {
+    fn from(bytes: &DestinationAddressBytes) -> Self {
+        SimDestinationAddress(bytes.as_bytes()[0])
+    }
+}
 
 /// On-wire packet exchanged between mix nodes in the Sphinx pipeline.
 ///
@@ -97,7 +117,7 @@ impl SurbAck {
         R: Rng,
     {
         let route = directory
-            .random_route(3, rng, None)
+            .random_route(3, rng)
             .into_iter()
             .collect::<Vec<_>>();
         // SAFETY : We just sampled 3 nodes, the vec isn't empty

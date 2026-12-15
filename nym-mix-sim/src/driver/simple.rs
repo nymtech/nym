@@ -3,7 +3,7 @@
 
 //! [`SimpleMixDriver`] — concrete driver using the simple (non-Sphinx) packet pipeline.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use crate::{
     client::{MixSimClient, simple::SimpleClient},
@@ -21,14 +21,9 @@ use crate::{
 /// unchanged to the next node in the topology; each client uses a
 /// [`SimpleClientWrappingPipeline`] with no Sphinx layering, reliability
 /// encoding, or obfuscation.
-///
-/// [`SimpleProcessingNode`]: crate::node::simple::SimpleProcessingNode
-/// [`SimpleClientWrappingPipeline`]: crate::client::simple::SimpleClientWrappingPipeline
-pub struct SimpleMixDriver(MixSimDriver);
-
-impl SimpleMixDriver {
+impl MixSimDriver {
     /// Build the driver over whatever world `env` provides, given a Topology
-    pub fn new(topology: Topology, env: &mut dyn SimEnv) -> anyhow::Result<Self> {
+    pub fn simple(topology: Topology, env: &mut dyn SimEnv) -> anyhow::Result<Self> {
         let directory: Arc<Directory> = Arc::new((&topology).into());
 
         let mut nodes: Vec<Box<dyn MixSimNode + Send>> = Vec::with_capacity(topology.nodes.len());
@@ -44,19 +39,6 @@ impl SimpleMixDriver {
             clients.push(Box::new(client));
         }
 
-        Ok(SimpleMixDriver(MixSimDriver::new(nodes, clients)))
-    }
-
-    pub fn into_inner(self) -> MixSimDriver {
-        self.0
-    }
-
-    pub async fn run(
-        self,
-        manual_mode: bool,
-        display_state: bool,
-        tick_duration: Duration,
-    ) -> anyhow::Result<()> {
-        self.0.run(manual_mode, display_state, tick_duration).await
+        Ok(MixSimDriver::new(nodes, clients))
     }
 }

@@ -25,11 +25,11 @@ use nym_sphinx::{
     chunking::{fragment::Fragment, reconstruction::MessageReconstructor},
     message::{NymMessage, PaddedMessage},
 };
-use rand::{Rng, rngs::StdRng};
+use rand::rngs::StdRng;
 
 use crate::{
     client::{
-        BaseClient, ClientId, ProcessingClient,
+        AppMessage, BaseClient, ProcessingClient,
         sphinx::{poisson_cover_traffic::PoissonCoverTraffic, surb_acks::SurbAcksReliability},
     },
     helpers,
@@ -51,9 +51,9 @@ mod surb_acks;
 ///
 /// Transport and routing are handled by the embedded [`BaseClient`]; this
 /// struct adds the outgoing queue and the wrapping/unwrapping pipelines.
-pub type SphinxClient<R> = BaseClient<SphinxProcessingClient<R>, SimMixPacket, Vec<u8>>;
+pub type SphinxClient = BaseClient<SphinxProcessingClient, SimMixPacket, Vec<u8>>;
 
-impl SphinxClient<StdRng> {
+impl SphinxClient {
     /// Open both endpoints through `env` and return a new client.
     ///
     /// # Errors
@@ -95,20 +95,20 @@ pub struct SphinxInputOptions {
 }
 
 /// Bridges [`BaseClient`] to the Sphinx wrapping and unwrapping pipelines.
-pub struct SphinxProcessingClient<R: Rng> {
-    wrapper: SphinxClientWrappingPipeline<R>,
+pub struct SphinxProcessingClient {
+    wrapper: SphinxClientWrappingPipeline,
     unwrapper: SphinxClientUnwrapping,
 }
 
-impl<R: Rng + Send> ProcessingClient<SimMixPacket, Vec<u8>> for SphinxProcessingClient<R> {
+impl ProcessingClient<SimMixPacket, Vec<u8>> for SphinxProcessingClient {
     fn process(
         &mut self,
-        input: Option<(Vec<u8>, ClientId)>,
+        input: Option<AppMessage>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<SimMixPacket>> {
         let input = match input {
             None => None,
-            Some((payload, dst)) => {
+            Some(AppMessage { dst, payload }) => {
                 let first_hop = self
                     .wrapper
                     .directory
@@ -145,18 +145,18 @@ impl<R: Rng + Send> ProcessingClient<SimMixPacket, Vec<u8>> for SphinxProcessing
 /// reliability prefix, Poisson cover traffic obfuscation, Sphinx onion
 /// encryption, and a no-op wire wrapper (a Sphinx packet is already its own
 /// wire unit).
-pub struct SphinxClientWrappingPipeline<R: Rng> {
+pub struct SphinxClientWrappingPipeline {
     /// Poisson cover traffic generator providing the [`Obfuscation`] stage.
-    cover_traffic: PoissonCoverTraffic<R>,
+    cover_traffic: PoissonCoverTraffic,
     /// SURB-ACK reliability layer providing the [`Reliability`] stage.
-    reliability: SurbAcksReliability<R>,
+    reliability: SurbAcksReliability,
     /// Shared routing table; used to sample the 3-hop Sphinx route in `encrypt`.
     directory: Arc<Directory>,
     /// RNG used for random route selection and Sphinx delay sampling.
-    rng: R,
+    rng: StdRng,
 }
 
-impl<R: Rng> Chunking<SphinxInputOptions> for SphinxClientWrappingPipeline<R> {
+impl Chunking<SphinxInputOptions> for SphinxClientWrappingPipeline {
     fn chunked(
         &mut self,
         input: PipelinePayload<SphinxInputOptions>,
@@ -179,9 +179,9 @@ impl<R: Rng> Chunking<SphinxInputOptions> for SphinxClientWrappingPipeline<R> {
     }
 }
 
-impl<R: Rng> Reliability<SphinxInputOptions> for SphinxClientWrappingPipeline<R> {
+impl Reliability<SphinxInputOptions> for SphinxClientWrappingPipeline {
     const OVERHEAD_SIZE: usize =
-        <SurbAcksReliability<R> as Reliability<SphinxInputOptions>>::OVERHEAD_SIZE;
+        <SurbAcksReliability as Reliability<SphinxInputOptions>>::OVERHEAD_SIZE;
     fn reliable_encode(
         &mut self,
         input: Option<PipelinePayload<SphinxInputOptions>>,
@@ -191,7 +191,7 @@ impl<R: Rng> Reliability<SphinxInputOptions> for SphinxClientWrappingPipeline<R>
     }
 }
 
-impl<R: Rng> Obfuscation<SphinxInputOptions> for SphinxClientWrappingPipeline<R> {
+impl Obfuscation<SphinxInputOptions> for SphinxClientWrappingPipeline {
     fn obfuscate(
         &mut self,
         input: Option<PipelinePayload<SphinxInputOptions>>,
@@ -201,7 +201,7 @@ impl<R: Rng> Obfuscation<SphinxInputOptions> for SphinxClientWrappingPipeline<R>
     }
 }
 
-impl<R: Rng> RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline<R> {
+impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
     const OVERHEAD_SIZE: usize = nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE;
     fn nb_frames(&self) -> usize {
         1
@@ -222,7 +222,7 @@ impl<R: Rng> RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipelin
         let route = std::iter::once(first_hop)
             .chain(
                 self.directory
-                    .random_route(2, &mut self.rng, None)
+                    .random_route(2, &mut self.rng)
                     .iter()
                     .map(|n| n.as_sphinx_node_socket()),
             )
@@ -264,12 +264,9 @@ impl<R: Rng> RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipelin
     }
 }
 
-impl<R: Rng> NoOpWireWrapper for SphinxClientWrappingPipeline<R> {}
+impl NoOpWireWrapper for SphinxClientWrappingPipeline {}
 
-impl<R: Rng> ClientWrappingPipeline<SimMixPacket, SphinxInputOptions>
-    for SphinxClientWrappingPipeline<R>
-{
-}
+impl ClientWrappingPipeline<SimMixPacket, SphinxInputOptions> for SphinxClientWrappingPipeline {}
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Unwrapping pipeline for [`SphinxClient`].

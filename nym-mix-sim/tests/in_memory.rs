@@ -15,7 +15,7 @@ const ENOUGH_TICKS: usize = 40;
 
 #[tokio::test]
 async fn a_message_reaches_its_recipient() -> anyhow::Result<()> {
-    let mut sim = SimHarness::builder().seed([7; 32]).build().await?;
+    let mut sim = SimHarness::builder().seed([7; 32]).build()?;
     let (alice, bob) = (sim.clients()[0], sim.clients()[1]);
 
     sim.send(alice, bob, b"hello bob")?;
@@ -33,8 +33,10 @@ async fn a_message_reaches_its_recipient() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn the_same_seed_runs_the_same_way() -> anyhow::Result<()> {
-    async fn run() -> anyhow::Result<(Vec<Vec<u8>>, Vec<(SocketAddr, SocketAddr)>, usize)> {
-        let mut sim = SimHarness::builder().seed([7; 32]).build().await?;
+    type Outcome = (Vec<Vec<u8>>, Vec<(SocketAddr, SocketAddr)>, usize);
+
+    fn run() -> anyhow::Result<Outcome> {
+        let mut sim = SimHarness::builder().seed([7; 32]).build()?;
         let (alice, bob) = (sim.clients()[0], sim.clients()[1]);
 
         sim.send(alice, bob, b"hello bob")?;
@@ -43,8 +45,8 @@ async fn the_same_seed_runs_the_same_way() -> anyhow::Result<()> {
         Ok((sim.delivered_to(bob), sim.route(), sim.ticks()))
     }
 
-    let (first_payloads, first_route, first_ticks) = run().await?;
-    let (second_payloads, second_route, second_ticks) = run().await?;
+    let (first_payloads, first_route, first_ticks) = run()?;
+    let (second_payloads, second_route, second_ticks) = run()?;
 
     assert_eq!(first_payloads, second_payloads);
     assert_eq!(
@@ -64,7 +66,7 @@ async fn the_same_seed_runs_the_same_way() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn a_message_too_big_for_one_packet_is_reassembled() -> anyhow::Result<()> {
-    let mut sim = SimHarness::builder().seed([7; 32]).build().await?;
+    let mut sim = SimHarness::builder().seed([7; 32]).build()?;
     let (alice, bob) = (sim.clients()[0], sim.clients()[1]);
 
     // several sphinx payloads' worth, so the chunking stage has to split and the receiver has to

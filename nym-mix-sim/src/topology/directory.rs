@@ -17,7 +17,7 @@ use std::{
 
 use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_lp::peer::LpRemotePeer;
-use nym_sphinx::{Destination, DestinationAddressBytes, Node as SphinxNode};
+use nym_sphinx::{Destination, Node as SphinxNode};
 use nym_sphinx_addressing::{ClientAddress, clients::Recipient, nodes::NymNodeRoutingAddress};
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NymTopologyMetadata, SupportedRoles};
@@ -26,6 +26,7 @@ use rand::{SeedableRng, rngs::StdRng, seq::IteratorRandom};
 use crate::{
     client::ClientId,
     node::NodeId,
+    packet::sphinx::SimDestinationAddress,
     topology::{
         EPOCH_ID, NodeRole, SPHINX_KEY_ROTATION_ID, Topology, TopologyClient, TopologyNode,
     },
@@ -67,38 +68,10 @@ impl Directory {
         *self.nodes.values().choose(rng).unwrap()
     }
 
-    /// Sample `length` random hops for a Sphinx route, never twice in a row.
-    ///
-    /// A node may still appear more than once in the route, just not as its own next hop. A real
-    /// mixnet draws each hop from a disjoint layer, so it never sends a packet to itself; allowing
-    /// it here would ask the LP transport to encrypt and decrypt on one session, which the two
-    /// halves of a handshake cannot do - they share a receiver index but not a direction.
-    /// If `first_hop` is provided, it is used as the `previous` node for the first hop, to disallow repeating node
-    pub fn random_route(
-        &self,
-        length: usize,
-        rng: &mut impl rand::Rng,
-        first_hop: Option<SocketAddr>,
-    ) -> Vec<DirectoryNode> {
-        let mut route: Vec<DirectoryNode> = Vec::with_capacity(length);
-
-        while route.len() < length {
-            let previous = route.last().map(|node| node.addr).or(first_hop);
-
-            // SAFETY: a validated topology holds at least `NodeRole::COUNT` nodes, so excluding the
-            // previous hop always leaves one to choose from.
-            #[expect(clippy::unwrap_used)]
-            let hop = *self
-                .nodes
-                .values()
-                .filter(|node| previous != Some(node.addr))
-                .choose(rng)
-                .unwrap();
-
-            route.push(hop);
-        }
-
-        route
+    /// Sample `length` random hops for a Sphinx route, each drawn from every node regardless of
+    /// role, so a node can appear more than once.
+    pub fn random_route(&self, length: usize, rng: &mut impl rand::Rng) -> Vec<DirectoryNode> {
+        (0..length).map(|_| self.random_next_hop(rng)).collect()
     }
 
     /// Build the [`LpTopology`] view of the directory for the real nym-node data pipeline's
@@ -305,10 +278,7 @@ impl From<&TopologyClient> for DirectoryClient {
 
 impl DirectoryClient {
     pub fn as_sphinx_destination(&self) -> Destination {
-        // for the simulation, the client id repeated stands in for a real address and identifier
-        Destination::new(
-            DestinationAddressBytes::from_bytes([self.id; 32]),
-            [self.id; 16],
-        )
+        // for the simulation, the client id repeated stands in for a real identifier
+        Destination::new(SimDestinationAddress(self.id).into(), [self.id; 16])
     }
 }

@@ -171,7 +171,7 @@ impl<Pkt, Frame, Pn, NdId> BaseNode<Pkt, Frame, Pn, NdId> {
         Pkt: WirePacketFormat,
     {
         let mut buf = [0; PathMtu::Standard.mtu()];
-        let (nb_bytes, src_address) = match self.socket.try_recv_from(&mut buf) {
+        let (nb_bytes, src_address) = match self.socket.try_recv(&mut buf) {
             Ok(result) => result?,
             Err(e) => {
                 tracing::error!("Error receiving packet : {e}");

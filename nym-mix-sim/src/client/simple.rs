@@ -37,7 +37,7 @@ use nym_lp_data::{
 };
 
 use crate::{
-    client::{BaseClient, ClientId, ProcessingClient},
+    client::{AppMessage, BaseClient, ProcessingClient},
     packet::simple::{SimpleFrame, SimplePacket, SimpleWireUnwrapper, SimpleWireWrapper},
     sim::env::SimEnv,
     topology::{TopologyClient, directory::Directory},
@@ -85,10 +85,10 @@ pub struct SimpleProcessingClient {
 impl ProcessingClient<SimplePacket> for SimpleProcessingClient {
     fn process(
         &mut self,
-        input: Option<(Vec<u8>, ClientId)>,
+        input: Option<AppMessage>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<SimplePacket>> {
-        let input = input.map(|(payload, _)| PipelineInput::new(payload, (), self.first_hop));
+        let input = input.map(|message| PipelineInput::new(message.payload, (), self.first_hop));
         self.wrapper.process(input, timestamp).unwrap()
     }
 

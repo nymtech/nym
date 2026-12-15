@@ -12,7 +12,6 @@ use nym_lp_data::{
     },
 };
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::packet::{SimDisplay, WirePacketFormat};
 
@@ -22,7 +21,7 @@ use crate::packet::{SimDisplay, WirePacketFormat};
 ///
 /// ```text
 /// ┌──────────────────┬──────────────────────────────────────────────────┐
-/// │  UUID (16 bytes) │              payload (48 bytes)                  │
+/// │   id (16 bytes)  │              payload (48 bytes)                  │
 /// │  little-endian   │                                                  │
 /// └──────────────────┴──────────────────────────────────────────────────┘
 ///  byte 0            16                                                64
@@ -31,9 +30,9 @@ use crate::packet::{SimDisplay, WirePacketFormat};
 /// The total on-wire size is always exactly [`SimplePacket::SIZE`] = 64 bytes.
 #[derive(Serialize, Deserialize)]
 pub struct SimplePacket {
-    /// Universally unique identifier assigned at creation time (UUID v4).
+    /// Random identifier assigned at creation time.
     /// Used to correlate a packet across hops for debugging and tracing.
-    pub id: Uuid,
+    pub id: u128,
 
     /// Variable-length payload buffer.
     ///
@@ -48,7 +47,7 @@ impl Debug for SimplePacket {
     /// [`format_debug_bytes`].
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "SimplePacket {{")?;
-        writeln!(f, "    id: {:?},", self.id)?;
+        writeln!(f, "    id: {:032x},", self.id)?;
         writeln!(f, "    data:")?;
         for line in format_debug_bytes(&self.data)?.lines() {
             writeln!(f, "        {line}")?;
@@ -60,31 +59,31 @@ impl Debug for SimplePacket {
 impl SimplePacket {
     /// On-wire size of a serialised [`SimplePacket`] in bytes.
     ///
-    /// Layout: 16 bytes UUID (LE) + 48 bytes payload = 64 bytes total.
+    /// Layout: 16 bytes id (LE) + 48 bytes payload = 64 bytes total.
     const SIZE: usize = 64;
-    const UUID_SIZE: usize = 16;
+    const ID_SIZE: usize = 16;
 
-    /// Create a new [`SimplePacket`] with a freshly generated UUID v4 and the
-    /// provided 48-byte payload.
+    /// Create a new [`SimplePacket`] with a fresh random id and the provided
+    /// 48-byte payload.
     ///
     /// The payload array is exactly `SIZE - 16 = 48` bytes so that the packet
     /// serialises to exactly [`SimplePacket::SIZE`] bytes.
-    pub fn new(data: [u8; Self::SIZE - Self::UUID_SIZE]) -> Self {
+    pub fn new(data: [u8; Self::SIZE - Self::ID_SIZE]) -> Self {
         Self {
-            id: Uuid::new_v4(),
+            id: rand::random(),
             data: data.to_vec(),
         }
     }
 
     /// Serialise the packet to its fixed-size wire representation.
     ///
-    /// Layout: UUID as 16 little-endian bytes, followed by the 48-byte payload.
+    /// Layout: id as 16 little-endian bytes, followed by the 48-byte payload.
     /// The returned `Vec` is always exactly [`SimplePacket::SIZE`] bytes long.
     pub fn to_bytes(&self) -> Vec<u8> {
-        // fixed-size serialization: 16-byte UUID followed by 48-byte payload
+        // fixed-size serialization: 16-byte id followed by 48-byte payload
         let mut bytes = Vec::with_capacity(Self::SIZE);
 
-        bytes.extend_from_slice(&self.id.to_bytes_le()); // 16 bytes
+        bytes.extend_from_slice(&self.id.to_le_bytes()); // 16 bytes
         bytes.extend_from_slice(&self.data); // 48 bytes
 
         bytes
@@ -105,19 +104,15 @@ impl SimplePacket {
             ));
         }
         #[expect(clippy::unwrap_used)]
-        let uuid = Uuid::from_bytes_le(bytes[0..Self::UUID_SIZE].try_into().unwrap());
-        let data = bytes[Self::UUID_SIZE..Self::SIZE].to_vec();
-        Ok(SimplePacket { id: uuid, data })
+        let id = u128::from_le_bytes(bytes[0..Self::ID_SIZE].try_into().unwrap());
+        let data = bytes[Self::ID_SIZE..Self::SIZE].to_vec();
+        Ok(SimplePacket { id, data })
     }
 }
 
 impl SimDisplay for SimplePacket {
     fn describe(&self) -> String {
-        format!(
-            "packet {}  {} B",
-            &self.id.to_string()[..8],
-            self.data.len()
-        )
+        format!("packet {:08x}  {} B", self.id as u32, self.data.len())
     }
 }
 
@@ -216,7 +211,7 @@ impl Framing<()> for SimpleWireWrapper {
 }
 
 /// Transport wraps a [`SimpleFrame`] into a [`SimplePacket`].
-/// Overhead = 16 bytes (UUID), so effective payload = 48 bytes.
+/// Overhead = 16 bytes (id), so effective payload = 48 bytes.
 impl Transport<SimplePacket> for SimpleWireWrapper {
     type Frame = SimpleFrame;
     type Error = Infallible;

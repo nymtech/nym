@@ -31,12 +31,20 @@ pub const SPHINX_KEY_ROTATION_ID: u32 = 1;
 /// The epoch the run's rewarded set belongs to, frozen for the same reason.
 pub const EPOCH_ID: u32 = 1;
 
+const NODE_PORT: u16 = 51264;
+const CLIENT_MIX_PORT: u16 = 9000;
+const CLIENT_APP_PORT: u16 = 9001;
+
+/// `127.0.0.{id}`, so every participant has an IP of its own.
+fn loopback(id: u8, port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, id], port))
+}
+
 /// What a node does for the length of the run, as an epoch's rewarded set would say.
 ///
 /// Roles are disjoint, and that is the point: a route runs entry gateway, the three mix layers,
-/// then the recipient's gateway, so consecutive hops are always drawn from different roles. A node
-/// is therefore never its own next hop - which LP could not carry anyway, since the two halves of a
-/// session share a receiver index but not a direction.
+/// then the recipient's gateway, so consecutive hops are always drawn from different roles and a
+/// node is never its own next hop.
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Eq, EnumIter, EnumCount)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeRole {
@@ -64,23 +72,10 @@ pub struct TopologyNode {
 }
 
 impl TopologyNode {
-    /// Construct a [`TopologyNode`] with a freshly generated Sphinx keypair.
-    ///
-    /// Intended for use by `init-topology` to generate a topology file for the
-    /// simulation.
-    pub fn new(
-        node_id: NodeId,
-        reliability: u8,
-        socket_address: SocketAddr,
-        role: NodeRole,
-    ) -> Self {
-        Self::new_with_rng(&mut rand::rng(), node_id, reliability, socket_address, role)
-    }
-
-    /// As [`Self::new`], drawing the keypair from `rng`.
+    /// Construct a [`TopologyNode`] with a Sphinx keypair drawn from `rng`.
     ///
     /// A seeded `rng` is what lets a test build the same topology twice.
-    pub fn new_with_rng<R: Rng + CryptoRng>(
+    pub fn new<R: Rng + CryptoRng>(
         rng: &mut R,
         node_id: NodeId,
         reliability: u8,
@@ -114,16 +109,9 @@ pub struct TopologyClient {
 }
 
 impl TopologyClient {
-    /// Construct a [`TopologyClient`] with the given addresses.
-    ///
-    /// Intended for use by `init-topology` to generate a topology file for the
-    /// simulation.
-    pub fn new(client_id: ClientId, mixnet_address: SocketAddr, app_address: SocketAddr) -> Self {
-        Self::new_with_rng(&mut rand::rng(), client_id, mixnet_address, app_address)
-    }
-
-    /// As [`Self::new`], drawing the keypair from `rng`.
-    pub fn new_with_rng<R: Rng + CryptoRng>(
+    /// Construct a [`TopologyClient`] with the given addresses and a Sphinx keypair drawn from
+    /// `rng`.
+    pub fn new<R: Rng + CryptoRng>(
         rng: &mut R,
         client_id: ClientId,
         mixnet_address: SocketAddr,
@@ -148,6 +136,49 @@ pub struct Topology {
 }
 
 impl Topology {
+    /// One node per entry of `roles`, then `clients` clients, each on a loopback IP of its own.
+    ///
+    /// Ids run from 1, nodes first, and the last byte of each participant's IP is its id: LP
+    /// sessions between nodes are keyed by IP, so no two may share one. Keys are drawn from `rng`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `roles` leaves a role unfilled, or if there are more participants than
+    /// ids.
+    pub fn generate<R: Rng + CryptoRng>(
+        rng: &mut R,
+        roles: impl IntoIterator<Item = NodeRole>,
+        clients: u8,
+    ) -> anyhow::Result<Self> {
+        let nodes = roles
+            .into_iter()
+            .zip(1..=NodeId::MAX)
+            .map(|(role, node_id)| {
+                TopologyNode::new(rng, node_id, 100, loopback(node_id, NODE_PORT), role)
+            })
+            .collect::<Vec<_>>();
+
+        // clients take the ids, and so the loopback addresses, after the nodes
+        let first_client = nodes.len() as u16 + 1;
+        let clients = (first_client..first_client + u16::from(clients))
+            .map(|id| {
+                let client_id = ClientId::try_from(id)
+                    .context("too many participants for a loopback address each")?;
+                Ok(TopologyClient::new(
+                    rng,
+                    client_id,
+                    loopback(client_id, CLIENT_MIX_PORT),
+                    loopback(client_id, CLIENT_APP_PORT),
+                ))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+
+        let topology = Topology { nodes, clients };
+        topology.validate()?;
+
+        Ok(topology)
+    }
+
     /// Read and validate a topology file.
     pub fn load(path: &str) -> anyhow::Result<Self> {
         let data = std::fs::read_to_string(path).context("Failed to read topology file")?;

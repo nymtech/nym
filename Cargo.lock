@@ -8265,7 +8265,6 @@ dependencies = [
  "nym-node",
  "nym-sphinx",
  "nym-sphinx-addressing",
- "nym-test-utils",
  "nym-topology",
  "rand 0.10.2",
  "rand_distr",
@@ -8275,7 +8274,6 @@ dependencies = [
  "strum 0.28.0",
  "tokio",
  "tracing",
- "uuid",
 ]
 
 [[package]]

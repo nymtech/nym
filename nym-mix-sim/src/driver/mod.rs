@@ -39,10 +39,6 @@ mod nymnode;
 mod simple;
 mod sphinx;
 
-pub use nymnode::NymNodeMixDriver;
-pub use simple::SimpleMixDriver;
-pub use sphinx::SphinxMixDriver;
-
 /// Top-level orchestrator for the mix-network simulation.
 ///
 /// Holds ordered lists of type-erased [`MixSimNode`]s and [`MixSimClient`]s.
@@ -218,16 +214,16 @@ impl MixSimDriver {
     /// `tick_duration` until Ctrl-C is received.
     pub async fn run_automatic(mut self, tick_duration: Duration) -> anyhow::Result<()> {
         info!("Automatic mode: tick duration : {tick_duration:?}");
-        let handle = tokio::spawn(async move {
-            loop {
-                let current_tick = Instant::now();
-                self.tick(current_tick, false);
-                tokio::time::sleep(tick_duration).await;
+        let ctrl_c = tokio::signal::ctrl_c();
+        tokio::pin!(ctrl_c);
+
+        loop {
+            self.tick(Instant::now(), false);
+            tokio::select! {
+                result = &mut ctrl_c => return Ok(result?),
+                _ = tokio::time::sleep(tick_duration) => {}
             }
-        });
-        tokio::signal::ctrl_c().await?;
-        handle.abort();
-        Ok(())
+        }
     }
 
     /// Run the simulation interactively: one tick per ENTER key press.
@@ -280,18 +276,17 @@ impl SimDriver {
         let topology = Topology::load(&topology)?;
         match self {
             SimDriver::Simple => {
-                SimpleMixDriver::new(topology, &mut LiveEnv)?
+                MixSimDriver::simple(topology, &mut LiveEnv)?
                     .run(manual, display_state, tick_duration)
                     .await
             }
             SimDriver::Sphinx => {
-                SphinxMixDriver::new(topology, &mut LiveEnv)?
+                MixSimDriver::sphinx(topology, &mut LiveEnv)?
                     .run(manual, display_state, tick_duration)
                     .await
             }
             SimDriver::NymNode => {
-                NymNodeMixDriver::new(topology, &mut LiveEnv)
-                    .await?
+                MixSimDriver::nym_node(topology, &mut LiveEnv)?
                     .run(manual, display_state, tick_duration)
                     .await
             }

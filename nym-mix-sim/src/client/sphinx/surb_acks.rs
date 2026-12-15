@@ -20,7 +20,7 @@ use crate::{
 
 use nym_lp_data::{PipelinePayload, clients::traits::Reliability};
 
-use rand::Rng;
+use rand::{Rng, rngs::StdRng};
 
 /// Prepends a freshly-constructed SURB acknowledgement to every outgoing packet.
 ///
@@ -28,24 +28,18 @@ use rand::Rng;
 /// to a random 64-bit packet identifier, prepends it to the payload, and returns
 /// the augmented packet.  If `input` is `None` (cover-traffic slot) no packet
 /// is produced.
-pub struct SurbAcksReliability<R>
-where
-    R: Rng,
-{
+pub struct SurbAcksReliability {
     ack_dst: DirectoryClient,
     directory: Arc<Directory>,
-    rng: R,
+    rng: StdRng,
 }
 
-impl<R> SurbAcksReliability<R>
-where
-    R: Rng,
-{
+impl SurbAcksReliability {
     /// Create a new SURB-ACK reliability layer.
     ///
     /// `address` is used as the SURB reply destination so that ACKs are routed
     /// back to this client.  `directory` is used to sample the 3-hop SURB route.
-    pub fn new(rng: R, ack_dst: DirectoryClient, directory: Arc<Directory>) -> Self {
+    pub fn new(rng: StdRng, ack_dst: DirectoryClient, directory: Arc<Directory>) -> Self {
         Self {
             ack_dst,
             directory,
@@ -54,10 +48,7 @@ where
     }
 }
 
-impl<R> Reliability<SphinxInputOptions> for SurbAcksReliability<R>
-where
-    R: Rng,
-{
+impl Reliability<SphinxInputOptions> for SurbAcksReliability {
     const OVERHEAD_SIZE: usize = SurbAck::len();
 
     /// Prepend a SURB ACK to `input`, or return an empty vec for cover slots.
@@ -73,7 +64,7 @@ where
             let random_id = self.rng.next_u64();
             tracing::debug!("Generating SURB Ack with ID {random_id}");
             let surb_ack =
-                SurbAck::construct::<R>(&mut self.rng, self.ack_dst, random_id, &self.directory)
+                SurbAck::construct(&mut self.rng, self.ack_dst, random_id, &self.directory)
                     .prepare_for_sending()
                     .1;
             let reliable_packet = packet

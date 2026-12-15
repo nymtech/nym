@@ -9,15 +9,11 @@
 //!
 //! [`NymNodeDataPipeline`]: nym_node::node::lp::data::handler::pipeline::NymNodeDataPipeline
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
-use anyhow::Context;
 use nym_client_core::client::lp::data::shared::LpGatewaySession;
-use nym_lp::LpTransportSession;
-use nym_lp::psq::initiator::HandshakeMode;
-use nym_lp_data::packet::version;
+use nym_lp::{KEM, SessionsMock};
 use nym_node::node::lp::active_sessions::LpPeer;
-use nym_test_utils::mocks::async_read_write::mock_io_streams;
 use tracing::info;
 
 use crate::{
@@ -34,63 +30,40 @@ use crate::{
     topology::{Topology, directory::Directory},
 };
 
-/// Give every ordered pair of nodes a real LP session.
+/// Give every pair of nodes an LP session.
 ///
-/// The simulator has no control plane, so nothing would otherwise dial. This runs the same mutual
-/// KKT/PSQ handshake the control plane runs, over an in-memory channel pair instead of TCP, and
-/// deposits each half in the node that owns it. From there the data plane is production code: real
-/// transport keys, real counters, real replay windows.
+/// The simulator has no control plane, so nothing would otherwise dial. Each session pair is made
+/// the way a finished handshake leaves it, through [`SessionsMock`], and from there the data plane
+/// is production code: real transport keys, real counters, real replay windows. The handshake
+/// itself is the control plane's, and tested there.
 ///
-/// Every pair is established up front rather than on demand, so a node is never mid-handshake once
-/// ticking starts.
-async fn establish_sessions(identities: &[SimNymNodeLpIdentity]) -> anyhow::Result<()> {
+/// A node finds its sessions by receiver index, which is drawn from the seed, so each pair is
+/// seeded with the ids it connects, plus whether it is between nodes or with a client - node and
+/// client ids overlap.
+///
+/// Every pair is established up front rather than on demand, so a node is never without a session
+/// once ticking starts.
+fn establish_sessions(nodes: &[SimNymNodeLpIdentity]) -> anyhow::Result<()> {
     let mut established = 0;
 
-    for (i, initiator) in identities.iter().enumerate() {
-        for responder in identities.iter().skip(i + 1) {
-            let (mut initiator_stream, mut responder_stream) = mock_io_streams();
-
-            let initiator_keys = initiator.local_peer.clone();
-            let responder_remote = responder.local_peer.as_remote();
-            let responder_keys = responder.local_peer.clone();
-            let initiator_digests = initiator.local_peer.as_remote().kem_key_digests().clone();
-
-            let (initiator_session, responder_session) = tokio::try_join!(
-                async {
-                    LpTransportSession::psq_handshake_initiator_mutual_internode(
-                        &mut initiator_stream,
-                        initiator_keys,
-                        responder_remote,
-                        version::CURRENT,
-                    )?
-                    .complete_handshake()
-                    .await
-                },
-                async {
-                    LpTransportSession::psq_handshake_responder(
-                        &mut responder_stream,
-                        responder_keys,
-                        Some(initiator_digests),
-                    )
-                    .complete_handshake()
-                    .await
-                },
-            )
-            .with_context(|| {
-                format!(
-                    "LP handshake between {} and {} failed",
-                    initiator.socket_address, responder.socket_address
-                )
-            })?;
+    for (i, initiator) in nodes.iter().enumerate() {
+        for responder in nodes.iter().skip(i + 1) {
+            let seed = u64::from_le_bytes([initiator.node_id, responder.node_id, 0, 0, 0, 0, 0, 0]);
+            let pair = SessionsMock::mock_seeded_between(
+                seed,
+                &initiator.local_peer,
+                &responder.local_peer,
+                KEM::MlKem768,
+            );
 
             // each side keys its session by the address it will send to
             initiator.shared_state.sessions.insert_addressed_session(
                 LpPeer::node(responder.socket_address.ip()),
-                initiator_session,
+                pair.initiator,
             )?;
             responder.shared_state.sessions.insert_addressed_session(
                 LpPeer::node(initiator.socket_address.ip()),
-                responder_session,
+                pair.responder,
             )?;
 
             established += 1;
@@ -101,16 +74,15 @@ async fn establish_sessions(identities: &[SimNymNodeLpIdentity]) -> anyhow::Resu
     Ok(())
 }
 
-/// Give every client a real LP session with every node.
+/// Give every client an LP session with every node.
 ///
 /// A client draws a fresh entry gateway per packet, so it needs a session with every gateway - in a
 /// real mixnet it would register with one gateway and reach the rest through it. Sessions with the
 /// mix layers go unused, but setting them up for every node keeps this independent of roles.
 ///
-/// The handshake is the client one, not the internode one: it is non-mutual, since a client has no
-/// KEM identity to authenticate with. Registration is what would normally tell the node which
-/// client a session belongs to; with no control plane here, the driver binds it directly.
-async fn establish_client_sessions(
+/// Registration is what would normally tell the node which client a session belongs to; with no
+/// control plane here, the driver binds it directly.
+fn establish_client_sessions(
     clients: &[SimNymClientLpIdentity],
     nodes: &[SimNymNodeLpIdentity],
 ) -> anyhow::Result<()> {
@@ -118,45 +90,23 @@ async fn establish_client_sessions(
 
     for client in clients {
         for node in nodes {
-            let (mut client_stream, mut node_stream) = mock_io_streams();
-
-            let client_keys = client.local_peer.clone();
-            let node_remote = node.local_peer.as_remote();
-            let node_keys = node.local_peer.clone();
-
-            let (client_session, node_session) = tokio::try_join!(
-                async {
-                    LpTransportSession::psq_handshake_initiator(
-                        &mut client_stream,
-                        client_keys,
-                        node_remote,
-                        version::CURRENT,
-                        HandshakeMode::OneWayEntry,
-                    )?
-                    .complete_handshake()
-                    .await
-                },
-                async {
-                    LpTransportSession::psq_handshake_responder(&mut node_stream, node_keys, None)
-                        .complete_handshake()
-                        .await
-                },
-            )
-            .with_context(|| {
-                format!(
-                    "LP handshake between client {} and node {} failed",
-                    client.client_address, node.socket_address
-                )
-            })?;
+            // the 1 keeps these apart from the node pairs, see `establish_sessions`
+            let seed = u64::from_le_bytes([client.client_id, node.node_id, 1, 0, 0, 0, 0, 0]);
+            let pair = SessionsMock::mock_seeded_between(
+                seed,
+                &client.local_peer,
+                &node.local_peer,
+                KEM::MlKem768,
+            );
 
             client.sessions.insert(LpGatewaySession {
                 gateway: node.identity,
-                session: client_session,
+                session: pair.initiator,
                 data_address: node.socket_address,
             });
             node.shared_state
                 .sessions
-                .insert_addressed_session(LpPeer::client(client.client_address), node_session)?;
+                .insert_addressed_session(LpPeer::client(client.client_address), pair.responder)?;
 
             established += 1;
         }
@@ -166,21 +116,14 @@ async fn establish_client_sessions(
     Ok(())
 }
 
-/// Concrete [`MixSimDriver`] instantiation that runs the real
-/// [`NymNodeDataPipeline`] inside every node and produces sphinx-in-LP packets
-/// from every client.
-///
-/// [`NymNodeDataPipeline`]: nym_node::node::lp::data::handler::pipeline::NymNodeDataPipeline
-pub struct NymNodeMixDriver(MixSimDriver);
-
-impl NymNodeMixDriver {
+impl MixSimDriver {
     /// Build a driver over whatever world `env` provides, with the given topology
     /// One [`SimNymNode`] per topology node and one [`SimNymClient`] per
     /// topology client.
     ///
     /// [`SimNymNode`]: crate::node::nymnode::SimNymNode
     /// [`SimNymClient`]: crate::client::nymnode::SimNymClient
-    pub async fn new(topology: Topology, env: &mut dyn SimEnv) -> anyhow::Result<Self> {
+    pub fn nym_node(topology: Topology, env: &mut dyn SimEnv) -> anyhow::Result<Self> {
         let directory: Arc<Directory> = Arc::new((&topology).into());
 
         let mut nodes: Vec<Box<dyn MixSimNode + Send>> = Vec::with_capacity(topology.nodes.len());
@@ -201,23 +144,10 @@ impl NymNodeMixDriver {
             client_identities.push(identity);
         }
 
-        info!("Establishing LP handshakes");
-        establish_sessions(&identities).await?;
-        establish_client_sessions(&client_identities, &identities).await?;
+        info!("Establishing LP sessions");
+        establish_sessions(&identities)?;
+        establish_client_sessions(&client_identities, &identities)?;
 
-        Ok(NymNodeMixDriver(MixSimDriver::new(nodes, clients)))
-    }
-
-    pub fn into_inner(self) -> MixSimDriver {
-        self.0
-    }
-
-    pub async fn run(
-        self,
-        manual_mode: bool,
-        display_state: bool,
-        tick_duration: Duration,
-    ) -> anyhow::Result<()> {
-        self.0.run(manual_mode, display_state, tick_duration).await
+        Ok(MixSimDriver::new(nodes, clients))
     }
 }

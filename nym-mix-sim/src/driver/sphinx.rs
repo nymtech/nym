@@ -4,10 +4,7 @@
 //! Sphinx-based driver.
 //!
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Instant};
 
 use crate::{
     client::{MixSimClient, sphinx::SphinxClient},
@@ -18,11 +15,9 @@ use crate::{
 };
 
 /// Concrete [`MixSimDriver`] instantiation that uses [`SphinxPacket`](nym_sphinx::SphinxPacket)s.
-pub struct SphinxMixDriver(MixSimDriver);
-
-impl SphinxMixDriver {
+impl MixSimDriver {
     /// Build the driver over whatever world `env` provides, given a Topology
-    pub fn new(topology: Topology, env: &mut dyn SimEnv) -> anyhow::Result<Self> {
+    pub fn sphinx(topology: Topology, env: &mut dyn SimEnv) -> anyhow::Result<Self> {
         let directory: Arc<Directory> = Arc::new((&topology).into());
 
         let mut nodes: Vec<Box<dyn MixSimNode + Send>> = Vec::with_capacity(topology.nodes.len());
@@ -38,19 +33,6 @@ impl SphinxMixDriver {
             clients.push(Box::new(client));
         }
 
-        Ok(SphinxMixDriver(MixSimDriver::new(nodes, clients)))
-    }
-
-    pub fn into_inner(self) -> MixSimDriver {
-        self.0
-    }
-
-    pub async fn run(
-        self,
-        manual_mode: bool,
-        display_state: bool,
-        tick_duration: Duration,
-    ) -> anyhow::Result<()> {
-        self.0.run(manual_mode, display_state, tick_duration).await
+        Ok(MixSimDriver::new(nodes, clients))
     }
 }

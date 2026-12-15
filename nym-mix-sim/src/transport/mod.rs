@@ -28,7 +28,7 @@ pub trait SimEndpoint: Send {
     /// Take one waiting datagram, truncated to `buf`.
     ///
     /// Never blocks: returns `Ok(None)` when nothing is waiting.
-    fn try_recv_from(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>>;
+    fn try_recv(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>>;
 }
 
 impl SimEndpoint for UdpSocket {
@@ -36,7 +36,7 @@ impl SimEndpoint for UdpSocket {
         UdpSocket::send_to(self, bytes, dst)
     }
 
-    fn try_recv_from(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>> {
+    fn try_recv(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>> {
         match UdpSocket::recv_from(self, buf) {
             Ok(r) => Ok(Some(r)),
             // Non-blocking call saying it has nothing

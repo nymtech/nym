@@ -128,7 +128,7 @@ impl SimEndpoint for MemoryEndpoint {
         Ok(len)
     }
 
-    fn try_recv_from(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>> {
+    fn try_recv(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>> {
         let (src, bytes) = match self.inbox.try_recv() {
             Ok(datagram) => datagram,
             // the network holds a sender for every registered address, so `Disconnected` only

@@ -13,14 +13,14 @@
 //!   (`--manual`).  Use the standalone `mix-client` binary to inject packets
 //!   while the simulation is running.
 
-use std::{net::SocketAddr, time::Duration};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use strum::{EnumCount, IntoEnumIterator};
+use strum::IntoEnumIterator;
 
 use nym_mix_sim::{
     driver::SimDriver,
-    topology::{NodeRole, Topology, TopologyClient, TopologyNode},
+    topology::{NodeRole, Topology},
 };
 use tracing::info;
 
@@ -90,37 +90,10 @@ async fn main() -> anyhow::Result<()> {
             clients,
             output,
         } => {
-            if (nodes as usize) < NodeRole::COUNT {
-                anyhow::bail!(
-                    "a simulation needs at least {} nodes, {nodes} requested",
-                    NodeRole::COUNT
-                );
-            }
-
             info!("Generating topology with {nodes} node(s) and {clients} client(s)");
             // round-robin over the roles, so every one is filled and the rest spread evenly
-            let node_list = (0..nodes)
-                .zip(NodeRole::iter().cycle())
-                .map(|(id, role)| {
-                    let node_id = id + 1;
-                    let addr = SocketAddr::from(([127, 0, 0, node_id], 51264));
-
-                    TopologyNode::new(node_id, 100, addr, role)
-                })
-                .collect();
-            // clients take the ids, and so the loopback addresses, after the nodes
-            let client_list = (nodes..nodes + clients)
-                .map(|id| {
-                    let client_id = id + 1;
-                    let mix_addr = SocketAddr::from(([127, 0, 0, client_id], 9000));
-                    let app_addr = SocketAddr::from(([127, 0, 0, client_id], 9001));
-                    TopologyClient::new(client_id, mix_addr, app_addr)
-                })
-                .collect();
-            let topology = Topology {
-                nodes: node_list,
-                clients: client_list,
-            };
+            let roles = NodeRole::iter().cycle().take(nodes.into());
+            let topology = Topology::generate(&mut rand::rng(), roles, clients)?;
             let json = serde_json::to_string_pretty(&topology)?;
             std::fs::write(&output, &json)?;
             info!("Topology written to {output}");

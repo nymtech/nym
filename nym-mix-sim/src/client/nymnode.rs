@@ -28,7 +28,7 @@ use nym_sphinx_addressing::ClientAddress;
 use rand::rngs::StdRng;
 
 use crate::{
-    client::{BaseClient, ClientId, ProcessingClient},
+    client::{AppMessage, BaseClient, ClientId, ProcessingClient},
     peers::random_peer_mlkem_only,
     sim::env::SimEnv,
     topology::{TopologyClient, directory::Directory},
@@ -63,6 +63,7 @@ impl SimNymClient {
         let shared_state = SharedLpDataState::new(sessions.clone());
 
         let identity = SimNymClientLpIdentity {
+            client_id: topology_client.client_id,
             local_peer,
             sessions,
             client_address: directory
@@ -107,10 +108,11 @@ impl SimNymClient {
 
 /// What a client has to expose for the driver to pair it with the nodes.
 ///
-/// A client's entry is drawn per packet, so it handshakes with every node rather than one gateway.
-/// The node side of each session is filed under [`Self::client_address`] - that, not an IP, is how a
-/// node addresses a client.
+/// A client's entry is drawn per packet, so it holds a session with every node rather than one
+/// gateway. The node side of each session is filed under [`Self::client_address`] - that, not an
+/// IP, is how a node addresses a client.
 pub struct SimNymClientLpIdentity {
+    pub client_id: ClientId,
     pub local_peer: LpLocalPeer,
     pub sessions: LpGatewaySessions,
     pub client_address: ClientAddress,
@@ -131,12 +133,12 @@ pub struct SimNymProcessingClient {
 impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
     fn process(
         &mut self,
-        input: Option<(Vec<u8>, ClientId)>,
+        input: Option<AppMessage>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<EncryptedLpPacket>> {
         let input = match input {
             None => None,
-            Some((payload, dst)) => {
+            Some(AppMessage { dst, payload }) => {
                 let Some(recipient) = self.directory.recipient_of(dst) else {
                     tracing::error!("Destination {dst} does not exist in the topology");
                     return Vec::new();

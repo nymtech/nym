@@ -21,6 +21,39 @@ pub mod sphinx;
 /// Compact identifier for a simulated client.
 pub type ClientId = NodeId;
 
+/// What an application hands a client to send: the destination client, then the payload.
+///
+/// On the wire, the destination's one byte followed by the payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppMessage {
+    pub dst: ClientId,
+    pub payload: Vec<u8>,
+}
+
+impl AppMessage {
+    pub fn new(dst: ClientId, payload: impl Into<Vec<u8>>) -> Self {
+        AppMessage {
+            dst,
+            payload: payload.into(),
+        }
+    }
+
+    /// `None` unless there is a destination and at least one byte of payload.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            [dst, payload @ ..] if !payload.is_empty() => Some(AppMessage::new(*dst, payload)),
+            _ => None,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(1 + self.payload.len());
+        bytes.push(self.dst);
+        bytes.extend_from_slice(&self.payload);
+        bytes
+    }
+}
+
 /// Driver-facing interface for a simulated client.
 ///
 /// Erases the packet and pipeline types so that [`MixSimDriver`] can hold every kind of client.
@@ -64,7 +97,7 @@ pub trait ProcessingClient<SndPkt, RcvPkt = SndPkt>: Send {
     /// retransmissions are due.
     fn process(
         &mut self,
-        input: Option<(Vec<u8>, ClientId)>,
+        input: Option<AppMessage>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<SndPkt>>;
 
@@ -154,7 +187,7 @@ where
     /// Returns `None` when nothing is waiting.
     pub fn recv_from_mix(&self) -> Option<anyhow::Result<RcvPkt>> {
         let mut buf = [0u8; PathMtu::Standard.mtu()];
-        let (nb, src) = match self.mix_socket.try_recv_from(&mut buf) {
+        let (nb, src) = match self.mix_socket.try_recv(&mut buf) {
             Ok(r) => r?,
             Err(e) => {
                 tracing::error!("[Client {}] mix_socket recv error: {e}", self.id);
@@ -174,7 +207,7 @@ where
     pub fn recv_from_app(&self) -> Option<anyhow::Result<Vec<u8>>> {
         let mut buf = [0u8; 15000];
         // the app is talking to us directly, so where it sent from is of no interest
-        let nb = match self.app_socket.try_recv_from(&mut buf) {
+        let nb = match self.app_socket.try_recv(&mut buf) {
             Ok(Some((n, _))) => n,
             Ok(None) => return None,
             Err(e) => {
@@ -198,7 +231,7 @@ where
     }
 
     fn tick_outgoing(&mut self, timestamp: Instant) {
-        self.tick_outgoing(timestamp);
+        self.tick_sending(timestamp);
     }
 
     fn snapshot(&self) -> ClientSnapshot {
@@ -222,7 +255,6 @@ where
     /// **Phase 1 — app incoming**: drain the app socket, run each payload
     /// through the processing pipeline, and enqueue the resulting packets.
     fn tick_app_incoming(&mut self, timestamp: Instant) {
-        // Collect (dst, payload) pairs from the app socket.
         let mut inputs = Vec::new();
         while let Some(result) = self.recv_from_app() {
             let bytes = match result {
@@ -233,24 +265,22 @@ where
                 }
             };
 
-            // We assume format is [dst, payload]
-            if bytes.len() < 2 {
+            let Some(message) = AppMessage::from_bytes(&bytes) else {
                 tracing::warn!(
                     "[Client {}] app message too short ({} bytes), dropping",
                     self.id,
                     bytes.len()
                 );
                 continue;
-            }
+            };
 
-            let dst = bytes[0];
-            let payload = bytes[1..].to_vec();
             tracing::debug!(
-                "[Client {}] App input: {} byte(s) → client {dst}",
+                "[Client {}] App input: {} byte(s) → client {}",
                 self.id,
-                payload.len()
+                message.payload.len(),
+                message.dst
             );
-            inputs.push((dst, payload));
+            inputs.push(message);
         }
 
         // nothing to send: still tick, for cover traffic and retransmissions
@@ -259,17 +289,15 @@ where
             self.outgoing_queue.extend(packets);
         }
 
-        for (dst, payload) in inputs {
-            let packets = self
-                .processing_client
-                .process(Some((payload, dst)), timestamp);
+        for message in inputs {
+            let packets = self.processing_client.process(Some(message), timestamp);
             self.outgoing_queue.extend(packets);
         }
     }
 
-    /// **Phase 2 — outgoing**: send all queued packets whose scheduled
+    /// **Phase 2 — sending**: send all queued packets whose scheduled
     /// timestamp is ≤ `timestamp` to their first-hop node.
-    fn tick_outgoing(&mut self, timestamp: Instant) {
+    fn tick_sending(&mut self, timestamp: Instant) {
         let to_send = self
             .outgoing_queue
             .extract_if(.., |pkt| pkt.data.timestamp <= timestamp)

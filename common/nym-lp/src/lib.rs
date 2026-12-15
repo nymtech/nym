@@ -35,6 +35,9 @@ use crate::psq::{PSQ_MSG2_SIZE, initiator, psq_msg1_size, responder};
 use crate::session::PersistentSessionBinding;
 
 #[cfg(any(feature = "mock", test))]
+use crate::peer::LpLocalPeer;
+
+#[cfg(any(feature = "mock", test))]
 use libcrux_psq::{Channel, IntoSession};
 
 #[cfg(any(feature = "mock", test))]
@@ -53,11 +56,24 @@ impl SessionsMock {
     #![allow(clippy::panic)]
 
     pub fn mock_seeded_post_handshake(seed: u64, kem: KEM) -> SessionsMock {
-        use crate::peer::mock_peers;
+        let (init, resp) = crate::peer::mock_peers();
+        Self::mock_seeded_between(seed, &init, &resp, kem)
+    }
+
+    /// A session pair between `init` and `resp`, as their handshake would leave it.
+    ///
+    /// PSQ runs in-process and KKT is skipped, with the responder's KEM key read straight from
+    /// `resp`. The receiver index is drawn from `seed`, so sessions meant to coexist in one store
+    /// need different seeds.
+    pub fn mock_seeded_between(
+        seed: u64,
+        init: &LpLocalPeer,
+        resp: &LpLocalPeer,
+        kem: KEM,
+    ) -> SessionsMock {
         use nym_lp_data::packet::header::LpReceiverIndex;
         use rand::RngExt;
 
-        let (init, resp) = mock_peers();
         let resp_remote = resp.as_remote();
 
         let mut init_rng = u64_seeded_rng(seed);
@@ -72,12 +88,12 @@ impl SessionsMock {
         let enc_key = encapsulation_key.clone();
 
         let initiator_ciphersuite =
-            initiator::build_psq_ciphersuite(&init, &resp_remote, &enc_key).unwrap();
+            initiator::build_psq_ciphersuite(init, &resp_remote, &enc_key).unwrap();
         let mut initiator =
             initiator::build_psq_principal(init_rng, version::CURRENT, initiator_ciphersuite)
                 .unwrap();
 
-        let responder_ciphersuite = responder::build_psq_ciphersuite(&resp, kem).unwrap();
+        let responder_ciphersuite = responder::build_psq_ciphersuite(resp, kem).unwrap();
         let mut responder =
             responder::build_psq_principal(resp_rng, version::CURRENT, responder_ciphersuite)
                 .unwrap();

@@ -11,14 +11,16 @@ use nym_lp_data::{
     common::helpers::{NoOpWireUnwrapper, NoOpWireWrapper},
     nymnodes::traits::NymNodeProcessingPipeline,
 };
-use nym_sphinx::SphinxPacket;
+use nym_sphinx::{
+    Delay, DestinationAddressBytes, NodeAddressBytes, Payload, ProcessedPacketData, SphinxPacket,
+};
 use nym_sphinx_addressing::nodes::NymNodeRoutingAddress;
 
 use crate::{
     node::{BaseNode, NodeId},
     packet::{
         WirePacketFormat,
-        sphinx::{SimMixPacket, SurbAck},
+        sphinx::{SimDestinationAddress, SimMixPacket, SurbAck},
     },
     sim::env::SimEnv,
     topology::{TopologyNode, directory::Directory},
@@ -90,6 +92,87 @@ impl SphinxProcessingNode {
             directory,
         }
     }
+
+    /// Schedule the peeled packet for the next node, `delay` from now.
+    fn forward_hop(
+        &self,
+        next_hop_packet: SphinxPacket,
+        next_hop_address: NodeAddressBytes,
+        delay: Delay,
+        timestamp: Instant,
+    ) -> Vec<AddressedTimedPayload> {
+        let Ok(routing_address) = next_hop_address.try_into() else {
+            tracing::warn!("[Node {}] Cannot recover routing address", self.id);
+            return Vec::new();
+        };
+
+        let NymNodeRoutingAddress::Node(next_hop_address) = routing_address else {
+            tracing::warn!(
+                "[Node {}] Received a sphinx packet with a Client routing address",
+                self.id
+            );
+            return Vec::new();
+        };
+
+        vec![AddressedTimedData::new_addressed(
+            timestamp + delay.to_duration(),
+            next_hop_packet.to_bytes(),
+            next_hop_address,
+        )]
+    }
+
+    /// Deliver the message to its client, and send its SURB-ACK, if it carries one, back on its
+    /// way to the sender.
+    fn final_hop(
+        &self,
+        destination: &DestinationAddressBytes,
+        payload: Payload,
+        timestamp: Instant,
+    ) -> Vec<AddressedTimedPayload> {
+        let mut packets_to_forward = Vec::new();
+
+        let Ok(plaintext) = payload
+            .recover_plaintext()
+            .inspect_err(|e| tracing::warn!("Impossible to recover plaintext : {e}"))
+        else {
+            return packets_to_forward;
+        };
+
+        let (surb_ack_bytes, message) = SurbAck::extract_ack_and_message(plaintext);
+
+        // Client packet handling
+        let SimDestinationAddress(client_id) = destination.into();
+        if let Some(client_socket_address) = self.directory.client(client_id).map(|n| n.addr) {
+            packets_to_forward.push(AddressedTimedData::new_addressed(
+                timestamp,
+                message,
+                client_socket_address,
+            ));
+        } else {
+            tracing::warn!(
+                "[Node {}] Client {client_id} not found in the directory",
+                self.id,
+            );
+        };
+
+        // SURB_ACK handling
+        if !surb_ack_bytes.is_empty()
+            && let Ok((next_hop, surb_ack)) = SurbAck::try_recover_first_hop_packet(&surb_ack_bytes)
+                .inspect_err(|e| tracing::warn!("Fail to deserialize SURB Ack : {e}"))
+        {
+            if let Some(next_hop_socket_address) = self.directory.node(next_hop).map(|n| n.addr) {
+                packets_to_forward.push(AddressedTimedData::new_addressed(
+                    timestamp,
+                    surb_ack.to_bytes(),
+                    next_hop_socket_address,
+                ));
+            } else {
+                tracing::warn!("Node {next_hop} not found in the directory",);
+            }
+        }
+
+        packets_to_forward
+    }
 }
 
 impl NymNodeProcessingPipeline<Vec<u8>> for SphinxProcessingNode {
@@ -130,85 +213,16 @@ impl NymNodeProcessingPipeline<Vec<u8>> for SphinxProcessingNode {
         };
 
         match packet_data {
-            nym_sphinx::ProcessedPacketData::ForwardHop {
+            ProcessedPacketData::ForwardHop {
                 next_hop_packet,
                 next_hop_address,
                 delay,
-            } => {
-                let Ok(routing_address) = next_hop_address.try_into() else {
-                    tracing::warn!("[Node {}] Cannot recover routing address", self.id);
-                    return Vec::new();
-                };
-
-                let NymNodeRoutingAddress::Node(next_hop_address) = routing_address else {
-                    tracing::warn!(
-                        "[Node {}] Received a sphinx packet with a Client routing address",
-                        self.id
-                    );
-                    return Vec::new();
-                };
-                let timed_sphinx = AddressedTimedData::new_addressed(
-                    timestamp + delay.to_duration(),
-                    next_hop_packet.to_bytes(),
-                    next_hop_address,
-                );
-                vec![timed_sphinx]
-            }
-            nym_sphinx::ProcessedPacketData::FinalHop {
+            } => self.forward_hop(next_hop_packet, next_hop_address, delay, timestamp),
+            ProcessedPacketData::FinalHop {
                 destination,
                 identifier: _,
                 payload,
-            } => {
-                let mut packets_to_forward = Vec::new();
-
-                if let Ok(plaintext) = payload
-                    .recover_plaintext()
-                    .inspect_err(|e| tracing::warn!("Impossible to recover plaintext : {e}"))
-                {
-                    let (surb_ack_bytes, message) = SurbAck::extract_ack_and_message(plaintext);
-
-                    // Client packet handling
-                    if let Some(client_socket_address) = self
-                        .directory
-                        .client(destination.as_bytes()[0])
-                        .map(|n| n.addr)
-                    {
-                        packets_to_forward.push(AddressedTimedData::new_addressed(
-                            timestamp,
-                            message,
-                            client_socket_address,
-                        ));
-                    } else {
-                        tracing::warn!(
-                            "[Node {}] Client {} not found in the directory",
-                            self.id,
-                            destination.as_bytes()[0]
-                        );
-                    };
-
-                    // SURB_ACK handling
-                    if !surb_ack_bytes.is_empty()
-                        && let Ok((next_hop, surb_ack)) = SurbAck::try_recover_first_hop_packet(
-                            &surb_ack_bytes,
-                        )
-                        .inspect_err(|e| tracing::warn!("Fail to deserialize SURB Ack : {e}"))
-                    {
-                        if let Some(next_hop_socket_address) =
-                            self.directory.node(next_hop).map(|n| n.addr)
-                        {
-                            packets_to_forward.push(AddressedTimedData::new_addressed(
-                                timestamp,
-                                surb_ack.to_bytes(),
-                                next_hop_socket_address,
-                            ));
-                        } else {
-                            tracing::warn!("Node {next_hop} not found in the directory",);
-                        }
-                    }
-                }
-
-                packets_to_forward
-            }
+            } => self.final_hop(&destination, payload, timestamp),
         }
     }
 }

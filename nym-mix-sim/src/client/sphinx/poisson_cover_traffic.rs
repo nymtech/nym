@@ -23,7 +23,7 @@ use std::{sync::Arc, time::Instant};
 
 use nym_lp_data::{PipelinePayload, clients::traits::Obfuscation};
 use nym_sphinx::cover::LOOP_COVER_MESSAGE_PAYLOAD;
-use rand::Rng;
+use rand::rngs::StdRng;
 
 use crate::{
     client::sphinx::SphinxInputOptions,
@@ -36,10 +36,7 @@ use crate::{
 /// Maintains two independent next-fire timestamps — one for the main sending
 /// loop and one for the secondary cover loop — and advances them by independent
 /// exponential delays on each firing.
-pub struct PoissonCoverTraffic<R>
-where
-    R: Rng,
-{
+pub struct PoissonCoverTraffic {
     cover_dst: DirectoryClient,
     directory: Arc<Directory>,
     /// Timestamp at which the main loop next fires (real or cover packet).
@@ -47,13 +44,10 @@ where
     /// Timestamp at which the secondary cover loop next fires.
     secondary_loop_next_timestamp: Instant,
     /// Random number generator used for exponential delay sampling.
-    rng: R,
+    rng: StdRng,
 }
 
-impl<R> PoissonCoverTraffic<R>
-where
-    R: Rng,
-{
+impl PoissonCoverTraffic {
     /// Construct a new cover traffic generator.
     ///
     /// Both loops are initialised to fire immediately at `current_timestamp` so
@@ -62,7 +56,7 @@ where
         cover_dst: DirectoryClient,
         directory: Arc<Directory>,
         current_timestamp: Instant,
-        rng: R,
+        rng: StdRng,
     ) -> Self {
         Self {
             cover_dst,
@@ -83,12 +77,23 @@ where
             first_hop: self.directory.random_next_hop(&mut self.rng),
         }
     }
+
+    /// The main loop's next slot, never before `now`.
+    ///
+    /// Slots that elapsed unused are dropped rather than handed out late, which would send what
+    /// takes them together instead of spaced out. The gaps are memoryless, so drawing the next
+    /// slot afresh from `now` keeps the process Poisson. A slot already reserved ahead of `now` is
+    /// kept.
+    fn main_loop_slot(&mut self, now: Instant) -> Instant {
+        if self.main_loop_next_timestamp < now {
+            self.main_loop_next_timestamp =
+                now + helpers::exponential_delay(&mut self.rng, helpers::SENDING_DELAY_MEAN);
+        }
+        self.main_loop_next_timestamp
+    }
 }
 
-impl<R> Obfuscation<SphinxInputOptions> for PoissonCoverTraffic<R>
-where
-    R: Rng,
-{
+impl Obfuscation<SphinxInputOptions> for PoissonCoverTraffic {
     /// Produce the set of payloads to send at `timestamp`.
     ///
     /// Called once per tick with an optional real message (`input`).  May
@@ -111,20 +116,23 @@ where
                 cover_options,
                 cover_options.first_hop.addr,
             ));
-            self.secondary_loop_next_timestamp +=
-                helpers::exponential_delay(&mut self.rng, helpers::COVER_TRAFFIC_DELAY_MEAN);
+            // drawn from now rather than from the deadline, so slots elapsed since are dropped
+            // instead of firing one per tick
+            self.secondary_loop_next_timestamp = timestamp
+                + helpers::exponential_delay(&mut self.rng, helpers::COVER_TRAFFIC_DELAY_MEAN);
         }
 
         // Main cover traffic loop
 
         match input {
-            // If we have a message, schedule it for the next timestamp, prepare the following one
+            // If we have a message, schedule it for the next slot, prepare the following one
             Some(real_message) => {
-                output.push(real_message.with_timestamp(self.main_loop_next_timestamp));
+                let slot = self.main_loop_slot(timestamp);
+                output.push(real_message.with_timestamp(slot));
                 self.main_loop_next_timestamp +=
                     helpers::exponential_delay(&mut self.rng, helpers::SENDING_DELAY_MEAN);
             }
-            // No message, but we need to send something => Send cover traffic right away, prepare next timestamp
+            // No message, but we need to send something => Send cover traffic right away, prepare next slot
             None if timestamp >= self.main_loop_next_timestamp => {
                 let cover_options = self.cover_traffic_options();
                 output.push(PipelinePayload::new(
@@ -133,8 +141,9 @@ where
                     cover_options,
                     cover_options.first_hop.addr,
                 ));
-                self.main_loop_next_timestamp +=
-                    helpers::exponential_delay(&mut self.rng, helpers::SENDING_DELAY_MEAN);
+                // drawn from now, so slots elapsed since the deadline are dropped
+                self.main_loop_next_timestamp = timestamp
+                    + helpers::exponential_delay(&mut self.rng, helpers::SENDING_DELAY_MEAN);
             }
             // No message, not the time to send anything, nothing to do
             None => {}

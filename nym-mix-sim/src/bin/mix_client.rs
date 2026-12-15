@@ -28,7 +28,10 @@
 use std::net::UdpSocket;
 
 use clap::Parser;
-use nym_mix_sim::{client::ClientId, topology::Topology};
+use nym_mix_sim::{
+    client::{AppMessage, ClientId},
+    topology::Topology,
+};
 
 #[derive(Parser)]
 #[command(
@@ -84,12 +87,7 @@ fn main() -> anyhow::Result<()> {
         let text = line.trim();
         let bytes = text.as_bytes();
 
-        // Prepend the destination client ID.
-        let mut msg = Vec::with_capacity(1 + bytes.len());
-        msg.push(cli.dst);
-        msg.extend_from_slice(bytes);
-
-        socket.send_to(&msg, app_addr)?;
+        socket.send_to(&AppMessage::new(cli.dst, bytes).to_bytes(), app_addr)?;
         println!(
             "Sent {} byte(s) of payload to client {} → client {}.",
             bytes.len(),

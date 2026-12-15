@@ -13,25 +13,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rand::{SeedableRng, rngs::StdRng};
-
 use crate::{
-    client::ClientId,
-    driver::{MixSimDriver, NymNodeMixDriver},
+    client::{AppMessage, ClientId},
+    driver::MixSimDriver,
     logging::ClientTraces,
-    node::NodeId,
-    sim::env::SeededEnv,
-    topology::{NodeRole, Topology, TopologyClient, TopologyNode},
+    sim::env::{SeededEnv, SimEnv},
+    topology::{NodeRole, Topology},
     transport::memory::{MemoryNetwork, NetworkTrace},
 };
 
 pub mod env;
-
-/// Port numbers are decoration here - addresses are never bound - but keeping the ones the CLI uses
-/// means a seeded topology reads like a generated one.
-const NODE_PORT: u16 = 51264;
-const CLIENT_MIX_PORT: u16 = 9000;
-const CLIENT_APP_PORT: u16 = 9001;
 
 /// Stands in for the `mix-client` binary as the source of an injected payload.
 const INJECTOR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 255)), 1);
@@ -79,15 +70,19 @@ impl SimHarnessBuilder {
         self
     }
 
-    /// Build the topology, hand every participant an in-memory endpoint, and run the LP handshakes.
-    ///
-    /// Async only because the handshakes are.
-    pub async fn build(self) -> anyhow::Result<SimHarness> {
+    /// Build the topology, hand every participant an in-memory endpoint, and give them their LP
+    /// sessions.
+    pub fn build(self) -> anyhow::Result<SimHarness> {
         let mut env = SeededEnv::new(self.seed);
         let network = env.network();
 
-        let mut key_rng = StdRng::from_seed(self.seed);
-        let topology = generate_topology(&mut key_rng, self.gateways, self.clients);
+        // A single node per layer is deliberate: `choose_mixing_node` then has one candidate per
+        // hop, so the `HashSet` iteration order inside `nym-topology` cannot reach the route.
+        // Gateways are where the run keeps a genuine choice to make.
+        let roles = [NodeRole::Layer1, NodeRole::Layer2, NodeRole::Layer3]
+            .into_iter()
+            .chain(std::iter::repeat_n(NodeRole::Gateway, self.gateways.into()));
+        let topology = Topology::generate(&mut env.rng(), roles, self.clients)?;
 
         let app_addresses = topology
             .clients
@@ -101,9 +96,7 @@ impl SimHarnessBuilder {
             .collect();
 
         let client_traces = env.client_traces();
-        let driver = NymNodeMixDriver::new(topology, &mut env)
-            .await?
-            .into_inner();
+        let driver = MixSimDriver::nym_node(topology, &mut env)?;
 
         Ok(SimHarness {
             driver,
@@ -115,45 +108,6 @@ impl SimHarnessBuilder {
             ticks: 0,
         })
     }
-}
-
-/// One node per mix layer, `gateways` gateways, `clients` clients, each on its own IP.
-///
-/// A single node per layer is deliberate: `choose_mixing_node` then has one candidate per hop, so
-/// the `HashSet` iteration order inside `nym-topology` cannot reach the route. Gateways are where
-/// the run keeps a genuine choice to make.
-fn generate_topology(rng: &mut StdRng, gateways: u8, clients: u8) -> Topology {
-    let roles = [NodeRole::Layer1, NodeRole::Layer2, NodeRole::Layer3]
-        .into_iter()
-        .chain(std::iter::repeat_n(NodeRole::Gateway, gateways as usize));
-
-    let nodes: Vec<_> = roles
-        .enumerate()
-        .map(|(index, role)| {
-            let node_id = index as NodeId + 1;
-            TopologyNode::new_with_rng(rng, node_id, 100, address(node_id, NODE_PORT), role)
-        })
-        .collect();
-
-    let first_client = nodes.len() as ClientId + 1;
-    let clients = (0..clients)
-        .map(|index| {
-            let client_id = first_client + index;
-            TopologyClient::new_with_rng(
-                rng,
-                client_id,
-                address(client_id, CLIENT_MIX_PORT),
-                address(client_id, CLIENT_APP_PORT),
-            )
-        })
-        .collect();
-
-    Topology { nodes, clients }
-}
-
-/// Distinct per participant, because LP sessions between nodes are keyed by IP.
-fn address(id: u8, port: u16) -> SocketAddr {
-    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, id)), port)
 }
 
 /// A whole simulated network, stepped by hand.
@@ -187,9 +141,7 @@ impl SimHarness {
             .get(&from)
             .ok_or_else(|| anyhow::anyhow!("client {from} is not in the topology"))?;
 
-        let mut framed = Vec::with_capacity(payload.len() + 1);
-        framed.push(to);
-        framed.extend_from_slice(payload);
+        let framed = AppMessage::new(to, payload).to_bytes();
 
         // Not recording data we're telling a client to send
         self.network.send_to(INJECTOR, *app_address, framed, false);

@@ -65,7 +65,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@stable
     - run: rustup target add ${{ matrix.target }}
     - run: ${{ matrix.deps }}
-    - run: cargo test --target ${{ matrix.target }} -p nym-bridges -p nym-bridges-types --all-targets --all-features
+    - run: cargo test --target ${{ matrix.target }} -p nym-bridges --all-targets --all-features
     - run: cargo test --target ${{ matrix.target }} --workspace --all-targets
   # - run: cargo test --target ${{ matrix.target }} --workspace --all-targets --no-default-features
 

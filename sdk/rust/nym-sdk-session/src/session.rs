@@ -43,7 +43,7 @@ use crate::fetcher::TimeoutFetcher;
 use crate::gateway::{self, GatewayInfo, GatewaySpec, SelectedGateway, WgRole};
 use crate::registration_cache::RegistrationCache;
 use nym_api_requests::models::described::v2::NymNodeDescriptionV2;
-use nym_bridges_types::ClientConfig;
+use nym_bridges::types::ClientConfig;
 
 /// Number of tickets to reserve when checking for / spending a stored ticketbook.
 const TICKETS_TO_SPEND: u32 = 1;

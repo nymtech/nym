@@ -67,9 +67,9 @@ jobs:
       - name: Install 32-bit dependencies
         if: matrix.deps != ''
         run: ${{ matrix.deps }}
-      - name: Test nym-bridges and nym-bridges-types
+      - name: Test nym-bridges
         working-directory: nym-bridges
-        run: cargo test --target ${{ matrix.target }} -p nym-bridges -p nym-bridges-types --all-targets --all-features
+        run: cargo test --target ${{ matrix.target }} -p nym-bridges --all-targets --all-features
       - name: Test workspace
         working-directory: nym-bridges
         run: cargo test --target ${{ matrix.target }} --workspace --all-targets

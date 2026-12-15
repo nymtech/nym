@@ -15,7 +15,7 @@ use rand::seq::IndexedRandom;
 
 use crate::dvpn::DvpnDirectory;
 use crate::error::SessionError;
-use nym_bridges_types::ClientConfig;
+use nym_bridges::types::ClientConfig;
 
 /// How the caller names the gateway(s) to use.
 #[derive(Clone, Debug)]

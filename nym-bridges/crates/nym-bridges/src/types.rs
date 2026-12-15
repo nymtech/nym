@@ -1,35 +1,15 @@
 // Copyright 2025 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Minimal compatible Types shared between [`nym-bridges`](https://docs.rs/nym-bridges) and other crates.
+//! Bridge configuration types shared with other crates, such as the VPN client and node-status-api.
 //!
-//! ## Abstract
-//!
-//! - This crate contains all types necessary for interaction with crates (nym-vpn-lib-types) and others
-//! - Types visible via bindings should contain proper attributes and feature gated to `uniffi-bindings` for uniffi, `typescript-bindings` for TypeScript bindings.
-//! - TypeScript bindings use serde for conversion from Rust to TS and feature-gated to `typescript-bindings`.
-//! - Be mindful of limitations of TypeScript and uniffi limitations. Keep exported types simple.
-//!
-//! ## Dependency considerations
-//!
-//! Please keep direct dependencies to other crates to a minimum to avoid dependency conflicts which can happen, especially when using it in other large projects such as Tauri.
-
-//! ## Supported bindings
-//!
-//! 1. [uniffi](https://mozilla.github.io/uniffi-rs/latest/) bindings (feature flag: uniffi-bindings). The following limitations apply:
-//! - Namespaces are not supported, all exported types should have unique names.
-//! - Not all types are supported or can be bridged. Keep exported types simple.
-//!
-//! 2. TypeScript bindings using [ts-rs](https://docs.rs/ts-rs) (feature flag: `typescript-bindings`). Serialization ([using serde](https://docs.rs/serde)) uses `snake_case`.
-//!
-//!    Run the following command to generate TypeScript bindings:
-//!    ```sh
-//!    cargo test -p nym-vpn-lib-types -F typescript-bindings
-//!    ```
-//!
-//! ## Serde support
-//!
-//! Serde can be enabled using `serde` feature flag.
+//! - Serde support is behind the `serde` feature flag (on by default).
+//! - TypeScript bindings use [ts-rs](https://docs.rs/ts-rs) behind the `typescript-bindings` feature.
+//!   Serialization uses `snake_case`. Generate them with:
+//!   ```sh
+//!   cargo test -p nym-bridges -F typescript-bindings
+//!   ```
+//! - OpenAPI schemas use [utoipa](https://docs.rs/utoipa) behind the `utoipa` feature.
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -37,18 +17,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "typescript-bindings")]
 use ts_rs::TS;
 
-#[cfg(feature = "uniffi-bindings")]
-uniffi::setup_scaffolding!();
-
 use std::net::SocketAddr as BridgeSocketAddr;
-#[cfg(feature = "uniffi-bindings")]
-use std::str::FromStr;
-#[cfg(feature = "uniffi-bindings")]
-uniffi::custom_type!(BridgeSocketAddr, String, {
-    remote,
-    try_lift: |val| Ok(BridgeSocketAddr::from_str(&val)?),
-    lower: |val| val.to_string()
-});
 
 /// Whether this transport has sufficient details to dial: at least one address and a non-blank
 /// identity pin (the pin is what the certificate is verified against, so a transport without one is
@@ -65,7 +34,6 @@ pub trait TransportAssociation {
 
 #[derive(Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "uniffi-bindings", derive(uniffi::Record))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(
     feature = "typescript-bindings",
@@ -142,7 +110,6 @@ impl PersistedClientConfig {
 #[derive(Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "transport_type", content = "args"))]
-#[cfg_attr(feature = "uniffi-bindings", derive(uniffi::Enum))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(
     feature = "typescript-bindings",
@@ -207,7 +174,7 @@ impl From<ssh::ClientOptions> for ClientConfig {
 }
 
 pub mod quic {
-    use crate::{Sufficiency, TransportAssociation};
+    use crate::types::{Sufficiency, TransportAssociation};
     #[cfg(feature = "serde")]
     use serde::{Deserialize, Serialize};
     use std::net::SocketAddr as BridgeSocketAddr;
@@ -219,7 +186,6 @@ pub mod quic {
 
     #[derive(Debug, PartialEq, Clone)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-    #[cfg_attr(feature = "uniffi-bindings", derive(uniffi::Record))]
     #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
     #[cfg_attr(
         feature = "typescript-bindings",
@@ -260,7 +226,7 @@ pub mod quic {
 }
 
 pub mod tls {
-    use crate::{Sufficiency, TransportAssociation};
+    use crate::types::{Sufficiency, TransportAssociation};
     #[cfg(feature = "serde")]
     use serde::{Deserialize, Serialize};
     use std::net::SocketAddr as BridgeSocketAddr;
@@ -272,7 +238,6 @@ pub mod tls {
 
     #[derive(Debug, PartialEq, Clone)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-    #[cfg_attr(feature = "uniffi-bindings", derive(uniffi::Record))]
     #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
     #[cfg_attr(
         feature = "typescript-bindings",
@@ -313,7 +278,7 @@ pub mod tls {
 }
 
 pub mod ssh {
-    use crate::{Sufficiency, TransportAssociation};
+    use crate::types::{Sufficiency, TransportAssociation};
     #[cfg(feature = "serde")]
     use serde::{Deserialize, Serialize};
     use std::net::SocketAddr;
@@ -325,7 +290,6 @@ pub mod ssh {
 
     #[derive(Debug, PartialEq, Clone)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-    #[cfg_attr(feature = "uniffi-bindings", derive(uniffi::Record))]
     #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
     #[cfg_attr(
         feature = "typescript-bindings",
@@ -380,7 +344,7 @@ pub mod ssh {
 
 #[cfg(test)]
 mod test {
-    use crate::{ClientConfig, PersistedClientConfig};
+    use crate::types::{ClientConfig, PersistedClientConfig};
 
     const RAW_V0_CLIENT_CONFIG: &str = r#"{"version":"0","transports":[{"transport_type":"quic_plain","args":{"addresses":["139.162.33.226:4443","[2400:8901::2000:faff:fea6:87f2]:4443"],"host":"netdna.bootstrapcdn.com","id_pubkey":"9JC91ZiszhIn3n4FG+MDYE/lYwhGdpHGWQTKUqGl+sE="}}]}"#;
 

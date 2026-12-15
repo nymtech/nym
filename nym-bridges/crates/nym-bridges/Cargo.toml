@@ -19,18 +19,14 @@ include = ["src/**/*.rs", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 
 
-[lib]
-crate-type = ["cdylib", "lib"]
-
 [lints]
 workspace = true
 
 [features]
 default = ["serde"]
-uniffi-bindings = ["nym-bridges-types/uniffi-bindings"]
-typescript-bindings = ["nym-bridges-types/typescript-bindings"]
-serde = ["nym-bridges-types/serde"]
-utoipa = ["nym-bridges-types/utoipa"]
+typescript-bindings = ["dep:ts-rs", "serde"]
+serde = []
+utoipa = ["dep:utoipa"]
 
 [dependencies]
 anyhow.workspace = true
@@ -77,11 +73,11 @@ tokio-rustls = { workspace = true, default-features = false, features = [
 tokio-util = { workspace = true, features = ["full"] }
 toml.workspace = true
 tracing.workspace = true
+ts-rs = { workspace = true, optional = true }
 uuid.workspace = true
+utoipa = { workspace = true, features = ["axum_extras", "time"], optional = true }
 x509-parser = { workspace = true, features = ["verify-aws"] }
 webpki-roots.workspace = true
-
-nym-bridges-types = { path = "../nym-bridges-types", version = "0.4.0" }
 
 
 [dev-dependencies]

@@ -302,12 +302,13 @@ input:focus-visible {
 
 /* ── Landing page ── */
 
-.landing-heading {
+html.dark .landing-heading {
   color: #FFFFFF;
 }
 
-.landing-card:hover {
-  background-color: rgba(255, 255, 255, 0.03) !important;
+.landing-cell:hover .landing-card,
+.landing-cell:focus-visible .landing-card {
+  background-color: rgba(255, 255, 255, 0.03);
 }
 
 /* ── Invert diagrams in dark mode ── */
@@ -428,16 +429,12 @@ html:not(.dark) h2 {
 
 /* Light mode landing page */
 html:not(.dark) .landing-heading {
-  color: #1a1a1a !important;
+  color: #1a1a1a;
 }
 
-html:not(.dark) .landing-card:hover {
-  background-color: rgba(0, 0, 0, 0.02) !important;
-}
-
-html:not(.dark) .landing-card,
-html:not(.dark) .landing-side {
-  border-color: var(--border-light) !important;
+html:not(.dark) .landing-cell:hover .landing-card,
+html:not(.dark) .landing-cell:focus-visible .landing-card {
+  background-color: rgba(0, 0, 0, 0.02);
 }
 
 /* Landing page. The layout fills the window under the navbar, edge to edge.
@@ -446,9 +443,34 @@ article:has(.landing) {
   padding: 0 !important;
 }
 
+/* Nextra adds an empty spacer after the page content when there is no timestamp. */
+article:has(.landing) > .x\:mt-16 {
+  display: none;
+}
+
 .landing {
   display: flex;
   height: calc(100dvh - var(--nextra-navbar-height));
+}
+
+/* The banner sits above the navbar until it is dismissed (Nextra then adds x:hidden). */
+html:has(.nextra-banner:not([class$="hidden"])) .landing {
+  height: calc(100dvh - var(--nextra-navbar-height) - var(--nextra-banner-height, 0px));
+}
+
+.landing-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.landing-cell:focus-visible,
+.landing-lib:focus-visible {
+  outline: 2px solid var(--colorPrimary);
+  outline-offset: -2px;
 }
 
 .landing-grid {
@@ -482,7 +504,7 @@ article:has(.landing) {
   color: var(--textMuted);
 }
 
-.landing-card-title h2 {
+.landing h2.landing-heading {
   margin: 0;
   padding: 0;
   border: none;
@@ -490,7 +512,7 @@ article:has(.landing) {
   font-weight: 600;
 }
 
-.landing-card-desc {
+.landing .landing-card-desc {
   margin: 0;
   font-size: 0.85rem;
   line-height: 1.6;
@@ -510,7 +532,6 @@ article:has(.landing) {
   position: absolute;
   left: 0;
   bottom: 0;
-  display: block;
   image-rendering: pixelated;
 }
 
@@ -534,7 +555,8 @@ article:has(.landing) {
   text-decoration: none !important;
 }
 
-.landing-lib:hover {
+.landing-lib:hover,
+.landing-lib:focus-visible {
   background-color: rgba(127, 127, 127, 0.08);
 }
 
@@ -553,7 +575,6 @@ article:has(.landing) {
 .landing-footer-links {
   display: flex;
   gap: 1.5rem;
-  margin-left: auto;
   font-size: 0.8rem;
 }
 
@@ -574,12 +595,8 @@ article:has(.landing) {
   border-bottom: 1px solid var(--border);
 }
 
-.landing-side h2 {
-  margin: 0;
+.landing-side h2.landing-heading {
   padding: 0 0.6rem;
-  border: none;
-  font-size: 1.1rem;
-  font-weight: 600;
 }
 
 .landing-side .landing-group-label {

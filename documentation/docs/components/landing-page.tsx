@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import Link from "next/link";
 
 // Section icons as SVG path data on a 24 x 24 grid, drawn as strokes.
-const ICONS: Record<string, string> = {
+const ICONS = {
   specs: "M6 2h9l5 5v15H6z M15 2v5h5 M9 8h3 M9 12h8 M9 16h8",
   threat:
     "M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z M7.5 12s1.8-3 4.5-3 4.5 3 4.5 3-1.8 3-4.5 3-4.5-3-4.5-3z M12 12h.01",
@@ -17,7 +17,7 @@ const ICONS: Record<string, string> = {
     "M3 2h18v6H3z M3 9h18v6H3z M3 16h18v6H3z M6 5h.01 M6 12h.01 M6 19h.01 M10 5h8 M10 12h8 M10 19h8",
   apis: "M8 3C6 3 5 4 5 6v3c0 1.5-1 3-2.5 3 1.5 0 2.5 1.5 2.5 3v3c0 2 1 3 3 3 M16 3c2 0 3 1 3 3v3c0 1.5 1 3 2.5 3-1.5 0-2.5 1.5-2.5 3v3c0 2-1 3-3 3 M9 12h.01 M12 12h.01 M15 12h.01",
   about: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0z M12 11v6 M12 7.5h.01",
-};
+} satisfies Record<string, string>;
 
 // Each field pixel is a whole number of device pixels, so all pixels are equal squares.
 const PIXEL_CSS = 1.5;
@@ -25,6 +25,17 @@ const ICON_FILL = 0.8;
 const ICON_MAX_CSS = 112;
 const PERIOD_MS = { min: 18000, max: 30000 };
 const FRAME_MS = 45;
+// Smallest field, in pixels, worth drawing an icon in.
+const MIN_FIELD = 8;
+// A rasterised icon pixel counts as filled above this alpha.
+const ICON_ALPHA_MIN = 110;
+// Cycle phases, as fractions of the cycle: noise only until GATHER, gathering
+// until HOLD, holding until SCATTER, then scattering until the end.
+const PHASE = { gather: 0.1, hold: 0.5, scatter: 0.65 };
+// The still frame for reduced motion sits in the hold phase.
+const STILL_PHASE = 0.6;
+
+type Rgb = [number, number, number];
 
 type Swarm = {
   w: number;
@@ -38,18 +49,20 @@ type Swarm = {
   delay: Float32Array;
 };
 
-// Draws the icon at its pixel size and returns one particle per filled pixel.
+// Draws the icon at its pixel size and returns one particle per filled pixel,
+// or null when the browser gives no 2D context.
 const makeSwarm = (
   ctx: CanvasRenderingContext2D,
   icon: string,
   w: number,
   h: number,
   iconMax: number,
-): Swarm => {
-  const size = Math.max(8, Math.min(Math.floor(Math.min(w, h) * ICON_FILL), iconMax));
+): Swarm | null => {
+  const size = Math.max(MIN_FIELD, Math.min(Math.floor(Math.min(w, h) * ICON_FILL), iconMax));
   const off = document.createElement("canvas");
   off.width = off.height = size;
-  const offCtx = off.getContext("2d")!;
+  const offCtx = off.getContext("2d");
+  if (!offCtx) return null;
   offCtx.scale(size / 24, size / 24);
   offCtx.lineWidth = 1.6;
   offCtx.lineCap = "round";
@@ -61,7 +74,7 @@ const makeSwarm = (
   const homes: number[] = [];
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      if (alpha[(y * size + x) * 4 + 3] > 110) homes.push(dx + x, dy + y);
+      if (alpha[(y * size + x) * 4 + 3] > ICON_ALPHA_MIN) homes.push(dx + x, dy + y);
     }
   }
   const n = homes.length / 2;
@@ -86,19 +99,24 @@ const makeSwarm = (
 };
 
 // Canvas normalises any opaque CSS colour to "#rrggbb" when assigned to fillStyle.
-const rgb = (ctx: CanvasRenderingContext2D, colour: string) => {
-  ctx.fillStyle = colour;
+const primaryColour = (ctx: CanvasRenderingContext2D, el: Element): Rgb => {
+  ctx.fillStyle = getComputedStyle(el).getPropertyValue("--colorPrimary").trim();
   const hex = String(ctx.fillStyle);
-  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
 };
 
 const smooth = (v: number) => v * v * (3 - 2 * v);
 
-const drawSwarm = (ctx: CanvasRenderingContext2D, s: Swarm, colour: number[], p: number) => {
-  // p is the position in the cycle, 0 to 1: noise only, the particles gather
-  // into the icon, hold, then scatter back into the noise.
+// p is the position in the cycle, 0 to 1 (see PHASE).
+const drawSwarm = (ctx: CanvasRenderingContext2D, s: Swarm, colour: Rgb, p: number) => {
   const gather =
-    p < 0.1 ? 0 : p < 0.5 ? (p - 0.1) / 0.4 : p < 0.65 ? 1 : 1 - (p - 0.65) / 0.35;
+    p < PHASE.gather
+      ? 0
+      : p < PHASE.hold
+        ? (p - PHASE.gather) / (PHASE.hold - PHASE.gather)
+        : p < PHASE.scatter
+          ? 1
+          : 1 - (p - PHASE.scatter) / (1 - PHASE.scatter);
   const px = s.image.data;
   px.fill(0);
   const put = (x: number, y: number, alpha: number) => {
@@ -137,41 +155,57 @@ const IconArt = ({ icon }: { icon: string }) => {
     const box = canvas?.parentElement;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !box || !ctx) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let swarm: Swarm | null = null;
+    let colour = primaryColour(ctx, canvas);
+    let sizeKey = "";
+    let visible = true;
+    let frame = 0;
 
-    // Read the colour on each frame, so a theme switch shows at once.
     const draw = (p: number) => {
-      if (!swarm) return;
-      const colour = rgb(ctx, getComputedStyle(canvas).getPropertyValue("--colorPrimary").trim());
-      drawSwarm(ctx, swarm, colour, p);
+      if (swarm) drawSwarm(ctx, swarm, colour, p);
+    };
+    // With reduced motion there is no loop, so each change draws the still frame.
+    const drawIfStill = () => {
+      if (motion.matches) draw(STILL_PHASE);
     };
 
-    // Size the field to the box, then rebuild the particles for the new size.
+    // Size the field to the box in whole device pixels. Zoom changes the device
+    // pixel ratio, so the key includes it as well as the field size.
     const fit = () => {
       const dpr = window.devicePixelRatio || 1;
       const cell = Math.max(1, Math.round(PIXEL_CSS * dpr));
       const w = Math.floor((box.clientWidth * dpr) / cell);
       const h = Math.floor((box.clientHeight * dpr) / cell);
-      if (w < 8 || h < 8 || (swarm && swarm.w === w && swarm.h === h)) return;
+      const key = `${w}x${h}@${dpr}`;
+      if (w < MIN_FIELD || h < MIN_FIELD || key === sizeKey) return;
+      sizeKey = key;
       canvas.width = w;
       canvas.height = h;
       canvas.style.width = `${(w * cell) / dpr}px`;
       canvas.style.height = `${(h * cell) / dpr}px`;
       swarm = makeSwarm(ctx, icon, w, h, Math.floor((ICON_MAX_CSS * dpr) / cell));
-      if (still) draw(0.6);
+      drawIfStill();
     };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(box);
-    if (still) return () => observer.disconnect();
+
+    // A move to a screen with another pixel ratio does not resize the box, so
+    // watch the ratio itself. The query matches one ratio, so renew it on change.
+    let dprQuery: MediaQueryList | null = null;
+    const watchDpr = () => {
+      dprQuery?.removeEventListener("change", onDprChange);
+      dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      dprQuery.addEventListener("change", onDprChange);
+    };
+    function onDprChange() {
+      fit();
+      watchDpr();
+    }
 
     // Each cycle gets a new random length, and the first starts at a random point,
     // so the cards drift apart and never settle into a pattern.
     const randomPeriod = () => PERIOD_MS.min + Math.random() * (PERIOD_MS.max - PERIOD_MS.min);
     let period = randomPeriod();
     let cycleStart = performance.now() - Math.random() * period;
-    let frame = 0;
     let last = 0;
     const loop = (t: number) => {
       if (t - last >= FRAME_MS) {
@@ -184,10 +218,42 @@ const IconArt = ({ icon }: { icon: string }) => {
       }
       frame = requestAnimationFrame(loop);
     };
-    frame = requestAnimationFrame(loop);
+    // Run the loop only while the card is on screen and motion is allowed.
+    const sync = () => {
+      const run = visible && !motion.matches;
+      if (run && !frame) frame = requestAnimationFrame(loop);
+      if (!run && frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      drawIfStill();
+    };
+
+    const resize = new ResizeObserver(fit);
+    const onScreen = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    });
+    const theme = new MutationObserver(() => {
+      colour = primaryColour(ctx, canvas);
+      drawIfStill();
+    });
+
+    fit();
+    watchDpr();
+    resize.observe(box);
+    onScreen.observe(box);
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+    motion.addEventListener("change", sync);
+    sync();
+
     return () => {
       cancelAnimationFrame(frame);
-      observer.disconnect();
+      resize.disconnect();
+      onScreen.disconnect();
+      theme.disconnect();
+      motion.removeEventListener("change", sync);
+      dprQuery?.removeEventListener("change", onDprChange);
     };
   }, [icon]);
 
@@ -340,6 +406,7 @@ const LibraryLink = ({ item }: { item: Library }) => (
   <Link href={item.href} className="landing-lib" title={item.description}>
     <span className="landing-lib-name">{item.name}</span>
     {item.runtime && <span className="landing-lib-runtime">{item.runtime}</span>}
+    <span className="landing-sr-only">{item.description}</span>
   </Link>
 );
 
@@ -364,7 +431,7 @@ const SectionGrid = () => (
         <div className="landing-card">
           <div className="landing-card-title">
             <h2 className="landing-heading">{s.title}</h2>
-            <span>&rsaquo;</span>
+            <span aria-hidden="true">&rsaquo;</span>
           </div>
           <p className="landing-card-desc">{s.description}</p>
           <IconArt icon={s.icon} />
@@ -376,6 +443,7 @@ const SectionGrid = () => (
 
 export const LandingPage = () => (
   <div className="landing">
+    <h1 className="landing-sr-only">Nym documentation</h1>
     <SectionGrid />
     <aside className="landing-side">
       <h2 className="landing-heading">Libraries</h2>

@@ -435,34 +435,66 @@ html:not(.dark) .landing-card:hover {
   background-color: rgba(0, 0, 0, 0.02) !important;
 }
 
+html:not(.dark) .landing-grid,
 html:not(.dark) .landing-card {
   border-color: var(--border-light) !important;
+}
+
+/* The grid draws the top and left edges and each card its right and bottom edges,
+   so the borders stay correct for any card count and column count. */
+.landing-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+.landing-grid .landing-card {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.landing-grid > a {
+  aspect-ratio: 1 / 1;
+}
+
+/* The art fills the card below the text. The canvas sets its own size in whole
+   device pixels, so it is placed absolutely and does not size the box. */
+.landing-art {
+  position: relative;
+  flex: 1;
+  min-height: 3rem;
+  margin-top: 1rem;
+}
+
+.landing-art canvas {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: block;
+  image-rendering: pixelated;
+}
+
+@media (max-width: 960px) {
+  .landing-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 /* ── Landing page mobile responsiveness ── */
 
 @media (max-width: 640px) {
   .landing-grid {
-    grid-template-columns: 1fr !important;
-    overflow: hidden;
+    grid-template-columns: 1fr;
   }
 
-  /* In single-column mode every card gets a bottom border except the last */
-  .landing-grid .landing-card {
-    border-right: none !important;
-    border-bottom: 1px solid var(--border) !important;
-    overflow: hidden;
+  .landing-grid > a {
+    aspect-ratio: auto;
   }
 
-  .landing-grid > a:last-child .landing-card {
-    border-bottom: none !important;
-  }
-
-  /* Contain pre animations so they don't blow out the viewport */
-  .landing-grid pre,
-  .landing-sdk-grid pre {
-    font-size: 0.6rem !important;
-    overflow: hidden !important;
+  .landing-art {
+    flex: none;
+    height: 7rem;
   }
 
   .landing-sdk-grid {

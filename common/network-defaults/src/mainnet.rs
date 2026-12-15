@@ -71,10 +71,6 @@ pub const NYM_APIS: &[ApiUrlConst] = &[
             "pypi.global.ssl.fastly.net",
         ]),
     },
-    ApiUrlConst {
-        url: "https://nym-frontdoor.vercel.app/api/",
-        front_hosts: Some(&["vercel.app", "vercel.com"]),
-    },
 ];
 
 pub const NYM_VPN_API: &str = "https://nymvpn.com/api/";
@@ -355,12 +351,6 @@ pub mod dns {
     pub const NYM_VPN_API_DOMAIN: &str = "nymvpn.com";
     pub const NYM_VPN_API_IPS: &[IpAddr] = &[IpAddr::V4(Ipv4Addr::new(76, 76, 21, 21))];
 
-    pub const NYM_FRONTDOOR_VERCEL_DOMAIN: &str = "nym-frontdoor.vercel.app";
-    pub const NYM_FRONTDOOR_VERCEL_IPS: &[IpAddr] = &[
-        IpAddr::V4(Ipv4Addr::new(64, 29, 17, 195)),
-        IpAddr::V4(Ipv4Addr::new(216, 198, 79, 195)),
-    ];
-
     pub const NYM_FRONTDOOR_FASTLY_DOMAIN: &str = "nym-frontdoor.global.ssl.fastly.net";
     pub const NYM_FRONTDOOR_FASTLY_IPS: &[IpAddr] = &[
         IpAddr::V4(Ipv4Addr::new(151, 101, 193, 194)),
@@ -399,18 +389,6 @@ pub mod dns {
         IpAddr::V4(Ipv4Addr::new(151, 101, 65, 194)),
     ];
 
-    pub const VERCEL_APP_DOMAIN: &str = "vercel.app";
-    pub const VERCEL_APP_IPS: &[IpAddr] = &[
-        IpAddr::V4(Ipv4Addr::new(64, 29, 17, 195)),
-        IpAddr::V4(Ipv4Addr::new(216, 198, 79, 195)),
-    ];
-
-    pub const VERCEL_COM_DOMAIN: &str = "vercel.com";
-    pub const VERCEL_COM_IPS: &[IpAddr] = &[
-        IpAddr::V4(Ipv4Addr::new(198, 169, 2, 129)),
-        IpAddr::V4(Ipv4Addr::new(198, 169, 1, 193)),
-    ];
-
     pub const NYM_API_CDN: &str = "cdn1.media-platform.net";
     pub const NYM_API_CDN_IPS: &[IpAddr] = &[IpAddr::V4(Ipv4Addr::new(172, 104, 178, 252))];
 
@@ -447,10 +425,6 @@ pub mod dns {
         m.insert(NYM_API_DOMAIN.to_string(), NYM_API_IPS.to_vec());
         m.insert(NYM_VPN_API_DOMAIN.to_string(), NYM_VPN_API_IPS.to_vec());
         m.insert(
-            NYM_FRONTDOOR_VERCEL_DOMAIN.to_string(),
-            NYM_FRONTDOOR_VERCEL_IPS.to_vec(),
-        );
-        m.insert(
             NYM_FRONTDOOR_FASTLY_DOMAIN.to_string(),
             NYM_FRONTDOOR_FASTLY_IPS.to_vec(),
         );
@@ -464,8 +438,6 @@ pub mod dns {
             FASTLY_SUPPORT_DOMAIN.to_string(),
             FASTLY_SUPPORT_IPS.to_vec(),
         );
-        m.insert(VERCEL_APP_DOMAIN.to_string(), VERCEL_APP_IPS.to_vec());
-        m.insert(VERCEL_COM_DOMAIN.to_string(), VERCEL_COM_IPS.to_vec());
         m.insert(NYM_API_CDN.to_string(), NYM_API_CDN_IPS.to_vec());
         m.insert(
             NYM_VPN_API_EDGE1_STREAMING_GATEWAY_COM.to_string(),

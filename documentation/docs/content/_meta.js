@@ -8,7 +8,8 @@ import apis from "./apis/_meta.js";
 import about from "./about/_meta.js";
 
 // Each top-bar entry opens a dropdown of its section's pages. The items come from
-// the section's own _meta, so the dropdown and the sidebar keep the same titles.
+// the section's own _meta, so the dropdown and the sidebar keep the same titles,
+// apart from the group prefix.
 // A menu item must name a page or an href, so separators are left out; a titled
 // separator becomes a prefix on the items of its group ("Rust: nym-sdk"), up to
 // the next separator.

@@ -3,18 +3,12 @@
 Deposit `$NYM` into the ecash contract and receive zk-nym credentials:
 
 ```sh
-nym-vpnc account obtain-ticketbooks --amount 1 --source smartcontract
+nym-vpnc account obtain-ticketbooks
 ```
 
-You can omit `--source` to use the default:
+The command makes sure that the client holds enough ticketbooks of each of the three types listed below. It can take some time to complete.
 
-```sh
-nym-vpnc account obtain-ticketbooks --amount 1
-```
-
-The `--amount` flag specifies how many ticketbooks to obtain **per ticket type**. Each request issues one ticketbook for each of the three types listed below, so `--amount 1` produces 3 ticketbooks total and `--amount 2` produces 6.
-
-Each ticketbook contains **50 tickets** and is valid for **7 days**. Each ticketbook costs **75 NYM**, so `--amount 1` deposits **225 NYM** (75 × 3 types) and `--amount 2` deposits **450 NYM**.
+Each ticketbook contains **50 tickets** and is valid for **7 days**.
 
 | Kind | Ticket size | Ticketbook capacity | Used for |
 |------|-------------|---------------------|----------|

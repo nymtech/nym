@@ -52,5 +52,5 @@ export default {
   },
   "archive": "Archive",
   "licensing": "Licensing",
-  "coc": "Coc"
+  "coc": "Code of Conduct"
 }

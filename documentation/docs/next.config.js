@@ -1321,8 +1321,8 @@ const config = {
         basePath: false,
       },
       // A top-bar dropdown links each folder to its own route. These folders have no
-      // index page, so the route goes to the first page. Temporary, so that an index
-      // page added later takes over.
+      // index page, so the route goes to the first page. Not permanent, so browsers
+      // do not cache it. Delete the entry when the folder gets an index page.
       ...[
         ["threat-model/configurations", "threat-model/configurations/unprotected"],
         ["threat-model/examples", "threat-model/examples/wallet"],

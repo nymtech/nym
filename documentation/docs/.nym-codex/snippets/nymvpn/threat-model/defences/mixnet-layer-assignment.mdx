@@ -8,7 +8,7 @@ The rule: **all active-set nodes from the same family go into the same layer**, 
 
 Family-aware assignment works because an operator needs one node in each layer to trace a route (see [mix nodes](/nymvpn/threat-analysis/adversaries#mix-nodes-mixnet-mode)). If every family sits in a single layer, that operator can never appear in more than one layer, so it never traces a full route.
 
-A random assignment, which the network uses, is vulnerable. Here family X is spread across all [three layers](/network/mixnet-mode/loopix), so it can trace routes through its own nodes:
+Here family X is spread across all [three layers](/network/mixnet-mode/loopix), so it can trace routes through its own nodes:
 
 <Snippet id="nym/nymvpn/threat-model/defences/mixnet-layer-assignment-d1" />
 

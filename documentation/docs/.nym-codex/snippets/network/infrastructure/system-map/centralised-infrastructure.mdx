@@ -1,6 +1,6 @@
 ## Centralised infrastructure [#centralised-infrastructure]
 
-Nym Technologies SA runs some infrastructure to bootstrap the network: network monitoring, the rewarder (which also runs epoch transitions) and the static discovery data. The [Nym roadmap](https://nym.com/blog/nym-roadmap-2026) and the [decentralised network monitor](https://nym.com/blog/decentralized-network-monitor) posts describe the plan to move monitoring and rewarding off this infrastructure. The directory, geolocation, performance and network-monitors contracts are deployed on Nyx. In the specified design, each Nym API signs snapshots of those contracts, and a client checks a snapshot against a quorum of signers.
+Nym Technologies SA runs some infrastructure to bootstrap the network: network monitoring, the rewarder (which also runs epoch transitions) and the static discovery data. The [Nym roadmap](https://nym.com/blog/nym-roadmap-2026) blog post and the [decentralised network monitor](https://nym.com/blog/decentralized-network-monitor) blog post describe the plan to move monitoring and rewarding off this infrastructure. The directory, geolocation, performance and network-monitors contracts are deployed on Nyx. In the specified design, each Nym API signs snapshots of those contracts, and a client checks a snapshot against a quorum of signers.
 
 The specifications for these components are in the nym repository:
 

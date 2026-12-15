@@ -158,6 +158,13 @@ impl InnerClientOptions {
     }
 }
 
+/// The process-wide default crypto provider, falling back to aws-lc-rs if none is installed.
+pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+}
+
 /// Attempt a TCP connection against every provided address concurrently, and take whichever
 /// succeeds first -- similar in spirit to "happy eyeballs" (RFC 8305), except we don't stagger
 /// the attempts (see the equivalent Quic helper in `transport::quic` for why that's a reasonable
@@ -180,9 +187,7 @@ pub async fn transport_conn(
         return Err(TransportError::config_err("No endpoint provided"));
     }
 
-    let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-        .unwrap_or(&Arc::new(rustls::crypto::ring::default_provider()))
-        .clone();
+    let crypto_provider = crypto_provider();
 
     let alt_names = inner_options.host.clone().map(|h| vec![h]);
     let verifier = IdentityBasedVerifier::builder(&verif_key)
@@ -260,7 +265,7 @@ mod test {
 
     #[test]
     fn create_listener_offers_http1_1_only() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let server_cfg = ServerConfig::default().generate_config(&mut rand::rng());
         let acceptor = create_listener(&server_cfg).unwrap();
         assert_eq!(acceptor.config().alpn_protocols, vec![b"http/1.1".to_vec()]);

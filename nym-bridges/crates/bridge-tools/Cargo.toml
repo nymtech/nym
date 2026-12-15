@@ -58,11 +58,10 @@ quinn.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
 rcgen.workspace = true
-ring.workspace = true
 rustc-hash.workspace = true
 rustls = { workspace = true, default-features = false, features = [
 	"std",
-	"ring",
+	"aws_lc_rs",
 	"logging",
 ] }
 rustls-pki-types.workspace = true
@@ -73,7 +72,7 @@ thiserror.workspace = true
 tinyvec = { workspace = true, features = ["alloc"] }
 tokio = { workspace = true, features = ["full"] }
 tokio-rustls = { workspace = true, default-features = false, features = [
-	"ring",
+	"aws_lc_rs",
 	"tls12",
 	"logging",
 ] }
@@ -88,7 +87,7 @@ tracing-subscriber = { workspace = true, default-features = false, features = [
 	"local-time",
 ] }
 uuid.workspace = true
-x509-parser = { workspace = true, features = ["verify"] }
+x509-parser = { workspace = true, features = ["verify-aws"] }
 webpki-roots.workspace = true
 
 nym-bridges = { path = "../nym-bridges" }

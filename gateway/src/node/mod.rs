@@ -70,12 +70,12 @@ pub mod wireguard;
 /// provider: sharing a wait-free read costs nothing, and refreshing once costs a great deal less
 /// than refreshing per provider.
 ///
-/// Returns only once the accessor holds a view, so a provider started after this files the reply
-/// SURB batches that reach it from the first: a store with no epoch refuses them.
+/// Returns only once the accessor holds a view that shows an epoch, which a provider started after
+/// this starts its reply SURB store in; with none it fails, as a provider would.
 pub async fn start_lp_topology(
     shutdown_tracker: &ShutdownTracker,
     topology_provider: Box<dyn LpTopologyProvider + Send + Sync>,
-) -> LpTopologyAccessor {
+) -> Result<LpTopologyAccessor, GatewayError> {
     let accessor = LpTopologyAccessor::new();
 
     // the client default rather than any one provider's setting: this view is shared by all of
@@ -89,13 +89,16 @@ pub async fn start_lp_topology(
     );
 
     // `run` skips its first tick, on the understanding that whoever built the refresher has already
-    // seeded the accessor - so this is that seeding, and without it the providers refuse every
-    // reply SURB batch for a whole refresh interval. Awaited rather than spawned so that a provider
-    // started next cannot race it; the node's provider reads a cache it already holds, so this
-    // costs a clone rather than a round trip.
+    // seeded the accessor - so this is that seeding, and the epoch it shows is the one the
+    // providers' reply SURB stores start in. Awaited rather than spawned so that a provider started
+    // next cannot race it; the node's provider reads a cache it already holds, so this costs a
+    // clone rather than a round trip.
     refresher.try_refresh().await;
 
-    // an empty view leaves the providers' stores without an epoch until a refresh succeeds
+    // the node's provider always shows a view with the node itself in it, so this is not expected
+    if accessor.current_epoch_id().is_none() {
+        return Err(GatewayError::NoLpViewEpoch);
+    }
     if let Err(err) = accessor.ensure_is_routable() {
         warn!("the LP view of the hosted providers is not routable: {err}");
     }
@@ -105,7 +108,7 @@ pub async fn start_lp_topology(
         "LP::ServiceProviderTopologyRefresher",
     );
 
-    accessor
+    Ok(accessor)
 }
 
 #[derive(Debug, Clone)]

@@ -4,7 +4,7 @@
 
 Bob SHALL keep the SURBs he receives in a store keyed by the sender tag they arrived with, and within a tag in one pile per epoch id. For each tag he MUST remember the highest batch number he has received, for as long as he holds a pile for the tag. One implementation of the store SHALL serve an LP client that replies to other clients and a service provider's LP pipeline.
 
-A batch whose epoch id is more than one above the epoch Bob knows from his own topology MUST be refused: a made-up far-future id would otherwise displace every pile he holds. While his topology has shown him no epoch, every batch MUST be refused.
+A batch whose epoch id is more than one above the epoch Bob knows from his own topology MUST be refused: a made-up far-future id would otherwise displace every pile he holds. The store starts in the epoch his topology shows as he starts, and with none he does not start.
 
 #### Scenario: SURBs are filed under their tag and epoch
 - **WHEN** two batches arrive for one tag, built in two epochs
@@ -16,10 +16,6 @@ A batch whose epoch id is more than one above the epoch Bob knows from his own t
 
 #### Scenario: A far-future epoch is refused
 - **WHEN** a batch names an epoch two above the one Bob's topology shows
-- **THEN** none of its SURBs are filed
-
-#### Scenario: A batch is refused until an epoch is known
-- **WHEN** a batch arrives before Bob's topology has shown any epoch
 - **THEN** none of its SURBs are filed
 
 ### Requirement: Bob uses the newest pile first and gives up older piles by four rules

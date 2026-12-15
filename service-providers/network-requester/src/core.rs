@@ -287,9 +287,7 @@ impl NRServiceProviderBuilder {
             &self.shutdown,
             "network requester",
         )
-        .inspect_err(|err| {
-            error!("network requester: could not read the keys its LP pipelines peel with: {err}")
-        })?)
+        .inspect_err(|err| error!("network requester: could not start its LP data plane: {err}"))?)
     }
 
     async fn connect_mixnet_client(

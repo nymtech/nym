@@ -150,9 +150,7 @@ impl IpPacketRouter {
             "ip packet router",
         )
         .inspect_err(|err| {
-            log::error!(
-                "ip packet router: could not read the keys its LP pipelines peel with: {err}"
-            )
+            log::error!("ip packet router: could not start its LP data plane: {err}")
         })?)
     }
 

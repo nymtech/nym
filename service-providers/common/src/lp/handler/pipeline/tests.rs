@@ -157,8 +157,11 @@ impl TestNetwork {
 
     /// The provider's two directions, built as its start-up builds them.
     fn provider(&self) -> TestProvider {
-        let (inbound, outbound) =
-            build_pipelines(self.provider_keys.clone(), self.topology_accessor.clone());
+        let (inbound, outbound) = build_pipelines(
+            self.provider_keys.clone(),
+            self.topology_accessor.clone(),
+            EPOCH,
+        );
 
         let (replies, from_provider) = tokio::sync::mpsc::channel(PROVIDER_CHANNEL_BUFFER);
         let (to_node, frames) = provider_output_channel(1);
@@ -194,7 +197,7 @@ impl TestNetwork {
         let reply_surb_configs = ReplySurbConfigs::new(BATCH_SIZE, REPLY_SURB_BYTE_CAP);
         let shared_state = SharedLpDataState::new(
             LpGatewaySessions::default(),
-            SharedReplySurbStore::new(reply_surb_configs.store),
+            SharedReplySurbStore::new(reply_surb_configs.store, EPOCH, now),
             self.alice_recovery_store.clone(),
         );
 

@@ -26,6 +26,7 @@ nym-sphinx-anonymous-replies = { workspace = true }
 # the LP pipeline pair: what a provider embedded in a nym-node uses instead of a mixnet client
 nym-crypto = { workspace = true }
 nym-lp-data = { workspace = true }
+nym-mixnet-contract-common = { workspace = true }
 nym-pemstore = { workspace = true }
 nym-sphinx = { workspace = true }
 nym-topology = { workspace = true }

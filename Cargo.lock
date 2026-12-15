@@ -9228,6 +9228,7 @@ dependencies = [
  "nym-crypto",
  "nym-lp",
  "nym-lp-data",
+ "nym-mixnet-contract-common",
  "nym-pemstore",
  "nym-sphinx",
  "nym-sphinx-anonymous-replies",

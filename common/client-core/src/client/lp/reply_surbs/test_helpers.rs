@@ -35,19 +35,12 @@ pub(super) fn store(now: Instant) -> ReplySurbStore {
 }
 
 pub(super) fn store_with_byte_cap(byte_cap: usize, now: Instant) -> ReplySurbStore {
-    let mut store = store_without_an_epoch(byte_cap);
-    store.update_known_epoch(KNOWN_EPOCH, now);
-    store
+    ReplySurbStore::new(store_config(byte_cap), KNOWN_EPOCH, now)
 }
 
-pub(super) fn store_without_an_epoch(byte_cap: usize) -> ReplySurbStore {
-    ReplySurbStore::new(store_config(byte_cap))
-}
-
-/// A store for pipelines to share, which knows no epoch until a tick tells it one, with no byte cap
-/// to speak of.
+/// A store for pipelines to share, with no byte cap to speak of.
 pub(crate) fn shared_store() -> SharedReplySurbStore {
-    SharedReplySurbStore::new(store_config(usize::MAX))
+    SharedReplySurbStore::new(store_config(usize::MAX), KNOWN_EPOCH, Instant::now())
 }
 
 /// Holding queues with no byte cap to speak of.

@@ -83,8 +83,10 @@ impl SimNymClient {
         };
 
         // what a client would refresh from a nym-api, standing still for the whole run
+        let lp_topology = directory.as_lp_topology();
+        let epoch = lp_topology.metadata().absolute_epoch_id;
         let topology_accessor = LpTopologyAccessor::new();
-        topology_accessor.manually_change_topology(directory.as_lp_topology());
+        topology_accessor.manually_change_topology(lp_topology);
 
         // the sphinx key this client is the final hop with, as a keypair the pipeline can peel with
         let sphinx_public = x25519::PublicKey::from(&topology_client.sphinx_private_key);
@@ -122,7 +124,7 @@ impl SimNymClient {
         );
         let shared_state = SharedLpDataState::new(
             sessions,
-            SharedReplySurbStore::new(reply_surb_configs.store),
+            SharedReplySurbStore::new(reply_surb_configs.store, epoch, Instant::now()),
             reply_surb_recovery_store,
         );
 

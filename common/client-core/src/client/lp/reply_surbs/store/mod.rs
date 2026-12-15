@@ -42,8 +42,7 @@ pub struct TakenReplySurb {
 pub struct ReplySurbStore {
     config: ReplySurbStoreConfig,
 
-    /// `None` until the caller's topology has shown an epoch.
-    known_epoch: Option<KnownEpoch>,
+    known_epoch: KnownEpoch,
 
     tags: HashMap<AnonymousSenderTag, TagSurbs>,
 
@@ -52,10 +51,11 @@ pub struct ReplySurbStore {
 }
 
 impl ReplySurbStore {
-    pub fn new(config: ReplySurbStoreConfig) -> Self {
+    /// A store that starts out knowing `epoch`, the one the caller's topology shows.
+    pub fn new(config: ReplySurbStoreConfig, epoch: EpochId, now: Instant) -> Self {
         ReplySurbStore {
             config,
-            known_epoch: None,
+            known_epoch: KnownEpoch::new(epoch, now),
             tags: HashMap::new(),
             held_surbs: 0,
         }
@@ -64,30 +64,18 @@ impl ReplySurbStore {
     /// Records the epoch the caller's topology shows. A newer epoch drops every tag's unused
     /// piles and forgets the tags left with none.
     pub fn update_known_epoch(&mut self, epoch: EpochId, now: Instant) {
-        let Some(known_epoch) = self.known_epoch.as_mut() else {
-            self.known_epoch = Some(KnownEpoch::new(epoch, now));
-            return;
-        };
-        if known_epoch.advance(epoch, now) {
+        if self.known_epoch.advance(epoch, now) {
             self.drop_unused_piles(now);
         }
     }
 
-    /// Files `batch` under `tag`, refusing one whose epoch is more than one above the known epoch,
-    /// and any batch while no epoch is known.
+    /// Files `batch` under `tag`, refusing one whose epoch is more than one above the known epoch.
     pub fn file_batch(&mut self, tag: AnonymousSenderTag, batch: SurbBatch, now: Instant) {
-        let Some(known_epoch) = self.known_epoch.as_ref() else {
-            debug!(
-                "refusing a reply SURB batch for epoch {} while no epoch is known",
-                batch.epoch_id
-            );
-            return;
-        };
-        if known_epoch.is_too_far_ahead(batch.epoch_id) {
+        if self.known_epoch.is_too_far_ahead(batch.epoch_id) {
             debug!(
                 "refusing a reply SURB batch for epoch {} while the known epoch is {}",
                 batch.epoch_id,
-                known_epoch.id()
+                self.known_epoch.id()
             );
             return;
         }
@@ -98,7 +86,7 @@ impl ReplySurbStore {
             .or_insert_with(|| TagSurbs::new(batch.batch_number, now));
         let held_before = tag_surbs.available();
         tag_surbs.file_batch(batch, now);
-        tag_surbs.drop_unused_piles(known_epoch, self.config.low_threshold, now);
+        tag_surbs.drop_unused_piles(&self.known_epoch, self.config.low_threshold, now);
         tag_surbs.drop_over_per_tag_cap(self.config.per_tag_cap);
         self.held_surbs = self.held_surbs + tag_surbs.available() - held_before;
 
@@ -113,10 +101,9 @@ impl ReplySurbStore {
         waiting: usize,
         now: Instant,
     ) -> Option<TakenReplySurb> {
-        let known_epoch = self.known_epoch.as_ref()?;
         let tag_surbs = self.tags.get_mut(&tag)?;
         let held_before = tag_surbs.available();
-        tag_surbs.drop_unused_piles(known_epoch, self.config.low_threshold, now);
+        tag_surbs.drop_unused_piles(&self.known_epoch, self.config.low_threshold, now);
         let taken = tag_surbs.take_surb(&self.config, waiting, now);
         // pruning may have dropped a pile even when no SURB is taken
         self.held_surbs = self.held_surbs + tag_surbs.available() - held_before;
@@ -125,11 +112,8 @@ impl ReplySurbStore {
 
     /// Drops every tag's unused piles and forgets the tags left with none.
     fn drop_unused_piles(&mut self, now: Instant) {
-        let Some(known_epoch) = self.known_epoch.as_ref() else {
-            return;
-        };
         self.tags.retain(|_, tag_surbs| {
-            tag_surbs.drop_unused_piles(known_epoch, self.config.low_threshold, now);
+            tag_surbs.drop_unused_piles(&self.known_epoch, self.config.low_threshold, now);
             tag_surbs.has_pile()
         });
         self.held_surbs = self.tags.values().map(TagSurbs::available).sum();
@@ -173,9 +157,10 @@ pub struct SharedReplySurbStore {
 }
 
 impl SharedReplySurbStore {
-    pub fn new(config: ReplySurbStoreConfig) -> Self {
+    /// A store that starts out knowing `epoch`, the one the caller's topology shows.
+    pub fn new(config: ReplySurbStoreConfig, epoch: EpochId, now: Instant) -> Self {
         SharedReplySurbStore {
-            inner: Arc::new(Mutex::new(ReplySurbStore::new(config))),
+            inner: Arc::new(Mutex::new(ReplySurbStore::new(config, epoch, now))),
         }
     }
 
@@ -197,8 +182,7 @@ mod tests {
     use super::*;
     use crate::client::lp::constants::REPLY_SURB_EPOCH_OVERLAP;
     use crate::client::lp::reply_surbs::test_helpers::{
-        KNOWN_EPOCH, LOW_THRESHOLD, PER_TAG_CAP, batch, store, store_with_byte_cap,
-        store_without_an_epoch, tag,
+        KNOWN_EPOCH, LOW_THRESHOLD, PER_TAG_CAP, batch, store, store_with_byte_cap, tag,
     };
     use std::time::Duration;
     use tag::NEWER_EPOCH_CUTOFF;
@@ -235,18 +219,6 @@ mod tests {
 
         store.file_batch(tag(1), batch(KNOWN_EPOCH + 1, 1, 2), now);
         assert_eq!(2, held(&store, tag(1), KNOWN_EPOCH + 1));
-    }
-
-    #[test]
-    fn a_batch_is_refused_until_an_epoch_is_known() {
-        let now = Instant::now();
-        let mut store = store_without_an_epoch(usize::MAX);
-        store.file_batch(tag(1), batch(KNOWN_EPOCH, 1, 2), now);
-        assert!(store.tags.is_empty());
-
-        store.update_known_epoch(KNOWN_EPOCH, now);
-        store.file_batch(tag(1), batch(KNOWN_EPOCH, 1, 2), now);
-        assert_eq!(2, held(&store, tag(1), KNOWN_EPOCH));
     }
 
     #[test]

@@ -699,7 +699,7 @@ impl NymNode {
             // the provider that feeds it because the two go together: that provider belongs to the
             // embedded mixnet clients, and both leave when those do
             let lp_topology =
-                start_lp_topology(self.shutdown_tracker(), topology_provider.clone()).await;
+                start_lp_topology(self.shutdown_tracker(), topology_provider.clone()).await?;
 
             let exit_sps = gateway_tasks_builder.build_exit_service_providers(
                 topology_provider.clone(),

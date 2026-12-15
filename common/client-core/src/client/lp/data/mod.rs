@@ -99,20 +99,22 @@ where
             REPLY_SURB_BYTE_CAP,
         );
 
+        // the store and Alice's supply start in the epoch her LP view shows; with none there is
+        // nothing to build SURBs against, so the client does not start
+        let epoch = topology_accessor
+            .current_epoch_id()
+            .ok_or(NymTopologyError::EmptyNetworkTopology)?;
+        let now = Instant::now();
+
         // what both directions need; anything only one of them touches stays with that one
-        let reply_surb_store = SharedReplySurbStore::new(reply_surb_configs.store);
+        let reply_surb_store = SharedReplySurbStore::new(reply_surb_configs.store, epoch, now);
         let shared_state = SharedLpDataState::new(
             gateway_sessions,
             reply_surb_store,
             reply_surb_recovery_store,
         );
 
-        // Alice's supply starts in the epoch her LP view shows; with none there is nothing to build
-        // SURBs against, so the client does not start
-        let epoch = topology_accessor
-            .current_epoch_id()
-            .ok_or(NymTopologyError::EmptyNetworkTopology)?;
-        let supply = ReplySurbSupply::new(reply_surb_configs.supply, epoch, Instant::now());
+        let supply = ReplySurbSupply::new(reply_surb_configs.supply, epoch, now);
 
         let anonymous_reply_preparer = AnonymousReplyPreparer::new(
             shared_state.reply_surb_store().clone(),

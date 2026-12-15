@@ -23,6 +23,7 @@ pub mod constants;
 pub mod handler;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use nym_client_core::client::lp::data::handler::pipeline::routing_security::{
     AnonymousReplyPreparer, SphinxPacketKind,
@@ -35,13 +36,25 @@ use nym_client_core::config::disk_persistence::CommonClientPaths;
 use nym_crypto::asymmetric::x25519;
 use nym_crypto::rng::{os_rng, OsRng};
 use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
+use nym_mixnet_contract_common::EpochId;
 use nym_pemstore::KeyPairPath;
 use nym_task::ShutdownTracker;
+use thiserror::Error;
 
 use crate::embedded::EmbeddedLp;
 use crate::lp::constants::REPLY_SURB_BYTE_CAP;
 use crate::lp::handler::pipeline::{SpInboundPipeline, SpOutboundPipeline};
 use crate::lp::handler::{ProviderLink, SpLpDataSetup};
+
+/// Why a hosted provider's LP data plane did not start.
+#[derive(Debug, Error)]
+pub enum LpDataPlaneError {
+    #[error("could not read the keys the LP pipelines peel with: {0}")]
+    UnreadableKeys(#[from] std::io::Error),
+
+    #[error("the node's LP view shows no epoch for the reply SURB store to start in")]
+    NoEpoch,
+}
 
 /// Build a hosted provider's LP pipelines, start them, and hand back the provider's ends.
 ///
@@ -54,12 +67,19 @@ pub fn start_lp_data_plane(
     paths: &CommonClientPaths,
     shutdown: &ShutdownTracker,
     provider: &'static str,
-) -> std::io::Result<ProviderLink> {
+) -> Result<ProviderLink, LpDataPlaneError> {
     let encryption_keys: x25519::KeyPair = nym_pemstore::load_keypair(&KeyPairPath::new(
         paths.keys.private_encryption_key().to_path_buf(),
         paths.keys.public_encryption_key().to_path_buf(),
     ))?;
-    let (inbound, outbound) = build_pipelines(Arc::new(encryption_keys), lp.topology);
+
+    // the reply SURB store starts in the epoch the node's LP view shows; the node seeds that view
+    // before it starts a provider, and with no epoch the provider does not start
+    let epoch = lp
+        .topology
+        .current_epoch_id()
+        .ok_or(LpDataPlaneError::NoEpoch)?;
+    let (inbound, outbound) = build_pipelines(Arc::new(encryption_keys), lp.topology, epoch);
 
     let (plane, channels) = SpLpDataSetup::new(
         inbound,
@@ -73,11 +93,12 @@ pub fn start_lp_data_plane(
     Ok(channels)
 }
 
-/// A provider's two pipelines over one reply SURB store: the inbound one files the batches that
-/// arrive, the outbound one takes a SURB for each reply.
+/// A provider's two pipelines over one reply SURB store, which starts in `epoch`: the inbound one
+/// files the batches that arrive, the outbound one takes a SURB for each reply.
 fn build_pipelines(
     encryption_keys: Arc<x25519::KeyPair>,
     topology: LpTopologyAccessor,
+    epoch: EpochId,
 ) -> (SpInboundPipeline, SpOutboundPipeline<OsRng>) {
     // the outbound pipeline is built first: the reply SURB defaults follow from what it chunks a
     // batch at
@@ -92,7 +113,8 @@ fn build_pipelines(
     );
 
     // filed into by the inbound workers, taken from by the outbound tick
-    let reply_surb_store = SharedReplySurbStore::new(reply_surb_configs.store);
+    let reply_surb_store =
+        SharedReplySurbStore::new(reply_surb_configs.store, epoch, Instant::now());
     let anonymous_reply_preparer = AnonymousReplyPreparer::new(
         reply_surb_store.clone(),
         reply_surb_configs.holding_queue,

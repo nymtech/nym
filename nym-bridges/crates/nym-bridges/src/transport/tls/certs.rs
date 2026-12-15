@@ -381,7 +381,8 @@ impl ServerConfigSource {
             by_sni.insert(name.to_ascii_lowercase(), certified);
         }
 
-        Ok(rustls::ServerConfig::builder()
+        Ok(rustls::ServerConfig::builder_with_provider(crypto_provider)
+            .with_protocol_versions(rustls::DEFAULT_VERSIONS)?
             .with_no_client_auth()
             .with_cert_resolver(Arc::new(SniCertResolver { by_sni, default })))
     }

@@ -435,27 +435,66 @@ html:not(.dark) .landing-card:hover {
   background-color: rgba(0, 0, 0, 0.02) !important;
 }
 
-html:not(.dark) .landing-grid,
-html:not(.dark) .landing-card {
+html:not(.dark) .landing-card,
+html:not(.dark) .landing-side {
   border-color: var(--border-light) !important;
 }
 
-/* The grid draws the top and left edges and each card its right and bottom edges,
-   so the borders stay correct for any card count and column count. */
+/* Landing page. The layout fills the window under the navbar, edge to edge.
+   A narrow or short window goes back to normal scrolling (see the media query). */
+article:has(.landing) {
+  padding: 0 !important;
+}
+
+.landing {
+  display: flex;
+  height: calc(100dvh - var(--nextra-navbar-height));
+}
+
 .landing-grid {
   display: grid;
+  flex: 1;
   grid-template-columns: repeat(4, 1fr);
-  border-top: 1px solid var(--border);
-  border-left: 1px solid var(--border);
+  grid-template-rows: repeat(2, 1fr);
 }
 
-.landing-grid .landing-card {
+.landing-cell {
+  display: flex;
+  min-height: 0;
+  text-decoration: none !important;
+}
+
+.landing-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 1.5rem;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
+  transition: background-color 0.15s;
 }
 
-.landing-grid > a {
-  aspect-ratio: 1 / 1;
+.landing-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  color: var(--textMuted);
+}
+
+.landing-card-title h2 {
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.landing-card-desc {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  color: var(--textMuted);
 }
 
 /* The art fills the card below the text. The canvas sets its own size in whole
@@ -475,20 +514,115 @@ html:not(.dark) .landing-card {
   image-rendering: pixelated;
 }
 
+.landing-group-label,
+.landing-lib-name,
+.landing-lib-runtime,
+.landing-footer-links {
+  font-family: var(--font-mono);
+}
+
+.landing-group-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--textMuted);
+}
+
+.landing-lib {
+  display: block;
+  padding: 0.45rem 0.6rem;
+  text-decoration: none !important;
+}
+
+.landing-lib:hover {
+  background-color: rgba(127, 127, 127, 0.08);
+}
+
+.landing-lib-name {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.landing-lib-runtime {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--textMuted);
+}
+
+.landing-footer-links {
+  display: flex;
+  gap: 1.5rem;
+  margin-left: auto;
+  font-size: 0.8rem;
+}
+
+.landing-footer-links a {
+  color: var(--textMuted);
+  text-decoration: none;
+}
+
+/* The library column on the right. */
+.landing-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  flex-shrink: 0;
+  width: 17rem;
+  padding: 1.25rem 0.9rem;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.landing-side h2 {
+  margin: 0;
+  padding: 0 0.6rem;
+  border: none;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.landing-side .landing-group-label {
+  padding: 0 0.6rem 0.3rem;
+}
+
+.landing-side .landing-footer-links {
+  margin: auto 0 0;
+  padding: 0 0.6rem;
+}
+
+/* Narrow or short windows: normal page flow and scrolling. */
+@media (max-width: 960px), (max-height: 700px) {
+  .landing {
+    flex-direction: column;
+    height: auto;
+  }
+
+  .landing-grid {
+    grid-template-rows: none;
+  }
+
+  .landing-cell {
+    aspect-ratio: 1 / 1;
+  }
+
+  .landing-side {
+    width: auto;
+  }
+}
+
 @media (max-width: 960px) {
   .landing-grid {
     grid-template-columns: repeat(2, 1fr);
   }
 }
 
-/* ── Landing page mobile responsiveness ── */
-
 @media (max-width: 640px) {
   .landing-grid {
     grid-template-columns: 1fr;
   }
 
-  .landing-grid > a {
+  .landing-cell {
     aspect-ratio: auto;
   }
 
@@ -496,12 +630,7 @@ html:not(.dark) .landing-card {
     flex: none;
     height: 7rem;
   }
-
-  .landing-sdk-grid {
-    grid-template-columns: 1fr !important;
-  }
 }
-
 
 /* Bold operators/nodes sidebar folder. nodes/index.mdx is the folder's index page
    (asIndexPage), so Nextra 4 renders the folder as a link with the basePath. The active

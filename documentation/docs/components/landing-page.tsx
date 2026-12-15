@@ -22,7 +22,8 @@ const ICONS: Record<string, string> = {
 // Each field pixel is a whole number of device pixels, so all pixels are equal squares.
 const PIXEL_CSS = 1.5;
 const ICON_FILL = 0.8;
-const PERIOD_MS = { min: 12000, max: 20000 };
+const ICON_MAX_CSS = 112;
+const PERIOD_MS = { min: 18000, max: 30000 };
 const FRAME_MS = 45;
 
 type Swarm = {
@@ -38,8 +39,14 @@ type Swarm = {
 };
 
 // Draws the icon at its pixel size and returns one particle per filled pixel.
-const makeSwarm = (ctx: CanvasRenderingContext2D, icon: string, w: number, h: number): Swarm => {
-  const size = Math.max(8, Math.floor(Math.min(w, h) * ICON_FILL));
+const makeSwarm = (
+  ctx: CanvasRenderingContext2D,
+  icon: string,
+  w: number,
+  h: number,
+  iconMax: number,
+): Swarm => {
+  const size = Math.max(8, Math.min(Math.floor(Math.min(w, h) * ICON_FILL), iconMax));
   const off = document.createElement("canvas");
   off.width = off.height = size;
   const offCtx = off.getContext("2d")!;
@@ -91,7 +98,7 @@ const drawSwarm = (ctx: CanvasRenderingContext2D, s: Swarm, colour: number[], p:
   // p is the position in the cycle, 0 to 1: noise only, the particles gather
   // into the icon, hold, then scatter back into the noise.
   const gather =
-    p < 0.15 ? 0 : p < 0.5 ? (p - 0.15) / 0.35 : p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
+    p < 0.1 ? 0 : p < 0.5 ? (p - 0.1) / 0.4 : p < 0.65 ? 1 : 1 - (p - 0.65) / 0.35;
   const px = s.image.data;
   px.fill(0);
   const put = (x: number, y: number, alpha: number) => {
@@ -105,15 +112,16 @@ const drawSwarm = (ctx: CanvasRenderingContext2D, s: Swarm, colour: number[], p:
   };
   // Background noise thins out while the icon holds, so the icon stands out.
   const density = 0.12 * (1 - 0.75 * gather);
-  for (let i = 0; i < s.w * s.h; i++) {
-    if (Math.random() < density) put(i % s.w, Math.floor(i / s.w), 90);
+  const count = Math.round(density * s.w * s.h);
+  for (let i = 0; i < count; i++) {
+    put(Math.floor(Math.random() * s.w), Math.floor(Math.random() * s.h), 90);
   }
   for (let i = 0; i < s.homeX.length; i++) {
     // Free positions take a random step each frame, held inside the field.
     s.freeX[i] = Math.min(s.w - 1, Math.max(0, s.freeX[i] + Math.random() * 2 - 1));
     s.freeY[i] = Math.min(s.h - 1, Math.max(0, s.freeY[i] + Math.random() * 2 - 1));
     // Each particle moves in its own window of the gather, so the icon builds up.
-    const k = smooth(Math.min(1, Math.max(0, (gather - s.delay[i] * 0.6) / 0.4)));
+    const k = smooth(Math.min(1, Math.max(0, (gather - s.delay[i] * 0.5) / 0.5)));
     const x = Math.round(s.freeX[i] + (s.homeX[i] - s.freeX[i]) * k);
     const y = Math.round(s.freeY[i] + (s.homeY[i] - s.freeY[i]) * k);
     put(x, y, 115 + 140 * k);
@@ -150,7 +158,7 @@ const IconArt = ({ icon }: { icon: string }) => {
       canvas.height = h;
       canvas.style.width = `${(w * cell) / dpr}px`;
       canvas.style.height = `${(h * cell) / dpr}px`;
-      swarm = makeSwarm(ctx, icon, w, h);
+      swarm = makeSwarm(ctx, icon, w, h, Math.floor((ICON_MAX_CSS * dpr) / cell));
       if (still) draw(0.6);
     };
     fit();
@@ -326,199 +334,60 @@ const libraryGroups = [
   },
 ];
 
-export const LandingPage = () => {
-  return (
-    <div
-      style={{ maxWidth: "64rem", margin: "0 auto", padding: "3rem 1.5rem" }}
-    >
-      <div className="landing-grid" style={{ marginBottom: "3.5rem" }}>
-        {sections.map((s) => (
-          <Link
-            key={s.href}
-            href={s.href}
-            style={{ textDecoration: "none", display: "flex" }}
-          >
-            <div
-              className="landing-card"
-              style={{
-                padding: "1.5rem",
-                display: "flex",
-                flexDirection: "column",
-                flex: 1,
-                transition: "background-color 0.15s",
-                cursor: "pointer",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "0.5rem",
-                  marginBottom: "0.5rem",
-                }}
-              >
-                <h2
-                  className="landing-heading"
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    fontSize: "1.1rem",
-                    fontWeight: 600,
-                    margin: 0,
-                    padding: 0,
-                    border: "none",
-                  }}
-                >
-                  {s.title}
-                </h2>
-                <span style={{ color: "var(--textMuted)", fontSize: "0.9rem" }}>
-                  &rsaquo;
-                </span>
-              </div>
-              <p
-                style={{
-                  fontSize: "0.85rem",
-                  color: "var(--textMuted)",
-                  lineHeight: 1.6,
-                  margin: 0,
-                }}
-              >
-                {s.description}
-              </p>
-              <IconArt icon={s.icon} />
-            </div>
-          </Link>
-        ))}
-      </div>
+type Library = { name: string; runtime?: string; description: string; href: string };
 
-      <div style={{ marginBottom: "3.5rem" }}>
-        <h2
-          className="landing-heading"
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: "1.35rem",
-            fontWeight: 600,
-            marginBottom: "1.25rem",
-            border: "none",
-            padding: 0,
-          }}
-        >
-          Libraries
-        </h2>
-        <div
-          className="landing-sdk-grid"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(3, 1fr)",
-            gap: "2rem",
-          }}
-        >
-          {libraryGroups.map((group) => (
-            <div key={group.label}>
-              <div
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontSize: "0.78rem",
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  color: "var(--textMuted)",
-                  marginBottom: "0.75rem",
-                }}
-              >
-                {group.label}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column" }}>
-                {group.items.map((item, i) => (
-                  <Link
-                    key={item.name}
-                    href={item.href}
-                    style={{ textDecoration: "none" }}
-                  >
-                    <div
-                      className="landing-card"
-                      style={{
-                        padding: "0.75rem 0.9rem",
-                        border: "1px solid var(--border)",
-                        marginTop: i > 0 ? "-1px" : undefined,
-                        transition: "background-color 0.15s",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <span
-                        className="landing-heading"
-                        style={{
-                          fontFamily: "var(--font-mono)",
-                          fontSize: "0.9rem",
-                          fontWeight: 600,
-                        }}
-                      >
-                        {item.name}
-                      </span>
-                      {item.runtime && (
-                        <div
-                          style={{
-                            fontFamily: "var(--font-mono)",
-                            fontSize: "0.7rem",
-                            color: "var(--textMuted)",
-                            marginTop: "0.15rem",
-                          }}
-                        >
-                          {item.runtime}
-                        </div>
-                      )}
-                      <p
-                        style={{
-                          fontSize: "0.75rem",
-                          color: "var(--textMuted)",
-                          lineHeight: 1.5,
-                          margin: "0.2rem 0 0 0",
-                        }}
-                      >
-                        {item.description}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
+const LibraryLink = ({ item }: { item: Library }) => (
+  <Link href={item.href} className="landing-lib" title={item.description}>
+    <span className="landing-lib-name">{item.name}</span>
+    {item.runtime && <span className="landing-lib-runtime">{item.runtime}</span>}
+  </Link>
+);
+
+const FooterLinks = () => (
+  <span className="landing-footer-links">
+    <a href="https://github.com/nymtech" target="_blank" rel="noopener noreferrer">
+      GitHub
+    </a>
+    <a href="https://matrix.to/#/#operators:nymtech.chat" target="_blank" rel="noopener noreferrer">
+      Matrix
+    </a>
+    <a href="https://nym.com" target="_blank" rel="noopener noreferrer">
+      nym.com
+    </a>
+  </span>
+);
+
+const SectionGrid = () => (
+  <div className="landing-grid">
+    {sections.map((s) => (
+      <Link key={s.href} href={s.href} className="landing-cell">
+        <div className="landing-card">
+          <div className="landing-card-title">
+            <h2 className="landing-heading">{s.title}</h2>
+            <span>&rsaquo;</span>
+          </div>
+          <p className="landing-card-desc">{s.description}</p>
+          <IconArt icon={s.icon} />
+        </div>
+      </Link>
+    ))}
+  </div>
+);
+
+export const LandingPage = () => (
+  <div className="landing">
+    <SectionGrid />
+    <aside className="landing-side">
+      <h2 className="landing-heading">Libraries</h2>
+      {libraryGroups.map((group) => (
+        <div key={group.label}>
+          <div className="landing-group-label">{group.label}</div>
+          {group.items.map((item) => (
+            <LibraryLink key={item.name} item={item} />
           ))}
         </div>
-      </div>
-
-      <div
-        style={{
-          borderTop: "1px solid var(--border)",
-          paddingTop: "1.5rem",
-          display: "flex",
-          gap: "2rem",
-          fontSize: "0.82rem",
-          fontFamily: "var(--font-mono)",
-        }}
-      >
-        <a
-          href="https://github.com/nymtech"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ color: "var(--textMuted)", textDecoration: "none" }}
-        >
-          GitHub
-        </a>
-        <a
-          href="https://matrix.to/#/#operators:nymtech.chat"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ color: "var(--textMuted)", textDecoration: "none" }}
-        >
-          Matrix
-        </a>
-        <a
-          href="https://nym.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ color: "var(--textMuted)", textDecoration: "none" }}
-        >
-          nym.com
-        </a>
-      </div>
-    </div>
-  );
-};
+      ))}
+      <FooterLinks />
+    </aside>
+  </div>
+);

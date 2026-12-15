@@ -321,7 +321,7 @@ impl SharedLpDataState {
     /// Build a [`SharedLpDataState`] for use in a discrete simulator.
     ///
     /// Initialises the state with:
-    /// - the provided x25519 private key as the only sphinx key (rotation 0),
+    /// - the provided x25519 private key as the only sphinx key, for `key_rotation_id`,
     /// - replay protection disabled,
     /// - the testnet routing filter (allows all destinations),
     /// - client forwarding enabled,
@@ -329,6 +329,7 @@ impl SharedLpDataState {
     /// - fresh metrics and a never-firing shutdown token.
     pub fn new_for_simulation(
         sphinx_private_key: nym_crypto::asymmetric::x25519::PrivateKey,
+        key_rotation_id: u32,
         clients: HashMap<ClientAddress, SocketAddr>,
     ) -> Self {
         use crate::node::key_rotation::active_keys::ActiveSphinxKeys;
@@ -336,7 +337,7 @@ impl SharedLpDataState {
         use crate::node::replay_protection::bloomfilter::ReplayProtectionBloomfilters;
         use crate::node::routing_filter::network_filter::NetworkRoutingFilter;
 
-        let primary = SphinxPrivateKey::import(sphinx_private_key, 0);
+        let primary = SphinxPrivateKey::import(sphinx_private_key, key_rotation_id);
         SharedLpDataState {
             lp_config: LpConfig::default(),
             processing_config: ProcessingConfig {

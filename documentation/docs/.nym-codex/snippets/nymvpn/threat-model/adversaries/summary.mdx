@@ -1,0 +1,10 @@
+## Adversary summary [#summary]
+
+| Adversary | Needs | Breaks independence by | Countered by |
+|---|---|---|---|
+| Node-operating (gateways) | Running 2+ gateways | Holding both entry and exit | Different-family + co-location rules |
+| Node-operating (mix nodes) | Running 3+ mix nodes in the active set | One node per layer | Family-aware layer assignment (planned) |
+| Local network ([L3L](/threat-model/actors#actor-L3L), gateways) | Watching one provider/ASN/subnet | Correlating two co-located gateways | Co-location rule |
+| Global network ([L3G](/threat-model/actors#actor-L3G)) | Global visibility | End-to-end flow correlation | Mixnet mode only; dVPN mode's exposure is a documented [limitation](/nymvpn/threat-analysis/limitations#global-network-observer-in-dvpn-mode) |
+
+[Traffic-Analysis Attacks](/nymvpn/threat-analysis/traffic-analysis) sets out the methods these adversaries use, and [Definitions](/nymvpn/threat-analysis/definitions) fixes the terms that the routing rules depend on.

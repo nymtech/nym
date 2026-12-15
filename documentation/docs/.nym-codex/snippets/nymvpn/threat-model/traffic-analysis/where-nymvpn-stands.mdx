@@ -1,0 +1,12 @@
+## Where NymVPN stands [#where-nymvpn-stands]
+
+| Attack | Vantage needed | Active or passive | Detectable | Where the design answers it |
+|---|---|---|---|---|
+| End-to-end correlation | Both ends | Passive | No | Independence rules deny the both-ends vantage; the mixnet resists a global observer |
+| Traffic confirmation | Both ends | Active | Yes | Same vantage denial; node-side checks and detection are candidate countermeasures |
+| Website fingerprinting | One end | Passive | No | Practical success is limited; mixnet noise raises the cost |
+| Protocol fingerprinting | One end | Passive | No | Mixnet cover traffic, multiplexing, and variable delay raise the cost |
+
+The end-to-end attacks are the serious ones, and the whole [operator-independence model](/nymvpn/threat-analysis/defences) is aimed at them: keep the two ends independent and no single party can correlate or confirm. The single-vantage attacks are weaker against NymVPN and are mitigated, not by routing, but by the mixnet's added noise in [mixnet mode](/network/mixnet-mode).
+
+[Definitions](/nymvpn/threat-analysis/definitions) fixes the terms that the routing defences depend on. [Availability Adversaries](/nymvpn/threat-analysis/availability) covers the second category of network adversary, which attacks reachability rather than unlinkability.

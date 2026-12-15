@@ -1,0 +1,7 @@
+## Unlinkability is not availability [#unlinkability-is-not-availability]
+
+The global observer is the strongest **privacy** adversary, and mixnet mode is built to resist it. That does not make it the strongest adversary overall. The local and global network observers ([L3L](/threat-model/actors#actor-L3L), [L3G](/threat-model/actors#actor-L3G)) differ on one axis, passive network visibility, and only for the unlinkability property.
+
+A censor is off that axis on three counts. It attacks **availability**, not unlinkability, so mixing and cover traffic (which break correlation) do nothing when it null-routes an entry IP. It is **active**, not a passive observer, so a single local ISP that drops WireGuard denies service the global observer cannot. And it can be a **participant**, buying access or running bridges to discover targets once entry addresses are distributed as secrets (a planned [bridge mechanism](/nymvpn/threat-analysis/availability#two-kinds-of-censor) with addresses that are not published), a capability global visibility does not grant. Censorship is also regional by nature, so the realistic adversary is plural and regional, not global.
+
+The independence rules therefore secure unlinkability only. Availability has its own defences (transport obfuscation, bridges, performance-aware selection) and its own adversary taxonomy, both on the [Availability Adversaries](/nymvpn/threat-analysis/availability) page.

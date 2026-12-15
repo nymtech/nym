@@ -1,0 +1,9 @@
+## Gateway data [#current-gateway-data]
+
+The gateway set changes every epoch, so the NymVPN threat analysis gives no counts. Get the gateways of an epoch, with their countries, families and performance scores, from these sources:
+
+- The [Nym explorer](https://nym.com/explorer).
+- The Node Status API: `GET https://mainnet-node-status-api.nymtech.cc/v2/gateways`. The [Node Status API page](/apis/ns-api) has the reference.
+- The `list_gateways` and `network_summary` tools of the [Nym docs MCP server](/about/use-with-ai/mcp).
+
+A **family** is a [node family](/nymvpn/threat-analysis/definitions#node-family-operator-family) as the node families contract records it. A measurement can also group gateways by [squad membership](https://nym.com/blog/introducing-nym-squads) or hostname domain, as an approximation of common operation. When a small number of hosting providers hold most gateways, the co-location rule excludes more pairs.

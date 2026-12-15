@@ -1,0 +1,12 @@
+---
+title: "Traffic-Analysis Attacks"
+---
+
+The [Adversaries](/nymvpn/threat-analysis/adversaries) page names the privacy adversaries and what each observes. The traffic-analysis attacks are the **methods** they use: the attacks that turn a vantage point into a link between a client and its activity.
+
+The attacks fall into two families, by how many ends of the route the adversary must see.
+
+- **End-to-end attacks** need both ends. The adversary observes traffic near the client and near the destination, then matches the two by their timing and volume. **End-to-end correlation** does this passively; **traffic confirmation** does it actively. These are how a both-ends adversary (colluding entry and exit gateways, or a global observer) turns its vantage into a confirmed link.
+- **Single-vantage attacks** need one end. From the client-to-entry link alone, an observer infers *what* the client is doing without seeing the destination. **Website fingerprinting** and **protocol fingerprinting** are the two here.
+
+The link between the two ends is a **[timing](/threat-model/vectors)** attack in the shared vocabulary (vector V2): the adversary correlates the timing, size, and volume of packets at the input and output of the route. The Nym [mixnet](/network/mixnet-mode) is built to break this vector; dVPN mode is not.

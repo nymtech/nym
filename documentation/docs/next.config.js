@@ -179,20 +179,20 @@ const config = {
 
       {
         source: "/docs/architecture/nym-vs-others.html",
-        destination: "/docs/network/threat-model/comparisons",
+        destination: "/docs/threat-model/comparisons",
         permanent: true,
         basePath: false,
       },
       // comparisons moved: network/overview → network/threat-model (2026-07-29)
       {
         source: "/network/overview/comparisons",
-        destination: "/docs/network/threat-model/comparisons",
+        destination: "/docs/threat-model/comparisons",
         permanent: true,
         basePath: false,
       },
       {
         source: "/docs/network/overview/comparisons",
-        destination: "/docs/network/threat-model/comparisons",
+        destination: "/docs/threat-model/comparisons",
         permanent: true,
         basePath: false,
       },
@@ -466,7 +466,7 @@ const config = {
       },
       {
         source: "/developers/nymvpn/cli.html",
-        destination: "/docs/developers/nymvpncli",
+        destination: "/docs/nymvpn/cli",
         permanent: true,
         basePath: false,
       },
@@ -914,20 +914,20 @@ const config = {
       // --- Network overview: deleted pages ---
       {
         source: "/docs/network/overview/two-modes",
-        destination: "/docs/network/threat-model/choose-config",
+        destination: "/docs/threat-model/choose-config",
         permanent: true,
         basePath: false,
       },
       // choosing-a-mode superseded by the decision tool (2026-07-29)
       {
         source: "/network/overview/choosing-a-mode",
-        destination: "/docs/network/threat-model/choose-config",
+        destination: "/docs/threat-model/choose-config",
         permanent: true,
         basePath: false,
       },
       {
         source: "/docs/network/overview/choosing-a-mode",
-        destination: "/docs/network/threat-model/choose-config",
+        destination: "/docs/threat-model/choose-config",
         permanent: true,
         basePath: false,
       },
@@ -1271,13 +1271,52 @@ const config = {
       // The MCP server page moved to the Use with AI tab (2026-11).
       {
         source: "/docs/developers/mcp",
-        destination: "/docs/use-with-ai/mcp",
+        destination: "/docs/about/use-with-ai/mcp",
         permanent: true,
         basePath: false,
       },
       {
         source: "/docs/developers/mcp.md",
-        destination: "/docs/use-with-ai/mcp.md",
+        destination: "/docs/about/use-with-ai/mcp.md",
+        permanent: true,
+        basePath: false,
+      },
+      // Top-bar restructure (2026-12): the threat model and Use with AI moved, and
+      // the NymVPN CLI moved from Developers to the NymVPN tab. `:path*` also
+      // matches the generated `.md` copy of each page.
+      {
+        source: "/docs/network/threat-model.md",
+        destination: "/docs/threat-model.md",
+        permanent: true,
+        basePath: false,
+      },
+      {
+        source: "/docs/network/threat-model/:path*",
+        destination: "/docs/threat-model/:path*",
+        permanent: true,
+        basePath: false,
+      },
+      {
+        source: "/docs/use-with-ai.md",
+        destination: "/docs/about/use-with-ai.md",
+        permanent: true,
+        basePath: false,
+      },
+      {
+        source: "/docs/use-with-ai/:path*",
+        destination: "/docs/about/use-with-ai/:path*",
+        permanent: true,
+        basePath: false,
+      },
+      {
+        source: "/docs/developers/nymvpncli",
+        destination: "/docs/nymvpn/cli",
+        permanent: true,
+        basePath: false,
+      },
+      {
+        source: "/docs/developers/nymvpncli.md",
+        destination: "/docs/nymvpn/cli.md",
         permanent: true,
         basePath: false,
       },

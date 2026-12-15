@@ -1,0 +1,8 @@
+## Passive and active adversaries [#passive-and-active-adversaries]
+
+Each NymVPN privacy adversary acts in one of two ways, and the distinction decides both how effective it is and whether it can be caught.
+
+- A **passive** adversary records and analyses traffic but follows every protocol exactly. It changes nothing, so it is **undetectable**. End-to-end correlation and both kinds of fingerprinting are passive.
+- An **active** adversary deviates: it drops, delays, reorders, or resizes packets, sends malformed packets, or presents fake credentials. Deviating can raise its success (traffic confirmation is an active attack that reaches near-certainty faster than passive correlation), but it perturbs the traffic, so it can, in principle, be **detected** and attributed.
+
+[Traffic-Analysis Attacks](/nymvpn/threat-analysis/traffic-analysis) sets out the methods themselves.

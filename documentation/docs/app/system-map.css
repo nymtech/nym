@@ -1,0 +1,390 @@
+/* System map (components/system-map/SystemMapClient.tsx). Namespaced
+   under .nym-system-map with its own copy of the --nym-* tokens, the same pattern
+   as .nym-threat-viz, so light is the base and html.dark overrides. Layout is
+   one DOM: a mobile-first accordion by area, promoted to a CSS grid matrix at
+   >=1024px where areas are columns and operators are rows. */
+.nym-system-map {
+  --nym-accent: #1f9d57;
+  --nym-surface: #ffffff;
+  --nym-surface-2: #eef2f0;
+  --nym-border: #d6ded9;
+  --nym-text: #1a2321;
+  --nym-text-dim: #4a5b57;
+  --nym-text-faint: #7c8a86;
+  --nym-bg: #f6f8f7;
+
+  margin: 1.5rem 0;
+  color: var(--nym-text);
+}
+html.dark .nym-system-map {
+  --nym-accent: #85e89d;
+  --nym-surface: #2a3235;
+  --nym-surface-2: #323b3e;
+  --nym-border: #3c4548;
+  --nym-text: #e6ecec;
+  --nym-text-dim: #9fb0af;
+  --nym-text-faint: #6f8180;
+  --nym-bg: #242b2d;
+}
+
+/* Controls: search and the fullscreen toggle, then a one-line usage hint. */
+.system-map-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+.system-map-search {
+  flex: 1 1 16rem;
+  max-width: 28rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.95rem;
+  color: inherit;
+  background: var(--nym-surface);
+  border: 1px solid var(--nym-border);
+  border-radius: 0.4rem;
+  outline: none;
+}
+.system-map-search:focus {
+  border-color: var(--nym-accent);
+}
+
+.system-map-hint {
+  margin: 0 0 1rem;
+  font-size: 0.82rem;
+  color: var(--nym-text-faint);
+}
+
+.system-map-empty {
+  color: var(--nym-text-faint);
+  font-style: italic;
+}
+
+.system-map-fullscreen-toggle {
+  margin-left: auto;
+  padding: 0.4rem 0.8rem;
+  font-size: 0.82rem;
+  color: var(--nym-text-dim);
+  background: var(--nym-surface);
+  border: 1px solid var(--nym-border);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+.system-map-fullscreen-toggle:hover {
+  border-color: var(--nym-text-dim);
+}
+
+/* Scroll host. On desktop the matrix is wider than Nextra's content column, so
+   it scrolls horizontally rather than squashing. The stage inside carries the
+   connector overlay and hugs the full content width. */
+.system-map-scroll {
+  position: relative;
+}
+.system-map-stage {
+  position: relative;
+}
+/* Connector overlay: SVG lines from consumer boxes to swimlane headers, sized to
+   the stage. pointer-events none so it never blocks a click. */
+.system-map-connectors {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* Fullscreen: the widget fills the viewport so the wide matrix has room. */
+.nym-system-map.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  margin: 0;
+  padding: 1rem 1.25rem 1.5rem;
+  overflow: auto;
+  background: var(--nym-bg);
+}
+.nym-system-map.fullscreen .system-map-controls {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-block: 0.5rem;
+  background: var(--nym-bg);
+}
+
+/* Swimlane header content (desktop rowhead), one per operator. */
+.system-map-rowhead-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--nym-text);
+}
+.system-map-rowhead-desc {
+  font-size: 0.76rem;
+  color: var(--nym-text-dim);
+  line-height: 1.45;
+}
+.system-map-rowhead-desc :first-child {
+  margin-top: 0;
+}
+.system-map-rowhead-desc :last-child {
+  margin-bottom: 0;
+}
+.system-map-rowhead-desc ul {
+  margin: 0.3rem 0;
+  padding-left: 1.1rem;
+}
+.system-map-rowhead-desc li {
+  margin: 0.1rem 0;
+}
+
+/* Consumers rail. Sits above the matrix on mobile, to its left on desktop. */
+.system-map-rail-title {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--nym-text-faint);
+  margin: 0 0 0.5rem;
+}
+.system-map-rail {
+  margin-bottom: 1.25rem;
+}
+
+/* Area accordion header, shown on mobile only. */
+.system-map-area-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--nym-text-dim);
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--nym-border);
+  cursor: pointer;
+}
+.system-map-area-count {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--nym-text-faint);
+}
+.system-map-area {
+  margin-bottom: 1.25rem;
+}
+.system-map-area[data-collapsed="true"] .system-map-cell {
+  display: none;
+}
+
+.system-map-corner,
+.system-map-colhead,
+.system-map-swimlane {
+  display: none;
+}
+
+/* Row header: the operator's title (a collapse toggle) and its description. On a
+   narrow screen the headers stack above the areas; on a wide one each labels its row. */
+.system-map-rowhead {
+  position: relative;
+  z-index: 1;
+  margin-bottom: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  background: var(--nym-surface-2);
+  border: 1px solid var(--nym-border);
+  border-radius: 0.4rem;
+}
+/* Collapsed row: hide its cells and its header description. */
+.system-map-cell.is-collapsed,
+.system-map-rowhead[data-collapsed="true"] .system-map-rowhead-desc {
+  display: none;
+}
+
+/* Swimlane header toggle: title row acts as the collapse control (desktop). */
+.system-map-swimlane-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+}
+
+/* Cell: one (operator, area) intersection. Blocks that share it stack in order. */
+.system-map-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+}
+
+/* Block card. */
+.system-map-block {
+  background: var(--nym-surface);
+  border: 1px solid var(--nym-border);
+  border-radius: 0.4rem;
+}
+.system-map-block-head {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+}
+.system-map-block-marker {
+  flex: none;
+  width: 1rem;
+  font-family: var(--font-mono, monospace);
+  color: var(--nym-text-faint);
+  line-height: 1.4;
+}
+.system-map-block-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.system-map-block-titlerow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 0.5rem;
+}
+.system-map-block-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--nym-text);
+}
+.system-map-block-desc {
+  font-size: 0.82rem;
+  color: var(--nym-text-dim);
+  line-height: 1.5;
+}
+.system-map-op-tag {
+  font-size: 0.7rem;
+  padding: 0.05rem 0.4rem;
+  color: var(--nym-text-faint);
+  border: 1px solid var(--nym-border);
+  border-radius: 999px;
+}
+.system-map-block-body {
+  padding: 0 0.7rem 0.7rem 2.2rem;
+  font-size: 0.88rem;
+  color: var(--nym-text-dim);
+  line-height: 1.6;
+}
+.system-map-block-body :first-child {
+  margin-top: 0;
+}
+.system-map-block-body :last-child {
+  margin-bottom: 0;
+}
+.system-map-block-body ul {
+  margin: 0.3rem 0;
+  padding-left: 1.2rem;
+}
+.system-map-block-body li {
+  margin: 0.15rem 0;
+}
+
+@media (min-width: 1024px) {
+  /* The matrix is wider than the content column, so scroll it horizontally and
+     let the stage hug the full content width for the connector overlay. */
+  .system-map-scroll {
+    overflow-x: auto;
+  }
+  .system-map-stage {
+    width: max-content;
+    min-width: 100%;
+  }
+  .system-map-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 4.5rem;
+  }
+  .system-map-rail {
+    flex: 0 0 13rem;
+    margin-bottom: 0;
+    padding-top: 2rem;
+  }
+  /* Much taller gaps between consumers so the connector fan reads clearly. */
+  .system-map-rail .system-map-block {
+    margin-bottom: 6rem;
+  }
+  .system-map-rail .system-map-block:last-child {
+    margin-bottom: 0;
+  }
+  /* Fixed tracks: a wide swimlane-header column plus four equal area columns.
+     Fixed widths keep the layout legible and predictable inside the scroll. */
+  .system-map-matrix {
+    flex: none;
+    display: grid;
+    grid-template-columns: 15rem repeat(4, 13rem);
+    gap: 0.5rem;
+    align-items: start;
+  }
+  /* Area wrappers dissolve so their cells place directly on the matrix grid. */
+  .system-map-area {
+    display: contents;
+  }
+  .system-map-area-head {
+    display: none;
+  }
+  .system-map-corner {
+    display: block;
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .system-map-colhead {
+    display: block;
+    padding-bottom: 0.3rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--nym-text-faint);
+    border-bottom: 1px solid var(--nym-border);
+    align-self: end;
+  }
+  /* Swimlane box: bounds a whole operator row behind the header and cells. */
+  .system-map-swimlane {
+    display: block;
+    position: relative;
+    align-self: stretch;
+    z-index: 0;
+    pointer-events: none;
+    background: var(--nym-surface-2);
+    border: 1px solid var(--nym-border);
+    border-radius: 0.5rem;
+  }
+  /* Header shares the swimlane's fill and carries its own border, so it reads as
+     the label of the band it sits in rather than a separate white card. */
+  .system-map-rowhead {
+    margin-bottom: 0;
+  }
+  .system-map-cell {
+    position: relative;
+    z-index: 1;
+  }
+  /* On desktop the operator is the row label, so the per-block tag is redundant. */
+  .system-map-op-tag {
+    display: none;
+  }
+  /* Area collapse is a mobile-only affordance; never hide cells on desktop. */
+  .system-map-area[data-collapsed="true"] .system-map-cell {
+    display: flex;
+  }
+  .system-map-area[data-collapsed="true"] .system-map-cell.is-collapsed {
+    display: none;
+  }
+}

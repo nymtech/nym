@@ -16,6 +16,7 @@
         "playground"
       ],
       "whole": [
+        "network/infrastructure/system-map.mdx",
         "operators/changelog.mdx",
         "operators/community-counsel/legal.mdx",
         "operators/community-counsel/templates.mdx",

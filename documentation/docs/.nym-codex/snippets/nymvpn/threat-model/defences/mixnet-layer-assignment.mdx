@@ -1,0 +1,25 @@
+## Mixnet layer assignment [#mixnet-layer-assignment]
+
+Let **L** be the number of mix nodes per layer. With three layers there are 3L mix nodes in the [active set](/operators/tokenomics/mixnet-rewards#rewarded-set-selection). The assignment of these nodes to layers decides which routes are safe.
+
+The rule: **all active-set nodes from the same family go into the same layer**, never spread across layers.
+
+**Status: planned.** The network assigns nodes to layers at random, which is vulnerable. Family-aware assignment is a design that is not deployed. Unlike the gateway-pair rules, this is a network-side change to how the topology is built each epoch, not a client setting.
+
+Why it works. An operator with one node per layer can trace a route (see [mix nodes](/nymvpn/threat-analysis/adversaries#mix-nodes-mixnet-mode)). If every family sits in a single layer, that operator can never appear in more than one layer, so it never traces a full route.
+
+A random assignment, which the network uses, is vulnerable. Here family X is spread across all [three layers](/network/mixnet-mode/loopix), so it can trace routes through its own nodes:
+
+<Snippet id="nym/nymvpn/threat-model/defences/mixnet-layer-assignment-d1" />
+
+Family-aware assignment removes the exposure. Each family is confined to one layer, so no operator sees more than one hop:
+
+<Snippet id="nym/nymvpn/threat-model/defences/mixnet-layer-assignment-d2" />
+
+With family X confined to one layer, its nodes see at most one hop of any packet. Family-aware assignment does not stop undeclared families. An operator that secretly runs several single-node families can still have one node in each layer and trace routes (see [sock puppets](/nymvpn/threat-analysis/limitations#sock-puppets)).
+
+A simple assignment strategy is **greedy family packing**:
+
+1. Sort families by descending size.
+2. Go through the layers in order.
+3. Put each whole family in the first layer with room for it.

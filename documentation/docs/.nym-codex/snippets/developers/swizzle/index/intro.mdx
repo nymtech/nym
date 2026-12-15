@@ -5,10 +5,10 @@ title: "Traffic-shape hygiene"
 {/* Canonical source: sdk/rust/nym-swizzle/README.md and the crate rustdoc. */}
 
 Baseline hygiene is the second layer of the
-[two-layer model](/network/threat-model/two-layer-model): transport-independent
+[two-layer model](/threat-model/two-layer-model): transport-independent
 client discipline that shapes the **timing** and **content** of your requests,
 so the destination (L2) learns less from the pattern of what you send. It closes
-the [V2 timing and V3 content vectors](/network/threat-model/vectors) that
+the [V2 timing and V3 content vectors](/threat-model/vectors) that
 transport alone cannot.
 
 `nym-swizzle` is the Rust library that provides those primitives. It changes

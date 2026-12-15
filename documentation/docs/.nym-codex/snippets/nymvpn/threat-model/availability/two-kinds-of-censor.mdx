@@ -1,0 +1,8 @@
+### Two kinds of censor [#two-kinds-of-censor]
+
+A censor is defined by what it blocks and how it finds the target, not by how much of the network it can passively watch. Two loci, needing different defences:
+
+- **On-path censor** (local or regional). Sits on a network the client must cross and acts on the traffic directly: it enumerates and blocks entry addresses by IP range, or recognises the tunnel by DPI and drops the flow. It enumerates the entry addresses with no effort, because the network topology publishes every gateway's IP. The [censor table](/nymvpn/threat-analysis/availability#what-a-censor-can-do-and-the-clients-response) records its techniques and the client's response.
+- **Participant censor.** Buys in as an ordinary paying user, or runs a bridge, and harvests the entry addresses handed to it, then blocks them. This channel matters only if entry addresses are distributed as **secrets** instead of published, which is a planned bridge mechanism (see [IP-range blocking](snippet:nym/nymvpn/threat-model/availability/censor-gaps)). The client's bridge transports connect to published addresses. The defence against a participant censor is economic, not transport-level: bound the harvest by the price of access, and replenish addresses faster than they are blocked.
+
+Censorship is regional by nature: different states block within their own borders, so the realistic adversary is **plural and regional**, not one global entity, and an address blocked in one region can stay usable in another. Passive visibility, which separates the local and global observers, therefore does not order censors: see [Unlinkability is not availability](/nymvpn/threat-analysis/limitations#unlinkability-is-not-availability).

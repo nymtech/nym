@@ -1,0 +1,19 @@
+## Mixnet mode: 5-hop mixnet [#mixnet-mode-5-hop-mixnet]
+
+[Mixnet mode](/network/mixnet-mode) uses a five-hop route. Entry and exit gateways do not talk directly; they exchange packets through the Nym mixnet.
+
+The mixnet has **three fully connected layers**, each a distinct, non-overlapping set of mix nodes. Topology and layer assignments are recomputed every **epoch** (one hour). A valid route takes one node per layer, in order: Layer 1, then Layer 2, then Layer 3.
+
+Application data is:
+
+- packed into a fixed-size [**Sphinx packet**](/network/deep-dives/packet-anatomy),
+- onion-encrypted with the public keys of the chosen hops, and
+- routed through **uniformly** selected nodes, one per layer.
+
+Packets of one connection share the same entry and exit gateways but take **different random routes** through the layers. A mix node therefore cannot tell whether two packets belong to the same connection. For how the nodes reorder and delay packets, see [how mixing works](/network/deep-dives/mixing).
+
+Privacy in mixnet mode holds when, for each route, **at least one mix node does not collude** with the others. That node breaks the link between incoming and outgoing packets, even if every other node on the route is adversarial. In a layered mixnet this is guaranteed for **all** users if **one entire layer** has no adversarial nodes.
+
+<Callout type="info">
+A [layered topology](/network/mixnet-mode/loopix) is stronger here than a free-route or parallel-cascade topology. With three mix nodes per route in a free route, privacy for all users needs the adversary to control at most two mix nodes in total. With three layers, it needs only one clean layer, whatever its size.
+</Callout>

@@ -1,0 +1,22 @@
+## Operator identity levels [#operator-identity-levels]
+
+Operators differ in how far their identity is verified. Three levels accommodate organisations, reputable pseudonyms, and anonymous individuals alike.
+
+| Level | Who | What is bound | Accountability if caught misbehaving |
+|---|---|---|---|
+| **Verified-identified** | An identifiable legal entity (company, non-profit) with contact details and registered existence. | Public key bound to the verified legal identity. | Full: legal and reputational. |
+| **Verified-pseudonymous** | A pseudonymous online identity with accrued reputation (a DAO, a Web3 project, a well-known developer, a Telegram channel's owners). | Public key bound to the verified pseudonym. | Reputational damage to the pseudonym or brand. |
+| **Anonymous** | The holder of a key pair used to bond nodes, with low-value or no online identity beyond the key. | Nodes signed by the same key are shown to be the same operator; nothing more. | None to lose. |
+
+The key assumption the rules build on:
+
+- **Verified operators are assumed independent** of each other. Reputational cost is a strong disincentive against covert collusion. If two nodes are run by two different verified operators, the model treats them as independent.
+- **Anonymous operators cannot be assumed independent.** Any number of them may be one malicious entity. Two anonymous operators may in fact be the same party.
+
+This asymmetry is why the [independence rules](/nymvpn/threat-analysis/defences) forbid a pair where **both** ends are anonymous, while allowing a pair where one end is anonymous and the other is verified.
+
+<Callout type="info">
+Operator verification is not deployed. A measurement of the independence rules must state which operators it treats as verified (see [Gateway selection](/nymvpn/threat-analysis/gateway-selection#scenarios)).
+</Callout>
+
+With these terms fixed, the [Defences](/nymvpn/threat-analysis/defences) page states the rules, and [Threat Model Limitations](/nymvpn/threat-analysis/limitations) states what they cannot do.

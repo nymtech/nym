@@ -1,0 +1,21 @@
+## Scenarios [#scenarios]
+
+A **valid connection** in a scenario is an entry and exit pair that shares no excluded attribute. The seven scenarios increase in strictness:
+
+| Scenario | Rule | Pool |
+|---|---|---|
+| **S0** | Baseline, no exclusions | All gateways |
+| **S1** | Exclude performance below 0.95 | All gateways |
+| **S2** | Exclude same family | All gateways |
+| **S3** | Exclude co-location (provider, ASN, /16) | All gateways |
+| **S4** | Exclude family and co-location | All gateways |
+| **S5** | Exclude family, co-location and both-anonymous | All gateways |
+| **S6** | The S5 rules | Performance 0.95 or higher |
+
+Compare S1 to S6 with S0, and compare S6 with S1.
+
+Notes on the rules:
+
+- **Low performance** is a cut for each **gateway**, not a rule for each pair. A client uses the two gateways in sequence, so one slow gateway limits the pair.
+- **Same family** uses the declared node families. A measurement that approximates families by squad or domain takes the connected components of a graph that links gateways which share a squad or a domain. A gateway in no family is never excluded by this rule.
+- **Both anonymous** requires at least one end to be a verified operator. Operator verification is not deployed, so a measurement must state which operators it treats as verified.

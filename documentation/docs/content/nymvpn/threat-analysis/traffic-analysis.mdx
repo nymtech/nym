@@ -1,0 +1,22 @@
+---
+title: "Traffic-Analysis Attacks"
+description: "The traffic-analysis attacks a privacy adversary uses against NymVPN: end-to-end correlation and traffic confirmation, which link the two ends of a route, and website and protocol fingerprinting, which infer activity from one vantage. What each needs, how certain it is, and where mixnet mode raises the cost."
+schemaType: "TechArticle"
+section: "NymVPN"
+lastUpdated: "2026-12-11"
+---
+import Intro from '@snippets/nym/nymvpn/threat-model/traffic-analysis/intro.mdx'
+import EndToEndCorrelationPassive from '@snippets/nym/nymvpn/threat-model/traffic-analysis/end-to-end-correlation-passive.mdx'
+import TrafficConfirmationActiveLowCost from '@snippets/nym/nymvpn/threat-model/traffic-analysis/traffic-confirmation-active-low-cost.mdx'
+import WebsiteFingerprintingSingleVantage from '@snippets/nym/nymvpn/threat-model/traffic-analysis/website-fingerprinting-single-vantage.mdx'
+import ProtocolFingerprintingSingleVantage from '@snippets/nym/nymvpn/threat-model/traffic-analysis/protocol-fingerprinting-single-vantage.mdx'
+import WhereNymvpnStands from '@snippets/nym/nymvpn/threat-model/traffic-analysis/where-nymvpn-stands.mdx'
+
+# Traffic-Analysis Attacks
+
+<Intro />
+<EndToEndCorrelationPassive />
+<TrafficConfirmationActiveLowCost />
+<WebsiteFingerprintingSingleVantage />
+<ProtocolFingerprintingSingleVantage />
+<WhereNymvpnStands />

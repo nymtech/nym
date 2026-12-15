@@ -4,4 +4,4 @@ The mixnet's timing protection against network observers comes from mixing delay
 
 - `disableCoverTraffic` and `disablePoissonTraffic` on [`mix-tunnel`](snippet:nym/developers/mix-tunnel/guides/configuration) and the feature packages built on it.
 
-The native `smolmix` crate does not expose them. Configure the mixnet client yourself and pass it to `Tunnel::from_stream`. Turning either off changes nothing about what the *exit* sees. It weakens you against a [network observer](/network/threat-model/actors#actor-L3G), the only actor the mixing protects you from.
+The native `smolmix` crate does not expose them. Configure the mixnet client yourself and pass it to `Tunnel::from_stream`. Turning either off changes nothing about what the *exit* sees. It weakens you against a [network observer](/threat-model/actors#actor-L3G), the only actor the mixing protects you from.

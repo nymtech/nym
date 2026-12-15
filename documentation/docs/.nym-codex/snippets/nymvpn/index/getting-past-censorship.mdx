@@ -1,0 +1,5 @@
+## Getting past censorship [#getting-past-censorship]
+
+Some governments and networks try to block VPNs. They filter VPN protocols, poison DNS, or slow down traffic that looks like a VPN. In dVPN mode, NymVPN has two defences for the tunnel and one for the app's API requests. AmneziaWG adds junk packets before the WireGuard handshake, bridges carry the tunnel over QUIC, TLS or SSH, and Stealth API Connect protects the app's first API requests. [Censorship Resistance](/network/dvpn-mode/censorship-resistance) describes each one.
+
+After the tunnel is up, DNS requests go through it, so a censor on the local network cannot filter or poison them.

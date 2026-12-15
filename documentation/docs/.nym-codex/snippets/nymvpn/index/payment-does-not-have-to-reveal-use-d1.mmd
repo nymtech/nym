@@ -1,0 +1,18 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+    subgraph Byon["Bring your own NYM tokens (BYON)"]
+        P1["Buy NYM tokens (CEX or DEX),\nor bring your own"]
+        P2["NYM tokens in your Nyx chain account"]
+        P3["Deposit to the eCash contract, and\nrequest blinded shares from the signers"]
+        P1 --> P2 --> P3
+    end
+    Merge["You unblind and aggregate the shares\ninto your zk-nym ticketbook (offline)"]
+    Tickets["Generate zk-nym tickets"]
+    Spend["Spend a ticket with a gateway\nto reach the network"]
+    Reward["The gateway verifies it;\nNYM reward released to the nym-pool"]
+    P3 --> Merge
+    Merge --> Tickets --> Spend --> Reward

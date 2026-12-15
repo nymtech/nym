@@ -1,0 +1,22 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+  client["Client"]
+  entry_a["GW A · family X"]
+  entry_b["GW B · family X"]
+  exit_e["GW E"]
+  exit_c["GW C · family Z"]
+  dest["Destination"]
+  client -->|"Allowed pair"| entry_a
+  entry_a --> exit_e
+  exit_e --> dest
+  entry_b ---|"Forbidden pair"| exit_c
+  classDef familyX fill:#fbe7b5,stroke:#a86b00
+  class entry_a,entry_b familyX
+  classDef familyZ fill:#fbd5b5,stroke:#b34700
+  class exit_c familyZ
+  classDef watched stroke:#b00020,stroke-width:3px,stroke-dasharray:4 3
+  class entry_b,exit_c watched

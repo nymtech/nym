@@ -1,0 +1,19 @@
+## Centralised infrastructure [#centralised-infrastructure]
+
+Nym Technologies SA runs some infrastructure to bootstrap the network: node monitoring, the rewarder (which also runs epoch transitions) and the static discovery data. The [Nym roadmap](https://nym.com/blog/nym-roadmap-2026) and the [decentralised network monitor](https://nym.com/blog/decentralized-network-monitor) posts describe the plan to move monitoring and rewarding off this infrastructure. In this design, Nyx contracts hold the directory, geolocation and performance data. Each Nym API signs snapshots of those contracts, and a client checks a snapshot against a quorum of signers.
+
+The specifications for these components are in the nym repository:
+
+| Function | Specifications |
+| --- | --- |
+| Node directory | [directory-contract](https://github.com/nymtech/nym/tree/develop/openspec/specs/directory-contract), [directory-attestation-provider](https://github.com/nymtech/nym/tree/develop/openspec/specs/directory-attestation-provider) |
+| Geolocation | [node-geolocation-contract](https://github.com/nymtech/nym/tree/develop/openspec/specs/node-geolocation-contract), [geolocation-attestation-provider](https://github.com/nymtech/nym/tree/develop/openspec/specs/geolocation-attestation-provider) |
+| Performance monitoring | [performance-contract](https://github.com/nymtech/nym/tree/develop/openspec/specs/performance-contract), [performance-attestation-provider](https://github.com/nymtech/nym/tree/develop/openspec/specs/performance-attestation-provider), [network-monitors-contract](https://github.com/nymtech/nym/tree/develop/openspec/specs/network-monitors-contract) |
+
+Track the work in these issues:
+
+| Function | Issues |
+| --- | --- |
+| Node directory | [#7239](https://github.com/nymtech/nym/issues/7239), [#7286](https://github.com/nymtech/nym/issues/7286) |
+| Performance monitoring | [#7230](https://github.com/nymtech/nym/issues/7230) |
+| Rewarding | [#7264](https://github.com/nymtech/nym/issues/7264), [#7272](https://github.com/nymtech/nym/issues/7272), [#7284](https://github.com/nymtech/nym/issues/7284) |

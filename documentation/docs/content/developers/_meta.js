@@ -40,7 +40,10 @@ export default {
     "type": "separator",
     "title": "Extras"
   },
-  "nymvpncli": "Nym VPN CLI",
+  "nymvpncli": {
+    "title": "NymVPN CLI",
+    "href": "/nymvpn/cli"
+  },
   "chain": "Interacting with Nyx Blockchain",
   "tools": "Tools",
   "clients": "Standalone Clients",

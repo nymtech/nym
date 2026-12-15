@@ -1,0 +1,13 @@
+### What a censor can do, and the client's response [#what-a-censor-can-do-and-the-clients-response]
+
+The table gives each censor technique, what it attacks, and the response of the NymVPN client.
+
+| Censor technique | What it attacks | Client response | Status |
+|---|---|---|---|
+| Handshake fingerprinting (DPI on the WireGuard entry hop) | The recognisable WireGuard handshake | AmneziaWG junk packets before the handshake (4 packets, 40 to 70 bytes) on the entry hop | dVPN mode only; active on each attempt without a bridge, including the default (bridges off) |
+| Protocol identification of the tunnel transport | The transport that carries the tunnel | Bridge transports that wrap the tunnel to look like other traffic: QUIC, TLS, or SSH | dVPN mode only; opt-in (bridges On or Auto), gateway-advertised |
+| IP-range blocking of known gateways | The published gateway addresses | None in the client | Gap |
+| Active probing of a suspected server | The server's reply to an unsolicited probe | None in the client | Gap |
+| Statistical fingerprinting (packet timing and size) | The shape of the traffic | None specific to censorship. Mixnet mode reshapes traffic, but for unlinkability, not to defeat a blocker | Gap |
+| Blocking the API | The app's first requests for the gateway list and network state | [Stealth API Connect](/network/dvpn-mode/censorship-resistance#stealth-api-connect) sends the requests through a shared CDN | Partial: covers the API requests, not the gateway addresses |
+| DNS filtering or DNS interception at the resolver | Name resolution during bootstrap and use | After connection, DNS runs inside the tunnel; name lookups before the tunnel is up stay exposed | Partial |

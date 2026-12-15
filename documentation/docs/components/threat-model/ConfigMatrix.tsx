@@ -58,7 +58,7 @@ export function ConfigMatrix({ scenarios = GENERIC_SCENARIOS }: { scenarios?: Sc
             {scenarios.map((s) => (
               <tr key={s.id} className={s.recommended ? "recommended" : ""}>
                 <td className="name">
-                  <Link href={`/network/threat-model/configurations/${s.id}`}>
+                  <Link href={`/threat-model/configurations/${s.id}`}>
                     {s.recommended ? "★ " : ""}
                     {s.shortTitle}
                   </Link>

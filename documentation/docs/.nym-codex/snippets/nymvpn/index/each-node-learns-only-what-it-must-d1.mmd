@@ -1,0 +1,13 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+    Client["Client generates\na WireGuard key"]
+    GW["Gateway\n(gets this key)"]
+    Net["Nym network"]
+    Other["Other gateways\n(never get this key)"]
+    Client -->|"sends the key to this gateway only"| GW
+    GW -->|"connect"| Net
+    Client -. no key .-> Other

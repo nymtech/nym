@@ -1,0 +1,12 @@
+### Each node learns only what it must [#each-node-learns-only-what-it-must]
+
+You deal with each network node yourself. The app gives your keys to each node one at a time. No centralised service holds your keys or hands them out for you. So no single service knows the full set of nodes that you use.
+
+Your key goes only to the gateway you use:
+
+
+<Snippet id="nym/nymvpn/index/each-node-learns-only-what-it-must-d1" />
+
+You show your right to use the network to each gateway only when you need it. This right is a [zk-nym](/network/cryptography/zk-nym). You show it to a gateway when you use that gateway, and not before. If you do not use a gateway, that gateway does not know about you. Each zk-nym is unique and random. A gateway cannot link one zk-nym to another, even when both come from the same ticketbook (an ecash wallet). So the gateways you use cannot join your visits together.
+
+Operators declare the [family](/operators/nodes/nym-node/families) of each node. You can use an entry node from one family and an exit node from another family. Then no operator that declares both nodes runs both ends of your path, and no single operator can link your activity, such as what you do, when you do it, and how you use the network. An operator can hide a link between its nodes by not declaring it: see [sock puppets](/nymvpn/threat-analysis/limitations#sock-puppets).

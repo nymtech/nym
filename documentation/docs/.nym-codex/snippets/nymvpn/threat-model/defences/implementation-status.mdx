@@ -1,0 +1,12 @@
+### Implementation status [#implementation-status]
+
+| Rule | Status |
+|---|---|
+| 1. Different family | **Enforced by default** (declared families only) |
+| 2. Not co-located (ASN, subnet) | **Enforced by default** |
+| 3. Not both anonymous | **Planned** (needs operator verification) |
+
+When the client selects the exit gateway, it excludes every candidate that shares the entry's family, ASN, or subnet (`gateways_are_independent` in the gateway provider). The family, ASN and subnet checks are **on by default**. When no pair meets them, the client does not connect until the user accepts a pair that is not independent. The enforcement has two limits:
+
+- It acts on **declared** family data. A gateway with no family is treated as independent of every other gateway. Two gateways run by one operator who does not declare the link are treated as independent and are not excluded. This is the [sock puppet](/nymvpn/threat-analysis/limitations#sock-puppets) limitation. Co-location (rule 2) checks ASN and subnet; a shared hosting provider is caught only where it maps to a shared ASN.
+- **Rule 3 (not both anonymous) is not enforced.** It depends on operator identity levels, and [operator verification is not deployed](/nymvpn/threat-analysis/definitions#operator-identity-levels).

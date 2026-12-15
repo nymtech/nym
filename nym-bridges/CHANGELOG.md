@@ -10,11 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** `nym-bridges-types` is merged into `nym-bridges` and is no longer published. Use `nym_bridges::types` instead; the `serde`, `utoipa` and `typescript-bindings` features move to `nym-bridges` unchanged
+- **Breaking:** `nym-bridges-types` is merged into `nym-bridges` and is no longer published. Use `nym_bridges::types` instead; the `serde` and `utoipa` features move to `nym-bridges` unchanged
 
 ### Removed
 
 - uniffi bindings: the `uniffi-bindings` feature and the `cdylib` crate type
+- TypeScript bindings: the `typescript-bindings` feature and the `ts-rs` dependency
 
 ## [0.4.0] - 2026-11-23
 

@@ -24,7 +24,6 @@ workspace = true
 
 [features]
 default = ["serde"]
-typescript-bindings = ["dep:ts-rs", "serde"]
 serde = []
 utoipa = ["dep:utoipa"]
 
@@ -73,7 +72,6 @@ tokio-rustls = { workspace = true, default-features = false, features = [
 tokio-util = { workspace = true, features = ["full"] }
 toml.workspace = true
 tracing.workspace = true
-ts-rs = { workspace = true, optional = true }
 uuid.workspace = true
 utoipa = { workspace = true, features = ["axum_extras", "time"], optional = true }
 x509-parser = { workspace = true, features = ["verify-aws"] }

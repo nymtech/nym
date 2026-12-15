@@ -4,18 +4,10 @@
 //! Bridge configuration types shared with other crates, such as the VPN client and node-status-api.
 //!
 //! - Serde support is behind the `serde` feature flag (on by default).
-//! - TypeScript bindings use [ts-rs](https://docs.rs/ts-rs) behind the `typescript-bindings` feature.
-//!   Serialization uses `snake_case`. Generate them with:
-//!   ```sh
-//!   cargo test -p nym-bridges -F typescript-bindings
-//!   ```
 //! - OpenAPI schemas use [utoipa](https://docs.rs/utoipa) behind the `utoipa` feature.
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-
-#[cfg(feature = "typescript-bindings")]
-use ts_rs::TS;
 
 use std::net::SocketAddr as BridgeSocketAddr;
 
@@ -35,12 +27,6 @@ pub trait TransportAssociation {
 #[derive(Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[cfg_attr(
-    feature = "typescript-bindings",
-    derive(TS),
-    ts(export),
-    ts(export_to = "bindings.ts")
-)]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub struct PersistedClientConfig {
     pub version: String,
@@ -111,12 +97,6 @@ impl PersistedClientConfig {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "transport_type", content = "args"))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[cfg_attr(
-    feature = "typescript-bindings",
-    derive(TS),
-    ts(export),
-    ts(export_to = "bindings.ts")
-)]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum ClientConfig {
     QuicPlain(quic::ClientOptions),
@@ -179,20 +159,11 @@ pub mod quic {
     use serde::{Deserialize, Serialize};
     use std::net::SocketAddr as BridgeSocketAddr;
 
-    #[cfg(feature = "typescript-bindings")]
-    use ts_rs::TS;
-
     pub const TRANSPORT_NAME: &str = "quic_plain";
 
     #[derive(Debug, PartialEq, Clone)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
     #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-    #[cfg_attr(
-        feature = "typescript-bindings",
-        derive(TS),
-        ts(export),
-        ts(export_to = "bindings.ts")
-    )]
     #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
     pub struct QuicPlainClientOptions {
         /// Address describing the remote transport server. This is a vec to support multiple addresses
@@ -231,20 +202,11 @@ pub mod tls {
     use serde::{Deserialize, Serialize};
     use std::net::SocketAddr as BridgeSocketAddr;
 
-    #[cfg(feature = "typescript-bindings")]
-    use ts_rs::TS;
-
     pub const TRANSPORT_NAME: &str = "tls_plain";
 
     #[derive(Debug, PartialEq, Clone)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
     #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-    #[cfg_attr(
-        feature = "typescript-bindings",
-        derive(TS),
-        ts(export),
-        ts(export_to = "bindings.ts")
-    )]
     #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
     pub struct TlsPlainClientOptions {
         /// Address describing the remote transport server. This is a vec to support multiple addresses
@@ -283,20 +245,11 @@ pub mod ssh {
     use serde::{Deserialize, Serialize};
     use std::net::SocketAddr;
 
-    #[cfg(feature = "typescript-bindings")]
-    use ts_rs::TS;
-
     pub const TRANSPORT_NAME: &str = "ssh_plain";
 
     #[derive(Debug, PartialEq, Clone)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
     #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-    #[cfg_attr(
-        feature = "typescript-bindings",
-        derive(TS),
-        ts(export),
-        ts(export_to = "bindings.ts")
-    )]
     #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
     pub struct SshPlainClientOptions {
         /// Address describing the remote transport server. This is a vec to support multiple addresses
@@ -348,10 +301,8 @@ mod test {
 
     const RAW_V0_CLIENT_CONFIG: &str = r#"{"version":"0","transports":[{"transport_type":"quic_plain","args":{"addresses":["139.162.33.226:4443","[2400:8901::2000:faff:fea6:87f2]:4443"],"host":"netdna.bootstrapcdn.com","id_pubkey":"9JC91ZiszhIn3n4FG+MDYE/lYwhGdpHGWQTKUqGl+sE="}}]}"#;
 
-    /// The initial version of the bridge descriptors that are provided by the gateways use a snake case
-    /// for the enum differentiator. This test validates that under normal circumstances that the descriptor
-    /// is parsed as  expected. The only situation under which the enum differentiator has a different format
-    /// is when using the `typescript-bindings` feature.
+    /// The initial version of the bridge descriptors provided by the gateways uses snake case for the
+    /// enum differentiator. This test validates that the descriptor is parsed as expected.
     #[test]
     fn ensure_bridge_v0_parsing_compatibility() -> Result<(), Box<dyn std::error::Error>> {
         // Parse the JSON to verify structure

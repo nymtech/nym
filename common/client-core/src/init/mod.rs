@@ -16,7 +16,7 @@ use crate::init::helpers::{
 };
 use crate::init::types::{
     GatewaySelectionSpecification, GatewaySetup, InitialisationResult, ListenerOptions,
-    SelectedGateway, gateway_listeners, key_refresh_published_data,
+    SelectedGateway, connect_listeners, gateway_listeners, key_refresh_published_data,
 };
 use nym_client_core_gateways_storage::{GatewayDetails, GatewayRegistration};
 use nym_client_core_gateways_storage::{GatewayPublishedData, GatewaysDetailsStore, GenerationId};
@@ -234,6 +234,8 @@ where
     })
 }
 
+/// Stores the listeners of the gateway's current topology entry under the current settings. A
+/// stored list without a `ws://` entry keeps TLS required, as at start and at key refresh.
 pub async fn refresh_gateway_published_data<D>(
     details_store: &D,
     registration: GatewayRegistration,
@@ -247,7 +249,17 @@ where
     tracing::trace!("Updating gateway details : {gateway_id}");
 
     let gateway = get_specified_gateway(&gateway_id, &available_gateways)?;
-    let new_published_data = GatewayPublishedData::new(gateway_listeners(&gateway, options)?);
+    let new_listeners = match &registration.details {
+        GatewayDetails::Remote(details) => {
+            connect_listeners(&details.published_data.listeners, &gateway, options).ok_or_else(
+                || ClientCoreError::NoUsableListener {
+                    gateway_id: gateway_id.clone(),
+                },
+            )?
+        }
+        _ => gateway_listeners(&gateway, options)?,
+    };
+    let new_published_data = GatewayPublishedData::new(new_listeners);
 
     // update gateway details
     update_stored_published_data_gateway(

@@ -936,6 +936,40 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_published_data_refresh_keeps_a_tls_only_registration_tls_only() {
+        use nym_client_core_gateways_storage::{GatewaysDetailsStore, InMemGatewaysDetails};
+
+        let store = InMemGatewaysDetails::default();
+        let registration: GatewayRegistration = GatewayDetails::Remote(RemoteGatewayDetails {
+            gateway_id: gateway_id(1),
+            shared_key: Arc::new(SharedSymmetricKey::try_from_bytes(&[1; 32]).unwrap()),
+            published_data: GatewayPublishedData::new(listeners(&["wss://1.2.3.4:9001"])),
+            generation_id: None,
+        })
+        .into();
+        store.store_gateway_details(&registration).await.unwrap();
+
+        crate::init::refresh_gateway_published_data(
+            &store,
+            registration,
+            vec![gateway_node(Some(9001))],
+            ListenerOptions::default(),
+        )
+        .await
+        .unwrap();
+
+        let GatewayDetails::Remote(stored) = store
+            .load_gateway_details(&gateway_id(1).to_base58_string())
+            .await
+            .unwrap()
+            .details
+        else {
+            panic!("the registration is not remote");
+        };
+        assert!(!stored.published_data.listeners.has_plain_ws());
+    }
+
     fn remote_registration(
         gateway_id: ed25519::PublicKey,
         generation_id: Option<GenerationId>,

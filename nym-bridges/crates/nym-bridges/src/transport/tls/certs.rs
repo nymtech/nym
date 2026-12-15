@@ -356,9 +356,7 @@ impl ServerConfigSource {
         other_names.retain(|name| name != &current_disguise);
         other_names.push(pubkey_as_sn);
 
-        let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+        let crypto_provider = crate::transport::tls::crypto_provider();
 
         // Build the default (current disguise host) first so it never depends on a lookup.
         let (default_cert, default_key_der) =
@@ -447,9 +445,7 @@ mod test {
         debug!("HERE 00");
 
         // ensure that the crypto provider is initialized
-        let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-            .unwrap_or(&Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-            .clone();
+        let crypto_provider = crate::transport::tls::crypto_provider();
 
         let verifier = IdentityBasedVerifier::builder(&verif_key)
             .with_crypto_provider(crypto_provider.clone())
@@ -534,9 +530,7 @@ mod test {
             get_cert_signed_by_ed25519(encoded_pubkey.clone(), &signing_key).unwrap();
 
         // ensure that the crypto provider is initialized
-        let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-            .unwrap_or(&Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-            .clone();
+        let crypto_provider = crate::transport::tls::crypto_provider();
 
         let verifier = IdentityBasedVerifier::builder(&verif_key)
             .with_crypto_provider(crypto_provider.clone())
@@ -684,9 +678,7 @@ mod test {
         let id_pubkey_base64 = BASE64_STANDARD.encode(verif_key.to_bytes());
         let current_disguise = disguise_host(&id_pubkey_base64);
 
-        let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+        let crypto_provider = crate::transport::tls::crypto_provider();
 
         for sni in [
             crate::disguise::LEGACY_SHARED_HOST.to_string(),
@@ -721,9 +713,7 @@ mod test {
         let id_pubkey_base64 = BASE64_STANDARD.encode(verif_key.to_bytes());
         let current_disguise = disguise_host(&id_pubkey_base64);
 
-        let crypto_provider = rustls::crypto::CryptoProvider::get_default()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+        let crypto_provider = crate::transport::tls::crypto_provider();
 
         let server_config = ServerConfigSource::from_identity(signing_key.to_bytes())
             .into_server_config()

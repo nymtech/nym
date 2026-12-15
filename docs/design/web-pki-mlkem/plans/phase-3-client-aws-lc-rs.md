@@ -217,8 +217,8 @@ Then add the gateways. Clients connect to the announced WSS port, and a gateway 
 
 - [ ] **Step 3: Run it**
 
-Run: `scripts/check-tls-groups.sh $(cat hosts.txt)`, then `scripts/check-tls-groups.sh $(cat node-https.txt)`, then the script again on `<host>:443` for each host that failed on 8443.
-Expected: no `FAIL` line in the first run, and each node passes on 8443 or on 443. For each `FAIL`: if Nym runs the host, fix its TLS configuration before release; if a third party runs it, stop and report the host. The design has no fallback group for such a host.
+Run: `scripts/check-tls-groups.sh $(cat hosts.txt)`, then `scripts/check-tls-groups.sh $(cat node-https.txt)`, then the script again on `<host>:443` only for each host whose 8443 connection was refused or did not answer. A host that answered on 8443 and failed the group check fails: port 443 can be the bridge on a node that has moved.
+Expected: no `FAIL` line in the first run, and each node passes on 8443, or does not answer on 8443 and passes on 443. For each `FAIL`: if Nym runs the host, fix its TLS configuration before release; if a third party runs it, stop and report the host. The design has no fallback group for such a host.
 
 - [ ] **Step 4: Commit**
 

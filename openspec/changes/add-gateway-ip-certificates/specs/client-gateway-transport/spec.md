@@ -62,7 +62,7 @@ When connecting, the client SHALL try the entries of the list in order and SHALL
 
 ### Requirement: The stored list keeps the two fields, and the connect list comes from the topology
 
-The native gateway store, the wasm store and the init output SHALL keep the first entry of the list in `gateway_listener` and all other entries in `fallback_listener`, separated by single spaces, with no new column and no migration. A row with one URL in `fallback_listener` MUST read as a list of two. A stored list without a `ws://` entry MUST mean that the client registered with TLS required. When the client starts, it SHALL build the connect list from the gateway's current topology entry with the current `address family`, `force_tls` and `no_hostname` settings, and MUST NOT add `ws://` entries when the stored list has none. Key refresh SHALL build the list in the same way from the gateway's current entry in the gateway list from nym-api. When that list cannot be fetched or does not have the gateway, key refresh SHALL log a warning and dial the stored list as stored, without its `ws://` entries when TLS is required.
+The native gateway store, the wasm store and the init output SHALL keep the first entry of the list in `gateway_listener` and all other entries in `fallback_listener`, separated by single spaces, with no new column and no migration. A row with one URL in `fallback_listener` MUST read as a list of two. A stored list without a `ws://` entry MUST mean that the client registered with TLS required. A row written before #6249 by a client without `force_tls` can hold one `wss://` entry and no `ws://` entry; it reads as TLS required. That client had no `ws://` fallback before this change either, so its connections do not change. When the client starts, it SHALL build the connect list from the gateway's current topology entry with the current `address family`, `force_tls` and `no_hostname` settings, and MUST NOT add `ws://` entries when the stored list has none. Key refresh SHALL build the list in the same way from the gateway's current entry in the gateway list from nym-api. When that list cannot be fetched or does not have the gateway, key refresh SHALL log a warning and dial the stored list as stored, without its `ws://` entries when TLS is required and without its hostname entries when `no_hostname` is set.
 
 #### Scenario: A row from before this change
 - **WHEN** a client reads a stored gateway written before this change
@@ -79,6 +79,10 @@ The native gateway store, the wasm store and the init output SHALL keep the firs
 #### Scenario: Key refresh when nym-api cannot be reached
 - **WHEN** a client with a stored TLS-required list `wss://1.2.3.4:9001` refreshes its keys and the gateway list cannot be fetched
 - **THEN** it logs a warning and dials `wss://1.2.3.4:9001` from the stored list
+
+#### Scenario: The key refresh fallback makes no DNS query under no_hostname
+- **WHEN** a client with `no_hostname` set refreshes its keys with a stored list `wss://1.2.3.4:9001`, `wss://gateway.example:9001`, and the gateway list cannot be fetched
+- **THEN** it dials only `wss://1.2.3.4:9001`, and makes no DNS query
 
 ### Requirement: A client validates the certificate on a wss connection to an IP address
 

@@ -77,12 +77,16 @@ From the phase 5 release, which ships only after 80% or more of entry gateways p
 - **THEN** the stored list after the rewrite is `wss://1.2.3.4:9001` only, and the client opens no TCP connection to port 9000
 
 #### Scenario: Plain ws comes back for a refreshed registration
-- **WHEN** the same client later sets `allow_plain_ws` to true and cannot connect to `wss://1.2.3.4:9001`
+- **WHEN** a client whose stored list is `wss://1.2.3.4:9001`, `ws://1.2.3.4:9000` after the scenario "Key refresh of a stored ws registration moves to wss" later sets `allow_plain_ws` to true and cannot connect to `wss://1.2.3.4:9001`
 - **THEN** it tries `ws://1.2.3.4:9000` from the stored list
 
 #### Scenario: Key refresh does not dial ws
 - **WHEN** a client with `allow_plain_ws` false refreshes its keys with a stored list `wss://1.2.3.4:9001`, `ws://1.2.3.4:9000`
 - **THEN** it dials only `wss://1.2.3.4:9001`
+
+#### Scenario: A registration with plain ws off keeps its ws entries in storage
+- **WHEN** a client with `force_tls` false and `allow_plain_ws` false registers with a gateway that announces WSS port 9001 and plain websocket port 9000
+- **THEN** it dials only `wss://1.2.3.4:9001`, and stores `wss://1.2.3.4:9001` and `ws://1.2.3.4:9000`
 
 #### Scenario: A test network turns ws back on
 - **WHEN** a client sets `allow_plain_ws` to true on a network whose gateways announce only `ws://`

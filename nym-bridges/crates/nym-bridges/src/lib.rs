@@ -16,7 +16,7 @@
 //!
 //! # Shared Types Crate
 //!
-//! This crate re-exports [`nym-bridges-types`](https://docs.rs/nym-bridges-types) as [`types`].
+//! Bridge configuration types live in [`types`].
 //!
 //! These shared types can be consumed directly when integrating across crates or language bindings.
 //!
@@ -106,7 +106,8 @@ pub mod session;
 pub mod transport;
 // mod stats;
 
-pub use nym_bridges_types as types;
+/// Bridge configuration types shared with other crates.
+pub mod types;
 
 #[allow(unused)]
 #[cfg(test)]

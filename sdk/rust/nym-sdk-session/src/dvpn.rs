@@ -9,7 +9,7 @@
 //! it by gateway identity so selection can enrich a gateway's name/country and
 //! require a bridge-capable entry.
 //!
-//! Bridge parameters are exposed as `nym_bridges_types::ClientConfig` — the
+//! Bridge parameters are exposed as `nym_bridges::types::ClientConfig` — the
 //! same shared type `nym_bridges`'s `BridgeConn` dials and nym-node-status-api
 //! serves — rather than a locally duplicated struct, so this crate doesn't own
 //! any bridge-transport-specific fields and picks up new transport kinds
@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use nym_bridges_types::{ClientConfig, PersistedClientConfig};
+use nym_bridges::types::{ClientConfig, PersistedClientConfig};
 use serde::Deserialize;
 
 /// Per-gateway directory metadata indexed by base58 identity.
@@ -88,7 +88,7 @@ impl DvpnDirectory {
     }
 }
 
-/// The first transport `nym_bridges_types::ClientConfig::is_usable` accepts,
+/// The first transport `nym_bridges::types::ClientConfig::is_usable` accepts,
 /// regardless of transport kind — a malformed earlier entry (no routable
 /// address, or no identity pin) must not shadow a valid later one, and this
 /// crate doesn't need to know which transport kinds exist to pick one:
@@ -98,7 +98,7 @@ fn first_usable_transport(cfg: PersistedClientConfig) -> Option<ClientConfig> {
 }
 
 // --- Wire types (only the fields we consume; `bridges` is the shared
-// `nym_bridges_types::PersistedClientConfig` shape, parsed leniently so one
+// `nym_bridges::types::PersistedClientConfig` shape, parsed leniently so one
 // gateway's malformed bridge info can't fail the whole directory fetch). ---
 
 #[derive(Deserialize)]
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn unrecognised_transport_type_makes_the_whole_config_unparseable() {
-        // `nym_bridges_types::ClientConfig` is a closed enum (`quic_plain` | `tls_plain`): unlike
+        // `nym_bridges::types::ClientConfig` is a closed enum (`quic_plain` | `tls_plain`): unlike
         // an ad hoc parser, an entirely unknown transport type fails deserialization of the
         // *whole* config, not just that one entry. `fetch` treats that failure the same as "no
         // bridge info" for the gateway — accepted trade-off for sharing the canonical wire type

@@ -74,7 +74,7 @@ utoipa-swagger-ui = { workspace = true, features = ["axum"] }
 utoipauto = { workspace = true }
 zeroize = { workspace = true }
 
-nym-bridges-types  = { workspace = true, features=["serde", "utoipa"]}
+nym-bridges = { workspace = true, features = ["serde", "utoipa"] }
 
 [build-dependencies]
 anyhow = { workspace = true }

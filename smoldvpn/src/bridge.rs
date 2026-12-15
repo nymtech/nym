@@ -51,7 +51,7 @@ static INSTALL_PROVIDER: Once = Once::new();
 /// Bridge connection parameters, sourced from the gateway directory / VPN API.
 ///
 /// This *is* `nym_bridges`'s own [`ClientConfig`] (in turn
-/// `nym_bridges_types::ClientConfig`, the shape shared with
+/// `nym_bridges::types::ClientConfig`, the shape shared with
 /// nym-node-status-api and nym-sdk-session) rather than a locally duplicated
 /// struct — one variant per transport kind (`QuicPlain`/`TlsPlain`), each
 /// carrying candidate addresses, an optional SNI host override, and the pinned

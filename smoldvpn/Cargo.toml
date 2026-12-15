@@ -71,7 +71,7 @@ rustls-pki-types = "1"
 # transport-agnostic connect+framing) is delegated to the canonical
 # `nym-bridges` implementation instead of being reimplemented here — see
 # `bridge.rs`. Path dependency while `BridgeConn::into_parts` and the
-# `nym-bridges-types` usability helpers this crate needs are still
+# `nym_bridges::types` usability helpers this crate needs are still
 # unreleased; switch back to a version/git dependency once they land upstream.
 nym-bridges = { workspace=true }
 

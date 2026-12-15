@@ -1,21 +1,8 @@
 # Release process
 
-This workspace publishes two crates to crates.io — `nym-bridges-types` and `nym-bridges`
-(`bridge-cfg`, `bridge-tools`, and `nym-bridge` are all `publish = false`). All five crates
-share a single version via `workspace.package.version` in the root [`Cargo.toml`](./Cargo.toml).
-
-`nym-bridges` depends on `nym-bridges-types` as a **path dependency with an explicit version
-requirement** (see `crates/nym-bridges/Cargo.toml`). `cargo publish` resolves that requirement
-against crates.io, not the local path, so `nym-bridges-types` must already be live on crates.io
-at the new version before `nym-bridges` can be published against it. Publishing out of order
-fails immediately with something like:
-
-```
-error: failed to prepare local package for uploading
-Caused by:
-  failed to select a version for the requirement `nym-bridges-types = "^X.Y.Z"`
-  candidate versions found which didn't match: ...
-```
+This workspace publishes one crate to crates.io, `nym-bridges` (`bridge-cfg`, `bridge-tools`,
+and `nym-bridge` are all `publish = false`). All four crates share a single
+version via `workspace.package.version` in the root [`Cargo.toml`](./Cargo.toml).
 
 ## Steps
 
@@ -25,9 +12,8 @@ Caused by:
    release that aren't reflected there yet — a quick check is
    `git log <last-tag>..HEAD --oneline`.
 
-2. **Bump the version.** Update `workspace.package.version` in the root `Cargo.toml`, and update
-   the matching version requirement on the `nym-bridges-types` dependency in
-   `crates/nym-bridges/Cargo.toml` to the same value. Run a build to regenerate `Cargo.lock`:
+2. **Bump the version.** Update `workspace.package.version` in the root `Cargo.toml`. Run a
+   build to regenerate `Cargo.lock`:
 
    ```sh
    cargo build --workspace --all-targets --all-features
@@ -42,32 +28,24 @@ Caused by:
    cargo test --doc --workspace --all-features
    ```
 
-4. **Dry-run the publish** for both publishable crates, in dependency order:
+4. **Dry-run the publish:**
 
    ```sh
-   cargo publish --dry-run -p nym-bridges-types
    cargo publish --dry-run -p nym-bridges
    ```
-
-   The `nym-bridges` dry run is expected to fail on the version-resolution error above until
-   `nym-bridges-types` is actually live on crates.io (step 6) — that's normal, not a sign
-   something is broken.
 
 5. **Commit and tag.**
 
    ```sh
-   git add Cargo.toml Cargo.lock crates/nym-bridges/Cargo.toml CHANGELOG.md
+   git add Cargo.toml Cargo.lock CHANGELOG.md
    git commit -m "Release vX.Y.Z"
    git tag vX.Y.Z
    git push origin main vX.Y.Z
    ```
 
-6. **Publish `nym-bridges-types` first**, then wait for it to show up in the crates.io index
-   before publishing `nym-bridges` (usually well under a minute, but `cargo publish -p
-   nym-bridges` will fail with the same version-resolution error if you're too fast):
+6. **Publish:**
 
    ```sh
-   cargo publish -p nym-bridges-types
    cargo publish -p nym-bridges
    ```
 

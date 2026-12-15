@@ -26,7 +26,6 @@ gateway. The larger Nym system provides a secure distributed multi-hop VPN and m
 | Crate | crates.io | docs.rs | dependencies |
 | :--- | --- | --- | ---
 | [nym-bridges](./crates/nym-bridges/) |  [![nym-bridges crate](https://img.shields.io/crates/v/nym-bridges.svg)](https://crates.io/crates/nym-bridges) | [![nym-bridges docs](https://docs.rs/nym-bridges/badge.svg)](https://docs.rs/nym-bridges) | [![dependency status](https://deps.rs/crate/nym-bridges/latest/status.svg)](https://deps.rs/crate/nym-bridges/latest) |
-| [nym-bridges-types](./crates/nym-bridges-types/)  | [![nym-bridges-types crate](https://img.shields.io/crates/v/nym-bridges-types.svg)](https://crates.io/crates/nym-bridges-types) | [![nym-bridges-types docs](https://docs.rs/nym-bridges-types/badge.svg)](https://docs.rs/nym-bridges-types)  | [![dependency status](https://deps.rs/crate/nym-bridges-types/latest/status.svg)](https://deps.rs/crate/nym-bridges-types/latest) |
 
 
 <div align="center">

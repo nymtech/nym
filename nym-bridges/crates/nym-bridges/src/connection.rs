@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::*;
 
 use crate::transport::{quic, ssh, tls};
+use crate::types::TransportAssociation;
 use crate::{config::ClientConfig, error::TransportError};
-use nym_bridges_types::TransportAssociation;
 
 /// Default cap on how long establishing the transport connection (the QUIC handshake, the
 /// TCP-connect-plus-TLS-handshake, or the TCP-connect-plus-SSH-handshake-and-auth, depending on

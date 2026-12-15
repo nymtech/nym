@@ -6,7 +6,7 @@ pub(crate) use description::DescriptionScraper;
 pub(crate) use scraper::NodeScraper;
 
 pub(crate) mod models {
-    pub(crate) use nym_bridges_types::PersistedClientConfig as BridgeInformation;
+    pub(crate) use nym_bridges::types::PersistedClientConfig as BridgeInformation;
 
     /// Outcome of fetching `/api/v1/bridges/client-params` after a successful
     /// `/stats` scrape on an entry/exit gateway.

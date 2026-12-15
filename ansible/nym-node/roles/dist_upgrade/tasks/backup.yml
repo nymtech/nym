@@ -1,0 +1,53 @@
+---
+# A copy of the node's keys and configuration stays on the node, in case the upgrade breaks
+# something. The archive holds private keys, so only root can read it. nym-node keeps
+# running, so a database file can change while tar reads it: tar then exits 1, which is
+# accepted. Keys and configuration files do not change during the run.
+
+- name: Name the backup
+  set_fact:
+    dist_upgrade_backup_file: >-
+      {{ dist_upgrade_backup_dir }}/pre-dist-upgrade-{{ ansible_facts.distribution | lower }}-{{ ansible_facts.distribution_version }}-{{ ansible_facts.date_time.date }}.tgz
+
+- name: Find the paths to back up
+  stat:
+    path: "{{ item }}"
+  loop: "{{ dist_upgrade_backup_paths }}"
+  register: dist_upgrade_backup_stat
+
+- name: Write the backup
+  command:
+    argv: >-
+      {{ ['tar', '--warning=no-file-changed', '-czf', dist_upgrade_backup_file, '-C', '/']
+         + (dist_upgrade_backup_stat.results | selectattr('stat.exists') | map(attribute='item')
+            | map('regex_replace', '^/', '') | list) }}
+  register: dist_upgrade_backup
+  changed_when: true
+  failed_when: dist_upgrade_backup.rc > 1
+
+- name: Let only root read the backup
+  file:
+    path: "{{ dist_upgrade_backup_file }}"
+    mode: "0600"
+
+- name: Report the backup
+  debug:
+    msg: "Backup of {{ inventory_hostname }}: {{ dist_upgrade_backup_file }}"
+
+# The backup can be large (node databases), and an upgrade that runs out of space half way
+# leaves a broken system
+- name: Read the free space after the backup
+  shell: df -Pm / | awk 'NR == 2 {print $4}'
+  register: dist_upgrade_free_after_backup
+  changed_when: false
+  check_mode: false
+
+- name: Check the free space after the backup
+  assert:
+    that: dist_upgrade_free_after_backup.stdout | int >= dist_upgrade_min_free_mb | int
+    fail_msg: >-
+      After the backup {{ dist_upgrade_backup_file }}, {{ inventory_hostname }} has
+      {{ dist_upgrade_free_after_backup.stdout }} MiB free on /, and the upgrade needs
+      {{ dist_upgrade_min_free_mb }} MiB. Copy the backup off the node and delete it, or free
+      space, then run again. Nothing was upgraded.
+    quiet: true

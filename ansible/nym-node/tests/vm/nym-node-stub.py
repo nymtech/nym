@@ -21,6 +21,7 @@ LOG_DIR = Path("/var/log/nym-stub")
 OPTIONS_WITH_VALUE = {
     "--mode", "--public-ips", "--hostname", "--announce-wss-port", "--http-bind-address",
     "--mixnet-bind-address", "--location", "--wireguard-enabled", "--landing-page-assets-path",
+    "--wireguard-bind-address",
 }
 
 

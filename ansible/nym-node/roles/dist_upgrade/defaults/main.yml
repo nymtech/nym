@@ -1,0 +1,50 @@
+---
+# Nothing changes on a node unless this is true. Without it the playbook only reports, for
+# each node, the release it runs and the release it would upgrade to.
+# Pass it on the command line: -e dist_upgrade_confirm=true
+dist_upgrade_confirm: false
+
+# Free space needed on / before an upgrade starts, in MiB
+dist_upgrade_min_free_mb: 4096
+
+# A container shares the host's kernel. The upgrade does not replace that kernel, and the
+# new release can need a newer one, so the playbook stops on a container. Set to true only
+# when the host kernel is recent enough for the target release.
+dist_upgrade_allow_container: false
+
+# How long one upgrade step (release upgrade or full upgrade) may take, in seconds
+dist_upgrade_timeout: 7200
+
+# How long the reboot after the upgrade may take, in seconds
+dist_upgrade_reboot_timeout: 1800
+
+# Directory on the node for the backup of the node's configuration and keys
+dist_upgrade_backup_dir: /root
+
+# Backed up before the upgrade, if they exist
+dist_upgrade_backup_paths:
+  - /root/.nym
+  - /etc/nym
+  - /etc/nginx
+  - /etc/letsencrypt
+  - /etc/iptables
+  - /etc/wireguard
+  - /etc/netplan
+  - /etc/apt
+  - /var/lib/nym-node
+  - /var/lib/lego
+
+# Services that must run again after the reboot, if they are enabled on the node.
+# The play stops the rollout when one of them does not start.
+dist_upgrade_services:
+  - nym-node
+  - nginx
+  - nym-bridge
+
+# Environment for every package step: no prompts, keep the node's changed config files,
+# restart services that use updated libraries without asking
+dist_upgrade_env:
+  DEBIAN_FRONTEND: noninteractive
+  NEEDRESTART_MODE: a
+  APT_LISTCHANGES_FRONTEND: none
+  UCF_FORCE_CONFFOLD: "1"

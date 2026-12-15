@@ -1,0 +1,5 @@
+---
+# How long to wait, in seconds, for another apt or dpkg process to release the package
+# locks: unattended-upgrades, apt-daily, or cloud-init on a first boot. The same value goes
+# to /etc/apt/apt.conf.d/90nym-dpkg-lock-timeout, so apt-get in the setup scripts waits too.
+apt_lock_timeout: 1800

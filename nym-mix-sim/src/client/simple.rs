@@ -121,6 +121,11 @@ impl Default for SimpleClientWrappingPipeline {
 }
 
 impl Chunking<()> for SimpleClientWrappingPipeline {
+    /// `chunk_size` less the marker byte `chunked` appends.
+    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
+        chunk_size - 1
+    }
+
     /// Split `input` into chunks of `chunk_size` bytes, padding the last chunk
     /// with zero bytes if necessary.
     ///
@@ -220,6 +225,8 @@ impl TransportUnwrap<SimplePacket> for SimpleClientUnwrapping {
 impl WireUnwrappingPipeline<SimplePacket, ()> for SimpleClientUnwrapping {}
 
 impl ClientUnwrappingPipeline<SimplePacket, ()> for SimpleClientUnwrapping {
+    type Output = Vec<u8>;
+
     fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<Vec<u8>> {
         let mut data = payload.data;
         if let Some(pos) = data.iter().rposition(|&b| b == 1) {

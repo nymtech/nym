@@ -17,7 +17,7 @@ pub const MAX_LP_MESSAGE_SIZE: usize = 64 * 1024;
 
 /// The most bytes of reply SURBs a client holds for the sender tags it replies to, and, separately,
 /// the most bytes of replies waiting for them.
-pub(crate) const REPLY_SURB_BYTE_CAP: usize = 64 * 1024 * 1024;
+pub const REPLY_SURB_BYTE_CAP: usize = 64 * 1024 * 1024;
 
 /// How long an epoch's reply SURBs stay usable once the newer epoch is first seen: the client's
 /// topology refresh plus nym-api's lag. Both ends of a conversation must use the same value.

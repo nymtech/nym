@@ -22,7 +22,11 @@ use nym_lp_data::{
 };
 use nym_sphinx::{
     Delay, SphinxPacketBuilder,
-    chunking::{fragment::Fragment, reconstruction::MessageReconstructor},
+    chunking::{
+        MIN_PADDING_OVERHEAD,
+        fragment::{Fragment, unlinked_fragment_payload_max_len},
+        reconstruction::MessageReconstructor,
+    },
     message::{NymMessage, PaddedMessage},
 };
 use rand::rngs::StdRng;
@@ -157,6 +161,11 @@ pub struct SphinxClientWrappingPipeline {
 }
 
 impl Chunking<SphinxInputOptions> for SphinxClientWrappingPipeline {
+    /// One fragment's payload less the plain message's type byte and the padding marker.
+    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
+        unlinked_fragment_payload_max_len(chunk_size) - 1 - MIN_PADDING_OVERHEAD
+    }
+
     fn chunked(
         &mut self,
         input: PipelinePayload<SphinxInputOptions>,
@@ -202,7 +211,14 @@ impl Obfuscation<SphinxInputOptions> for SphinxClientWrappingPipeline {
 }
 
 impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
-    const OVERHEAD_SIZE: usize = nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE;
+    type OverheadKind = ();
+
+    fn overhead_kind(&self, _: &SphinxInputOptions) -> Self::OverheadKind {}
+
+    fn overhead_size(&self, _: Self::OverheadKind) -> usize {
+        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE
+    }
+
     fn nb_frames(&self) -> usize {
         1
     }
@@ -215,8 +231,13 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
     /// [`crate::helpers::exponential_delay`] around [`crate::helpers::MIX_DELAY_MEAN`].
     fn encrypt(
         &mut self,
-        input: PipelinePayload<SphinxInputOptions>,
-    ) -> PipelinePayload<SphinxInputOptions> {
+        input: Option<PipelinePayload<SphinxInputOptions>>,
+        _: Instant,
+    ) -> Vec<PipelinePayload<SphinxInputOptions>> {
+        let Some(input) = input else {
+            return Vec::new();
+        };
+
         let first_hop = input.options.first_hop.as_sphinx_node_socket();
 
         let route = std::iter::once(first_hop)
@@ -242,7 +263,7 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
             <Self as WireWrappingPipeline<SimMixPacket, SphinxInputOptions>>::packet_size(self)
                 - <Self as Framing<SphinxInputOptions>>::OVERHEAD_SIZE
                 - <Self as Transport<SimMixPacket>>::OVERHEAD_SIZE
-                - <Self as RoutingSecurity<_>>::OVERHEAD_SIZE;
+                - self.overhead_size(());
 
         // Packet builder's size includes the payload overhead so we have to add it
         let packet_builder = SphinxPacketBuilder::new()
@@ -255,12 +276,12 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
             .build_packet(input.data.data, &route, &destination, &delays)
             .unwrap();
 
-        PipelinePayload::new(
+        vec![PipelinePayload::new(
             input.data.timestamp,
             packet.to_bytes(),
             input.options,
             input.dst,
-        )
+        )]
     }
 }
 
@@ -282,6 +303,8 @@ pub struct SphinxClientUnwrapping {
 impl NoOpWireUnwrapper for SphinxClientUnwrapping {}
 
 impl ClientUnwrappingPipeline<Vec<u8>, ()> for SphinxClientUnwrapping {
+    type Output = Vec<u8>;
+
     fn process_unwrapped(&mut self, timed_plaintext: TimedPayload, _: ()) -> Option<Vec<u8>> {
         let plaintext = timed_plaintext.data;
 

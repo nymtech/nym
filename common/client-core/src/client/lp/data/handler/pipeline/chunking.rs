@@ -37,7 +37,7 @@ pub fn chunked<R: Rng>(
 ) -> Vec<PipelinePayload<LpOutboundOptions>> {
     split(rng, input.data.data, chunk_size)
         .into_iter()
-        .map(|chunk| PipelinePayload::new(timestamp, chunk, input.options, input.dst))
+        .map(|chunk| PipelinePayload::new(timestamp, chunk, input.options.clone(), input.dst))
         .collect()
 }
 

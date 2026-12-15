@@ -211,7 +211,7 @@ impl TestNetwork {
     fn alice_frames(&self, message: LpMessage, now: Instant) -> Vec<LpFrame> {
         let mut alice = self.alice_outbound();
         let to_provider = LpOutboundOptions {
-            destination: LpDestination::Recipient(self.provider_address),
+            destination: LpDestination::Recipient(Box::new(self.provider_address)),
         };
         let chunk_size = alice.chunk_size(SphinxPacketKind::Forward);
         // nothing reads where Alice's frames would go: her gateway is played by hand

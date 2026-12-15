@@ -325,7 +325,7 @@ impl TestNetwork {
     /// A message from Alice the whole way to this network's client: what its inbound hands on.
     pub(super) fn deliver(&mut self, message: LpMessage, now: Instant) -> Vec<LpReceivedMessage> {
         let to_client = LpOutboundOptions {
-            destination: LpDestination::Recipient(self.recipient),
+            destination: LpDestination::Recipient(Box::new(self.recipient)),
         };
         let packets = self
             .outbound()

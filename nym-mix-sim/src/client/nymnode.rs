@@ -11,17 +11,23 @@
 
 use std::{sync::Arc, time::Instant};
 
+use nym_client_core::client::lp::constants::REPLY_SURB_BYTE_CAP;
 use nym_client_core::client::lp::data::handler::pipeline::inbound::LpInboundPipeline;
 use nym_client_core::client::lp::data::handler::pipeline::outbound::{
-    LpOutboundOptions, LpOutboundPipeline,
+    LpDestination, LpOutboundOptions, LpOutboundPipeline,
 };
+use nym_client_core::client::lp::data::handler::pipeline::routing_security::SphinxPacketKind;
 use nym_client_core::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
+use nym_client_core::client::lp::message::LpMessage;
+use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
+use nym_client_core::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
+use nym_client_core::client::lp::reply_surbs::store::SharedReplySurbStore;
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_crypto::asymmetric::x25519;
 use nym_lp::peer::LpLocalPeer;
 use nym_lp_data::{
     AddressedTimedData, PipelineInput,
-    clients::traits::{ClientUnwrappingPipeline, ClientWrappingPipeline},
+    clients::traits::{Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline},
     packet::EncryptedLpPacket,
 };
 use nym_sphinx_addressing::ClientAddress;
@@ -60,12 +66,11 @@ impl SimNymClient {
         // the driver fills this in, one session per node - which is what a real client would have
         // got from registering, except that it registers with every node here
         let sessions = LpGatewaySessions::default();
-        let shared_state = SharedLpDataState::new(sessions.clone());
 
         let identity = SimNymClientLpIdentity {
             client_id: topology_client.client_id,
             local_peer,
-            sessions,
+            sessions: sessions.clone(),
             client_address: directory
                 .client(topology_client.client_id)
                 .map(|client| client.client_address)
@@ -88,15 +93,43 @@ impl SimNymClient {
             &sphinx_public.to_bytes(),
         )?;
 
+        // where the reply SURBs this client builds lead
+        let self_address = directory
+            .recipient_of(topology_client.client_id)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "client {} has no gateway in the directory",
+                    topology_client.client_id
+                )
+            })?;
+
+        // built as a client builds them: the outbound pipeline first, since the reply SURB defaults
+        // follow from what it chunks a batch at
+        let rng = env.rng();
+        let reply_surb_recovery_store = SharedReplySurbRecoveryStore::default();
+        let wrapper = LpOutboundPipeline::new(
+            env.rng(),
+            env.debug_config(),
+            topology_accessor,
+            sessions.clone(),
+            reply_surb_recovery_store.clone(),
+            self_address,
+        );
+        let capacity = wrapper.single_chunk_capacity(wrapper.chunk_size(SphinxPacketKind::Forward));
+        let reply_surb_configs = ReplySurbConfigs::new(
+            LpMessage::max_surbs_in_one_chunk(capacity),
+            REPLY_SURB_BYTE_CAP,
+        );
+        let shared_state = SharedLpDataState::new(
+            sessions,
+            SharedReplySurbStore::new(reply_surb_configs.store),
+            reply_surb_recovery_store,
+        );
+
         let processing_client = SimNymProcessingClient {
             directory: directory.clone(),
-            rng: env.rng(),
-            wrapper: LpOutboundPipeline::new(
-                env.rng(),
-                env.debug_config(),
-                topology_accessor,
-                shared_state.clone(),
-            ),
+            rng,
+            wrapper,
             unwrapper: LpInboundPipeline::new(shared_state, Arc::new(sphinx_keys)),
         };
 
@@ -152,8 +185,10 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
                 };
 
                 Some(PipelineInput::new(
-                    payload,
-                    LpOutboundOptions { recipient },
+                    LpMessage::Plain(payload).into_bytes(),
+                    LpOutboundOptions {
+                        destination: LpDestination::Recipient(Box::new(recipient)),
+                    },
                     entry.addr,
                 ))
             }
@@ -170,6 +205,9 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
         input: EncryptedLpPacket,
         timestamp: Instant,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(self.unwrapper.unwrap(input, timestamp)?)
+        Ok(self
+            .unwrapper
+            .unwrap(input, timestamp)?
+            .map(|message| message.data))
     }
 }

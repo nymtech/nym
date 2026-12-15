@@ -49,17 +49,17 @@ mod routing_security;
 /// What the stages need to know about a message that the bytes cannot say.
 ///
 /// The gateway is not in here: it is the payload's `dst`, which every stage already carries.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LpOutboundOptions {
     /// Who the message is for.
     pub destination: LpDestination,
 }
 
 /// Who an outbound message is for.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum LpDestination {
     /// An address. Every chunk is routed to it separately.
-    Recipient(Recipient),
+    Recipient(Box<Recipient>),
 
     /// Whoever sent a message with this tag, answered through the reply SURBs held for it.
     SenderTag(AnonymousSenderTag),
@@ -297,7 +297,7 @@ where
             batch,
         };
         let options = LpOutboundOptions {
-            destination: LpDestination::Recipient(conversation.recipient()),
+            destination: LpDestination::Recipient(Box::new(conversation.recipient())),
         };
         self.process(
             Some(PipelineInput::new(message.into_bytes(), options, order.dst)),

@@ -67,8 +67,8 @@ where
             };
         };
 
-        let recipient = match input.options.destination {
-            LpDestination::Recipient(recipient) => recipient,
+        let recipient = match &input.options.destination {
+            LpDestination::Recipient(recipient) => **recipient,
             LpDestination::SenderTag(tag) => {
                 // only the pipeline the outbound tick runs has one, and only it is sent these
                 let Some(preparer) = self.anonymous_reply_preparer.as_mut() else {
@@ -77,7 +77,7 @@ where
                     );
                     return Vec::new();
                 };
-                return preparer.encrypt(tag, input, timestamp);
+                return preparer.encrypt(*tag, input, timestamp);
             }
         };
 

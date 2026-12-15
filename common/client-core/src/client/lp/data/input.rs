@@ -31,7 +31,7 @@ impl LpSendTo {
     pub(crate) fn destination(&self) -> LpDestination {
         match *self {
             LpSendTo::Recipient(recipient) | LpSendTo::Conversation(recipient) => {
-                LpDestination::Recipient(recipient)
+                LpDestination::Recipient(Box::new(recipient))
             }
             LpSendTo::SenderTag(tag) => LpDestination::SenderTag(tag),
         }

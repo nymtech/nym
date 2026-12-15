@@ -54,7 +54,7 @@ fn a_message_survives_the_whole_client_path() {
             Some(PipelineInput::new(
                 LpMessage::Plain(original.clone()).into_bytes(),
                 LpOutboundOptions {
-                    destination: LpDestination::Recipient(network.recipient),
+                    destination: LpDestination::Recipient(Box::new(network.recipient)),
                 },
                 network.gateway_address,
             )),
@@ -136,7 +136,7 @@ fn a_batch_of_the_reported_size_is_one_chunk_and_one_surb_more_makes_two() {
     let network = TestNetwork::new();
     let mut outbound = network.outbound();
     let options = LpOutboundOptions {
-        destination: LpDestination::Recipient(network.recipient),
+        destination: LpDestination::Recipient(Box::new(network.recipient)),
     };
     let chunk_size = outbound.chunk_size(SphinxPacketKind::Forward);
     let capacity = outbound.single_chunk_capacity(chunk_size);
@@ -144,7 +144,7 @@ fn a_batch_of_the_reported_size_is_one_chunk_and_one_surb_more_makes_two() {
 
     let now = Instant::now();
     let mut chunks = |message: Vec<u8>| {
-        let input = PipelinePayload::new(now, message, options, network.gateway_address);
+        let input = PipelinePayload::new(now, message, options.clone(), network.gateway_address);
         outbound.chunked(input, chunk_size, now).len()
     };
     let batch_message = |surbs| {
@@ -354,7 +354,7 @@ fn a_reply_packet_is_the_size_of_a_forward_packet() {
         .file_batch(tag(1), alice.batch, now);
 
     let to_recipient = LpOutboundOptions {
-        destination: LpDestination::Recipient(network.recipient),
+        destination: LpDestination::Recipient(Box::new(network.recipient)),
     };
     let to_tag = LpOutboundOptions {
         destination: LpDestination::SenderTag(tag(1)),
@@ -492,7 +492,7 @@ fn a_reply_that_is_not_plain_data_is_dropped() {
             .process(
                 Some(PipelineInput::new(
                     message.into_bytes(),
-                    to_alice,
+                    to_alice.clone(),
                     network.gateway_address,
                 )),
                 now,

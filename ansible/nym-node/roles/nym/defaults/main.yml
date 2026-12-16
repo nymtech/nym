@@ -27,7 +27,7 @@ nym_ufw_enable: true
 nym_ufw_rules:
   - { port: 22,    proto: tcp }
   - { port: 80,    proto: tcp }
-  - { port: 443,   proto: tcp }
+  - { port: 8443,  proto: tcp }   # nginx HTTPS: landing page and node API
   - { port: 1789,  proto: tcp }
   - { port: 1790,  proto: tcp }
   - { port: 8080,  proto: tcp }

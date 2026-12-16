@@ -86,9 +86,9 @@ Open all needed ports to have your firewall for `nym-node` working correctly
   </Tabs>
 </div>
 
-- In case of reverse proxy setup add:
+- In case of reverse proxy setup add (the node HTTPS site uses `8443` on every node):
 ```sh
-ufw allow 443/tcp
+ufw allow 8443/tcp
 ```
 
 - Re-check the status of the firewall:

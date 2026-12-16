@@ -212,6 +212,18 @@ ansible-playbook deploy.yml
 
 You can re-run the playbook to change node parameters or host settings without deleting essential node configuration files or keys. A re-run can update the node configuration without restarting `nym-node`. If you change a setting such as `http_bind_address`, restart `nym-node` to apply it. Re-running with a different `mode` does not remove components installed for the previous mode, such as the bridge (QUIC) and Network Tunnel Manager (NTM) configuration and their firewall rules. Check and remove them manually before switching a gateway to `mixnode`.
 
+On a gateway with a `hostname`, the `nginx` role sets up nginx and the TLS certificate:
+
+- The role reads the OpenSSL version that nginx runs with. On OpenSSL 3.5 or later (Ubuntu 26.04, Debian 13), it adds `ssl_ecdh_curve` with the ML-KEM groups to `/etc/nginx/snippets/nym-ssl-options.conf`, so nginx prefers post-quantum key exchange. On an older version, it leaves the line out and prints this message for the host:
+```text
+This host has no post-quantum key exchange. nginx runs with OpenSSL 3.0.13, and ML-KEM in TLS needs OpenSSL 3.5 or later. Upgrade the host to Ubuntu 26.04 or Debian 13.
+```
+- Background: [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls).
+- certbot requests a certificate with an ECDSA P-384 key. The role re-issues an existing certificate with an RSA or P-256 key once. Later runs and renewals keep the P-384 key.
+- After a re-issue, the role checks that the key is P-384. If certbot kept the old key, the play fails for that host with a message that names the key type, and the host keeps serving the old certificate. The file `/var/lib/nym-node/p384-reissue-<HOSTNAME>` records the re-issue: while it exists, the role does not force another renewal, so it does not use up the Let's Encrypt rate limit. Fix certbot, then delete the file on the host and run the playbook again.
+- When certbot fails, the role keeps the current certificate and vhosts, and the other roles still run. The play then fails for that host with `certbot failed on <INVENTORY_HOST>: ` followed by certbot's error. Fix the cause (DNS record, port `80`, rate limit) and run the playbook again.
+- Custom templates in `playbooks/templates/` must not set `ssl_ecdh_curve`. The role's snippet already sets it on OpenSSL 3.5 or later, so `nginx -t` reports `"ssl_ecdh_curve" directive is duplicate` and the role stops before nginx restarts.
+
 This sheet explains how ansible roles manages the server routing configuration in relation to the chosen `--mode` of your `nym-node`.
 
 <AnsibleRolesByMode/ >

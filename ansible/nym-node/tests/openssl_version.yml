@@ -1,0 +1,49 @@
+---
+# Checks the parsing of `nginx -V` output in nginx_openssl_version_expr.
+# Run from ansible/nym-node: ansible-playbook tests/openssl_version.yml
+- name: Parse the OpenSSL version from nginx -V output
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../roles/nginx/defaults/main.yml
+
+  tasks:
+    - name: Build-time OpenSSL 3.5.5
+      vars:
+        nginx_v_output: "nginx version: nginx/1.28.0\nbuilt with OpenSSL 3.5.5 8 Apr 2026\nTLS SNI support enabled"
+      assert:
+        that:
+          - nginx_openssl_version_expr == '3.5.5'
+          - nginx_openssl_version_expr is version('3.5', '>=')
+
+    - name: Build-time OpenSSL 3.0.2 on Ubuntu 22.04
+      vars:
+        nginx_v_output: "nginx version: nginx/1.18.0 (Ubuntu)\nbuilt with OpenSSL 3.0.2 15 Mar 2022\nTLS SNI support enabled"
+      assert:
+        that:
+          - nginx_openssl_version_expr == '3.0.2'
+          - not (nginx_openssl_version_expr is version('3.5', '>='))
+
+    - name: Run-time version wins over the build-time version
+      vars:
+        nginx_v_output: "built with OpenSSL 3.0.13 30 Jan 2024 (running with OpenSSL 3.5.5 8 Apr 2026)"
+      assert:
+        that:
+          - nginx_openssl_version_expr == '3.5.5'
+          - nginx_openssl_version_expr is version('3.5', '>=')
+
+    - name: Two-digit patch version
+      vars:
+        nginx_v_output: "built with OpenSSL 3.5.10 1 Jul 2026"
+      assert:
+        that:
+          - nginx_openssl_version_expr == '3.5.10'
+          - nginx_openssl_version_expr is version('3.5', '>=')
+
+    - name: No OpenSSL line
+      vars:
+        nginx_v_output: "nginx version: nginx/1.22.1"
+      assert:
+        that:
+          - nginx_openssl_version_expr == '0'
+          - not (nginx_openssl_version_expr is version('3.5', '>='))

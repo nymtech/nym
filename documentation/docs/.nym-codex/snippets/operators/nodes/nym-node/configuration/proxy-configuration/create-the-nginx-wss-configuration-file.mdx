@@ -51,3 +51,5 @@ server {
     }
 }
 ```
+
+- On OpenSSL 3.5 or later, add the `ssl_ecdh_curve` line from [Prefer post-quantum key exchange](snippet:nym/operators/nodes/nym-node/configuration/proxy-configuration/prefer-post-quantum-key-exchange) inside the `server` block, below `ssl_certificate_key`.

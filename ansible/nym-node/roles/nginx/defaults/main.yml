@@ -6,6 +6,30 @@ nginx_site_template: "{{ (nginx_template_dir ~ '/nginx-site.conf.j2') if (nginx_
 nginx_site_ssl_template: "{{ (nginx_template_dir ~ '/nginx-site-ssl.conf.j2') if (nginx_template_dir ~ '/nginx-site-ssl.conf.j2') is file else 'nginx-site-ssl.conf.j2' }}"
 nginx_wss_template: "{{ (nginx_template_dir ~ '/wss-config.conf.j2') if (nginx_template_dir ~ '/wss-config.conf.j2') is file else 'wss-config.conf.j2' }}"
 
-# HTTPS port of the landing page and node API: 8443 on WireGuard gateways (443 goes to the
-# bridge), 443 elsewhere. Normally set in group_vars/all.yml
-nginx_https_port: "{{ 8443 if (mode | default('') != 'mixnode' and (wireguard_enabled | default(false) | bool)) else 443 }}"
+# HTTPS port of the landing page and node API on every node. Port 443 is left to nym-bridge
+# on WireGuard gateways, and port 80 redirects to this port
+nginx_https_port: 8443
+
+# OpenSSL version nginx uses, parsed from `nginx -V` output in nginx_v_output (set by
+# tasks/openssl.yml). "running with" is the library loaded at run time and wins over the
+# "built with" version. 0 when nginx -V names no OpenSSL.
+nginx_openssl_version_expr: >-
+  {{ (nginx_v_output | regex_search('running with OpenSSL ([0-9]+[.][0-9]+[.][0-9]+)', '\1')
+  or nginx_v_output | regex_search('built with OpenSSL ([0-9]+[.][0-9]+[.][0-9]+)', '\1')
+  or ['0']) | first }}
+
+# Key-exchange groups for ssl_ecdh_curve, used only when nginx runs with OpenSSL 3.5 or
+# later (older versions reject the tuple syntax and nginx -t fails). The first tuple holds
+# only ML-KEM groups, so a client that supports one gets ML-KEM, with a HelloRetryRequest
+# if needed. The other tuples are the OpenSSL 3.5 default list. nginx on Ubuntu 26.04 and
+# Debian 13 accepts the spaces around "/".
+nginx_pq_groups: "?*X25519MLKEM768:?SecP384r1MLKEM1024:?MLKEM1024 / ?*X25519:?secp256r1 / ?X448:?secp384r1:?secp521r1 / ?ffdhe2048:?ffdhe3072"
+
+# certbot key for the hostname certificate. An existing certificate with another key
+# type is re-issued once (tasks/certificate.yml).
+nginx_cert_key_type: ecdsa
+nginx_cert_curve: secp384r1
+
+# Written after a successful forced re-issue. While it exists and the key is still not
+# P-384, no further forced renewal runs. setup-nginx-proxy-wss.sh uses the same path.
+nginx_cert_reissue_marker: "/var/lib/nym-node/p384-reissue-{{ hostname }}"

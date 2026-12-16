@@ -838,17 +838,12 @@ class NodeSetupCLI:
         rules = [
             f"{ssh_port}/tcp",   # SSH (operator-controlled)
             "80/tcp",            # HTTP
-            "443/tcp",           # HTTPS
+            "8443/tcp",          # HTTPS (nginx: landing page and node API)
             "1789/tcp",          # Nym mixnet
             "1790/tcp",          # Nym mixnet
             "8080/tcp",          # nym-node HTTP API
             "9000/tcp",          # clients port
         ]
-
-        # HTTPS on another port than 443 (--https-port 8443)
-        https_port = os.environ.get("HTTPS_PORT", "")
-        if https_port and https_port != "443":
-            rules.append(f"{https_port}/tcp")
 
         # Entry gateways (non-WireGuard) additionally expose the WSS port.
         if self.mode == "entry-gateway":
@@ -1102,6 +1097,19 @@ class NodeSetupCLI:
         env["ENV_FILE"] = os.path.abspath(os.path.join(os.getcwd(), "env.sh"))
         return env
 
+    def _tcp_listeners(self, ports):
+        """Map each TCP port to True if it has a listener; None if ss is missing or fails"""
+        result = {}
+        for port in ports:
+            try:
+                proc = subprocess.run(["ss", "-ltnH", f"sport = :{port}"], capture_output=True, text=True)
+            except OSError:
+                return None
+            if proc.returncode != 0:
+                return None
+            result[port] = bool(proc.stdout.strip())
+        return result
+
     def run_nginx_setup(self):
         """Run the nginx/WSS setup script, skip cleanly without hostname/email, report failures"""
         if not os.environ.get("HOSTNAME"):
@@ -1111,16 +1119,32 @@ class NodeSetupCLI:
             print("\n[WARN] No email set - skipping nginx reverse proxy and WSS setup (needed for the certificate).")
             return
         rc = self.run_script(self.nginx_proxy_wss_sh)
-        if rc == 3:
-            # HTTPS back on 443 while the bridge still holds 443: the bridge step later in
-            # this install releases 443 and restarts nginx; checked after that step
-            self.https_443_handover_pending = True
-            print("\n[INFO] Port 443 is still held by the bridge; the bridge setup below hands it back to nginx.")
-            return
         if rc != 0:
             url = self._return_script_url("setup-nginx-proxy-wss.sh")
+            # a failed run can leave nginx active with an old config (HTTP only, or HTTPS on 443),
+            # so test the ports; ss shows a listener, not which process or certificate serves it
+            hostname = os.environ.get("HOSTNAME", "")
+            cert = Path("/etc/letsencrypt/live") / hostname / "fullchain.pem"
+            if hostname and cert.is_file():
+                listeners = self._tcp_listeners([8443, 9001, 443])
+                if listeners is None:
+                    nginx_active = subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0
+                    state = "active" if nginx_active else "not active"
+                    outcome = (f"the certificate is on disk and nginx is {state}; the listeners were not checked "
+                               "because ss is missing or failed. Check with: nginx -t && ss -ltn")
+                elif listeners[8443] and listeners[9001]:
+                    outcome = ("the certificate is on disk and ports 8443 (HTTPS) and 9001 (WSS) have a listener. "
+                               "The script output above names the error")
+                else:
+                    def state(port):
+                        return "has a listener" if listeners[port] else "has no listener"
+                    outcome = (f"the certificate is on disk; port 8443 (HTTPS) {state(8443)}, "
+                               f"port 9001 (WSS) {state(9001)}, port 443 (HTTPS before this version, or nym-bridge) "
+                               f"{state(443)}. Check with: nginx -t && ss -ltn")
+            else:
+                outcome = "the node continues without WSS"
             print(
-                f"\n[WARN] nginx/WSS setup failed (exit code {rc}); the node continues without WSS.\n"
+                f"\n[WARN] nginx/WSS setup failed (exit code {rc}); {outcome}.\n"
                 "Check that your DNS A/AAAA records point to this server and port 80 is reachable, then rerun:\n"
                 f"  curl -fsSL {url} -o setup-nginx-proxy-wss.sh\n"
                 "  set -a && source env.sh && set +a && bash setup-nginx-proxy-wss.sh"
@@ -1129,17 +1153,9 @@ class NodeSetupCLI:
     def run_node_installation(self,args):
         """Main function called by argparser command install running full node install flow"""
         self.ensure_env_values(args)
-        # HTTPS port of the landing page / API (nginx). Unset: the scripts default to 8443
-        # on WireGuard gateways (443 goes to the bridge) and 443 elsewhere. --https-port 443
-        # keeps the landing page on https://<hostname>/. Saved to env.sh for later reruns.
-        if getattr(args, "https_port", None):
-            os.environ["HTTPS_PORT"] = str(args.https_port)
-            self._upsert_env_vars({"HTTPS_PORT": str(args.https_port)})
-        elif not os.environ.get("HTTPS_PORT"):
-            # a port saved by an earlier run: ufw (below) must open what nginx will use
-            saved = self._read_env_file(Path("env.sh")).get("HTTPS_PORT")
-            if saved:
-                os.environ["HTTPS_PORT"] = saved
+        if getattr(args, "https_port", None) is not None:
+            print(f"\n[WARN] --https-port {args.https_port} is ignored: HTTPS is on port 8443 on every node. "
+                  "Remove the option from your install command; a later release removes it.")
         # Pass uplink override to all helper scripts if provided
         # NETWORK_DEVICE remains the backward-compatible override for both families
         uplink_updates = {}
@@ -1183,18 +1199,6 @@ class NodeSetupCLI:
         if self.needs_quic:
             self.quic_bridge_deploy()
 
-        # nginx moved back to 443 while the bridge held it: confirm the hand-over happened
-        # (the bridge step can be declined or fail)
-        if getattr(self, "https_443_handover_pending", False):
-            ss = subprocess.run(["ss", "-ltnpH", "sport = :443"], capture_output=True, text=True).stdout
-            if '"nginx"' not in ss:
-                url = self._return_script_url("quic_bridge_deployment.sh")
-                print(
-                    "\n[WARN] nginx does not hold port 443 yet, so HTTPS on 443 is not active. Hand it over with:\n"
-                    f"  curl -fsSL {url} -o quic_bridge_deployment.sh && chmod +x quic_bridge_deployment.sh\n"
-                    "  HTTPS_PORT=443 ./quic_bridge_deployment.sh\n"
-                    "It releases 443 and restarts nginx."
-                )
 
 
 
@@ -1247,11 +1251,8 @@ class ArgParser:
             help="Node physical country: ISO 3166 alpha-2 (CH), alpha-3 (CHE), numeric (756) or name (Switzerland)",
         )
         install_parser.add_argument("--email", help="Contact email for the node operator")
-        install_parser.add_argument(
-            "--https-port", type=int, choices=[443, 8443],
-            help="HTTPS port of the landing page / API. Default: 8443 on WireGuard gateways "
-                 "(the bridge uses 443), 443 elsewhere. Use 443 to keep https://<hostname>/",
-        )
+        # accepted for one release so that install commands from the earlier docs still run; remove in the next release
+        install_parser.add_argument("--https-port", type=int, help=argparse.SUPPRESS)
         install_parser.add_argument("--moniker", help="Public moniker displayed in explorer & NymVPN app")
         install_parser.add_argument("--description", help="Short public description of the node")
         install_parser.add_argument("--public-ip", help="External IPv4 address (autodetected if omitted)")

@@ -220,8 +220,8 @@ To add to the documentation, open a PR against `develop` in this repo.
 | `cd-docs` | By hand | Builds and deploys the site. |
 | `ci-docs-test` | A push that changes `documentation/docs/` | Runs `pnpm test` and `pnpm lint:runbooks`. |
 | `ci-docs-linkcheck` | A push that changes `documentation/docs/` | Runs lychee. |
-| `ci-codex-snippets` | A PR that changes the snippets, the pages, the snippet tools, or Rust code | Builds the snippet records, compiles each snippet, and comments on the PR with each cited code excerpt that changes. |
-| `codex-push` | A push to `develop` that changes the snippets, the pages, the snippet tools, the specs or Rust code; by hand | Runs `lib/snippets/push.mts` into a codex checkout, then `retrieval-openspec publish`, which puts the push on codex `main`. The `retrieval-indexer` README describes the publish steps. Needs the secret `CODEX_PUSH_TOKEN`. |
+| `ci-codex-snippets` | A PR that changes the snippets, the pages, the snippet tools, `docs/specs/`, or Rust code | Builds the snippet records, compiles each snippet, checks `docs/specs/` against the codex taxonomy, and comments on the PR with each cited code excerpt that changes. |
+| `codex-push` | A push to `develop` that changes the snippets, the pages, the snippet tools, the specs, `docs/specs/` or Rust code; by hand | Runs `lib/snippets/push.mts` into a codex checkout (it also copies `docs/specs/` to `specifications/nym/`), then `retrieval-openspec publish`, which puts the push on codex `main`. The `retrieval-indexer` README describes the publish steps. Needs the secret `CODEX_PUSH_TOKEN`. |
 | `ci-docs-autodoc` | A change to `nym-node`, `nym-api`, `nymvisor`, or the autodoc crate, and release tags | Runs `generate:commands` and commits the result. |
 | `ci-docs-typedoc-fresh` | A change to the TypeScript SDK sources | Fails when the committed TypeDoc reference differs from a fresh build. |
 

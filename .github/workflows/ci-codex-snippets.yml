@@ -2,8 +2,8 @@ name: ci-codex-snippets
 
 # The snippet check on each PR.
 # It checks the OpenSpec requirement ids, builds every record (snippets, extracted code, threat model, OpenSpec
-# requirements), runs the page check and link resolution, and compiles each
-# snippet alone. It fails on an error. It also posts one PR comment with each
+# requirements), runs the page check and link resolution, compiles each
+# snippet alone, and checks docs/specs/ against the codex taxonomy. It fails on an error. It also posts one PR comment with each
 # cited code excerpt that the PR changes, as a diff, and the pages that show it.
 #
 # The path filter is static, so it cannot follow the citation list: any Rust
@@ -21,6 +21,7 @@ on:
       - "documentation/docs/components/**"
       - "documentation/docs/mdx-components.jsx"
       - "openspec/specs/**"
+      - "docs/specs/**"
       - "openspec/scripts/check_ids.py"
       - "openspec/ids.lock.json"
       - "**/*.rs"
@@ -57,6 +58,8 @@ jobs:
         run: node lib/snippets/records.mts --out "$RUNNER_TEMP/records-head"
       - name: Compile each snippet alone
         run: node lib/snippets/compile.mts
+      - name: Specifications tree (docs/specs/ against the codex taxonomy)
+        run: pnpm exec retrieval-openspec specs check --repo nym --root ../..
 
       - name: Records at the base commit
         # The head's tools read the base tree. The outcome is written to base-state:

@@ -2,7 +2,7 @@ name: codex-push
 
 # On each merge to develop, push this repository's snippets, records and
 # OpenSpec specifications to codex (openspec change add-codex-snippets, task 4.2,
-# design D8). push.mts writes snippets/nym/, openspec/nym/specs/ and records/nym/
+# design D8). push.mts writes snippets/nym/, openspec/nym/specs/, records/nym/ and specifications/nym/ (docs/specs/)
 # into a codex checkout. `retrieval-openspec publish` then stops when nym is not
 # on the codex public list or when codex holds a newer nym commit, pushes the
 # branch push/nym/<commit>, waits for the codex checks, and fast-forwards codex
@@ -24,6 +24,7 @@ on:
       - "documentation/docs/pnpm-lock.yaml"
       - "documentation/docs/lib/privacy-model/**"
       - "openspec/specs/**"
+      - "docs/specs/**"
       - "**/*.rs"
       - ".github/workflows/codex-push.yml"
   workflow_dispatch:

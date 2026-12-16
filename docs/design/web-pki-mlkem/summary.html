@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantum-safe connections to Nym gateways: summary</title>
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --fg: #1d1f23;
+    --muted: #5b6068;
+    --line: #dcdad3;
+    --card: #ffffff;
+    --accent: #1f6f5c;
+    --accent-soft: #e3f1ec;
+    --warn: #8a5a00;
+    --warn-soft: #fbf0d9;
+    --old: #9a3b3b;
+    --old-soft: #f7e4e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181b;
+      --fg: #e7e6e2;
+      --muted: #a3a7ad;
+      --line: #33363b;
+      --card: #1e2125;
+      --accent: #6fc8b7;
+      --accent-soft: #1d3530;
+      --warn: #e5b85c;
+      --warn-soft: #3a2f19;
+      --old: #e59a9a;
+      --old-soft: #3a2121;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 48px 24px 80px; }
+  h1 { font-size: 2rem; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 1.35rem; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 0 0 6px; }
+  p { margin: 0 0 14px; }
+  .lede { font-size: 1.12rem; color: var(--muted); margin-bottom: 24px; }
+  .meta { font-size: 0.9rem; color: var(--muted); }
+  .box {
+    background: var(--accent-soft);
+    border-left: 4px solid var(--accent);
+    padding: 16px 20px;
+    border-radius: 6px;
+    margin: 20px 0;
+  }
+  .box.warn { background: var(--warn-soft); border-left-color: var(--warn); }
+  .box p:last-child, .box ul:last-child { margin-bottom: 0; }
+  ul { margin: 0 0 14px; padding-left: 22px; }
+  @media (max-width: 600px) { .phases { grid-template-columns: 1fr; } }
+  li { margin-bottom: 6px; }
+  .phases { display: grid; gap: 14px; grid-template-columns: repeat(2, 1fr); margin: 16px 0; }
+  .phase {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px 18px;
+  }
+  .phase .num {
+    display: inline-block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+  }
+  .phase p { font-size: 0.95rem; margin-bottom: 8px; }
+  .phase .who { font-size: 0.85rem; color: var(--muted); margin: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; font-size: 0.95rem; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; background: var(--card); }
+  .yes { color: var(--accent); font-weight: 600; }
+  .no { color: var(--old); font-weight: 600; }
+  .part { color: var(--warn); font-weight: 600; }
+  figure { margin: 20px 0; }
+  figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 6px; }
+  svg { width: 100%; height: auto; display: block; }
+  svg text { font-family: inherit; fill: var(--fg); }
+  svg .muted { fill: var(--muted); }
+  svg .boxshape { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+  svg .gw { fill: none; stroke: var(--muted); stroke-dasharray: 5 4; stroke-width: 1.2; }
+  svg .net { stroke: var(--accent); stroke-width: 4; }
+  svg .local { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 4 4; }
+  svg .lock { fill: var(--accent); }
+  svg .arrowhead { fill: var(--accent); }
+  dl { margin: 0; }
+  dt { font-weight: 600; margin-top: 12px; }
+  dd { margin: 2px 0 0 0; color: var(--fg); }
+  a { color: var(--accent); }
+  .timeline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 0.92rem; }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; }
+  .arrow { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Quantum-safe connections to Nym gateways</h1>
+<p class="meta">Proposal summary, December 2026. Design approved.</p>
+<p class="lede">Nym proposes to upgrade the encrypted connection between Nym apps and the gateways they connect to, so that a recording of that connection stays private even after large quantum computers exist. Every gateway will also get a trusted certificate for its IP address, also gateways without a domain name, and the old connection type without this encryption layer will be retired.</p>
+
+<div class="box">
+  <p><strong>In short</strong></p>
+  <ul>
+    <li>Gateways and Nym apps add a new, quantum-safe way to agree on encryption keys.</li>
+    <li>Gateways switch to a stronger certificate type.</li>
+    <li>Every gateway gets a free trusted certificate for its IP addresses, also gateways that have no domain name.</li>
+    <li>The node's own HTTPS site moves to port 8443 on every node.</li>
+    <li>Nym apps connect to the gateway's IP address first, with TLS, and use the domain name next.</li>
+    <li>When 80% of entry gateways have a valid IP address certificate for 4 weeks in a row, Nym apps stop using gateway connections that lack this encryption layer.</li>
+    <li>Older apps and older servers keep working while everyone upgrades.</li>
+  </ul>
+</div>
+
+<h2>Why this is needed</h2>
+<p>When a Nym app connects to a gateway, the two sides first agree on a secret key. They then use that key to encrypt everything they send. The method for agreeing on the key is the weak point this proposal fixes.</p>
+<p>This proposal covers only the transport encryption of the connection from an app to a gateway. Nym's mixnet already wraps each packet in its own layers of encryption, and this proposal does not change those layers.</p>
+<p>Today's methods rely on mathematics that a large quantum computer could solve. No such computer exists yet. But an attacker can record encrypted traffic now, store it, and decrypt it years later when the computer exists. Security experts call this "harvest now, decrypt later". Anything a person sends today could become readable in the future.</p>
+<p>In early December 2026, public statements from the US National Security Agency, and from Anthropic and OpenAI, also raised doubts about some of today's most common encryption curves, even without a quantum computer. The NSA now lists only the larger P-384 and P-521 curves among the ones it approves. Many organisations are moving their migration plans forward to the first half of 2027.</p>
+
+<h2>What changes</h2>
+<p>The new method is called <strong>ML-KEM</strong>. It is a US government standard (NIST, 2024) designed to resist quantum computers. Nym apps will use it in a "hybrid" form: it combines ML-KEM with a classic method, so the connection stays safe as long as either one holds. Gateways will also offer versions of ML-KEM with larger keys.</p>
+
+<figure>
+<svg viewBox="0 20 820 210" role="img" aria-labelledby="diag-title diag-desc">
+  <title id="diag-title">How a Nym app reaches a gateway</title>
+  <desc id="diag-desc">The Nym app connects across the internet to nginx on the gateway server. This connection is encrypted and is the part that becomes quantum-safe. Inside the server, nginx passes the traffic to the nym-node program.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrowhead" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+  <rect class="boxshape" x="20" y="80" width="170" height="70" rx="10"/>
+  <text x="105" y="112" text-anchor="middle" font-size="17" font-weight="600">Nym app</text>
+  <text class="muted" x="105" y="134" text-anchor="middle" font-size="13">on your device</text>
+
+  <line class="net" x1="192" y1="115" x2="438" y2="115" marker-end="url(#ah)" marker-start="url(#ah)"/>
+  <text x="315" y="102" text-anchor="middle" font-size="14" font-weight="600">Across the internet</text>
+  <text class="muted" x="315" y="145" text-anchor="middle" font-size="13">Encrypted. This part becomes</text>
+  <text class="muted" x="315" y="163" text-anchor="middle" font-size="13">quantum-safe (ML-KEM)</text>
+  <g transform="translate(303,40)">
+    <rect class="lock" x="0" y="8" width="24" height="18" rx="3"/>
+    <path d="M5,8 V4 a7,7 0 0 1 14,0 V8" fill="none" stroke="var(--accent)" stroke-width="3"/>
+  </g>
+
+  <rect class="gw" x="430" y="30" width="370" height="175" rx="12"/>
+  <text class="muted" x="615" y="54" text-anchor="middle" font-size="13">Gateway server, run by a node operator</text>
+
+  <rect class="boxshape" x="450" y="80" width="140" height="70" rx="10"/>
+  <text x="520" y="110" text-anchor="middle" font-size="16" font-weight="600">nginx</text>
+  <text class="muted" x="520" y="131" text-anchor="middle" font-size="12">web server, does</text>
+  <text class="muted" x="520" y="145" text-anchor="middle" font-size="12">the encryption</text>
+
+  <line class="local" x1="592" y1="115" x2="650" y2="115"/>
+  <text class="muted" x="621" y="175" text-anchor="middle" font-size="12">inside the same server</text>
+
+  <rect class="boxshape" x="652" y="80" width="130" height="70" rx="10"/>
+  <text x="717" y="112" text-anchor="middle" font-size="16" font-weight="600">nym-node</text>
+  <text class="muted" x="717" y="133" text-anchor="middle" font-size="12">Nym software</text>
+</svg>
+<figcaption>Only the connection across the internet can be recorded by an outsider, so that is the part that needs the new protection.</figcaption>
+</figure>
+
+<p>The work comes in five steps. Steps 1 to 3 mostly run at the same time. Step 2 uses the certificate change from step 1. Step 4 starts once operators have a way to upgrade. Step 5 waits until the others are widely in place.</p>
+
+<div class="phases">
+  <div class="phase">
+    <span class="num">Step 1</span>
+    <h3>Gateways offer quantum-safe keys</h3>
+    <p>Gateways on newer Linux versions already offer ML-KEM through their system software. Nym's setup makes sure they prefer it, and adds options with larger keys. All gateways switch to a stronger P-384 certificate. The node's own HTTPS site (landing page and node API) moves to port 8443 on every node, so it never conflicts with the nym-bridge program on port 443. Port 80 sends visitors on to port 8443. Older apps keep connecting exactly as they do today.</p>
+    <p class="who">Affects: node operators (automatic with Nym's setup scripts)</p>
+  </div>
+  <div class="phase">
+    <span class="num">Step 2</span>
+    <h3>Certificates without a domain name</h3>
+    <p>Until now, a trusted certificate needed a domain name, and buying one often needs ID checks or a payment card. Let's Encrypt now issues free certificates for a plain IP address. Every gateway gets one for each IP address it announces, also a gateway that has a domain name, because Nym apps connect to the IP address first.</p>
+    <p class="who">Affects: all node operators of gateways (automatic with Nym's setup scripts)</p>
+  </div>
+  <div class="phase">
+    <span class="num">Step 3</span>
+    <h3>Nym apps use the new keys</h3>
+    <p>Nym apps, including NymVPN, switch to a cryptography library that supports ML-KEM, and prefer it whenever a gateway offers it. Against older gateways they use the stronger P-384 curve. The first connection to an older gateway takes one extra round trip. Apps try a list of connections to each gateway in a fixed order (see the table below).</p>
+    <p class="who">Affects: app users (arrives through a normal app update)</p>
+  </div>
+  <div class="phase">
+    <span class="num">Step 4</span>
+    <h3>Network scoring rewards upgraded gateways</h3>
+    <p>The network monitor checks the TLS setup of each gateway. The main penalty is for a gateway without a valid IP address certificate on each address it announces. It starts as a warning only, then takes 10% off the configuration score after 4 weeks, then 25% after 8 weeks. Smaller penalties apply when a gateway does not offer quantum-safe keys, or uses a certificate key weaker than P-384. The penalty for connections without TLS stays, and starts only when enough apps have updated. The changelog announces each step before it applies.</p>
+    <p class="who">Affects: node operators of gateways</p>
+  </div>
+  <div class="phase">
+    <span class="num">Step 5</span>
+    <h3>Retire connections without TLS</h3>
+    <p>Some gateways still accept connections without TLS encryption (<code>ws://</code>). The mixnet packets inside stay encrypted, but the connection itself is not protected. Nym apps warn about these connections. When 80% or more of entry gateways have a valid IP address certificate on every address they announce, for 4 weeks in a row, Nym apps stop using them, and a gateway must offer TLS to be an entry gateway.</p>
+    <p class="who">Affects: everyone, with notice in advance</p>
+  </div>
+</div>
+
+<div class="timeline" aria-label="Order of the steps">
+  <span class="step">Steps 1, 2, 3 in parallel</span>
+  <span class="arrow">→</span>
+  <span class="step">Step 4: scoring favours upgraded gateways</span>
+  <span class="arrow">→</span>
+  <span class="step">80% of gateways have certificates for 4 weeks</span>
+  <span class="arrow">→</span>
+  <span class="step">Step 5: warn, then stop using ws://</span>
+</div>
+
+<h2>How a Nym app connects to a gateway</h2>
+<p>A Nym app has a setting that chooses which kinds of IP address it uses: IPv4 only (the default), IPv4 and IPv6, or IPv6 only. For each gateway the app makes a list of connections and tries them in order. If one fails, it tries the next. <code>wss://</code> connections use TLS, <code>ws://</code> connections do not. "Until step 5" is the time while gateways still accept <code>ws://</code>.</p>
+
+<table>
+  <thead>
+    <tr><th>App setting</th><th>Until step 5</th><th>After step 5</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>IPv4 only (default)</td><td>wss://IPv4, wss://domain, ws://IPv4, ws://domain</td><td>wss://IPv4, wss://domain</td></tr>
+    <tr><td>IPv4 and IPv6</td><td>wss://IPv6, wss://IPv4, wss://domain, ws://IPv6, ws://IPv4, ws://domain</td><td>wss://IPv6, wss://IPv4, wss://domain</td></tr>
+    <tr><td>IPv6 only</td><td>wss://IPv6, wss://domain, ws://IPv6, ws://domain</td><td>wss://IPv6, wss://domain</td></tr>
+  </tbody>
+</table>
+
+<p>The app leaves out a connection that the gateway does not offer, for example the domain name of a gateway that has none. NymVPN does not use the domain name, so with the default setting it tries wss://IPv4 and then ws://IPv4.</p>
+
+<h2>What node operators need to know</h2>
+<p>Nym will not ship its own builds of nginx or encryption libraries. Your gateway uses the nginx and OpenSSL that come with your Linux distribution, so quantum-safe keys depend on which version of Linux it runs. Certificates for an IP address come from lego, a certificate tool that Nym's setup installs from its official releases, so they work on every supported Linux version.</p>
+
+<table>
+  <thead>
+    <tr><th>Your server runs</th><th>Quantum-safe keys</th><th>Stronger certificate</th><th>IP address certificate</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Ubuntu 22.04, 24.04 or 25.04, Debian 11 or 12</td><td class="no">No</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+    <tr><td>Ubuntu 26.04, Debian 13</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+  </tbody>
+</table>
+
+<div class="box warn">
+  <p><strong>Recommendation for operators:</strong> plan an upgrade to Ubuntu 26.04 or Debian 13. Only these versions give quantum-safe keys, and from step 4 a gateway without them gets a lower configuration score. These encryption weaknesses affect everything on your server, not only Nym. The upgrade protects all of it.</p>
+</div>
+
+<ul>
+  <li>Nym's Ansible setup scripts detect your Linux version and turn on everything your server supports. On older versions they print a message that recommends an upgrade.</li>
+  <li>Certificates for IP addresses last about six days. The setup renews them automatically. Port 80 must stay reachable on every address in the certificate for renewal to work.</li>
+  <li>The node's HTTPS site moves to port 8443 on every node. The setup opens port 8443 in the firewall and moves a site that used port 443. nym-bridge keeps port 443.</li>
+  <li>You do not need to change your node's bond information on the blockchain.</li>
+  <li>From step 4, a gateway's configuration score goes down if it has no valid IP address certificate on each address it announces (a warning first, then 10% after 4 weeks, then 25% after 8 weeks). Smaller penalties apply if it does not offer quantum-safe keys or uses a certificate key weaker than P-384. A penalty for <code>ws://</code> connections from the internet comes later. An upgraded distro and the certificates from Nym's setup avoid all of them. Nym's setup scripts and docs get an option to stop accepting <code>ws://</code>.</li>
+  <li>Operators who set up their node by hand, without Nym's Ansible scripts, get the same steps in the operator documentation.</li>
+</ul>
+
+<h2>What app users will notice</h2>
+<ul>
+  <li>Nothing needs to be done beyond keeping your Nym apps up to date.</li>
+  <li>Updated apps use quantum-safe keys automatically when the gateway supports them.</li>
+  <li>Connections to gateways that have not upgraded keep working, using the stronger P-384 curve. The first connection to such a gateway is slightly slower.</li>
+  <li>After step 5, apps no longer connect to gateways without TLS encryption. They choose another gateway instead.</li>
+</ul>
+
+<h2>What is not part of this proposal</h2>
+<ul>
+  <li>Other uses of encryption inside Nym. This proposal changes only the transport encryption between an app and its gateway. Nym's mixnet packet encryption, node and app identity keys, and blockchain signatures also use elliptic-curve cryptography, and they stay as they are. Each of them needs its own project.</li>
+  <li>Quantum-safe certificates (signatures). They protect against a different attack, and certificate authorities and browsers do not support them yet.</li>
+  <li>Replacing nginx with other web server software. That may come as a separate project.</li>
+  <li>Connections between Nym software and the Nyx blockchain validators.</li>
+</ul>
+
+<h2>Words used on this page</h2>
+<dl>
+  <dt>Key exchange</dt>
+  <dd>The first moment of a connection, when both sides agree on a secret key without sending the key itself.</dd>
+  <dt>ML-KEM</dt>
+  <dd>A key exchange method designed to resist quantum computers. Standardised by the US National Institute of Standards and Technology (NIST) in 2024.</dd>
+  <dt>Hybrid key exchange</dt>
+  <dd>ML-KEM and a classic method used together. An attacker must break both to read the traffic.</dd>
+  <dt>Certificate</dt>
+  <dd>A digital document that proves to an app that it talks to the real gateway and not an impostor.</dd>
+  <dt>P-384</dt>
+  <dd>A larger, stronger version of the elliptic curve used in most certificates and key exchanges today (P-256).</dd>
+  <dt>TLS</dt>
+  <dd>The standard protocol that encrypts web connections. It is what puts the padlock in your browser.</dd>
+  <dt><code>wss://</code> and <code>ws://</code></dt>
+  <dd>Two ways for an app to open a WebSocket connection to a gateway. <code>wss://</code> uses TLS encryption. <code>ws://</code> does not.</dd>
+  <dt>Let's Encrypt</dt>
+  <dd>A free, non-profit certificate authority. It issues the certificates that Nym's setup scripts install.</dd>
+</dl>
+
+</main>
+</body>
+</html>

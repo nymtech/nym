@@ -22,7 +22,7 @@ mod silence_pushes;
 mod stock;
 mod unredeemed;
 
-/// A conversation shared by the outbound tick, the batch jobs and the inbound workers.
+/// A conversation shared by the outbound tick, the builder and the inbound workers.
 #[derive(Clone)]
 pub struct SharedConversation {
     inner: Arc<ConversationInner>,

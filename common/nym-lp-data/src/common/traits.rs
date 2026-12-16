@@ -115,24 +115,21 @@ pub trait TransportUnwrap<Pkt> {
 /// supertrait cross-constrains them so `to_frame`'s output feeds directly into
 /// `to_transport_packet`.
 ///
-/// # Required Methods
-/// - `packet_size`: Total on-wire size of an output packet in bytes.
+/// # Associated Constants
+/// - `PACKET_SIZE`: Total on-wire size of an output packet in bytes.
 ///
 /// # Provided Methods
-/// - `frame_size`: Derived from `packet_size` minus transport and framing overheads.
+/// - `frame_payload_size`: `PACKET_SIZE` minus transport and framing overheads.
 /// - `wire_wrap`: Frames a payload and wraps each frame into a transport packet.
 pub trait WireWrappingPipeline<Pkt, Opts, NdId = SocketAddr>:
     Transport<Pkt, NdId> + Framing<Opts, NdId, Frame = <Self as Transport<Pkt, NdId>>::Frame>
 {
-    // IMPORTANT NOTE : This fn can be not constant to allow e.g. flexible MTU
-    // However, every possible value must be able to accommodate the different overhead.
-    // If it doesn't, the pipeline becomes unusable
-    fn packet_size(&self) -> usize;
+    const PACKET_SIZE: usize;
 
-    fn frame_payload_size(&self) -> usize {
+    fn frame_payload_size() -> usize {
         // SAFETY : While this CAN technically fail, it means that something is wrong in the code and it's pointless to continue anyway
         #[expect(clippy::expect_used)]
-        self.packet_size()
+        Self::PACKET_SIZE
             .checked_sub(
                 <Self as Transport<Pkt, NdId>>::OVERHEAD_SIZE
                     + <Self as Framing<Opts, NdId>>::OVERHEAD_SIZE,
@@ -144,7 +141,7 @@ pub trait WireWrappingPipeline<Pkt, Opts, NdId = SocketAddr>:
         &mut self,
         payload: PipelinePayload<Opts, NdId>,
     ) -> Result<Vec<AddressedTimedData<Pkt>>, <Self as Transport<Pkt, NdId>>::Error> {
-        let frame_size = self.frame_payload_size();
+        let frame_size = Self::frame_payload_size();
         self.to_frame(payload, frame_size)
             .into_iter()
             .map(|frame| self.to_transport_packet(frame))

@@ -3,19 +3,23 @@
 
 //! Reply SURBs on LP. The store and holding queues of the side that replies are shared by a
 //! client's and a service provider's pipelines; the supply of the side that builds SURBs is a
-//! client's only.
+//! client's only. Both sides' state is reached through the
+//! [`ReplySurbController`](controller::ReplySurbController).
 
 use crate::client::lp::LpDataHandlerError;
+use nym_lp_data::packet::frame::LpFrameAttributes;
 use nym_mixnet_contract_common::{EpochId, KeyRotationId};
 use nym_sphinx::anonymous_replies::LpReplySurb;
+use nym_sphinx::anonymous_replies::requests::{AnonymousSenderTag, SENDER_TAG_SIZE};
 
 pub mod byte_size;
 pub mod configs;
+pub mod controller;
 pub mod holding_queue;
 mod known_epoch;
-pub mod recovery;
-pub mod store;
-pub mod supply;
+pub(crate) mod recovery;
+pub(crate) mod store;
+pub(crate) mod supply;
 
 #[cfg(test)]
 mod simulated_link;
@@ -37,31 +41,43 @@ pub struct SurbBatch {
 }
 
 impl SurbBatch {
-    /// The epoch id, key rotation id and batch number in front of the SURBs.
-    pub const HEADER_SIZE: usize =
-        size_of::<EpochId>() + size_of::<KeyRotationId>() + size_of::<u32>();
-
-    /// The header's numbers, big-endian, then every SURB. No count: a batch is always the whole
-    /// message.
-    pub fn into_bytes(self) -> Vec<u8> {
-        let mut bytes =
-            Vec::with_capacity(Self::HEADER_SIZE + self.surbs.len() * LpReplySurb::SIZE);
-        bytes.extend_from_slice(&self.epoch_id.to_be_bytes());
-        bytes.extend_from_slice(&self.key_rotation_id.to_be_bytes());
-        bytes.extend_from_slice(&self.batch_number.to_be_bytes());
-        for surb in self.surbs {
-            bytes.extend_from_slice(&surb.to_bytes());
-        }
-        bytes
+    /// The most SURBs a batch's frame holds in `content_size` bytes of content.
+    pub const fn max_surbs(content_size: usize) -> usize {
+        (content_size - SENDER_TAG_SIZE) / LpReplySurb::SIZE
     }
 
-    /// Read a batch written by [`into_bytes`](Self::into_bytes), refusing one that ends in part
-    /// of a SURB.
-    pub fn try_from_bytes(bytes: &[u8]) -> Result<Self, LpDataHandlerError> {
-        let Some((header, mut rest)) = bytes.split_first_chunk::<{ Self::HEADER_SIZE }>() else {
+    /// The attributes and the content of the batch's frame. The content is `sender_tag`, then
+    /// every SURB, with no count: the SURBs run to the end of the content.
+    pub fn into_frame_parts(
+        self,
+        sender_tag: AnonymousSenderTag,
+    ) -> (SurbBatchFrameAttributes, Vec<u8>) {
+        let attributes = SurbBatchFrameAttributes {
+            epoch_id: self.epoch_id,
+            key_rotation_id: self.key_rotation_id,
+            batch_number: self.batch_number,
+        };
+
+        let mut content =
+            Vec::with_capacity(SENDER_TAG_SIZE + self.surbs.len() * LpReplySurb::SIZE);
+        content.extend_from_slice(&sender_tag.to_bytes());
+        for surb in self.surbs {
+            content.extend_from_slice(&surb.to_bytes());
+        }
+
+        (attributes, content)
+    }
+
+    /// Read a batch's frame written by [`into_frame_parts`](Self::into_frame_parts), refusing
+    /// content too short for the sender tag or ending in part of a SURB.
+    pub fn try_from_frame_parts(
+        attributes: SurbBatchFrameAttributes,
+        content: &[u8],
+    ) -> Result<(AnonymousSenderTag, Self), LpDataHandlerError> {
+        let Some((sender_tag, mut rest)) = content.split_first_chunk::<SENDER_TAG_SIZE>() else {
             return Err(LpDataHandlerError::other(format!(
-                "a SURB batch of {} bytes is shorter than its header",
-                bytes.len()
+                "a SURB batch of {} bytes is shorter than its sender tag",
+                content.len()
             )));
         };
 
@@ -77,14 +93,53 @@ impl SurbBatch {
             )));
         }
 
-        Ok(SurbBatch {
-            epoch_id: EpochId::from_be_bytes([header[0], header[1], header[2], header[3]]),
-            key_rotation_id: KeyRotationId::from_be_bytes([
-                header[4], header[5], header[6], header[7],
-            ]),
-            batch_number: u32::from_be_bytes([header[8], header[9], header[10], header[11]]),
+        let batch = SurbBatch {
+            epoch_id: attributes.epoch_id,
+            key_rotation_id: attributes.key_rotation_id,
+            batch_number: attributes.batch_number,
             surbs,
-        })
+        };
+        Ok((AnonymousSenderTag::from_bytes(*sender_tag), batch))
+    }
+}
+
+/// Parsed form of the 14-byte frame attributes of a
+/// [`PayloadSurbBatch`](nym_lp_data::packet::frame::LpFrameKind::PayloadSurbBatch) frame.
+///
+/// Wire layout (big-endian), the rest zero:
+/// ```text
+/// [0..4)  epoch_id        : u32
+/// [4..8)  key_rotation_id : u32
+/// [8..12) batch_number    : u32
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurbBatchFrameAttributes {
+    pub epoch_id: EpochId,
+
+    /// The key rotation a reply built with the batch's SURBs is framed with.
+    pub key_rotation_id: KeyRotationId,
+
+    /// Counts up per conversation.
+    pub batch_number: u32,
+}
+
+impl From<LpFrameAttributes> for SurbBatchFrameAttributes {
+    fn from(value: LpFrameAttributes) -> Self {
+        SurbBatchFrameAttributes {
+            epoch_id: EpochId::from_be_bytes([value[0], value[1], value[2], value[3]]),
+            key_rotation_id: KeyRotationId::from_be_bytes([value[4], value[5], value[6], value[7]]),
+            batch_number: u32::from_be_bytes([value[8], value[9], value[10], value[11]]),
+        }
+    }
+}
+
+impl From<SurbBatchFrameAttributes> for LpFrameAttributes {
+    fn from(value: SurbBatchFrameAttributes) -> Self {
+        let mut attrs = [0; 14];
+        attrs[..4].copy_from_slice(&value.epoch_id.to_be_bytes());
+        attrs[4..8].copy_from_slice(&value.key_rotation_id.to_be_bytes());
+        attrs[8..12].copy_from_slice(&value.batch_number.to_be_bytes());
+        attrs
     }
 }
 
@@ -101,47 +156,39 @@ pub struct ReplySurbStatus {
     pub batch_number: u32,
 }
 
-impl ReplySurbStatus {
-    /// The bytes a status takes in front of every reply packet's chunk.
-    pub const SIZE: usize = 2 * size_of::<u16>() + size_of::<u32>();
+/// Parsed form of the 14-byte frame attributes of a
+/// [`PayloadReplyData`](nym_lp_data::packet::frame::LpFrameKind::PayloadReplyData) frame.
+///
+/// Wire layout (big-endian), the rest zero:
+/// ```text
+/// [0..2) status.available    : u16
+/// [2..4) status.wanted       : u16
+/// [4..8) status.batch_number : u32
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplyDataFrameAttributes {
+    /// The status as of the take of the SURB the reply travels on.
+    pub status: ReplySurbStatus,
+}
 
-    /// `available`, `wanted` and `batch_number`, big-endian.
-    pub fn to_bytes(&self) -> [u8; Self::SIZE] {
-        let mut bytes = [0; Self::SIZE];
-        bytes[..2].copy_from_slice(&self.available.to_be_bytes());
-        bytes[2..4].copy_from_slice(&self.wanted.to_be_bytes());
-        bytes[4..].copy_from_slice(&self.batch_number.to_be_bytes());
-        bytes
-    }
-
-    /// Read the status from the first [`Self::SIZE`] bytes of a reply payload.
-    pub fn try_from_bytes(bytes: &[u8]) -> Result<Self, LpDataHandlerError> {
-        let Some(status) = bytes.first_chunk::<{ Self::SIZE }>() else {
-            return Err(LpDataHandlerError::other(format!(
-                "a reply payload of {} bytes is shorter than its status",
-                bytes.len()
-            )));
-        };
-
-        Ok(ReplySurbStatus {
-            available: u16::from_be_bytes([status[0], status[1]]),
-            wanted: u16::from_be_bytes([status[2], status[3]]),
-            batch_number: u32::from_be_bytes([status[4], status[5], status[6], status[7]]),
-        })
+impl From<LpFrameAttributes> for ReplyDataFrameAttributes {
+    fn from(value: LpFrameAttributes) -> Self {
+        ReplyDataFrameAttributes {
+            status: ReplySurbStatus {
+                available: u16::from_be_bytes([value[0], value[1]]),
+                wanted: u16::from_be_bytes([value[2], value[3]]),
+                batch_number: u32::from_be_bytes([value[4], value[5], value[6], value[7]]),
+            },
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ReplySurbStatus;
-    use super::test_helpers::status;
-
-    #[test]
-    fn a_status_reads_back_as_written() {
-        let status = status(1, 2, 3);
-        assert_eq!(
-            status,
-            ReplySurbStatus::try_from_bytes(&status.to_bytes()).unwrap()
-        );
+impl From<ReplyDataFrameAttributes> for LpFrameAttributes {
+    fn from(value: ReplyDataFrameAttributes) -> Self {
+        let mut attrs = [0; 14];
+        attrs[..2].copy_from_slice(&value.status.available.to_be_bytes());
+        attrs[2..4].copy_from_slice(&value.status.wanted.to_be_bytes());
+        attrs[4..8].copy_from_slice(&value.status.batch_number.to_be_bytes());
+        attrs
     }
 }

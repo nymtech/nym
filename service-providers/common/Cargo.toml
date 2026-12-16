@@ -26,7 +26,6 @@ nym-sphinx-anonymous-replies = { workspace = true }
 # the LP pipeline pair: what a provider embedded in a nym-node uses instead of a mixnet client
 nym-crypto = { workspace = true }
 nym-lp-data = { workspace = true }
-nym-mixnet-contract-common = { workspace = true }
 nym-pemstore = { workspace = true }
 nym-sphinx = { workspace = true }
 nym-topology = { workspace = true }
@@ -46,7 +45,9 @@ serde_json = { workspace = true }
 [dev-dependencies]
 # to stamp a topology with an epoch, for the pipeline round-trip tests
 time = { workspace = true }
-nym-lp = { workspace = true }
+# a mock session for Alice's gateway, which her batch builder sends through
+nym-kkt-ciphersuite = { workspace = true }
+nym-lp = { workspace = true, features = ["mock"] }
 nym-test-utils = { workspace = true }
 
 [lints]

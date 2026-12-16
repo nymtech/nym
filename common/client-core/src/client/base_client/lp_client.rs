@@ -357,6 +357,8 @@ where
             gateway,
         );
 
+        // a bound of one: the outbound tick takes what is queued before it wraps any, so this bounds
+        // what one tick wraps to about one message
         let (input_sender, input_receiver) = mpsc::channel(1);
         let (output_sender, output_receiver) = mpsc::channel(10_000);
 

@@ -4,41 +4,39 @@
 use std::time::Instant;
 
 use crate::clients::traits::{
-    Chunking, ClientWrappingPipeline, Obfuscation, Reliability, RoutingSecurity,
+    Chunking, ClientWrappingPipeline, Obfuscation, PayloadFraming, Reliability, RoutingSecurity,
 };
 use crate::common::traits::{Framing, Transport, WireWrappingPipeline};
-use crate::{AddressedTimedData, PipelinePayload};
+use crate::{AddressedTimedData, AddressedTimedPayload, PipelinePayload};
 
 /// Generic composition struct that implements [`ClientWrappingPipeline`] by
 /// delegating each stage to a held component.
 ///
-/// Type parameters correspond to the six pipeline stages:
+/// `PACKET_SIZE` is the on-wire size of an output packet in bytes, its
+/// [`WireWrappingPipeline::PACKET_SIZE`]. The other type parameters correspond to the seven
+/// pipeline stages:
 /// - `C`: [`Chunking`]
 /// - `R`: [`Reliability`]
+/// - `Pf`: [`PayloadFraming`]
 /// - `O`: [`Obfuscation`]
 /// - `Rs`: [`RoutingSecurity`]
 /// - `F`: [`Framing`]
 /// - `T`: [`Transport`]
-pub struct Pipeline<C, R, O, Rs, F, T> {
-    /// On-wire size of an output packet in bytes; returned by
-    /// [`WireWrappingPipeline::packet_size`].
-    pub packet_size: usize,
+pub struct Pipeline<const PACKET_SIZE: usize, C, R, Pf, O, Rs, F, T> {
     pub chunking: C,
     pub reliability: R,
+    pub payload_framing: Pf,
     pub obfuscation: O,
     pub security: Rs,
     pub framing: F,
     pub transport: T,
 }
 
-impl<Opts, C, R, O, Rs, F, T> Chunking<Opts> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Opts, C, R, Pf, O, Rs, F, T> Chunking<Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     C: Chunking<Opts>,
 {
-    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
-        self.chunking.single_chunk_capacity(chunk_size)
-    }
-
     fn chunked(
         &mut self,
         input: PipelinePayload<Opts>,
@@ -49,7 +47,8 @@ where
     }
 }
 
-impl<Opts, C, R, O, Rs, F, T> Reliability<Opts> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Opts, C, R, Pf, O, Rs, F, T> Reliability<Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     R: Reliability<Opts>,
 {
@@ -64,7 +63,25 @@ where
     }
 }
 
-impl<Opts, C, R, O, Rs, F, T> Obfuscation<Opts> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Opts, C, R, Pf, O, Rs, F, T> PayloadFraming<Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
+where
+    Pf: PayloadFraming<Opts>,
+{
+    type FramedOpts = Pf::FramedOpts;
+    const OVERHEAD_SIZE: usize = Pf::OVERHEAD_SIZE;
+
+    fn frame_payload(
+        &mut self,
+        input: Option<PipelinePayload<Opts>>,
+        timestamp: Instant,
+    ) -> Vec<PipelinePayload<Pf::FramedOpts>> {
+        self.payload_framing.frame_payload(input, timestamp)
+    }
+}
+
+impl<const PACKET_SIZE: usize, Opts, C, R, Pf, O, Rs, F, T> Obfuscation<Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     O: Obfuscation<Opts>,
 {
@@ -77,34 +94,21 @@ where
     }
 }
 
-impl<Opts, C, R, O, Rs, F, T> RoutingSecurity<Opts> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Opts, C, R, Pf, O, Rs, F, T> RoutingSecurity<Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     Rs: RoutingSecurity<Opts>,
 {
-    type OverheadKind = Rs::OverheadKind;
+    const OVERHEAD_SIZE: usize = Rs::OVERHEAD_SIZE;
+    const NB_FRAMES: usize = Rs::NB_FRAMES;
 
-    fn overhead_kind(&self, options: &Opts) -> Self::OverheadKind {
-        self.security.overhead_kind(options)
-    }
-
-    fn overhead_size(&self, kind: Self::OverheadKind) -> usize {
-        self.security.overhead_size(kind)
-    }
-
-    fn nb_frames(&self) -> usize {
-        self.security.nb_frames()
-    }
-
-    fn encrypt(
-        &mut self,
-        input: Option<PipelinePayload<Opts>>,
-        timestamp: Instant,
-    ) -> Vec<PipelinePayload<Opts>> {
-        self.security.encrypt(input, timestamp)
+    fn encrypt(&mut self, input: PipelinePayload<Opts>) -> Option<AddressedTimedPayload> {
+        self.security.encrypt(input)
     }
 }
 
-impl<Opts, C, R, O, Rs, F, T> Framing<Opts> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Opts, C, R, Pf, O, Rs, F, T> Framing<Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     F: Framing<Opts>,
 {
@@ -120,7 +124,8 @@ where
     }
 }
 
-impl<Pkt, C, R, O, Rs, F, T> Transport<Pkt> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Pkt, C, R, Pf, O, Rs, F, T> Transport<Pkt>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     T: Transport<Pkt>,
 {
@@ -136,23 +141,24 @@ where
     }
 }
 
-impl<Pkt, Opts, C, R, O, Rs, F, T> WireWrappingPipeline<Pkt, Opts> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Pkt, Opts, C, R, Pf, O, Rs, F, T> WireWrappingPipeline<Pkt, Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     F: Framing<Opts>,
     T: Transport<Pkt, Frame = F::Frame>,
 {
-    fn packet_size(&self) -> usize {
-        self.packet_size
-    }
+    const PACKET_SIZE: usize = PACKET_SIZE;
 }
 
-impl<Pkt, Opts, C, R, O, Rs, F, T> ClientWrappingPipeline<Pkt, Opts> for Pipeline<C, R, O, Rs, F, T>
+impl<const PACKET_SIZE: usize, Pkt, Opts, C, R, Pf, O, Rs, F, T> ClientWrappingPipeline<Pkt, Opts>
+    for Pipeline<PACKET_SIZE, C, R, Pf, O, Rs, F, T>
 where
     C: Chunking<Opts>,
     R: Reliability<Opts>,
-    O: Obfuscation<Opts>,
-    Rs: RoutingSecurity<Opts>,
-    F: Framing<Opts>,
+    Pf: PayloadFraming<Opts>,
+    O: Obfuscation<Pf::FramedOpts>,
+    Rs: RoutingSecurity<Pf::FramedOpts>,
+    F: Framing<()>,
     T: Transport<Pkt, Frame = F::Frame>,
 {
 }

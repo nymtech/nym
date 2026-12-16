@@ -10,8 +10,8 @@
 //! no acknowledgements to track and no cover traffic to emit, because the peer is the same process.
 //!
 //! ```text
-//! outbound   plaintext -> chunk -> reply SURB   -> frame (whole)  -> channel -> node
-//! inbound    node -> channel -> peel final hop -> reassemble      -> plaintext + sender tag
+//! outbound   plaintext -> chunk -> payload frame (reply SURB) -> sphinx         -> frame (whole) -> channel -> node
+//! inbound    node -> channel -> peel final hop -> payload frame             -> reassemble    -> plaintext + sender tag
 //! ```
 //!
 //! One implementation, one instance per provider: the peel needs *that* provider's keys, the
@@ -25,18 +25,14 @@ pub mod handler;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nym_client_core::client::lp::data::handler::pipeline::routing_security::{
-    AnonymousReplyPreparer, SphinxPacketKind,
-};
-use nym_client_core::client::lp::message::LpMessage;
 use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
-use nym_client_core::client::lp::reply_surbs::store::SharedReplySurbStore;
+use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
+use nym_client_core::client::lp::reply_surbs::SurbBatch;
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::disk_persistence::CommonClientPaths;
 use nym_crypto::asymmetric::x25519;
 use nym_crypto::rng::{os_rng, OsRng};
-use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
-use nym_mixnet_contract_common::EpochId;
+use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_pemstore::KeyPairPath;
 use nym_task::ShutdownTracker;
 use thiserror::Error;
@@ -52,7 +48,7 @@ pub enum LpDataPlaneError {
     #[error("could not read the keys the LP pipelines peel with: {0}")]
     UnreadableKeys(#[from] std::io::Error),
 
-    #[error("the node's LP view shows no epoch for the reply SURB store to start in")]
+    #[error("the node's LP view shows no epoch for the reply SURB controller to start in")]
     NoEpoch,
 }
 
@@ -73,57 +69,55 @@ pub fn start_lp_data_plane(
         paths.keys.public_encryption_key().to_path_buf(),
     ))?;
 
-    // the reply SURB store starts in the epoch the node's LP view shows; the node seeds that view
-    // before it starts a provider, and with no epoch the provider does not start
-    let epoch = lp
-        .topology
-        .current_epoch_id()
-        .ok_or(LpDataPlaneError::NoEpoch)?;
-    let (inbound, outbound) = build_pipelines(Arc::new(encryption_keys), lp.topology, epoch);
+    let pipelines = build_pipelines(Arc::new(encryption_keys), lp.topology)?;
 
-    let (plane, channels) = SpLpDataSetup::new(
-        inbound,
-        outbound,
-        lp.from_node,
-        lp.to_node,
-        lp.inbound_workers,
-    );
+    let (plane, channels) =
+        SpLpDataSetup::new(pipelines, lp.from_node, lp.to_node, lp.inbound_workers);
     plane.start_tasks(shutdown, provider);
 
     Ok(channels)
 }
 
-/// A provider's two pipelines over one reply SURB store, which starts in `epoch`: the inbound one
-/// files the batches that arrive, the outbound one takes a SURB for each reply.
+/// A provider's two pipelines, and the reply SURB controller they share: the inbound one files the
+/// batches that arrive through it, the outbound one takes a SURB for each reply, and the outbound
+/// direction makes its call per tick.
+pub struct SpPipelines<R> {
+    pub inbound: SpInboundPipeline,
+    pub outbound: SpOutboundPipeline<R>,
+    pub reply_surb_controller: ReplySurbController,
+}
+
+/// A provider's two pipelines over one reply SURB controller.
 fn build_pipelines(
     encryption_keys: Arc<x25519::KeyPair>,
     topology: LpTopologyAccessor,
-    epoch: EpochId,
-) -> (SpInboundPipeline, SpOutboundPipeline<OsRng>) {
-    // the outbound pipeline is built first: the reply SURB defaults follow from what it chunks a
-    // batch at
-    let outbound = SpOutboundPipeline::new(os_rng());
-
-    // a provider is sent batches and never sends one; each travels in one forward packet, chunked as
-    // this pipeline chunks
-    let capacity = outbound.single_chunk_capacity(outbound.chunk_size(SphinxPacketKind::Forward));
+) -> Result<SpPipelines<OsRng>, LpDataPlaneError> {
+    // a provider is sent batches and never sends one; a batch fills the content of one payload
+    // frame, so the reply SURB defaults follow from the room the outbound pipeline's type reports,
+    // before any pipeline is built
     let reply_surb_configs = ReplySurbConfigs::new(
-        LpMessage::max_surbs_in_one_chunk(capacity),
+        SurbBatch::max_surbs(SpOutboundPipeline::<OsRng>::payload_content_size()),
         REPLY_SURB_BYTE_CAP,
     );
 
-    // filed into by the inbound workers, taken from by the outbound tick
-    let reply_surb_store =
-        SharedReplySurbStore::new(reply_surb_configs.store, epoch, Instant::now());
-    let anonymous_reply_preparer = AnonymousReplyPreparer::new(
-        reply_surb_store.clone(),
-        reply_surb_configs.holding_queue,
+    // starts in the epoch the node's LP view shows; the node seeds that view before it starts a
+    // provider, and with no epoch the provider does not start. Its supply stays empty: a provider
+    // never builds SURBs
+    let reply_surb_controller = ReplySurbController::new(
+        reply_surb_configs.store,
+        reply_surb_configs.supply,
         topology,
-    );
-    let inbound = SpInboundPipeline::new(encryption_keys, reply_surb_store);
-
-    (
-        inbound,
-        outbound.with_anonymous_reply_preparer(anonymous_reply_preparer),
+        Instant::now(),
     )
+    .map_err(|_| LpDataPlaneError::NoEpoch)?;
+
+    Ok(SpPipelines {
+        inbound: SpInboundPipeline::new(encryption_keys, reply_surb_controller.clone()),
+        outbound: SpOutboundPipeline::new(
+            os_rng(),
+            reply_surb_controller.clone(),
+            reply_surb_configs.holding_queue,
+        ),
+        reply_surb_controller,
+    })
 }

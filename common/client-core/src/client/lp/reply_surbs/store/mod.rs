@@ -7,7 +7,6 @@ use nym_mixnet_contract_common::{EpochId, KeyRotationId};
 use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tag::TagSurbs;
 use tracing::debug;
@@ -150,30 +149,10 @@ impl ReplySurbStore {
     }
 }
 
-/// The store, shared by the outbound side that takes SURBs and the inbound workers that file them.
-#[derive(Clone)]
-pub struct SharedReplySurbStore {
-    inner: Arc<Mutex<ReplySurbStore>>,
-}
-
-impl SharedReplySurbStore {
-    /// A store that starts out knowing `epoch`, the one the caller's topology shows.
-    pub fn new(config: ReplySurbStoreConfig, epoch: EpochId, now: Instant) -> Self {
-        SharedReplySurbStore {
-            inner: Arc::new(Mutex::new(ReplySurbStore::new(config, epoch, now))),
-        }
-    }
-
-    /// Files `batch` under `tag`, against the epoch the store was last told.
-    pub fn file_batch(&self, tag: AnonymousSenderTag, batch: SurbBatch, now: Instant) {
-        self.lock().file_batch(tag, batch, now);
-    }
-
-    #[expect(clippy::unwrap_used)]
-    pub(crate) fn lock(&self) -> MutexGuard<'_, ReplySurbStore> {
-        // SAFETY: everything done under this lock is bookkeeping that cannot panic, so it cannot
-        // be poisoned by our own code
-        self.inner.lock().unwrap()
+#[cfg(test)]
+impl ReplySurbStore {
+    pub(super) fn known_epoch_id(&self) -> EpochId {
+        self.known_epoch.id()
     }
 }
 

@@ -10,23 +10,19 @@
 use std::{sync::Arc, time::Instant};
 
 use nym_lp_data::{
-    AddressedTimedData, PipelineInput, PipelinePayload, TimedPayload,
-    clients::traits::{
-        Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline, Obfuscation, Reliability,
-        RoutingSecurity,
+    AddressedTimedData, AddressedTimedPayload, PipelineInput, PipelinePayload, TimedPayload,
+    clients::{
+        helpers::NoOpPayloadFraming,
+        traits::{
+            Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline, Obfuscation, Reliability,
+            RoutingSecurity,
+        },
     },
-    common::{
-        helpers::{NoOpWireUnwrapper, NoOpWireWrapper},
-        traits::{Framing, Transport, WireWrappingPipeline},
-    },
+    common::helpers::{NoOpWireUnwrapper, NoOpWireWrapper},
 };
 use nym_sphinx::{
     Delay, SphinxPacketBuilder,
-    chunking::{
-        MIN_PADDING_OVERHEAD,
-        fragment::{Fragment, unlinked_fragment_payload_max_len},
-        reconstruction::MessageReconstructor,
-    },
+    chunking::{fragment::Fragment, reconstruction::MessageReconstructor},
     message::{NymMessage, PaddedMessage},
 };
 use rand::rngs::StdRng;
@@ -161,11 +157,6 @@ pub struct SphinxClientWrappingPipeline {
 }
 
 impl Chunking<SphinxInputOptions> for SphinxClientWrappingPipeline {
-    /// One fragment's payload less the plain message's type byte and the padding marker.
-    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
-        unlinked_fragment_payload_max_len(chunk_size) - 1 - MIN_PADDING_OVERHEAD
-    }
-
     fn chunked(
         &mut self,
         input: PipelinePayload<SphinxInputOptions>,
@@ -210,18 +201,12 @@ impl Obfuscation<SphinxInputOptions> for SphinxClientWrappingPipeline {
     }
 }
 
+impl NoOpPayloadFraming for SphinxClientWrappingPipeline {}
+
 impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
-    type OverheadKind = ();
+    const OVERHEAD_SIZE: usize = nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE;
+    const NB_FRAMES: usize = 1;
 
-    fn overhead_kind(&self, _: &SphinxInputOptions) -> Self::OverheadKind {}
-
-    fn overhead_size(&self, _: Self::OverheadKind) -> usize {
-        nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE
-    }
-
-    fn nb_frames(&self) -> usize {
-        1
-    }
     /// Wrap `input` in a Sphinx onion packet with a 3-hop route.
     ///
     /// The route is built by taking `input_options.next_hop` as the first hop
@@ -231,13 +216,8 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
     /// [`crate::helpers::exponential_delay`] around [`crate::helpers::MIX_DELAY_MEAN`].
     fn encrypt(
         &mut self,
-        input: Option<PipelinePayload<SphinxInputOptions>>,
-        _: Instant,
-    ) -> Vec<PipelinePayload<SphinxInputOptions>> {
-        let Some(input) = input else {
-            return Vec::new();
-        };
-
+        input: PipelinePayload<SphinxInputOptions>,
+    ) -> Option<AddressedTimedPayload> {
         let first_hop = input.options.first_hop.as_sphinx_node_socket();
 
         let route = std::iter::once(first_hop)
@@ -259,11 +239,7 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
             .collect::<Vec<_>>();
 
         // Useful payload size is packet size - transport overhead - framing overhead - routing overhead
-        let plaintext_size =
-            <Self as WireWrappingPipeline<SimMixPacket, SphinxInputOptions>>::packet_size(self)
-                - <Self as Framing<SphinxInputOptions>>::OVERHEAD_SIZE
-                - <Self as Transport<SimMixPacket>>::OVERHEAD_SIZE
-                - self.overhead_size(());
+        let plaintext_size = Self::framed_payload_size();
 
         // Packet builder's size includes the payload overhead so we have to add it
         let packet_builder = SphinxPacketBuilder::new()
@@ -276,12 +252,11 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
             .build_packet(input.data.data, &route, &destination, &delays)
             .unwrap();
 
-        vec![PipelinePayload::new(
+        Some(AddressedTimedData::new_addressed(
             input.data.timestamp,
             packet.to_bytes(),
-            input.options,
             input.dst,
-        )]
+        ))
     }
 }
 

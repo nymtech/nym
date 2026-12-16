@@ -8,30 +8,26 @@ use crate::client::lp::constants::{PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP};
 use crate::client::lp::data::handler::LpDataHandler;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
-use crate::client::lp::data::handler::pipeline::routing_security::{
-    AnonymousReplyPreparer, SphinxPacketKind,
-};
 use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPipeline};
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
-use crate::client::lp::message::{LpMessage, LpReceivedMessage};
+use crate::client::lp::data::surb_batch_builder::SurbBatchBuilder;
+use crate::client::lp::message::LpReceivedMessage;
+use crate::client::lp::reply_surbs::SurbBatch;
 use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
-use crate::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
-use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
-use crate::client::lp::reply_surbs::supply::ReplySurbSupply;
+use crate::client::lp::reply_surbs::controller::ReplySurbController;
 use crate::client::topology_control::LpTopologyAccessor;
 use crate::config::Config;
 use crate::error::ClientCoreError;
 
 use nym_crypto::asymmetric::x25519;
-use nym_crypto::rng::os_rng;
+use nym_crypto::rng::{OsRng, os_rng};
 use nym_lp::transport::LpDatagramChannel;
-use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
+use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_gateway_client::LpGatewayDataClient;
 use nym_sphinx::addressing::clients::Recipient;
-use nym_task::ShutdownTracker;
-use nym_topology::NymTopologyError;
+use nym_task::{ShutdownDropGuard, ShutdownTracker};
 use tokio::net::UdpSocket;
 use tracing::info;
 
@@ -39,6 +35,7 @@ pub mod handler;
 pub mod input;
 mod listener;
 pub mod shared;
+pub mod surb_batch_builder;
 
 pub struct LpDataSetup<D = UdpSocket>
 where
@@ -47,6 +44,12 @@ where
     listener: LpDataListener<D>,
 
     handler: LpDataHandler,
+
+    surb_batch_builder: SurbBatchBuilder<OsRng>,
+
+    /// Stops the builder when dropped; the handler's task holds it, so the builder never outlives
+    /// the tick that orders its batches, even when the client is dropped without a shutdown.
+    builder_guard: ShutdownDropGuard,
 
     /// Shutdown coordination
     shutdown: ShutdownTracker,
@@ -77,49 +80,47 @@ where
 
         info!("LP data socket bound on {}", socket.local_address()?);
 
-        // needs no config, so it can go into the outbound pipeline the configs follow from
-        let reply_surb_recovery_store = SharedReplySurbRecoveryStore::default();
+        // a batch fills the content of one payload frame, so the reply SURB defaults follow from
+        // the room the outbound pipeline's type reports, before any pipeline is built
+        let reply_surb_configs = ReplySurbConfigs::new(
+            SurbBatch::max_surbs(LpOutboundPipeline::<OsRng>::payload_content_size()),
+            REPLY_SURB_BYTE_CAP,
+        );
 
-        // the workers get one of each pipeline, cloned from them. The outbound one is built first:
-        // the reply SURB defaults follow from what it chunks a batch at
-        let outbound_pipeline = LpOutboundPipeline::new(
+        // starts in the epoch her LP view shows; with none there is nothing to build SURBs
+        // against, so the client does not start
+        let reply_surb_controller = ReplySurbController::new(
+            reply_surb_configs.store,
+            reply_surb_configs.supply,
+            topology_accessor.clone(),
+            Instant::now(),
+        )?;
+
+        // what both directions need; anything only one of them touches stays with that one
+        let shared_state =
+            SharedLpDataState::new(gateway_sessions.clone(), reply_surb_controller.clone());
+
+        // the batches the outbound tick orders are built on a thread of their own, which stops on a
+        // shutdown or once the handler's task is gone
+        let builder_shutdown = shutdown.clone_shutdown_token().child_token();
+        let surb_batch_builder = SurbBatchBuilder::new(
             os_rng(),
             config.debug,
             topology_accessor.clone(),
             gateway_sessions.clone(),
-            reply_surb_recovery_store.clone(),
             self_address,
+            reply_surb_controller.clone(),
+            builder_shutdown.clone(),
         );
 
-        // a batch travels to its recipient in one forward packet
-        let capacity = outbound_pipeline
-            .single_chunk_capacity(outbound_pipeline.chunk_size(SphinxPacketKind::Forward));
-        let reply_surb_configs = ReplySurbConfigs::new(
-            LpMessage::max_surbs_in_one_chunk(capacity),
-            REPLY_SURB_BYTE_CAP,
-        );
-
-        // the store and Alice's supply start in the epoch her LP view shows; with none there is
-        // nothing to build SURBs against, so the client does not start
-        let epoch = topology_accessor
-            .current_epoch_id()
-            .ok_or(NymTopologyError::EmptyNetworkTopology)?;
-        let now = Instant::now();
-
-        // what both directions need; anything only one of them touches stays with that one
-        let reply_surb_store = SharedReplySurbStore::new(reply_surb_configs.store, epoch, now);
-        let shared_state = SharedLpDataState::new(
-            gateway_sessions,
-            reply_surb_store,
-            reply_surb_recovery_store,
-        );
-
-        let supply = ReplySurbSupply::new(reply_surb_configs.supply, epoch, now);
-
-        let anonymous_reply_preparer = AnonymousReplyPreparer::new(
-            shared_state.reply_surb_store().clone(),
-            reply_surb_configs.holding_queue,
+        // the inbound workers get a clone of theirs each; the outbound tick runs its one itself
+        let outbound_pipeline = LpOutboundPipeline::new(
+            os_rng(),
+            config.debug,
             topology_accessor,
+            gateway_sessions,
+            reply_surb_controller,
+            reply_surb_configs.holding_queue,
         );
         let inbound_pipeline = LpInboundPipeline::new(shared_state.clone(), encryption_keys);
 
@@ -146,13 +147,11 @@ where
         );
 
         let outbound = ClientOutbound::new(
-            outbound_pipeline.with_anonymous_reply_preparer(anonymous_reply_preparer),
+            outbound_pipeline,
             outbound_input_rx,
             outbound_output_tx,
             shared_state,
-            supply,
-            worker_count,
-            &shutdown,
+            self_address.gateway(),
         );
 
         let handler = LpDataHandler::new(inbound, outbound, &shutdown);
@@ -160,6 +159,8 @@ where
         Ok(LpDataSetup {
             listener,
             handler,
+            surb_batch_builder,
+            builder_guard: builder_shutdown.drop_guard(),
             shutdown,
         })
     }
@@ -171,9 +172,22 @@ where
         self.shutdown
             .try_spawn_named(async move { listener.run().await }, "LP::LpDataListener");
 
-        // the handler ticks both directions: inbound decrypts, unwraps and reassembles for the
-        // client to read, outbound wraps what the client sends
+        // the builder waits for orders and builds, so it holds a blocking thread rather than a task
+        let surb_batch_builder = self.surb_batch_builder;
         self.shutdown
-            .try_spawn_named(async move { self.handler.run().await }, "LP::LpDataHandler");
+            .spawn_blocking(move || surb_batch_builder.run());
+
+        // the handler ticks both directions: inbound decrypts, unwraps and reassembles for the
+        // client to read, outbound wraps what the client sends. Its task holds the builder's guard,
+        // so a runtime dropped without a shutdown, which drops the task, stops the builder too
+        // rather than waiting for its thread for good
+        let builder_guard = self.builder_guard;
+        self.shutdown.try_spawn_named(
+            async move {
+                let _builder_guard = builder_guard;
+                self.handler.run().await
+            },
+            "LP::LpDataHandler",
+        );
     }
 }

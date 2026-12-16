@@ -3,10 +3,11 @@
 
 //! Turning what a provider wants to send into frames for the gateway hosting it.
 //!
-//! The same six stages every client wrapping pipeline has. A provider only ever replies, so its
-//! routing security is the client's reply path, shared rather than reimplemented: each chunk takes
-//! one of the reply SURBs its sender tag supplied. What differs is the bottom two stages, and only
-//! because this pipeline has no wire under it:
+//! The same seven stages every client wrapping pipeline has. A provider only ever replies, so its
+//! payload framing and routing security are the client's reply path, shared rather than
+//! reimplemented: payload framing takes for each chunk one of the reply SURBs its sender tag
+//! supplied, and routing security builds the packet on it. What differs is the bottom two stages,
+//! and only because this pipeline has no wire under it:
 //!
 //! - **framing** produces the frame whole. A client splits a ~2KB sphinx packet across two frames
 //!   because a frame has to fit an MTU; a provider hands its frame to a gateway in the same process
@@ -20,18 +21,20 @@
 
 use std::time::Instant;
 
-use nym_client_core::client::lp::data::handler::pipeline::chunking;
-use nym_client_core::client::lp::data::handler::pipeline::outbound::{
-    LpDestination, LpOutboundOptions,
+use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
+use nym_client_core::client::lp::reply_surbs::holding_queue::HoldingQueueConfig;
+use nym_client_core::client::lp::stages::chunking;
+use nym_client_core::client::lp::stages::payload_framing::{
+    LpFramedDestination, LpFramedOptions, LpOutboundOptions, LpPayloadFramer,
 };
-use nym_client_core::client::lp::data::handler::pipeline::routing_security::{
-    self, AnonymousReplyPreparer, SphinxPacketKind,
-};
+use nym_client_core::client::lp::stages::routing_security::{self, encrypt_reply};
 use nym_lp_data::clients::helpers::{NoOpObfuscation, NoOpReliability};
-use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline, RoutingSecurity};
+use nym_lp_data::clients::traits::{
+    Chunking, ClientWrappingPipeline, PayloadFraming, RoutingSecurity,
+};
 use nym_lp_data::common::traits::{Framing, Transport, WireWrappingPipeline};
 use nym_lp_data::packet::{LpFrame, FRAMES_PER_SPHINX_PACKET, MAX_FRAME_PAYLOAD_SIZE};
-use nym_lp_data::{AddressedTimedData, PipelinePayload};
+use nym_lp_data::{AddressedTimedData, AddressedTimedPayload, PipelinePayload};
 use rand::{CryptoRng, Rng};
 use tracing::warn;
 
@@ -40,32 +43,28 @@ use std::convert::Infallible;
 /// Wraps a provider's replies on the LP path.
 ///
 /// Synchronous throughout, like its client counterpart. The one lock taken is the reply SURB
-/// store's.
+/// store's, when a reply takes a SURB, and once a tick to release the held ones.
 pub struct SpOutboundPipeline<R> {
     /// Draws the ids of the fragment sets a reply is split into.
     rng: R,
 
-    /// Where a chunk to a sender tag takes its SURB. Attached once the pipeline is built, since its
-    /// values follow from what this pipeline chunks a batch at.
-    anonymous_reply_preparer: Option<AnonymousReplyPreparer>,
+    /// Frames every packet, and holds the packets to sender tags waiting for a SURB.
+    payload_framer: LpPayloadFramer,
 }
 
 impl<R> SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    pub fn new(rng: R) -> Self {
+    pub fn new(
+        rng: R,
+        reply_surb_controller: ReplySurbController,
+        holding_queue: HoldingQueueConfig,
+    ) -> Self {
         SpOutboundPipeline {
             rng,
-            anonymous_reply_preparer: None,
+            payload_framer: LpPayloadFramer::new(reply_surb_controller, holding_queue),
         }
-    }
-
-    /// Reply to sender tags through `preparer`.
-    #[must_use]
-    pub fn with_anonymous_reply_preparer(mut self, preparer: AnonymousReplyPreparer) -> Self {
-        self.anonymous_reply_preparer = Some(preparer);
-        self
     }
 }
 
@@ -73,10 +72,6 @@ impl<R> Chunking<LpOutboundOptions> for SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
-    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
-        chunking::single_chunk_capacity(chunk_size)
-    }
-
     fn chunked(
         &mut self,
         input: PipelinePayload<LpOutboundOptions>,
@@ -91,77 +86,75 @@ where
 impl<R> NoOpReliability for SpOutboundPipeline<R> {}
 impl<R> NoOpObfuscation for SpOutboundPipeline<R> {}
 
-impl<R> RoutingSecurity<LpOutboundOptions> for SpOutboundPipeline<R>
-where
-    R: CryptoRng + Rng,
-{
-    type OverheadKind = SphinxPacketKind;
+/// The client's own stage: a reply takes a SURB for its sender tag, or waits for one.
+impl<R> PayloadFraming<LpOutboundOptions> for SpOutboundPipeline<R> {
+    type FramedOpts = LpFramedOptions;
+    const OVERHEAD_SIZE: usize =
+        <LpPayloadFramer as PayloadFraming<LpOutboundOptions>>::OVERHEAD_SIZE;
 
-    fn overhead_kind(&self, options: &LpOutboundOptions) -> SphinxPacketKind {
-        options.destination.sphinx_packet_kind()
-    }
-
-    fn overhead_size(&self, kind: SphinxPacketKind) -> usize {
-        routing_security::overhead_size(kind)
-    }
-
-    /// The same as a client's, which together with the frame budget is what makes the chunking
-    /// identical - see the note on [`packet_size`].
-    ///
-    /// [`packet_size`]: WireWrappingPipeline::packet_size
-    fn nb_frames(&self) -> usize {
-        FRAMES_PER_SPHINX_PACKET
-    }
-
-    /// Wrap one chunk in a reply packet through a reply SURB held for its sender tag, and frame it
-    /// for the gateway. With no chunk, release the replies held earlier.
-    fn encrypt(
+    fn frame_payload(
         &mut self,
         input: Option<PipelinePayload<LpOutboundOptions>>,
         timestamp: Instant,
-    ) -> Vec<PipelinePayload<LpOutboundOptions>> {
-        let Some(input) = input else {
-            return match self.anonymous_reply_preparer.as_mut() {
-                Some(preparer) => preparer.release_held(timestamp),
-                None => Vec::new(),
-            };
-        };
+    ) -> Vec<PipelinePayload<LpFramedOptions>> {
+        self.payload_framer.frame_payload(input, timestamp)
+    }
+}
 
-        match input.options.destination {
-            LpDestination::SenderTag(tag) => {
-                let Some(preparer) = self.anonymous_reply_preparer.as_mut() else {
-                    warn!(
-                        "LP provider outbound: dropping a chunk to {tag}: this pipeline holds no reply SURBs"
-                    );
-                    return Vec::new();
-                };
-                preparer.encrypt(tag, input, timestamp)
-            }
-            LpDestination::Recipient(recipient) => {
+impl<R> RoutingSecurity<LpFramedOptions> for SpOutboundPipeline<R>
+where
+    R: CryptoRng + Rng,
+{
+    const OVERHEAD_SIZE: usize = routing_security::OVERHEAD_SIZE;
+
+    /// The same as a client's, which together with the frame budget is what makes the chunking
+    /// identical - see the note on [`PACKET_SIZE`].
+    ///
+    /// [`PACKET_SIZE`]: WireWrappingPipeline::PACKET_SIZE
+    const NB_FRAMES: usize = FRAMES_PER_SPHINX_PACKET;
+
+    /// Wrap one payload in a reply packet built from the reply SURB taken for it, and frame it for
+    /// the gateway. A payload to a recipient, or one that cannot be wrapped, comes to nothing.
+    fn encrypt(
+        &mut self,
+        input: PipelinePayload<LpFramedOptions>,
+    ) -> Option<AddressedTimedPayload> {
+        // every packet is built at the full framed size, so the sphinx layer pads a shorter one
+        let plaintext_size = Self::framed_payload_size();
+
+        let destination = input.options.destination;
+        let payload =
+            AddressedTimedData::new_addressed(input.data.timestamp, input.data.data, input.dst);
+
+        match destination {
+            LpFramedDestination::ReplySurb {
+                surb,
+                key_rotation_id,
+            } => encrypt_reply(*surb, key_rotation_id, payload, plaintext_size),
+            LpFramedDestination::Recipient(recipient) => {
                 warn!(
-                    "LP provider outbound: dropping a chunk to {recipient}: a provider replies only to sender tags"
+                    "LP provider outbound: dropping a packet to {recipient}: a provider replies only through reply SURBs"
                 );
-                Vec::new()
+                None
             }
         }
     }
 }
 
-impl<R> Framing<LpOutboundOptions> for SpOutboundPipeline<R>
+impl<R> Framing<()> for SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
     type Frame = LpFrame;
 
-    /// Zero, and not because framing is free: the frame header was already paid for by
-    /// [`RoutingSecurity::overhead_size`], which is where the frame is actually built. Charging it
-    /// again here would shrink every chunk by a header.
+    /// Zero: the frame routing security built leaves whole, and the headers of the frames the node
+    /// splits it into on egress are already out of [`PACKET_SIZE`](WireWrappingPipeline::PACKET_SIZE).
     const OVERHEAD_SIZE: usize = 0;
 
     /// One frame, whole. See the module docs for why there is nothing to fragment against.
     fn to_frame(
         &mut self,
-        payload: PipelinePayload<LpOutboundOptions>,
+        payload: AddressedTimedPayload,
         _frame_size: usize,
     ) -> Vec<AddressedTimedData<Self::Frame>> {
         let Ok(frame) = LpFrame::decode(&payload.data.data).inspect_err(|err| {
@@ -192,19 +185,17 @@ impl<R> Transport<LpFrame> for SpOutboundPipeline<R> {
     }
 }
 
-impl<R> WireWrappingPipeline<LpFrame, LpOutboundOptions> for SpOutboundPipeline<R>
+impl<R> WireWrappingPipeline<LpFrame, ()> for SpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
     /// A frame's payload budget, not a datagram's, and that is the whole point.
     ///
-    /// With both wire overheads at zero this is what `frame_size()` comes out as, and `chunk_size()`
-    /// derives from that - so anything else here would split messages differently from every real
-    /// client, and the difference would be visible in the size of the sphinx packets leaving the
-    /// node. Same constant, same chunking, same packets.
-    fn packet_size(&self) -> usize {
-        MAX_FRAME_PAYLOAD_SIZE
-    }
+    /// With both wire overheads at zero this is what `frame_payload_size()` comes out as, and every
+    /// size the pipeline chunks and frames at derives from that - so anything else here would split
+    /// messages differently from every real client, and the difference would be visible in the
+    /// size of the sphinx packets leaving the node. Same constant, same chunking, same packets.
+    const PACKET_SIZE: usize = MAX_FRAME_PAYLOAD_SIZE;
 }
 
 impl<R> ClientWrappingPipeline<LpFrame, LpOutboundOptions> for SpOutboundPipeline<R> where

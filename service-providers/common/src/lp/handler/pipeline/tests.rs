@@ -15,32 +15,35 @@
 //! The provider's pipelines are built by its own start-up's function. Its outbound one is driven
 //! through the handler's tick, since a reply held for a SURB leaves on a later one.
 //!
-//! Alice runs as a client does where replies are concerned: her supply orders her batches, the
-//! pipeline her workers use builds them, and her inbound reads the replies and applies their
-//! statuses.
+//! Alice runs as a client does where replies are concerned: her tick's call to her controller
+//! orders her batches, her builder builds them, her outbound pipeline lets them in, and her inbound
+//! reads the replies and applies their statuses, all over that one controller.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use nym_client_core::client::lp::data::handler::messages::ClientMessage;
 use nym_client_core::client::lp::data::handler::pipeline::inbound::LpInboundPipeline;
-use nym_client_core::client::lp::data::handler::pipeline::outbound::{
-    LpDestination, LpOutboundOptions, LpOutboundPipeline,
+use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundPipeline;
+use nym_client_core::client::lp::data::shared::{
+    LpGatewaySession, LpGatewaySessions, SharedLpDataState,
 };
-use nym_client_core::client::lp::data::handler::pipeline::routing_security::SphinxPacketKind;
-use nym_client_core::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
+use nym_client_core::client::lp::data::surb_batch_builder::SurbBatchBuilder;
 use nym_client_core::client::lp::message::{LpMessage, LpReceivedMessage};
 use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
-use nym_client_core::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
-use nym_client_core::client::lp::reply_surbs::store::SharedReplySurbStore;
-use nym_client_core::client::lp::reply_surbs::supply::ReplySurbSupply;
+use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
+use nym_client_core::client::lp::stages::payload_framing::{
+    LpDestination, LpFramedOptions, LpOutboundOptions,
+};
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_client_core::config::DebugConfig;
 use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_crypto::rng::{os_rng, OsRng};
+use nym_kkt_ciphersuite::KEM;
 use nym_lp::peer::LpRemotePeer;
+use nym_lp::SessionsMock;
 use nym_lp_data::clients::traits::{
-    Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline, RoutingSecurity,
+    Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline, PayloadFraming, RoutingSecurity,
 };
 use nym_lp_data::packet::frame::{
     ForwardSphinxFrameAttributes, LpFrameKind, SphinxFrameAttributes,
@@ -51,6 +54,7 @@ use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NymNodeRoutingAddress;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::{ProcessedPacketData, SphinxPacket};
+use nym_task::ShutdownToken;
 use nym_test_utils::helpers::deterministic_rng;
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NodeId, NymTopologyMetadata, SupportedRoles};
@@ -83,10 +87,6 @@ struct TestNetwork {
     /// Alice's address, and the key she peels replies with.
     alice_address: Recipient,
     alice_keys: Arc<x25519::KeyPair>,
-
-    /// What Alice recovers replies with: entered by her pipeline as it builds her batches, taken
-    /// out by her inbound as the replies arrive.
-    alice_recovery_store: SharedReplySurbRecoveryStore,
 
     topology_accessor: LpTopologyAccessor,
 }
@@ -150,105 +150,91 @@ impl TestNetwork {
             provider_keys,
             alice_address,
             alice_keys,
-            alice_recovery_store: SharedReplySurbRecoveryStore::default(),
             topology_accessor,
         }
     }
 
     /// The provider's two directions, built as its start-up builds them.
     fn provider(&self) -> TestProvider {
-        let (inbound, outbound) = build_pipelines(
-            self.provider_keys.clone(),
-            self.topology_accessor.clone(),
-            EPOCH,
-        );
+        let pipelines =
+            build_pipelines(self.provider_keys.clone(), self.topology_accessor.clone()).unwrap();
 
         let (replies, from_provider) = tokio::sync::mpsc::channel(PROVIDER_CHANNEL_BUFFER);
         let (to_node, frames) = provider_output_channel(1);
 
         TestProvider {
-            inbound,
-            outbound: SpOutbound::new(outbound, from_provider, to_node),
+            inbound: pipelines.inbound,
+            outbound: SpOutbound::new(
+                pipelines.outbound,
+                pipelines.reply_surb_controller,
+                from_provider,
+                to_node,
+            ),
             replies,
             frames,
         }
     }
 
-    /// The pipeline Alice sends with: a client's own.
-    fn alice_outbound(&self) -> LpOutboundPipeline<OsRng> {
+    /// Alice as a client starts: one controller, from the defaults at her batch size, and her
+    /// builder and pipelines over it.
+    fn alice(&self, now: Instant) -> TestAlice {
         let mut debug_config = DebugConfig::default();
         // one gateway is a whole route, which is all this test needs to reach a final hop
         debug_config.traffic.disable_mix_hops = true;
 
-        // nothing here encrypts for a gateway, so Alice holds no session
-        LpOutboundPipeline::new(
-            os_rng(),
-            debug_config,
-            self.topology_accessor.clone(),
-            LpGatewaySessions::default(),
-            self.alice_recovery_store.clone(),
-            self.alice_address,
-        )
-    }
-
-    /// Alice as a client starts, with her supply and pipelines built from the defaults its
-    /// start-up computes.
-    fn alice(&self, now: Instant) -> TestAlice {
         let reply_surb_configs = ReplySurbConfigs::new(BATCH_SIZE, REPLY_SURB_BYTE_CAP);
-        let shared_state = SharedLpDataState::new(
-            LpGatewaySessions::default(),
-            SharedReplySurbStore::new(reply_surb_configs.store, EPOCH, now),
-            self.alice_recovery_store.clone(),
-        );
+        let controller = ReplySurbController::new(
+            reply_surb_configs.store,
+            reply_surb_configs.supply,
+            self.topology_accessor.clone(),
+            now,
+        )
+        .unwrap();
+
+        // her session with her gateway, where her builder looks up the address a batch leaves
+        // through; nothing is encrypted on it, since her gateway is played by hand
+        let sessions = LpGatewaySessions::default();
+        sessions.insert(LpGatewaySession {
+            gateway: self.alice_address.gateway(),
+            session: SessionsMock::mock_seeded_post_handshake(42, KEM::default()).initiator,
+            data_address: "127.0.0.1:0".parse().unwrap(),
+        });
 
         TestAlice {
-            supply: ReplySurbSupply::new(reply_surb_configs.supply, EPOCH, now),
-            outbound: self.alice_outbound(),
-            inbound: LpInboundPipeline::new(shared_state, self.alice_keys.clone()),
+            builder: SurbBatchBuilder::new(
+                os_rng(),
+                debug_config,
+                self.topology_accessor.clone(),
+                sessions.clone(),
+                self.alice_address,
+                controller.clone(),
+                ShutdownToken::default(),
+            ),
+            outbound: LpOutboundPipeline::new(
+                os_rng(),
+                debug_config,
+                self.topology_accessor.clone(),
+                sessions.clone(),
+                controller.clone(),
+                reply_surb_configs.holding_queue,
+            ),
+            inbound: LpInboundPipeline::new(
+                SharedLpDataState::new(sessions, controller.clone()),
+                self.alice_keys.clone(),
+            ),
+            controller,
         }
     }
 
-    /// Alice's message as her pipeline wraps it for the provider, short of the two wire stages
-    /// that encrypt for her gateway and split for the MTU: one frame per sphinx packet, as her
-    /// gateway reads it.
-    fn alice_frames(&self, message: LpMessage, now: Instant) -> Vec<LpFrame> {
-        let mut alice = self.alice_outbound();
-        let to_provider = LpOutboundOptions {
-            destination: LpDestination::Recipient(Box::new(self.provider_address)),
-        };
-        let chunk_size = alice.chunk_size(SphinxPacketKind::Forward);
-        // nothing reads where Alice's frames would go: her gateway is played by hand
-        let input = PipelinePayload::new(
-            now,
-            message.into_bytes(),
-            to_provider,
-            "127.0.0.1:0".parse().unwrap(),
-        );
-
-        alice
-            .chunked(input, chunk_size, now)
-            .into_iter()
-            .flat_map(|chunk| alice.encrypt(Some(chunk), now))
-            .map(|payload| LpFrame::decode(&payload.data.data).unwrap())
-            .collect()
-    }
-
-    /// The size of a sphinx packet Alice sends forward.
-    fn forward_packet_size(&self) -> usize {
-        self.alice_frames(LpMessage::Plain(Vec::new()), Instant::now())[0]
-            .content
-            .len()
-    }
-
-    /// Alice's message the whole way to the provider: what its inbound hands on.
+    /// Frames Alice's gateway is handed, the whole way to the provider: what its inbound hands on.
     fn deliver(
         &self,
         provider: &mut TestProvider,
-        message: LpMessage,
+        frames: Vec<LpFrame>,
         now: Instant,
     ) -> Option<LpReceivedMessage> {
         let mut delivered = None;
-        for frame in self.alice_frames(message, now) {
+        for frame in frames {
             let packet = self.forward(frame, &self.provider_address);
             if let Some(received) = provider.inbound.unwrap(packet, now).unwrap() {
                 assert!(
@@ -336,36 +322,100 @@ impl TestProvider {
     }
 }
 
-/// Alice as a client runs: the supply her tick keeps, the pipeline her workers build batches with,
-/// and her inbound, the last two sharing her recovery entries.
+/// Alice as a client runs: her one reply SURB controller, the builder its orders go to, and her
+/// two pipelines over it.
 struct TestAlice {
-    supply: ReplySurbSupply,
+    controller: ReplySurbController,
+    builder: SurbBatchBuilder<OsRng>,
     outbound: LpOutboundPipeline<OsRng>,
     inbound: LpInboundPipeline,
 }
 
 impl TestAlice {
-    /// The batches her supply orders at `now`, built as her workers build them and sent the whole
-    /// way to the provider, which files them and hands nothing on; how many there were.
+    /// Her message as her pipeline wraps it for the provider, short of the two wire stages that
+    /// encrypt for her gateway and split for the MTU: one frame per sphinx packet, as her gateway
+    /// reads it.
+    fn frames(&mut self, network: &TestNetwork, message: LpMessage, now: Instant) -> Vec<LpFrame> {
+        let to_provider = LpOutboundOptions {
+            destination: LpDestination::Recipient(Box::new(network.provider_address)),
+        };
+        // nothing reads where her frames would go: her gateway is played by hand
+        let input = PipelinePayload::new(
+            now,
+            message.into_bytes(),
+            to_provider,
+            "127.0.0.1:0".parse().unwrap(),
+        );
+
+        let chunks = self
+            .outbound
+            .chunked(input, LpOutboundPipeline::<OsRng>::chunk_size(), now);
+        let framed = chunks
+            .into_iter()
+            .flat_map(|chunk| self.outbound.frame_payload(Some(chunk), now))
+            .collect();
+        self.encrypt(framed)
+    }
+
+    /// Framed payloads through her routing security: the frame each leaves in.
+    fn encrypt(&mut self, framed: Vec<PipelinePayload<LpFramedOptions>>) -> Vec<LpFrame> {
+        framed
+            .into_iter()
+            .map(|payload| {
+                let packet = self
+                    .outbound
+                    .encrypt(payload)
+                    .expect("her pipeline could not wrap a payload");
+                LpFrame::decode(&packet.data.data).unwrap()
+            })
+            .collect()
+    }
+
+    /// The size of a sphinx packet she sends forward.
+    fn forward_packet_size(&mut self, network: &TestNetwork) -> usize {
+        self.frames(network, LpMessage::Plain(Vec::new()), Instant::now())[0]
+            .content
+            .len()
+    }
+
+    /// Her message the whole way to the provider: what its inbound hands on.
+    fn deliver(
+        &mut self,
+        network: &TestNetwork,
+        provider: &mut TestProvider,
+        message: LpMessage,
+        now: Instant,
+    ) -> Option<LpReceivedMessage> {
+        let frames = self.frames(network, message, now);
+        network.deliver(provider, frames, now)
+    }
+
+    /// The batches her tick at `now` orders, built by her builder, let in by her pipeline's next
+    /// run and sent the whole way to the provider, which files them and hands nothing on; how many
+    /// there were.
     fn send_batches(
         &mut self,
         network: &TestNetwork,
         provider: &mut TestProvider,
         now: Instant,
     ) -> usize {
-        let orders = self.supply.issue_batches(now);
-        let ordered = orders.len();
-        for order in orders {
-            let message = LpMessage::SurbBatch {
-                sender_tag: order.conversation.sender_tag(),
-                batch: self.outbound.build_surb_batch(&order).unwrap(),
-            };
-            assert!(
-                network.deliver(provider, message, now).is_none(),
-                "the provider was handed a batch"
-            );
+        // 1. her tick's call to her controller, which orders what her supply issues
+        self.controller.tick(now);
+
+        // 2. every order placed, built as her builder's thread builds them
+        while let Some(order) = self.controller.wait_for_order() {
+            self.builder.build(order);
         }
-        ordered
+
+        // 3. the finished batches, let in by a run with nothing of her own to send
+        let framed = self.outbound.frame_payload(None, now);
+        let frames = self.encrypt(framed);
+        let sent = frames.len();
+        assert!(
+            network.deliver(provider, frames, now).is_none(),
+            "the provider was handed a batch"
+        );
+        sent
     }
 
     /// Frames the provider handed its node, the whole way to Alice: the data of what her inbound
@@ -399,12 +449,15 @@ impl TestAlice {
 fn a_small_request_reaches_the_provider() {
     let network = TestNetwork::new();
     let mut provider = network.provider();
+    let now = Instant::now();
+    let mut alice = network.alice(now);
     let request = b"a request, to a provider".to_vec();
 
-    let received = network.deliver(
+    let received = alice.deliver(
+        &network,
         &mut provider,
         LpMessage::Plain(request.clone()),
-        Instant::now(),
+        now,
     );
     assert_eq!(Some(request), received.map(|message| message.data));
 }
@@ -417,12 +470,15 @@ fn a_small_request_reaches_the_provider() {
 fn a_fragmented_request_is_reassembled() {
     let network = TestNetwork::new();
     let mut provider = network.provider();
+    let now = Instant::now();
+    let mut alice = network.alice(now);
     let request = vec![0xab; 10 * 1024];
 
-    let received = network.deliver(
+    let received = alice.deliver(
+        &network,
         &mut provider,
         LpMessage::Plain(request.clone()),
-        Instant::now(),
+        now,
     );
     assert_eq!(Some(request), received.map(|message| message.data));
 }
@@ -436,16 +492,15 @@ fn a_reply_to_a_request_leaves_through_a_surb_held_for_its_tag() {
     let now = Instant::now();
     let mut alice = network.alice(now);
 
-    // the idle tick tells the store the epoch, without which it files nothing
-    assert!(provider.tick(now).is_empty());
-
-    let sender_tag = alice.supply.record_data_sent(network.provider_address, now);
+    let sender_tag = alice
+        .controller
+        .record_data_sent(network.provider_address, now);
     let request = LpMessage::Conversation {
         sender_tag,
         data: b"a request".to_vec(),
     };
-    let received = network
-        .deliver(&mut provider, request, now)
+    let received = alice
+        .deliver(&network, &mut provider, request, now)
         .expect("the request did not complete");
     assert_eq!(
         Some(sender_tag),
@@ -462,7 +517,7 @@ fn a_reply_to_a_request_leaves_through_a_surb_held_for_its_tag() {
         "a short reply left as other than one packet"
     );
     assert_eq!(
-        network.forward_packet_size(),
+        alice.forward_packet_size(&network),
         frames[0].content.len(),
         "a reply packet is not the size of a forward packet"
     );
@@ -481,8 +536,10 @@ fn a_reply_waits_for_a_surb_and_leaves_on_an_idle_tick_once_a_batch_arrives() {
     let now = Instant::now();
     let mut alice = network.alice(now);
 
-    // her supply starts the conversation; the provider need not have seen her request
-    let sender_tag = alice.supply.record_data_sent(network.provider_address, now);
+    // her controller starts the conversation; the provider need not have seen her request
+    let sender_tag = alice
+        .controller
+        .record_data_sent(network.provider_address, now);
     provider.reply(sender_tag, b"a reply");
     assert!(
         provider.tick(now).is_empty(),
@@ -509,16 +566,15 @@ fn a_reply_longer_than_the_opener_reaches_alice_through_the_replacements_her_sta
     let mut now = Instant::now();
     let mut alice = network.alice(now);
 
-    // the idle tick tells the store the epoch, without which it files nothing
-    assert!(provider.tick(now).is_empty());
-
     // Alice opens the conversation: her request with her tag, then the opener's batches
     let request = LpMessage::Conversation {
-        sender_tag: alice.supply.record_data_sent(network.provider_address, now),
+        sender_tag: alice
+            .controller
+            .record_data_sent(network.provider_address, now),
         data: b"a request".to_vec(),
     };
-    let received = network
-        .deliver(&mut provider, request, now)
+    let received = alice
+        .deliver(&network, &mut provider, request, now)
         .expect("the request did not complete");
     alice.send_batches(&network, &mut provider, now);
 
@@ -528,8 +584,8 @@ fn a_reply_longer_than_the_opener_reaches_alice_through_the_replacements_her_sta
     let mut read = alice.receive(&network, provider.tick(now), now);
     assert!(read.is_empty(), "the opener alone carried the whole reply");
 
-    // a round: Alice's tick sends the batches her supply orders, then the provider's tick sends
-    // what the SURBs filed since carry
+    // a round: Alice's tick sends the batches her controller orders, then the provider's tick
+    // sends what the SURBs filed since carry
     while read.is_empty() {
         now += PIPELINE_TICKING_DURATION;
         let batches = alice.send_batches(&network, &mut provider, now);

@@ -1,17 +1,22 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-//! A sphinx packet addressed to this client.
+//! A forward packet at its last sphinx hop.
 //!
-//! The client is the last sphinx hop on the LP path, so peeling the packet yields a bare chunk
-//! of an [`LpMessage`] - no SURB-ack and no payload wrapper. See the [outbound pipeline's module
+//! A client is the last sphinx hop on the LP path, so peeling the packet yields a [`PayloadFrame`] -
+//! no SURB-ack and no classic payload wrapper. See the [outbound pipeline's module
 //! docs](crate::client::lp::data::handler::pipeline::outbound) for why.
 //!
-//! Public because a client is not the only thing that is the last sphinx hop on an LP path: a
-//! service provider running inside its gateway is too, and takes a forward packet's chunk exactly
-//! the same way. One implementation, so the two cannot drift apart without somebody noticing. A
-//! client also receives replies to the SURBs it built, so it peels in its own pipeline; a provider
-//! builds none and peels through [`recover_forward_chunk`].
+//! A client is not the only thing that is the last sphinx hop on an LP path: a service provider
+//! running inside its gateway is too, and takes a forward packet's frame exactly the same way. One
+//! implementation, so the two cannot drift apart without somebody noticing. A client also receives
+//! replies to the SURBs it built, so it peels in its own pipeline; a provider builds none and peels
+//! through [`recover_forward_frame`].
+//!
+//! The kind of a payload is acted on here, through [`PayloadFrame`], and not through
+//! [`ClientMessage`](crate::client::lp::data::handler::messages::ClientMessage), which names the
+//! kinds of the frames the link carries: a frame straight from a gateway can never be taken for a
+//! payload's.
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -21,9 +26,10 @@ use nym_sphinx::{IDENTIFIER_LENGTH, ProcessedPacketData, SURBIdentifier, SphinxP
 use tracing::trace;
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
-use crate::client::lp::data::handler::pipeline::chunking;
 use crate::client::lp::message::{LpMessage, LpReceivedMessage};
-use crate::client::lp::reply_surbs::store::SharedReplySurbStore;
+use crate::client::lp::payload_frame::PayloadFrame;
+use crate::client::lp::reply_surbs::controller::ReplySurbController;
+use crate::client::lp::stages::chunking;
 use nym_crypto::asymmetric::x25519;
 
 /// The identifier a sphinx packet's final hop carries.
@@ -39,13 +45,13 @@ impl SurbIdentifierExt for SURBIdentifier {
     }
 }
 
-/// Peel the sphinx layer this side is the final hop of, down to the chunk a forward packet carries.
+/// Peel the sphinx layer this side is the final hop of, down to the frame a forward packet carries.
 ///
 /// Refuses a packet with a non-zero identifier: a reply to a SURB this side did not build.
-pub fn recover_forward_chunk(
+pub fn recover_forward_frame(
     encryption_keys: &x25519::KeyPair,
     packet: &[u8],
-) -> Result<Vec<u8>, LpDataHandlerError> {
+) -> Result<PayloadFrame, LpDataHandlerError> {
     let sphinx_packet = SphinxPacket::from_bytes(packet)?;
 
     let processed = sphinx_packet.process(encryption_keys.private_key().as_ref())?;
@@ -63,40 +69,42 @@ pub fn recover_forward_chunk(
                     "received a reply to a SURB this side did not build",
                 ));
             }
-            Ok(payload.recover_plaintext()?)
+            PayloadFrame::try_from_bytes(payload.recover_plaintext()?)
         }
     }
 }
 
-/// Take a forward packet's chunk to the message it completes, if any: data is handed on with the
-/// sender tag it carried, and a batch of reply SURBs is filed into `store` against the time it
-/// arrived.
+/// Take a forward packet's frame as far as it goes: data to the message it completes, handed on
+/// with the sender tag it carried, and a batch of reply SURBs filed through `controller` against
+/// the time it arrived. Reply data is refused: only a SURB carries it.
 ///
-/// `Ok(None)` is the ordinary outcome for a chunk that legitimately yields nothing to hand on: cover
+/// `Ok(None)` is the ordinary outcome for a frame that legitimately yields nothing to hand on: cover
 /// traffic, a fragment that is not the last of its message, or a batch.
-pub fn process_chunk(
+pub fn process_forward_frame(
     reconstructor: &Mutex<MessageReconstructor>,
-    store: &SharedReplySurbStore,
-    chunk: &[u8],
+    controller: &ReplySurbController,
+    frame: PayloadFrame,
     arrived_at: Instant,
 ) -> Result<Option<LpReceivedMessage>, LpDataHandlerError> {
-    let Some(message) = reassemble_message(reconstructor, chunk)? else {
-        return Ok(None);
-    };
-
-    match message {
-        LpMessage::Plain(data) => Ok(Some(LpReceivedMessage {
-            data,
-            sender_tag: None,
-        })),
-        LpMessage::Conversation { sender_tag, data } => Ok(Some(LpReceivedMessage {
-            data,
-            sender_tag: Some(sender_tag),
-        })),
-        LpMessage::SurbBatch { sender_tag, batch } => {
-            store.file_batch(sender_tag, batch, arrived_at);
+    match frame {
+        PayloadFrame::Data(chunk) => match reassemble_message(reconstructor, &chunk)? {
+            None => Ok(None),
+            Some(LpMessage::Plain(data)) => Ok(Some(LpReceivedMessage {
+                data,
+                sender_tag: None,
+            })),
+            Some(LpMessage::Conversation { sender_tag, data }) => Ok(Some(LpReceivedMessage {
+                data,
+                sender_tag: Some(sender_tag),
+            })),
+        },
+        PayloadFrame::SurbBatch { sender_tag, batch } => {
+            controller.file_batch(sender_tag, batch, arrived_at);
             Ok(None)
         }
+        PayloadFrame::ReplyData { .. } => Err(LpDataHandlerError::other(
+            "received reply data that did not come on a SURB",
+        )),
     }
 }
 
@@ -124,9 +132,10 @@ pub(crate) fn reassemble_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::lp::reply_surbs::test_helpers::shared_store;
+    use crate::client::lp::reply_surbs::test_helpers::{KNOWN_EPOCH, controller, topology_showing};
     use nym_crypto::asymmetric::{ed25519, x25519};
     use nym_lp_data::TimedPayload;
+    use nym_lp_data::packet::frame::LpFrameHeader;
     use nym_sphinx::NymPacket;
     use nym_sphinx::addressing::clients::Recipient;
     use nym_sphinx::params::PacketSize;
@@ -134,15 +143,16 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    /// What a pipeline does with an arriving packet: peel it, then take its chunk as far as it
-    /// goes, keeping only the data.
+    /// What a pipeline does with an arriving forward packet: peel it, then take its frame as far as
+    /// it goes, keeping only the data.
     fn process(
         encryption_keys: &x25519::KeyPair,
         reconstructor: &Mutex<MessageReconstructor>,
         payload: TimedPayload,
     ) -> Result<Option<Vec<u8>>, LpDataHandlerError> {
-        let chunk = recover_forward_chunk(encryption_keys, &payload.data)?;
-        let received = process_chunk(reconstructor, &shared_store(), &chunk, payload.timestamp)?;
+        let frame = recover_forward_frame(encryption_keys, &payload.data)?;
+        let controller = controller(topology_showing(KNOWN_EPOCH), payload.timestamp);
+        let received = process_forward_frame(reconstructor, &controller, frame, payload.timestamp)?;
         Ok(received.map(|message| message.data))
     }
 
@@ -176,14 +186,14 @@ mod tests {
         /// The route is the recipient alone. Mix hops in front change nothing about the final-hop
         /// processing under test, and each would need a node to route through.
         ///
-        /// [`prepare_chunk_for_lp`]: nym_sphinx::preparer::MessagePreparer::prepare_chunk_for_lp
-        fn packet_carrying(&self, fragment: Vec<u8>) -> TimedPayload {
+        /// [`prepare_chunk_for_lp`]: nym_sphinx::preparer::lp::LpPacketPreparer::prepare_chunk_for_lp
+        fn packet_carrying(&self, plaintext: Vec<u8>) -> TimedPayload {
             let route = vec![self.recipient.as_sphinx_node()];
             let delays = generate_hop_delays(Duration::from_millis(1), route.len());
 
             let packet = NymPacket::sphinx_build(
                 PacketSize::RegularPacket.payload_size(),
-                fragment,
+                plaintext,
                 &route,
                 &self.recipient.as_sphinx_destination(),
                 &delays,
@@ -194,14 +204,22 @@ mod tests {
         }
     }
 
-    /// The bytes an LP payload actually carries: a bare chunk of a plain LP message, with no
-    /// SURB-ack and no NymPayload wrapper, exactly as `prepare_chunk_for_lp` is handed them.
-    fn lp_payloads(data: Vec<u8>) -> Vec<Vec<u8>> {
+    /// The chunks of a plain LP message, each as much as a data frame carries in a packet.
+    fn lp_chunks(data: Vec<u8>) -> Vec<Vec<u8>> {
         chunking::split(
             &mut rand::rng(),
             LpMessage::Plain(data).into_bytes(),
-            PacketSize::RegularPacket.plaintext_size(),
+            PacketSize::RegularPacket.plaintext_size() - LpFrameHeader::SIZE,
         )
+    }
+
+    /// The payloads of a plain LP message: a data frame per chunk, with no SURB-ack and no
+    /// NymPayload wrapper.
+    fn lp_payloads(data: Vec<u8>) -> Vec<Vec<u8>> {
+        lp_chunks(data)
+            .into_iter()
+            .map(|chunk| PayloadFrame::Data(chunk).into_bytes())
+            .collect()
     }
 
     #[test]
@@ -272,23 +290,27 @@ mod tests {
     }
 
     /// The property that makes the LP payload format its own thing: what comes out of the sphinx
-    /// layer is the fragment itself, with nothing prepended.
+    /// layer is the payload frame itself, with nothing prepended.
     #[test]
-    fn the_sphinx_payload_is_a_bare_fragment() {
+    fn the_sphinx_payload_is_a_bare_payload_frame() {
         let client = TestClient::new();
-        let payload = lp_payloads(vec![3u8; 128]).pop().unwrap();
+        let chunk = lp_chunks(vec![3u8; 128]).pop().unwrap();
+        let payload = PayloadFrame::Data(chunk.clone()).into_bytes();
 
-        let recovered = recover_forward_chunk(
+        let recovered = recover_forward_frame(
             &client.encryption_keys,
-            &client.packet_carrying(payload.clone()).data,
+            &client.packet_carrying(payload).data,
         )
         .unwrap();
 
-        assert_eq!(payload, recovered);
+        let PayloadFrame::Data(data) = recovered else {
+            panic!("data came back as another kind");
+        };
+        assert_eq!(chunk, data);
     }
 
     #[test]
-    fn a_packet_carrying_something_that_is_not_a_fragment_is_an_error() {
+    fn a_packet_carrying_something_that_is_not_a_payload_frame_is_an_error() {
         let client = TestClient::new();
         let reconstructor = Mutex::new(MessageReconstructor::new());
 

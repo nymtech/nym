@@ -13,21 +13,19 @@ use std::{sync::Arc, time::Instant};
 
 use nym_client_core::client::lp::constants::REPLY_SURB_BYTE_CAP;
 use nym_client_core::client::lp::data::handler::pipeline::inbound::LpInboundPipeline;
-use nym_client_core::client::lp::data::handler::pipeline::outbound::{
-    LpDestination, LpOutboundOptions, LpOutboundPipeline,
-};
-use nym_client_core::client::lp::data::handler::pipeline::routing_security::SphinxPacketKind;
+use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundPipeline;
 use nym_client_core::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
 use nym_client_core::client::lp::message::LpMessage;
+use nym_client_core::client::lp::reply_surbs::SurbBatch;
 use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
-use nym_client_core::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
-use nym_client_core::client::lp::reply_surbs::store::SharedReplySurbStore;
+use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
+use nym_client_core::client::lp::stages::payload_framing::{LpDestination, LpOutboundOptions};
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_crypto::asymmetric::x25519;
 use nym_lp::peer::LpLocalPeer;
 use nym_lp_data::{
     AddressedTimedData, PipelineInput,
-    clients::traits::{Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline},
+    clients::traits::{ClientUnwrappingPipeline, ClientWrappingPipeline},
     packet::EncryptedLpPacket,
 };
 use nym_sphinx_addressing::ClientAddress;
@@ -84,7 +82,6 @@ impl SimNymClient {
 
         // what a client would refresh from a nym-api, standing still for the whole run
         let lp_topology = directory.as_lp_topology();
-        let epoch = lp_topology.metadata().absolute_epoch_id;
         let topology_accessor = LpTopologyAccessor::new();
         topology_accessor.manually_change_topology(lp_topology);
 
@@ -95,44 +92,36 @@ impl SimNymClient {
             &sphinx_public.to_bytes(),
         )?;
 
-        // where the reply SURBs this client builds lead
-        let self_address = directory
-            .recipient_of(topology_client.client_id)
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "client {} has no gateway in the directory",
-                    topology_client.client_id
-                )
-            })?;
+        // built as a client builds them: the reply SURB defaults first, from the room the outbound
+        // pipeline's type reports, then the controller, then the pipelines over it
+        let reply_surb_configs = ReplySurbConfigs::new(
+            SurbBatch::max_surbs(LpOutboundPipeline::<StdRng>::payload_content_size()),
+            REPLY_SURB_BYTE_CAP,
+        );
+        let reply_surb_controller = ReplySurbController::new(
+            reply_surb_configs.store,
+            reply_surb_configs.supply,
+            topology_accessor.clone(),
+            Instant::now(),
+        )?;
 
-        // built as a client builds them: the outbound pipeline first, since the reply SURB defaults
-        // follow from what it chunks a batch at
         let rng = env.rng();
-        let reply_surb_recovery_store = SharedReplySurbRecoveryStore::default();
         let wrapper = LpOutboundPipeline::new(
             env.rng(),
             env.debug_config(),
             topology_accessor,
             sessions.clone(),
-            reply_surb_recovery_store.clone(),
-            self_address,
+            reply_surb_controller.clone(),
+            reply_surb_configs.holding_queue,
         );
-        let capacity = wrapper.single_chunk_capacity(wrapper.chunk_size(SphinxPacketKind::Forward));
-        let reply_surb_configs = ReplySurbConfigs::new(
-            LpMessage::max_surbs_in_one_chunk(capacity),
-            REPLY_SURB_BYTE_CAP,
-        );
-        let shared_state = SharedLpDataState::new(
-            sessions,
-            SharedReplySurbStore::new(reply_surb_configs.store, epoch, Instant::now()),
-            reply_surb_recovery_store,
-        );
+        let shared_state = SharedLpDataState::new(sessions, reply_surb_controller.clone());
 
         let processing_client = SimNymProcessingClient {
             directory: directory.clone(),
             rng,
             wrapper,
             unwrapper: LpInboundPipeline::new(shared_state, Arc::new(sphinx_keys)),
+            reply_surb_controller,
         };
 
         let client = BaseClient::new_base(&topology_client, processing_client, env)?;
@@ -163,6 +152,10 @@ pub struct SimNymProcessingClient {
 
     wrapper: LpOutboundPipeline<StdRng>,
     unwrapper: LpInboundPipeline,
+
+    /// Called on each `process`, as a client's outbound tick calls it. No builder takes its orders:
+    /// this client only sends plain messages, so its supply never orders any.
+    reply_surb_controller: ReplySurbController,
 }
 
 impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
@@ -171,6 +164,8 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
         input: Option<AppMessage>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<EncryptedLpPacket>> {
+        self.reply_surb_controller.tick(timestamp);
+
         let input = match input {
             None => None,
             Some(AppMessage { dst, payload }) => {

@@ -31,7 +31,7 @@ The low threshold is a quarter of the default ceiling by default: 66 SURBs.
 
 The cutoff of rule 3 follows Alice's batches because her clock decides when the recovery material goes: a newer-epoch batch can only have been built after she switched, and her top-up arrives within 5 minutes of that. A provider's own topology can lag hers by about 15 minutes, so on his own clock alone he would reply with SURBs she can no longer read.
 
-A pile these rules no longer let him use SHALL be dropped when its tag next files a batch or has a SURB taken, and for every tag when his own topology shows a newer epoch. A tag left with no pile is then forgotten, so a client that has gone costs him nothing once its epochs have passed.
+A pile these rules no longer let him use SHALL be dropped when its tag next files a batch or has a SURB taken, and for every tag when his own topology shows a newer epoch. A tag that walk leaves with no pile is forgotten, so a client that has gone costs him nothing once its epochs have passed.
 
 #### Scenario: The newest pile is spent first
 - **WHEN** a tag has a pile of the old epoch and a pile of the new one, and a reply is sent
@@ -61,15 +61,19 @@ A pile these rules no longer let him use SHALL be dropped when its tag next file
 - **WHEN** Bob's topology shows a newer epoch, one tag holds only a pile past its cutoff and another has spent a pile that is still within it
 - **THEN** the first tag's pile is dropped and the tag forgotten, and the second tag keeps its pile and its highest batch number
 
-### Requirement: One SURB is taken per emitted reply packet, where the packet is built
+### Requirement: One SURB is taken per emitted reply packet, behind reliability and in front of obfuscation
 
-Bob SHALL take SURBs one per reply packet at the stage that builds the sphinx packet, not per message when it is handed in. The reply is framed with the SURB's stored node id as the next hop and with the key rotation of the SURB's pile, taken from the batch that started it, which is the rotation every batch of that epoch names; Bob holds no rotation schedule.
+Bob SHALL take SURBs one per reply packet at the payload framing stage of his outbound pipeline, which sits behind the reliability stage and in front of the obfuscation stage, not per message when it is handed in. A packet whose SURB is taken carries it to the routing security stage, which builds the sphinx packet with it. A packet past the payload framing stage MUST NOT be without its SURB, and a packet dropped on the way takes its SURB with it. The link frame that carries the reply names the SURB's stored node id as its next hop and the key rotation of the SURB's pile, taken from the batch that started it, which is the rotation every batch of that epoch names; Bob holds no rotation schedule.
 
-Taking the SURB where the packet is emitted keeps the count right for anything a later reliability layer emits by itself.
+Behind the reliability stage, so that anything a later reliability layer emits by itself, a retransmission or an acknowledgement, takes a SURB as any other packet does. The reliability stage itself knows nothing of SURBs. In front of the obfuscation stage, so that no packet is withheld or let in past obfuscation: a packet that has to wait for a SURB waits before obfuscation has seen it.
 
 #### Scenario: A reply of several chunks takes a SURB per chunk
 - **WHEN** Bob replies with a message of three chunks
-- **THEN** three SURBs are taken, one as each packet is built
+- **THEN** three SURBs are taken, one as each packet passes the payload framing stage
+
+#### Scenario: A released packet passes obfuscation
+- **WHEN** a reply packet that waited for a SURB is released
+- **THEN** it passes the obfuscation stage as a new packet does
 
 #### Scenario: The rotation comes from the batch
 - **WHEN** a reply is built with a SURB from a batch that named key rotation 41
@@ -101,7 +105,7 @@ The status Bob writes with each taken SURB (see `lp-reply-surbs`) SHALL report `
 
 A reply packet for which no SURB is available SHALL wait in a holding queue kept for its tag, and be sent, in order, when a batch for that tag arrives. A packet MUST NOT overtake those already waiting for its tag. The queue is bounded, 264 packets by default. When it is full, new packets for that tag MUST be dropped; a full queue MUST NOT hold up the input, which every tag shares. A held packet MUST be dropped once it has waited 60 s.
 
-The holding queues are kept by the routing security stage that holds the packets, not by the store, and the store is told how many packets wait for a tag when a SURB is taken for it. Evicting a tag's pile from the store leaves its waiting packets to their 60 s limit.
+The holding queues are kept by the payload framing stage that holds the packets, not by the store, and the store is told how many packets wait for a tag when a SURB is taken for it. Evicting a tag's pile from the store leaves its waiting packets to their 60 s limit.
 
 One conversation without SURBs must not stall every client of a provider, which is why a full queue drops instead of pushing back. The 60 s limit is what ends the queue of a client that has gone, and keeps a returning one from being sent anything older.
 
@@ -131,7 +135,7 @@ Bob SHALL hold at most his per-tag cap of SURBs for one tag: 264 by default. SUR
 
 ### Requirement: The store's piles and the holding queues each have a byte cap
 
-A store SHALL have a byte cap over the SURBs in its piles, and the holding queues of a routing security stage SHALL have a byte cap of their own over the packets waiting in them. Whoever builds each passes its cap in: 512 MiB for each embedded service provider and 64 MiB for a client, the same values for both caps. When the store is over its cap, the whole pile of the least recently active tag among those holding SURBs MUST be evicted. When the queues are over their cap, waiting packets MUST be dropped from the tag holding the most.
+A store SHALL have a byte cap over the SURBs in its piles, and the holding queues of a payload framing stage SHALL have a byte cap of their own over the packets waiting in them. Whoever builds each passes its cap in: 512 MiB for each embedded service provider and 64 MiB for a client, the same values for both caps. When the store is over its cap, the whole pile of the least recently active tag among those holding SURBs MUST be evicted. When the queues are over their cap, waiting packets MUST be dropped from the tag holding the most.
 
 Keeping the two apart means a flood of queued replies can never cost another client its SURBs. A provider can hold up to both caps, 1 GiB together, and a node running two providers twice that again, since each has its own store and queues.
 
@@ -145,7 +149,7 @@ Keeping the two apart means a flood of queued replies can never cost another cli
 
 ### Requirement: Held SURBs live in memory only
 
-A store SHALL keep its piles, and a routing security stage its holding queues, in memory only, for a client and for a service provider alike. Nothing of a store is written to disk, so a Bob that restarts holds no SURBs for anyone.
+A store SHALL keep its piles, and a payload framing stage its holding queues, in memory only, for a client and for a service provider alike. Nothing of a store is written to disk, so a Bob that restarts holds no SURBs for anyone.
 
 A restarted provider does not need its old SURBs to recover: a client's next request waits in the provider's holding queue, the client's silence push arrives about 10 s later, and the first reply's status brings a refill. Keeping a provider's SURBs across a restart is left to a later change.
 
@@ -161,7 +165,7 @@ A restarted provider does not need its old SURBs to recover: a client's next req
 
 The per-tag cap, the low threshold, the queue bound, the 60 s limit on a held packet and the two byte caps SHALL take their defaults, for an embedded service provider and for a client alike. None is a setting.
 
-The defaults MUST be computed, when the client or provider starts, from the same source Alice's are (the default ceiling and the batch size, see `lp-reply-surb-supply`), so that the two sides agree without configuration: the per-tag cap and the queue bound are one default ceiling's worth, and the low threshold a quarter of it. The batch size is the one that follows from what the side's own outbound pipeline reports one chunk holds of a message; a provider sends no batch, and takes the figure a client chunking as it does would send. The table gives their values at the standard MTU.
+The defaults MUST be computed, when the client or provider starts, from the same source Alice's are (the default ceiling and the batch size, see `lp-reply-surb-supply`), so that the two sides agree without configuration: the per-tag cap and the queue bound are one default ceiling's worth, and the low threshold a quarter of it. The batch size is the one that follows from the room the side's own outbound pipeline reports for the content of a batch's frame; a provider sends no batch, and takes the figure a client with a pipeline like its own would send. The table gives their values at the standard MTU.
 
 | Value | Default |
 |---|---|

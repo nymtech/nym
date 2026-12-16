@@ -9,7 +9,8 @@ use nym_lp_data::packet::{
 };
 
 use nym_lp_data::{
-    AddressedTimedData, PipelinePayload,
+    AddressedTimedData, AddressedTimedPayload, PipelinePayload,
+    clients::helpers::NoOpPayloadFraming,
     clients::traits::{Chunking, Obfuscation, Reliability, RoutingSecurity},
     common::traits::{Framing, Transport},
 };
@@ -18,10 +19,6 @@ pub type BasicPipelinePayload = PipelinePayload<()>;
 
 pub struct MockChunking;
 impl Chunking<()> for MockChunking {
-    fn single_chunk_capacity(&self, chunk_size: usize) -> usize {
-        chunk_size
-    }
-
     fn chunked(
         &mut self,
         input: BasicPipelinePayload,
@@ -62,41 +59,30 @@ impl Reliability<()> for MockReliability {
     }
 }
 
-pub struct MockSphinxSecurity {
-    pub nb_frames: usize,
-}
+pub struct PassThroughPayloadFraming;
+
+impl NoOpPayloadFraming for PassThroughPayloadFraming {}
+
+pub struct MockSphinxSecurity;
 
 impl MockSphinxSecurity {
     const HEADER: &[u8; 8] = b"0SPHINX0";
 }
 
 impl RoutingSecurity<()> for MockSphinxSecurity {
-    type OverheadKind = ();
+    const OVERHEAD_SIZE: usize = Self::HEADER.len();
+    const NB_FRAMES: usize = 2;
 
-    fn overhead_kind(&self, _: &()) -> Self::OverheadKind {}
-
-    fn overhead_size(&self, _: Self::OverheadKind) -> usize {
-        Self::HEADER.len()
-    }
-
-    fn nb_frames(&self) -> usize {
-        self.nb_frames
-    }
-
-    fn encrypt(
-        &mut self,
-        input: Option<BasicPipelinePayload>,
-        _: Instant,
-    ) -> Vec<BasicPipelinePayload> {
-        input
-            .map(|data| {
-                vec![data.map_data(|data| {
+    fn encrypt(&mut self, input: BasicPipelinePayload) -> Option<AddressedTimedPayload> {
+        Some(
+            input
+                .map_data(|data| {
                     let mut packet = Self::HEADER.to_vec();
                     packet.extend(data);
                     packet
-                })]
-            })
-            .unwrap_or_default()
+                })
+                .into_addressed(),
+        )
     }
 }
 

@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use crate::common::traits::{Transport, WireUnwrappingPipeline, WireWrappingPipeline};
-use crate::{AddressedTimedData, TimedPayload};
+use crate::{AddressedTimedData, AddressedTimedPayload, TimedPayload};
 use crate::{PipelineInput, PipelinePayload};
 
 /// Trait for splitting an incoming payload into timestamped chunks.
@@ -18,12 +18,7 @@ use crate::{PipelineInput, PipelinePayload};
 ///   bytes. Each output [`PipelinePayload`] inherits the input's options and
 ///   destination and is stamped with `timestamp`, ready to be fed through the
 ///   rest of the pipeline.
-/// - `single_chunk_capacity`: The largest message `chunked` returns as a single
-///   chunk of `chunk_size` bytes, which is `chunk_size` less whatever framing
-///   and padding this stage adds itself.
 pub trait Chunking<Opts> {
-    fn single_chunk_capacity(&self, chunk_size: usize) -> usize;
-
     fn chunked(
         &mut self,
         input: PipelinePayload<Opts>,
@@ -52,6 +47,32 @@ pub trait Reliability<Opts> {
         input: Option<PipelinePayload<Opts>>,
         timestamp: Instant,
     ) -> Vec<PipelinePayload<Opts>>;
+}
+
+/// Trait for framing each payload reliability emitted before it is obfuscated and encrypted,
+/// e.g. writing a header in front of it or giving it what routing security needs to send it.
+///
+/// # Type Parameters
+/// - `Opts`: Opaque per-message metadata carried by the [`PipelinePayload`].
+///
+/// # Associated Types
+/// - `FramedOpts`: The options of a framed payload, which obfuscation and routing security take.
+///
+/// # Associated Constants
+/// - `OVERHEAD_SIZE`: Number of additional bytes added by the framing.
+///
+/// # Required Methods
+/// - `frame_payload`: Frame `input`, returning the payloads ready to go on at this tick. Called
+///   once per payload reliability emitted, or once with `None` when it emitted none, so a payload
+///   held by an earlier call can be released.
+pub trait PayloadFraming<Opts> {
+    type FramedOpts;
+    const OVERHEAD_SIZE: usize;
+    fn frame_payload(
+        &mut self,
+        input: Option<PipelinePayload<Opts>>,
+        timestamp: Instant,
+    ) -> Vec<PipelinePayload<Self::FramedOpts>>;
 }
 
 /// Trait for applying obfuscation (cover traffic, traffic shaping) to a timed payload.
@@ -85,36 +106,24 @@ pub trait Obfuscation<Opts> {
 /// # Type Parameters
 /// - `Opts`: Opaque per-message metadata carried by the [`PipelinePayload`].
 ///
-/// # Associated Types
-/// - `OverheadKind`: What of a message's options the overhead depends on.
+/// # Associated Constants
+/// - `OVERHEAD_SIZE`: Number of additional bytes added by the encryption scheme.
+/// - `NB_FRAMES`: Number of transport frames one encrypted payload expands into,
+///   e.g. 2 for Sphinx.
 ///
 /// # Required Methods
-/// - `overhead_kind`: The `OverheadKind` of a message with these options.
-/// - `overhead_size`: Number of additional bytes the encryption scheme adds to a
-///   payload of this kind.
-/// - `nb_frames`: Number of transport frames one encrypted payload expands into,
-///   e.g. 2 for Sphinx.
-/// - `encrypt`: Encrypt `input`, returning the payloads ready to leave at this tick.
-///   Called on every tick, with `None` when there is no input, so a payload held
-///   by an earlier call can be released.
+/// - `encrypt`: Encrypt `input`, using up its options; `None` when it cannot be encrypted.
 pub trait RoutingSecurity<Opts> {
-    type OverheadKind;
-
-    fn overhead_kind(&self, options: &Opts) -> Self::OverheadKind;
-    fn overhead_size(&self, kind: Self::OverheadKind) -> usize;
-    fn nb_frames(&self) -> usize;
-    fn encrypt(
-        &mut self,
-        input: Option<PipelinePayload<Opts>>,
-        timestamp: Instant,
-    ) -> Vec<PipelinePayload<Opts>>;
+    const OVERHEAD_SIZE: usize;
+    const NB_FRAMES: usize;
+    fn encrypt(&mut self, input: PipelinePayload<Opts>) -> Option<AddressedTimedPayload>;
 }
 
 /// Full client-side outbound message pipeline.
 ///
-/// Composes all six processing stages — [`Chunking`], [`Reliability`],
-/// [`Obfuscation`], [`RoutingSecurity`], and the shared [`WireWrappingPipeline`]
-/// (framing + transport) — into a single `process` call that takes a raw byte
+/// Composes all seven processing stages ([`Chunking`], [`Reliability`], [`PayloadFraming`],
+/// [`Obfuscation`], [`RoutingSecurity`], and the shared [`WireWrappingPipeline`], which is
+/// framing and transport) into a single `process` call that takes a raw byte
 /// payload and returns a list of timestamped transport packets ready for sending.
 ///
 /// Every stage runs unconditionally; a pipeline that does not want a given stage
@@ -123,29 +132,51 @@ pub trait RoutingSecurity<Opts> {
 ///
 /// # Type Parameters
 /// - `Pkt`: Final transport packet type produced by transport.
-/// - `Opts`: Opaque per-message metadata threaded through the pipeline.
+/// - `Opts`: Opaque per-message metadata threaded through the pipeline up to payload framing,
+///   which hands on its own `FramedOpts` instead. Routing security uses those up, so the wire
+///   stages are the ones for `()` options.
 ///
 /// # Provided Methods
-/// - `chunk_size`: The chunk size for a message of this kind, derived from
-///   `frame_size` (via [`WireWrappingPipeline`]) minus the routing-security overhead
-///   for that kind and the reliability overhead, accounting for `nb_frames` expansion.
+/// - `framed_payload_size`: The size of a payload once framed, which routing security builds
+///   every packet around: `frame_payload_size` (via [`WireWrappingPipeline`]) times `NB_FRAMES`,
+///   minus the routing-security overhead.
+/// - `payload_content_size`: The room for what payload framing is handed: `framed_payload_size`
+///   minus the payload-framing overhead.
+/// - `chunk_size`: `payload_content_size` minus the reliability overhead.
 /// - `process`: Runs the full pipeline in order:
-///   chunk → reliability encode → obfuscate → encrypt → frame → transport.
+///   chunk → reliability encode → frame payload → obfuscate → encrypt → frame → transport.
+///
+/// The sizes take no pipeline, so they can be asked of the type before one is built.
 pub trait ClientWrappingPipeline<Pkt, Opts>:
     Chunking<Opts>
     + Reliability<Opts>
-    + Obfuscation<Opts>
-    + RoutingSecurity<Opts>
-    + WireWrappingPipeline<Pkt, Opts>
+    + PayloadFraming<Opts>
+    + Obfuscation<<Self as PayloadFraming<Opts>>::FramedOpts>
+    + RoutingSecurity<<Self as PayloadFraming<Opts>>::FramedOpts>
+    + WireWrappingPipeline<Pkt, ()>
 {
-    fn chunk_size(&self, kind: <Self as RoutingSecurity<Opts>>::OverheadKind) -> usize {
+    fn framed_payload_size() -> usize {
         // Frame size comes from WireWrappingPipeline
         // SAFETY : While this CAN technically fail, it means that something is wrong in the code and it's pointless to continue anyway
         #[expect(clippy::expect_used)]
-        (self.frame_payload_size() * self.nb_frames())
-            .checked_sub(self.overhead_size(kind))
+        (Self::frame_payload_size() * <Self as RoutingSecurity<_>>::NB_FRAMES)
+            .checked_sub(<Self as RoutingSecurity<_>>::OVERHEAD_SIZE)
             .expect("not enough room in a packet for routing security overhead")
-            .checked_sub(<Self as Reliability<_>>::OVERHEAD_SIZE)
+    }
+
+    fn payload_content_size() -> usize {
+        // SAFETY : While this CAN technically fail, it means that something is wrong in the code and it's pointless to continue anyway
+        #[expect(clippy::expect_used)]
+        Self::framed_payload_size()
+            .checked_sub(<Self as PayloadFraming<Opts>>::OVERHEAD_SIZE)
+            .expect("not enough room in a packet for payload framing overhead")
+    }
+
+    fn chunk_size() -> usize {
+        // SAFETY : While this CAN technically fail, it means that something is wrong in the code and it's pointless to continue anyway
+        #[expect(clippy::expect_used)]
+        Self::payload_content_size()
+            .checked_sub(<Self as Reliability<Opts>>::OVERHEAD_SIZE)
             .expect("not enough room in a packet for reliability overhead")
     }
 
@@ -155,7 +186,7 @@ pub trait ClientWrappingPipeline<Pkt, Opts>:
         timestamp: Instant,
     ) -> Result<Vec<AddressedTimedData<Pkt>>, <Self as Transport<Pkt>>::Error> {
         let mut chunks = if let Some(input) = input {
-            let chunk_size = self.chunk_size(self.overhead_kind(&input.options));
+            let chunk_size = Self::chunk_size();
             self.chunked(input.into_payload(timestamp), chunk_size, timestamp)
         } else {
             Vec::new()
@@ -172,31 +203,34 @@ pub trait ClientWrappingPipeline<Pkt, Opts>:
                 .collect()
         };
 
+        // Payload-framing stage
+        let mut framed = if chunks.is_empty() {
+            // Even if we had nothing go into the payload-framing stage, we need to catch payloads it held earlier
+            self.frame_payload(None, timestamp)
+        } else {
+            chunks
+                .into_iter()
+                .flat_map(|chunk| self.frame_payload(Some(chunk), timestamp))
+                .collect()
+        };
+
         // Obfuscation stage
-        chunks = if chunks.is_empty() {
+        framed = if framed.is_empty() {
             // Even if we had nothing go into the obfuscation stage, we need to catch potential cover traffic
             self.obfuscate(None, timestamp)
         } else {
-            chunks
+            framed
                 .into_iter()
-                .flat_map(|chunk| self.obfuscate(Some(chunk), timestamp))
+                .flat_map(|payload| self.obfuscate(Some(payload), timestamp))
                 .collect()
         };
 
-        // Routing-security stage
-        chunks = if chunks.is_empty() {
-            // Even if we had nothing go into the routing-security stage, we need to catch payloads it held earlier
-            self.encrypt(None, timestamp)
-        } else {
-            chunks
-                .into_iter()
-                .flat_map(|chunk| self.encrypt(Some(chunk), timestamp))
-                .collect()
-        };
-
+        // Routing-security stage, then the wire layer; a payload that cannot be encrypted comes to nothing
         let mut packets = Vec::new();
-        for payload in chunks {
-            packets.extend(self.wire_wrap(payload)?);
+        for payload in framed {
+            if let Some(encrypted) = self.encrypt(payload) {
+                packets.extend(self.wire_wrap(encrypted)?);
+            }
         }
 
         Ok(packets)
@@ -232,7 +266,7 @@ where
     <T as Transport<Pkt>>::Error: std::error::Error + Send + Sync + 'static,
 {
     fn packet_size(&self) -> usize {
-        WireWrappingPipeline::packet_size(self)
+        <T as WireWrappingPipeline<Pkt, ()>>::PACKET_SIZE
     }
 
     fn process(

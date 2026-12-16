@@ -99,9 +99,6 @@ pub async fn start_lp_topology(
     if accessor.current_epoch_id().is_none() {
         return Err(GatewayError::NoLpViewEpoch);
     }
-    if let Err(err) = accessor.ensure_is_routable() {
-        warn!("the LP view of the hosted providers is not routable: {err}");
-    }
 
     shutdown_tracker.try_spawn_named_with_shutdown(
         async move { refresher.run().await },

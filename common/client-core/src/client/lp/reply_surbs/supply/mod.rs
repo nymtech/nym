@@ -67,7 +67,7 @@ impl ReplySurbSupplyConfig {
     pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 }
 
-/// A batch the tick has ordered, with what its batch job needs to build and send it.
+/// A batch the tick has ordered, with what the builder needs to build it and send it.
 pub struct BatchOrder {
     /// The conversation the batch is for, which names its recipient and the sender tag the batch
     /// travels with.
@@ -114,6 +114,13 @@ impl ReplySurbSupply {
 
     /// Closes the conversation with `recipient`: nothing more is issued to it until Alice next sends
     /// data to it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the explicit close is a follow-up (design.md, Follow-ups); only the tests close a conversation today"
+        )
+    )]
     pub fn close_conversation(&self, recipient: Recipient) {
         if let Some(conversation) = self.conversations.get(&recipient) {
             conversation.close();
@@ -162,6 +169,13 @@ impl ReplySurbSupply {
             conversation.cap_count_at_unredeemed();
         }
         self.count_cap_pending = false;
+    }
+}
+
+#[cfg(test)]
+impl ReplySurbSupply {
+    pub(super) fn known_epoch_id(&self) -> EpochId {
+        self.known_epoch.id()
     }
 }
 

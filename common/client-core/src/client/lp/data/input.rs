@@ -3,7 +3,7 @@
 
 //! What a client hands the LP path to send.
 
-use crate::client::lp::data::handler::pipeline::outbound::LpDestination;
+use crate::client::lp::stages::payload_framing::LpDestination;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NodeIdentity;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;

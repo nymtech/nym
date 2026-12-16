@@ -1,18 +1,24 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
+use super::controller::ReplySurbController;
 use super::holding_queue::HoldingQueueConfig;
-use super::store::{ReplySurbStore, ReplySurbStoreConfig, SharedReplySurbStore};
+use super::store::{ReplySurbStore, ReplySurbStoreConfig};
 use super::supply::{ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
 use super::{ReplySurbStatus, SurbBatch};
+use crate::client::topology_control::LpTopologyAccessor;
 use nym_crypto::asymmetric::x25519;
+use nym_lp::peer::LpRemotePeer;
 use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::{HEADER_SIZE, SURBIdentifier, SphinxHeader, SurbReplyRecovery};
 use nym_test_utils::helpers::{dummy_ed25519_keypair, u64_seeded_rng};
+use nym_topology::lp::{LpRoutingNode, LpTopology};
+use nym_topology::{CachedEpochRewardedSet, NymTopologyMetadata, SupportedRoles};
 use std::time::{Duration, Instant};
+use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
 /// The epoch every test store and supply starts out knowing.
@@ -36,11 +42,6 @@ pub(super) fn store(now: Instant) -> ReplySurbStore {
 
 pub(super) fn store_with_byte_cap(byte_cap: usize, now: Instant) -> ReplySurbStore {
     ReplySurbStore::new(store_config(byte_cap), KNOWN_EPOCH, now)
-}
-
-/// A store for pipelines to share, with no byte cap to speak of.
-pub(crate) fn shared_store() -> SharedReplySurbStore {
-    SharedReplySurbStore::new(store_config(usize::MAX), KNOWN_EPOCH, Instant::now())
 }
 
 /// Holding queues with no byte cap to speak of.
@@ -90,11 +91,15 @@ pub(crate) fn supply(now: Instant) -> ReplySurbSupply {
 
 /// A supply whose silence pushes never fall due within a test.
 pub(crate) fn supply_without_pushes(now: Instant) -> ReplySurbSupply {
-    let config = ReplySurbSupplyConfig {
+    ReplySurbSupply::new(supply_config_without_pushes(), KNOWN_EPOCH, now)
+}
+
+/// The design's values, except that silence pushes never fall due within a test.
+fn supply_config_without_pushes() -> ReplySurbSupplyConfig {
+    ReplySurbSupplyConfig {
         silence_push_first_wait: Duration::from_secs(24 * 60 * 60),
         ..supply_config()
-    };
-    ReplySurbSupply::new(config, KNOWN_EPOCH, now)
+    }
 }
 
 fn supply_config() -> ReplySurbSupplyConfig {
@@ -110,6 +115,59 @@ fn supply_config() -> ReplySurbSupplyConfig {
         silence_push_run: 5,
         idle_timeout: Duration::from_secs(60 * 60),
     }
+}
+
+/// A controller with the test store's and supply's values, in the epoch `topology_accessor` shows,
+/// whose silence pushes never fall due within a test.
+pub(crate) fn controller(
+    topology_accessor: LpTopologyAccessor,
+    now: Instant,
+) -> ReplySurbController {
+    ReplySurbController::new(
+        store_config(usize::MAX),
+        supply_config_without_pushes(),
+        topology_accessor,
+        now,
+    )
+    .unwrap()
+}
+
+/// An LP view showing `epoch`.
+pub(crate) fn topology_showing(epoch: EpochId) -> LpTopologyAccessor {
+    let accessor = LpTopologyAccessor::new();
+    show_epoch(&accessor, epoch);
+    accessor
+}
+
+/// Have `accessor` show `epoch`, through a view of one mix: enough to read the epoch from, not to
+/// route through.
+pub(super) fn show_epoch(accessor: &LpTopologyAccessor, epoch: EpochId) {
+    let identity = dummy_ed25519_keypair(1);
+    let sphinx_keys = x25519::KeyPair::new(&mut u64_seeded_rng(1));
+    let mix = LpRoutingNode {
+        node_id: 1,
+        data_host: "10.0.0.1:51264".parse().unwrap(),
+        control_host: "10.0.0.1:41264".parse().unwrap(),
+        ip_addresses: vec!["10.0.0.1".parse().unwrap()],
+        identity_key: *identity.public_key(),
+        sphinx_key: *sphinx_keys.public_key(),
+        supported_roles: SupportedRoles {
+            mixnode: true,
+            mixnet_entry: false,
+            mixnet_exit: false,
+        },
+        control_port: 41264,
+        data_port: 51264,
+        remote_peer: LpRemotePeer::new((*sphinx_keys.public_key()).into()),
+        build_version: semver::Version::new(1, 39, 0),
+    };
+
+    // an empty view shows no epoch, so the mix has to be in a layer
+    let mut rewarded_set = CachedEpochRewardedSet::default();
+    rewarded_set.layer1.insert(mix.node_id);
+
+    let metadata = NymTopologyMetadata::new(0, epoch, OffsetDateTime::now_utc());
+    accessor.manually_change_topology(LpTopology::new(metadata, rewarded_set, vec![mix]));
 }
 
 /// The handle of a supply's only conversation, taken from its opener.

@@ -1,6 +1,9 @@
-## ADDED Requirements
+# lp-reply-surb-supply Specification
 
-### Requirement: A conversation is a recipient, with one sender tag for the life of the client process
+## Purpose
+Alice's side of reply SURBs on LP: conversations and sender tags, the recovery store and its expiry, the count and its re-basing on every status, the level, the ceiling and the issue-rate cap, the opener, the epoch top-up, the silence pushes, the idle timeout, how a reply is received, how her batches are built apart from her data and sent ahead of it, what she holds in memory against a malicious Bob, and how her values get their defaults.
+## Requirements
+### Requirement: NYM-REQ-00610 — A conversation is a recipient, with one sender tag for the life of the client process
 
 Alice SHALL keep exactly one sender tag per recipient she writes to with reply SURBs, from her first such message to that recipient until the client process ends. A conversation is that recipient. Sender tags MUST NOT be saved: a restarted client uses new tags. Every count, level and limit of this spec is kept per conversation and MUST NOT be shared across recipients.
 
@@ -18,7 +21,7 @@ A shared count would let two recipients working together link her tags, by holdi
 - **WHEN** Alice's client restarts and writes to a recipient it wrote to before
 - **THEN** the message carries a new sender tag
 
-### Requirement: Alice keeps recovery material for every SURB she issues until it is used or expires
+### Requirement: NYM-REQ-00611 — Alice keeps recovery material for every SURB she issues until it is used or expires
 
 For every SURB she issues, Alice SHALL keep its recovery material, found by the SURB's identifier, together with the conversation it belongs to and the epoch it was built in. It is kept in memory only. An entry MUST be taken out when a reply carrying its identifier arrives, so that a SURB's reply is recovered at most once, and MUST be dropped, and the SURB no longer counted, at the end of the SURB's epoch plus the overlap plus one minute. The minute is for replies still in transit when Bob stops using the old epoch's SURBs.
 
@@ -36,7 +39,7 @@ A reply whose identifier has no entry (expired, already used, or never issued) M
 - **WHEN** a reply built with a SURB issued before a restart arrives after it
 - **THEN** it is dropped
 
-### Requirement: Alice's count of what Bob holds is set from every status
+### Requirement: NYM-REQ-00612 — Alice's count of what Bob holds is set from every status
 
 Alice SHALL keep her own count per conversation of the SURBs Bob holds or is about to receive. On every status she MUST set the count to the status's `available` plus the SURBs in the batches she has issued with a number above the status's `batch_number`, whether that raises or lowers it. Between statuses the count moves with what she issues and what is redeemed. There is no allowance and no timer on these corrections: Bob's status is trusted.
 
@@ -70,7 +73,7 @@ Trusting the status is what keeps an honest conversation supplied under loss: at
 - **WHEN** an epoch's overlap plus one minute has passed with no status since
 - **THEN** her count is no higher than the unredeemed SURBs she issued in the epochs still alive
 
-### Requirement: Alice issues to a level
+### Requirement: NYM-REQ-00613 — Alice issues to a level
 
 Alice SHALL keep a level per conversation: the stock she aims to keep at Bob. The level starts at the opener's size, restarts at the top-up size when her topology moves to a new epoch, is raised to the status's `available` plus `wanted` whenever a status asks for more (its `wanted` is above zero) and that is higher, up to the ceiling, and MUST NOT go down within an epoch. A status that asks for nothing MUST leave the level alone, whatever it reports as `available`: what the silence pushes put at Bob beyond the level is not a stock to keep there. Whenever her count is at least one batch below the level she SHALL issue whole batches to close the gap.
 
@@ -96,7 +99,7 @@ A replacement batch for every batch's worth of replies and the repair after a lo
 - **WHEN** her topology moves to a new epoch
 - **THEN** the level is the top-up size
 
-### Requirement: A ceiling per conversation limits replacements
+### Requirement: NYM-REQ-00614 — A ceiling per conversation limits replacements
 
 The level MUST NOT exceed the ceiling, so Alice issues no replacements and serves no `wanted` past it. The default ceiling is 264 SURBs, about 256 reply packets a round trip plus one batch in transit, rounded up to whole batches: 44 batches of 6. The epoch top-up and the silence pushes are outside the ceiling.
 
@@ -110,7 +113,7 @@ The ceiling bounds what a Bob who reports truthfully holds. It does not bound on
 - **WHEN** her count is 264 and an epoch top-up is due
 - **THEN** the top-up is sent
 
-### Requirement: At most one ceiling's worth is issued to a conversation per second
+### Requirement: NYM-REQ-00615 — At most one ceiling's worth is issued to a conversation per second
 
 What the level rule issues to one conversation SHALL be at most one ceiling's worth of SURBs (264 by default) in each one-second window; a new window starts at the first tick a second or more after the previous one started. Batches beyond that MUST wait and be issued later: they are delayed, never dropped. The opener is issued through the level rule and counts against the cap; the epoch top-up and the silence pushes are not counted against it.
 
@@ -130,19 +133,19 @@ The cap is what bounds a Bob who lies in his status: he controls the batch numbe
 - **WHEN** the gap to the level is larger than the cap allows in this window
 - **THEN** the remaining batches are issued in the following windows without a new status being needed
 
-### Requirement: A conversation starts with an opener
+### Requirement: NYM-REQ-00616 — A conversation starts with an opener
 
 When a conversation becomes active (Alice's first message to a recipient, or her first after an idle timeout), she SHALL raise its level to at least the opener, 3 batches (18 SURBs) by default, and the level rule then issues what her count lacks up to the level: the whole opener for a new conversation, less or nothing when her count already covers the level, and more than the opener when the level is already above it, as it is once an epoch change has restarted it at the top-up size. The opener is one of her supply values; the code that opens a conversation does not set it.
 
 #### Scenario: The first message brings an opener
 - **WHEN** Alice sends her first message with reply SURBs to a recipient
-- **THEN** 3 batches are sent to that recipient with it
+- **THEN** 3 batches are sent to that recipient
 
 #### Scenario: Becoming active again sends only what the count lacks
 - **WHEN** Alice writes again to the recipient of an idle conversation while her count still covers her level
 - **THEN** no batch is sent with the message and the level is at least the opener
 
-### Requirement: Each active conversation gets a top-up once per epoch
+### Requirement: NYM-REQ-00617 — Each active conversation gets a top-up once per epoch
 
 When her topology moves to a new epoch, Alice SHALL send each active conversation one top-up of new-epoch SURBs, of at least Bob's low threshold in size (66 SURBs by default), after a delay drawn uniformly at random between 0 and 5 minutes for that conversation. The top-up MUST be sent whatever her count says. From the moment her topology shows the new epoch, every batch she builds is of the new epoch.
 
@@ -160,7 +163,7 @@ The top-up is outside the ceiling because a stock that ramped to the ceiling in 
 - **WHEN** a conversation has passed its idle timeout
 - **THEN** no top-up is sent to it
 
-### Requirement: Alice pushes SURBs on silence
+### Requirement: NYM-REQ-00618 — Alice pushes SURBs on silence
 
 A Bob with no SURBs cannot send a status, so Alice SHALL push SURBs without one in two cases.
 
@@ -196,7 +199,7 @@ Every push is a single batch: a push only has to let Bob speak, and one batch is
 - **WHEN** her count is at the ceiling and a push is due
 - **THEN** the push is sent
 
-### Requirement: A conversation is supplied only while it is active
+### Requirement: NYM-REQ-00619 — A conversation is supplied only while it is active
 
 A conversation is active while application data was sent to its recipient, or a reply packet from it was recovered, within the idle timeout; a packet counts whether or not its message completes. The idle timeout is one epoch, for all of a client's conversations. After the timeout Alice SHALL issue nothing to that conversation: no replacements, no top-ups and no silence pushes. Outstanding SURBs expire on their own and the sender tag is kept.
 
@@ -216,11 +219,11 @@ Bob's replies count as activity so that a stream where only Bob sends is not cut
 - **WHEN** only Bob has sent for longer than the idle timeout, with no pause that long
 - **THEN** the conversation is still supplied
 
-### Requirement: A reply is recognised by its identifier, and its status is applied before reassembly
+### Requirement: NYM-REQ-00620 — A reply is recognised by its identifier, and its status is applied before reassembly
 
-Alice SHALL process an arriving packet with her sphinx key as for any packet. An all-zero identifier marks a forward packet, which takes the existing path. A non-zero identifier's entry MUST be taken out of the recovery store. An unknown one drops the packet. Otherwise she MUST recover the plaintext with the recovery material, read the status from the front of the plaintext and apply it to the conversation the entry names, and only then hand the chunk to reassembly.
+Alice SHALL process an arriving packet with her sphinx key as for any packet. An all-zero identifier marks a forward packet, which takes the existing path. A non-zero identifier's entry MUST be taken out of the recovery store. An unknown one drops the packet. Otherwise she MUST recover the plaintext with the recovery material. The plaintext is a payload frame (`lp-reply-surbs`): it MUST be of the reply data kind, and anything else that arrives on a SURB MUST be dropped. She MUST read the status from the frame's attributes and apply it to the conversation the entry names, and only then hand the content on to the reliability stage and reassembly.
 
-A reply's chunks SHALL be reassembled by the reassembly forward traffic uses, which this change leaves as it is. A completed reply SHALL be delivered to the application as data with no sender. A message that a reply's chunk completes MUST be plain data: one that decodes as data carrying a sender tag, or as a batch, MUST be dropped, so that Bob cannot pass a reply off as another sender's data or file SURBs into her store through it.
+A reply's chunks SHALL be reassembled by the reassembly forward traffic uses, which this change leaves as it is. A completed reply SHALL be delivered to the application as data with no sender. A message that a reply's chunk completes MUST be plain data: one that decodes as data carrying a sender tag MUST be dropped, so that Bob cannot pass a reply off as another sender's data. That he cannot file SURBs into her store through the SURBs she gave him follows from the check of the kind: a batch is a kind of frame, and no batch is accepted on a SURB.
 
 A client that never builds SURBs, as a service provider does not, MUST drop a packet with a non-zero identifier.
 
@@ -237,40 +240,46 @@ A client that never builds SURBs, as a service provider does not, MUST drop a pa
 - **THEN** the packet is dropped and nothing is delivered
 
 #### Scenario: A reply that is not plain data is dropped
-- **WHEN** a reply's chunk completes a message that decodes as data carrying a sender tag, or as a batch
-- **THEN** the message is dropped, nothing is delivered and no SURB is filed
+- **WHEN** a reply's chunk completes a message that decodes as data carrying a sender tag
+- **THEN** the message is dropped and nothing is delivered
 
-### Requirement: A batch that is not sent stays in her count
+#### Scenario: A batch on a SURB is dropped
+- **WHEN** a packet built with one of her SURBs carries a frame of the batch kind
+- **THEN** it is dropped, no SURB is filed and no status is applied
 
-A batch that could not be built or sent (no route, no topology, no gateway session, or no room in the queue kept for batches) SHALL stay in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
+### Requirement: NYM-REQ-00621 — A batch that is not sent stays in her count
 
-Batches are produced by Alice's supply logic, not by the application, and are built by the client's outbound workers along with its data.
+A batch that could not be built or sent (no route, no topology, no gateway session, or no room in one of the builder's queues) SHALL stay in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
+
+Batches are ordered by Alice's supply logic, not by the application, and are built on a thread of their own, apart from her data.
 
 #### Scenario: A batch that was never sent is written off like a lost one
-- **WHEN** a batch could not be queued because the outbound queue for batches was full, and a later batch reaches Bob
+- **WHEN** an order was dropped because the builder's queue of orders was full, and a later batch reaches Bob
 - **THEN** his next status leaves the missing batch out of her count and she issues what it lacks
 
-### Requirement: A batch is taken ahead of data
+### Requirement: NYM-REQ-00622 — A finished batch goes ahead of data
 
-Alice's batches SHALL be built and sent by the client's outbound workers, which also send her data, and SHALL take every step her data takes, leaving at no rate of their own. The workers MUST take a queued batch before any queued data, whichever was queued first; a batch MAY wait for the jobs the workers are already running. Batches MUST be queued apart from data, each with a bound of its own, so that data filling its queue does not keep a batch out.
+Alice's batches SHALL be built on a thread of their own, which only a client runs, from the orders her supply logic places on the outbound tick, so that her data cannot delay the building. Orders and finished batches MUST each cross to and from that thread through a bounded queue of their own, apart from her data's, so that data filling its queue does not keep a batch out. A full queue drops what arrives.
 
-#### Scenario: A batch goes ahead of queued data
-- **WHEN** data waits in the outbound queue and the tick orders a batch
-- **THEN** a worker takes the batch before that data
+A finished batch SHALL enter her outbound pipeline at the payload framing stage, on each call of that stage, ahead of that call's data. From there it SHALL take every stage her data takes, leaving at no rate of its own. It does not pass chunking or reliability (`lp-reply-surbs`). A finished batch MAY wait behind data that is already past the payload framing stage.
+
+#### Scenario: A finished batch goes ahead of a tick's data
+- **WHEN** a batch is finished and the next tick also brings data
+- **THEN** the batch's packet leaves the payload framing stage before that data's packets
 
 #### Scenario: Data filling its queue does not keep a batch out
-- **WHEN** data has filled its outbound queue and a batch is ordered
-- **THEN** the batch is queued, and further data is refused until there is room
+- **WHEN** her data's queue is full and a batch is ordered
+- **THEN** the batch is ordered and built all the same
 
 #### Scenario: A batch leaves as data does
 - **WHEN** a batch is sent
-- **THEN** its packets are forward packets of the size a data packet is, released by the same step that releases data
+- **THEN** its packet is a forward packet of the size a data packet is, released by the same step that releases data
 
-### Requirement: Alice's supply values are computed defaults
+### Requirement: NYM-REQ-00623 — Alice's supply values are computed defaults
 
 The ceiling, the issue-rate cap, the opener, the top-up size and its delay, the silence-push schedule, the batch size and the idle timeout SHALL take their defaults. None is a setting.
 
-The defaults that depend on the batch size MUST be computed when the client starts and not written as numbers: the batch size from what its outbound pipeline's chunking stage reports one chunk holds of a message; the ceiling as 264 SURBs rounded up to whole batches; the top-up size as a quarter of the ceiling, rounded up to whole batches; the issue-rate cap as one ceiling's worth; the opener as 3 batches. The table gives their values at the standard MTU.
+The defaults that depend on the batch size MUST be computed when the client starts and not written as numbers: the batch size from the room its outbound pipeline reports for the content of a batch's frame; the ceiling as 264 SURBs rounded up to whole batches; the top-up size as a quarter of the ceiling, rounded up to whole batches; the issue-rate cap as one ceiling's worth; the opener as 3 batches. The table gives their values at the standard MTU.
 
 | Value | Default |
 |---|---|
@@ -289,3 +298,4 @@ The defaults that depend on the batch size MUST be computed when the client star
 #### Scenario: The defaults follow the batch size
 - **WHEN** a larger sphinx payload makes a batch hold 10 SURBs
 - **THEN** the default ceiling is 270 SURBs (27 batches) and the values defined from it change with it
+

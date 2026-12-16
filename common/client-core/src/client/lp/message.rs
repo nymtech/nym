@@ -5,8 +5,6 @@
 //! them. A message names its type in its first byte, with no version byte and no flags.
 
 use crate::client::lp::LpDataHandlerError;
-use crate::client::lp::reply_surbs::SurbBatch;
-use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::{AnonymousSenderTag, SENDER_TAG_SIZE};
 use nym_sphinx::receiver::ReconstructedMessage;
 use std::iter;
@@ -23,23 +21,11 @@ pub enum LpMessage {
         sender_tag: AnonymousSenderTag,
         data: Vec<u8>,
     },
-
-    /// Reply SURBs for the conversation the tag names.
-    SurbBatch {
-        sender_tag: AnonymousSenderTag,
-        batch: SurbBatch,
-    },
 }
 
 impl LpMessage {
-    /// The type byte and the sender tag in front of a conversation's data or a batch.
+    /// The type byte and the sender tag in front of a conversation's data.
     pub const TAGGED_HEADER_SIZE: usize = size_of::<LpMessageType>() + SENDER_TAG_SIZE;
-
-    /// The most SURBs a batch message holds and still travels as one chunk of `capacity` bytes of
-    /// message.
-    pub const fn max_surbs_in_one_chunk(capacity: usize) -> usize {
-        (capacity - Self::TAGGED_HEADER_SIZE - SurbBatch::HEADER_SIZE) / LpReplySurb::SIZE
-    }
 
     /// The type byte, then the sender tag if the message has one, then the content.
     pub fn into_bytes(self) -> Vec<u8> {
@@ -49,12 +35,6 @@ impl LpMessage {
                 iter::once(LpMessageType::Conversation as u8)
                     .chain(sender_tag.to_bytes())
                     .chain(data)
-                    .collect()
-            }
-            LpMessage::SurbBatch { sender_tag, batch } => {
-                iter::once(LpMessageType::SurbBatch as u8)
-                    .chain(sender_tag.to_bytes())
-                    .chain(batch.into_bytes())
                     .collect()
             }
         }
@@ -79,11 +59,6 @@ impl LpMessage {
                     sender_tag,
                     data: bytes,
                 })
-            }
-            Some(LpMessageType::SurbBatch) => {
-                let sender_tag = Self::read_sender_tag(&bytes)?;
-                let batch = SurbBatch::try_from_bytes(&bytes[Self::TAGGED_HEADER_SIZE..])?;
-                Ok(LpMessage::SurbBatch { sender_tag, batch })
             }
             None => Err(LpDataHandlerError::other(format!(
                 "{typ} is not an LP message type"
@@ -112,7 +87,6 @@ impl LpMessage {
 enum LpMessageType {
     Plain = 0,
     Conversation = 1,
-    SurbBatch = 2,
 }
 
 /// A complete message as the receiving side hands it on.
@@ -137,9 +111,7 @@ impl From<LpReceivedMessage> for ReconstructedMessage {
 #[cfg(test)]
 mod tests {
     use super::LpMessage;
-    use crate::client::lp::reply_surbs::SurbBatch;
-    use crate::client::lp::reply_surbs::test_helpers::{surb, tag};
-    use nym_sphinx::anonymous_replies::LpReplySurb;
+    use crate::client::lp::reply_surbs::test_helpers::tag;
 
     fn read_back(message: LpMessage) -> LpMessage {
         LpMessage::try_from_bytes(message.into_bytes()).unwrap()
@@ -159,32 +131,5 @@ mod tests {
             panic!("a conversation's data came back as another type");
         };
         assert_eq!((tag(7), vec![4, 5]), (sender_tag, data));
-
-        let surbs = vec![
-            surb([1; 16]),
-            LpReplySurb {
-                first_hop_id: 9,
-                ..surb([2; 16])
-            },
-        ];
-        let written_surbs: Vec<_> = surbs.iter().map(LpReplySurb::to_bytes).collect();
-        let LpMessage::SurbBatch { sender_tag, batch } = read_back(LpMessage::SurbBatch {
-            sender_tag: tag(7),
-            batch: SurbBatch {
-                epoch_id: 11,
-                key_rotation_id: 12,
-                batch_number: 13,
-                surbs,
-            },
-        }) else {
-            panic!("a batch came back as another type");
-        };
-        assert_eq!(tag(7), sender_tag);
-        assert_eq!(
-            (11, 12, 13),
-            (batch.epoch_id, batch.key_rotation_id, batch.batch_number)
-        );
-        let read_surbs: Vec<_> = batch.surbs.iter().map(LpReplySurb::to_bytes).collect();
-        assert_eq!(written_surbs, read_surbs);
     }
 }

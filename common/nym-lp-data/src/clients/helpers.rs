@@ -3,8 +3,8 @@
 
 use std::time::Instant;
 
-use crate::PipelinePayload;
-use crate::clients::traits::{Obfuscation, Reliability, RoutingSecurity};
+use crate::clients::traits::{Obfuscation, PayloadFraming, Reliability, RoutingSecurity};
+use crate::{AddressedTimedPayload, PipelinePayload};
 
 /// Marker trait for a no-op [`Reliability`] implementation.
 ///
@@ -26,34 +26,44 @@ where
     }
 }
 
+/// Marker trait for a no-op [`PayloadFraming`] implementation.
+///
+/// Implement this for your pipeline type to get a [`PayloadFraming`] impl that
+/// passes the payload through unchanged, options included, with zero byte overhead.
+pub trait NoOpPayloadFraming {}
+
+impl<T, Opts> PayloadFraming<Opts> for T
+where
+    T: NoOpPayloadFraming,
+{
+    type FramedOpts = Opts;
+    const OVERHEAD_SIZE: usize = 0;
+
+    fn frame_payload(
+        &mut self,
+        input: Option<PipelinePayload<Opts>>,
+        _: Instant,
+    ) -> Vec<PipelinePayload<Opts>> {
+        input.map(|payload| vec![payload]).unwrap_or_default()
+    }
+}
+
 /// Marker trait for a no-op [`RoutingSecurity`] implementation.
 ///
 /// Implement this for your pipeline type to get a [`RoutingSecurity`] impl that
-/// passes the payload through unchanged with zero byte overhead and `nb_frames() == 1`.
+/// passes the payload through unchanged, dropping its options, with zero byte overhead and
+/// `NB_FRAMES == 1`.
 pub trait NoOpRoutingSecurity {}
 
 impl<T, Opts> RoutingSecurity<Opts> for T
 where
     T: NoOpRoutingSecurity,
 {
-    type OverheadKind = ();
+    const OVERHEAD_SIZE: usize = 0;
+    const NB_FRAMES: usize = 1;
 
-    fn overhead_kind(&self, _: &Opts) -> Self::OverheadKind {}
-
-    fn overhead_size(&self, _: Self::OverheadKind) -> usize {
-        0
-    }
-
-    fn nb_frames(&self) -> usize {
-        1
-    }
-
-    fn encrypt(
-        &mut self,
-        input: Option<PipelinePayload<Opts>>,
-        _: Instant,
-    ) -> Vec<PipelinePayload<Opts>> {
-        input.map(|payload| vec![payload]).unwrap_or_default()
+    fn encrypt(&mut self, input: PipelinePayload<Opts>) -> Option<AddressedTimedPayload> {
+        Some(input.into_addressed())
     }
 }
 

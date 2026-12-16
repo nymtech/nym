@@ -8,8 +8,8 @@
 //! keeps these testable on their own; the timestamp a call is handed is all they see of a tick.
 //!
 //! ```text
-//! outbound   bytes -> chunk -> reliability -> obfuscation -> routing security -> frame -> transport
-//! inbound                                                    routing security -> reassembly -> bytes
+//! outbound   bytes -> chunk -> reliability -> payload framing -> obfuscation -> routing security -> frame -> transport
+//! inbound                                                        routing security -> payload frame -> reassembly -> bytes
 //! ```
 //!
 //! The stages are the client's, and named for them, but the bottom two differ in each direction and

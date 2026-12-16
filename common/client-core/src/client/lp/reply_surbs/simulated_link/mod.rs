@@ -34,11 +34,12 @@ const DEFAULT_ONE_WAY_DELAY: RangeInclusive<Duration> =
 /// How often a streaming receiver's application writes.
 const WRITE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// A reply chunk's size: a sphinx packet's frames, less the sphinx packet's overhead and the frame
-/// header naming its hop, less the status (design Decision 13).
+/// A reply chunk's size, which is a forward chunk's: a sphinx packet's frames, less the sphinx
+/// packet's overhead and the frame header naming its hop, less the payload frame's header, which
+/// carries the status (design Decisions 13 and 28).
 const REPLY_CHUNK_SIZE: usize = MAX_FRAME_PAYLOAD_SIZE * FRAMES_PER_SPHINX_PACKET
     - (HEADER_SIZE + PAYLOAD_OVERHEAD_SIZE + LpFrameHeader::SIZE)
-    - ReplySurbStatus::SIZE;
+    - LpFrameHeader::SIZE;
 
 /// A sender and a receiver joined by a simulated link each way, on a clock only the test moves.
 struct Harness {

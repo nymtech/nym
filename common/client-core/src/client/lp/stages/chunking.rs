@@ -5,27 +5,23 @@
 //! fragments and split on the way out, and reassembled and unpadded on the way in.
 //!
 //! A temporary step that is due to be replaced. This is the one place on the LP path that splits,
-//! pads and reassembles, and everything else asks [`single_chunk_capacity`] for sizes; the forward
-//! routing security still reads each chunk as a fragment, for its route seed and monitoring. A
-//! client and a service provider share it, so the two cannot drift apart.
+//! pads and reassembles. A client and a service provider share it, so the two cannot drift apart.
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
-use crate::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use crate::client::lp::stages::payload_framing::LpOutboundOptions;
 use nym_lp_data::PipelinePayload;
-use nym_sphinx::chunking::fragment::{Fragment, unlinked_fragment_payload_max_len};
+use nym_sphinx::chunking::fragment::Fragment;
 use nym_sphinx::chunking::reconstruction::MessageReconstructor;
 use nym_sphinx::chunking::{MIN_PADDING_OVERHEAD, number_of_required_fragments, split_into_sets};
 use rand::Rng;
 use std::sync::Mutex;
 use std::time::Instant;
 
+#[cfg(test)]
+use nym_sphinx::chunking::fragment::unlinked_fragment_payload_max_len;
+
 /// Where a message ends and its padding of zeros begins.
 const PADDING_MARKER: u8 = 1;
-
-/// The largest message [`split`] returns as one chunk of `chunk_size` bytes.
-pub fn single_chunk_capacity(chunk_size: usize) -> usize {
-    unlinked_fragment_payload_max_len(chunk_size) - MIN_PADDING_OVERHEAD
-}
 
 /// Split `input`'s message into chunks of `chunk_size` bytes, each carrying the input's options and
 /// destination and stamped with `timestamp`.
@@ -95,6 +91,12 @@ fn unpad(mut padded: Vec<u8>) -> Result<Vec<u8>, LpDataHandlerError> {
     };
     padded.truncate(marker);
     Ok(padded)
+}
+
+/// The largest message [`split`] returns as one chunk of `chunk_size` bytes.
+#[cfg(test)]
+pub(crate) fn single_chunk_capacity(chunk_size: usize) -> usize {
+    unlinked_fragment_payload_max_len(chunk_size) - MIN_PADDING_OVERHEAD
 }
 
 #[cfg(test)]

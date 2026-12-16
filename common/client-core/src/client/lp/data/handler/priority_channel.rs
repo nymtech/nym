@@ -3,8 +3,9 @@
 
 //! A queue with priorities: one bounded queue per [`Priority`], read highest first.
 //!
-//! What lets the outbound pool take SURB batches ahead of the client's own data, queued before them
-//! or not, while each kind keeps a bound of its own, so neither crowds the other out.
+//! What lets a worker pool take urgent jobs ahead of the rest, queued before them or not, while each
+//! kind keeps a bound of its own, so neither crowds the other out. Only the inbound pool is left,
+//! and nothing queues ahead in it yet.
 
 use crossbeam_channel::{Receiver, RecvError, Select, Sender, TrySendError};
 use strum::{EnumCount, VariantArray};

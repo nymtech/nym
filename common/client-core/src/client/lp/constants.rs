@@ -34,7 +34,6 @@ pub(crate) const PACKET_BUFFER_SIZE: usize = 100;
 /// drop-based backpressure.
 pub(crate) const WORKER_QUEUE_DEPTH: usize = 128;
 
-/// Queue depth per worker for jobs of high priority, which are taken ahead of the rest: in the
-/// outbound pool, SURB batches. One tick's batches for a conversation (a ramp, a top-up and a
-/// silence push) fit.
+/// Queue depth per worker for jobs of high priority, which are taken ahead of the rest. Unused since
+/// the outbound pool went: nothing is queued ahead in the inbound pool yet.
 pub(crate) const HIGH_PRIORITY_WORKER_QUEUE_DEPTH: usize = 64;

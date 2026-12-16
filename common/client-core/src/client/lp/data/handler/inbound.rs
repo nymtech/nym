@@ -6,8 +6,8 @@
 //! Everything the client's inbound direction owns. Its counterpart is
 //! [`outbound`](super::outbound); the two share the tick that drives them and state behind handles
 //! (the sessions, the reply SURBs held for sender tags, which inbound files and outbound takes, and
-//! the recovery material of the SURBs this client sent, which outbound enters and inbound takes)
-//! - retiring either is deleting its file and its field.
+//! the recovery material of the SURBs this client sent, which the batch builder enters and inbound
+//! takes); retiring either is deleting its file and its field.
 
 use std::sync::mpsc;
 use std::time::Instant;

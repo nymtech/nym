@@ -3,71 +3,45 @@
 
 //! Messages from the client, packets onto the wire.
 //!
-//! Everything the client's outbound direction owns. Its counterpart is
-//! [`inbound`](super::inbound); the two share the tick that drives them and state behind handles
-//! (the sessions; the reply SURBs held for sender tags, which inbound files and outbound takes; the
-//! recovery material of the SURBs this client sends, which outbound enters and inbound takes) -
-//! retiring either is deleting its file and its field.
+//! Everything the client's outbound direction owns: one pipeline, run on the tick with every stage
+//! for every message. Its counterpart is [`inbound`](super::inbound); the two share the tick that
+//! drives them and state behind handles (the sessions, and the reply SURB controller, through which
+//! inbound files batches and recovers replies and outbound takes SURBs and records its
+//! conversations) - retiring either is deleting its file and its field.
 
 use std::net::SocketAddr;
 use std::time::Instant;
 
 use nym_crypto::rng::OsRng;
+use nym_lp_data::AddressedTimedData;
+use nym_lp_data::PipelineInput;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_data::packet::EncryptedLpPacket;
-use nym_lp_data::{AddressedTimedData, PipelineInput, PipelinePayload};
-use nym_task::ShutdownTracker;
 use tokio::sync::mpsc::error::TrySendError;
 use tracing::warn;
 
-use super::pipeline::outbound::LpDestination;
-use super::pipeline::{LpOutboundOptions, LpOutboundPipeline};
-use super::worker_pool::{Worker, WorkerPool};
-use crate::client::lp::LpDataHandlerError;
+use super::pipeline::LpOutboundPipeline;
 use crate::client::lp::data::input::{LpOutboundMessage, LpOutboundMessageReceiver, LpSendTo};
 use crate::client::lp::data::shared::SharedLpDataState;
 use crate::client::lp::message::LpMessage;
-use crate::client::lp::reply_surbs::supply::{BatchOrder, ReplySurbSupply};
+use crate::client::lp::stages::payload_framing::LpOutboundOptions;
 use nym_sphinx::addressing::nodes::NodeIdentity;
-
-/// The packets one job became, each with the time it may go out.
-type OutboundOutput = Result<Vec<AddressedTimedData<EncryptedLpPacket>>, LpDataHandlerError>;
-
-/// What the outbound pool's workers are handed, each stamped with the tick that handed it over.
-pub(crate) enum OutboundJob {
-    /// A message to a recipient.
-    Message(PipelinePayload<LpOutboundOptions>),
-
-    /// A batch the tick ordered, addressed to the gateway it leaves through.
-    SurbBatch(AddressedTimedData<BatchOrder>),
-}
 
 /// Takes what the client wants to send to packets on the wire, released when they are due.
 pub(crate) struct ClientOutbound {
     /// Messages the client has handed to the LP path.
     input_rx: LpOutboundMessageReceiver,
 
-    /// Where a message to a recipient is chunked, sphinx-wrapped, framed and encrypted, and where a
-    /// batch has its SURBs built and then goes the same way, taken ahead of messages.
-    pool: WorkerPool<OutboundJob, OutboundOutput>,
-
-    /// Where a reply to a sender tag is chunked, given a SURB, framed and encrypted.
-    ///
-    /// Run on the tick rather than in the pool: a chunk can wait in it for a SURB, and only a
-    /// pipeline called on every tick releases it.
+    /// Where every message, to a recipient or to a sender tag, is chunked, sphinx-wrapped, framed
+    /// and encrypted, and where a reply's chunk waits for a SURB.
     pipeline: LpOutboundPipeline<OsRng>,
 
-    /// What both directions share; this side reads the sessions and drops expired recovery
-    /// material.
+    /// What both directions share; this side reads the sessions, makes the reply SURB controller's
+    /// call per tick and has it give a conversation's data its sender tag.
     shared_state: SharedLpDataState,
 
-    /// The reply SURBs this client supplies to the recipients it is in conversation with: it learns
-    /// the epoch from each tick, orders the batches each tick sends, and gives a conversation's data
-    /// its sender tag.
-    supply: ReplySurbSupply,
-
-    /// The gateway a message leaves through when it names none, and every batch: the one this
-    /// client's address names.
+    /// The gateway a message leaves through when it names none: the one this client's address
+    /// names.
     ///
     /// Named by identity rather than address so that a message arriving before there is a session
     /// still says which gateway it was for.
@@ -86,112 +60,41 @@ impl ClientOutbound {
         input_rx: LpOutboundMessageReceiver,
         output_tx: tokio::sync::mpsc::Sender<(EncryptedLpPacket, SocketAddr)>,
         shared_state: SharedLpDataState,
-        supply: ReplySurbSupply,
-        worker_count: usize,
-        shutdown_tracker: &ShutdownTracker,
+        main_gateway: NodeIdentity,
     ) -> Self {
-        // the pool clones it per worker, each drawing its routes independently; a clone holds no
-        // preparer, so no reply to a sender tag can wait in a worker
-        let pool = WorkerPool::spawn("outbound", worker_count, pipeline.clone(), shutdown_tracker);
-
         ClientOutbound {
             input_rx,
-            pool,
-            main_gateway: pipeline.self_address().gateway(),
             pipeline,
             shared_state,
-            supply,
+            main_gateway,
             packet_buffer: Vec::new(),
             output_tx,
         }
     }
 
-    pub(crate) fn worker_count(&self) -> usize {
-        self.pool.len()
-    }
-
-    /// One turn of this direction: collect what is prepared, follow the epoch, queue the batches the
-    /// supply orders, hand on what is waiting, wrap the replies, release what is due.
+    /// One turn of this direction: have the reply SURB controller follow the epoch and order
+    /// batches, take what is waiting, wrap it, release what is due.
     pub(crate) fn tick(&mut self, now: Instant) {
-        // 1. keep the packets the workers have finished, each against the time it may go out
-        self.buffer_prepared();
+        // 1. the reply SURB controller's one call per tick: both sides follow the epoch, and the
+        // batches the supply orders are queued for the builder
+        self.shared_state.reply_surb_controller().tick(now);
 
-        // 2. tell the supply the epoch the topology shows; a new one restarts every conversation's
-        // level and schedules its top-up
-        self.update_known_epoch(now);
+        // 2. take every waiting message before wrapping any, so a sender refilling the channel
+        // meanwhile waits for the next tick: with the channel's bound of one, this tick wraps about
+        // one message
+        let messages = self.collect_waiting(now);
 
-        // 3. drop the recovery material of epochs whose replies can no longer arrive (work only
-        // once an epoch)
-        self.drop_expired_recoveries(now);
+        // 3. wrap each, or run the pipeline once with none, so held replies whose SURBs have since
+        // arrived, and batches since finished, still go out
+        self.wrap_messages(messages, now);
 
-        // 4. queue the batches the supply orders, which the workers take ahead of any message
-        self.dispatch_surb_batches(now);
-
-        // 5. hand every waiting message to a recipient to the workers, keeping the replies to
-        // sender tags for this tick
-        let replies = self.dispatch_waiting(now);
-
-        // 6. wrap those replies on this tick's own pipeline, or run it with none, so held replies
-        // whose SURBs have since arrived go out
-        self.wrap_replies(replies, now);
-
-        // 7. send every buffered packet whose time has come
+        // 4. send every buffered packet whose time has come
         self.release_due_packets(now);
     }
 
-    /// Buffer what the workers have prepared, against its release time.
-    fn buffer_prepared(&mut self) {
-        for prepared in self.pool.drain() {
-            match prepared {
-                Ok(packets) => self.packet_buffer.extend(packets),
-                Err(err) => warn!("LP outbound worker: error preparing a message: {err}"),
-            }
-        }
-    }
-
-    /// Tell the supply the epoch the topology shows; a tick that finds the view empty tells it
-    /// nothing, and it keeps the epoch it knows.
-    fn update_known_epoch(&mut self, now: Instant) {
-        if let Some(epoch) = self.pipeline.current_epoch() {
-            self.supply.update_known_epoch(epoch, now, &mut rand::rng());
-        }
-    }
-
-    /// Drop the recovery material of the epochs whose replies can no longer arrive.
-    fn drop_expired_recoveries(&self, now: Instant) {
-        self.shared_state
-            .reply_surb_recovery_store()
-            .drop_expired(self.supply.first_recoverable_epoch(now));
-    }
-
-    /// Queue the SURB batches the supply orders on this tick, each addressed to the main gateway and
-    /// taken by the workers ahead of any message.
-    fn dispatch_surb_batches(&mut self, now: Instant) {
-        let orders = self.supply.issue_batches(now);
-        if orders.is_empty() {
-            return;
-        }
-
-        // a dropped batch stays in its conversation's count until a later status or a silence push
-        // repairs it
-        let Some(address) = self.gateway_address(None) else {
-            return;
-        };
-
-        for order in orders {
-            self.pool.dispatch_high_priority(OutboundJob::SurbBatch(
-                AddressedTimedData::new_addressed(now, order, address),
-            ));
-        }
-    }
-
-    /// Hand every waiting message to a recipient to a worker, stamped with this tick, and return
-    /// the replies to sender tags, which this tick wraps itself.
-    ///
-    /// The stamp is put on here because a sender knows its message but not the clock this loop runs
-    /// on, and the workers need one: a job crosses a thread boundary, so it carries its own time.
-    fn dispatch_waiting(&mut self, now: Instant) -> Vec<PipelineInput<LpOutboundOptions>> {
-        let mut replies = Vec::new();
+    /// Every waiting message, as the pipeline takes it.
+    fn collect_waiting(&mut self, now: Instant) -> Vec<PipelineInput<LpOutboundOptions>> {
+        let mut messages = Vec::new();
 
         // drained either way: holding messages back for a gateway we cannot reach would fill the
         // channel and stall every sender behind it, silently
@@ -199,21 +102,14 @@ impl ClientOutbound {
             let Some(address) = self.gateway_address(message.gateway) else {
                 continue;
             };
-
-            let input = self.pipeline_input(message, address, now);
-            match input.options.destination {
-                LpDestination::Recipient(_) => self
-                    .pool
-                    .dispatch_normal_priority(OutboundJob::Message(input.into_payload(now))),
-                LpDestination::SenderTag(_) => replies.push(input),
-            }
+            messages.push(self.pipeline_input(message, address, now));
         }
 
-        replies
+        messages
     }
 
     /// `message` as the pipeline takes it, addressed to `gateway`: data in a conversation goes out
-    /// with the sender tag the supply keeps for it, the first starting the conversation.
+    /// with the sender tag the controller keeps for it, the first starting the conversation.
     fn pipeline_input(
         &mut self,
         message: LpOutboundMessage,
@@ -223,7 +119,10 @@ impl ClientOutbound {
         let destination = message.to.destination();
         let lp_message = match message.to {
             LpSendTo::Conversation(recipient) => LpMessage::Conversation {
-                sender_tag: self.supply.record_data_sent(recipient, now),
+                sender_tag: self
+                    .shared_state
+                    .reply_surb_controller()
+                    .record_data_sent(recipient, now),
                 data: message.data,
             },
             // a reply is plain data too: whoever reads it knows whose it is by the SURB it came
@@ -253,22 +152,22 @@ impl ClientOutbound {
         address
     }
 
-    /// Wrap this tick's replies to sender tags; with none, still run the pipeline, so the replies
-    /// it holds go out once their SURBs have arrived.
-    fn wrap_replies(&mut self, replies: Vec<PipelineInput<LpOutboundOptions>>, now: Instant) {
-        if replies.is_empty() {
+    /// Wrap this tick's messages; with none, still run the pipeline, so what it holds or has been
+    /// handed goes out.
+    fn wrap_messages(&mut self, messages: Vec<PipelineInput<LpOutboundOptions>>, now: Instant) {
+        if messages.is_empty() {
             self.wrap(None, now);
         }
-        for reply in replies {
-            self.wrap(Some(reply), now);
+        for message in messages {
+            self.wrap(Some(message), now);
         }
     }
 
-    /// Run one reply, or none, through this tick's pipeline, keeping what comes out for release.
+    /// Run one message, or none, through the pipeline, keeping what comes out for release.
     fn wrap(&mut self, input: Option<PipelineInput<LpOutboundOptions>>, now: Instant) {
         match self.pipeline.process(input, now) {
             Ok(packets) => self.packet_buffer.extend(packets),
-            Err(err) => warn!("LP outbound: error preparing a reply: {err}"),
+            Err(err) => warn!("LP outbound: error preparing a message: {err}"),
         }
     }
 
@@ -302,27 +201,6 @@ impl ClientOutbound {
                     TrySendError::Closed(_) => break,
                 }
             }
-        }
-    }
-}
-
-/// One job, the whole way: a message is chunked, sphinx-wrapped, framed and encrypted; a batch has
-/// its SURBs built first and then goes the same way.
-impl Worker for LpOutboundPipeline<OsRng> {
-    type I = OutboundJob;
-    type O = OutboundOutput;
-
-    fn handle(&mut self, job: Self::I) -> Self::O {
-        match job {
-            OutboundJob::Message(message) => self.process(
-                Some(PipelineInput::new(
-                    message.data.data,
-                    message.options,
-                    message.dst,
-                )),
-                message.data.timestamp,
-            ),
-            OutboundJob::SurbBatch(order) => self.process_batch_order(order),
         }
     }
 }

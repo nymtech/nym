@@ -44,15 +44,19 @@ Bob SHALL build a reply as a sphinx packet made of the stored header and a paylo
 
 SURBs SHALL be sent in batches. A batch carries the epoch id and the key rotation id of the topology snapshot its SURBs were built from, a batch number, and the SURBs. Alice MUST build all SURBs of a batch from one topology snapshot, so that a batch never mixes epochs. Batch numbers MUST increase with every batch she issues in a conversation.
 
-By default a batch SHALL hold as many SURBs as fit one sphinx packet, a number computed when the client starts from what its outbound pipeline's chunking stage reports one chunk holds of a message, and not written as a constant: 6 at the standard MTU. Larger amounts MUST be sent as several batches. The size is not a setting.
+By default a batch SHALL hold as many SURBs as fit one sphinx packet, a number computed when the client starts from the room its outbound pipeline reports for the content of a batch's frame, and not written as a constant: 6 at the standard MTU. Larger amounts MUST be sent as several batches. The size is not a setting.
 
-A batch SHALL travel as a message of its own and MUST NOT be attached to a data message. Bob MUST accept a batch that arrives as a multi-packet message.
+A batch SHALL travel as a payload frame of its own kind, one frame in one packet, carrying her sender tag so that Bob can file it, and MUST NOT be attached to a data message. A batch MUST NOT be chunked, and it MUST NOT pass the reliability stage on either side: Alice's pipeline takes it in behind that stage, and Bob files it as soon as he has read its kind.
 
-One batch per packet is the default because LP does not retransmit: a batch spread over several packets is lost whole when any one of them is.
+One batch per packet because LP does not retransmit: a batch spread over several packets is lost whole when any one of them is. Outside reliability because a batch already survives loss, a lost one being replaced from the next status, and because a Bob with no SURBs cannot acknowledge anything, so a batch waiting behind an unacknowledged window would wait for good.
 
 #### Scenario: A default batch fits one packet
 - **WHEN** Alice builds a batch of the default size
-- **THEN** the message carrying it travels as a single packet, and a batch with one more SURB would take two
+- **THEN** the frame carrying it fits a single packet, and a batch with one more SURB would not fit
+
+#### Scenario: A batch carries her tag
+- **WHEN** Alice sends a batch
+- **THEN** the frame Bob reads carries her sender tag for that conversation in front of the SURBs
 
 #### Scenario: A batch names one epoch
 - **WHEN** Alice's topology moves to a new epoch while she is issuing
@@ -62,32 +66,62 @@ One batch per packet is the default because LP does not retransmit: a batch spre
 - **WHEN** Alice issues three batches in a conversation
 - **THEN** each carries a higher batch number than the one before
 
-#### Scenario: A batch over several packets is accepted
-- **WHEN** a batch larger than one packet arrives at Bob as a multi-packet message
-- **THEN** it is reassembled and its SURBs are filed like any other batch's
+#### Scenario: A batch does not wait for reliability or reassembly
+- **WHEN** a batch arrives at Bob
+- **THEN** its SURBs are filed before the reliability stage or reassembly sees the packet
 
 ### Requirement: LP has its own message types, and a reply is plain data
 
-On the LP path a message SHALL be one of three types: plain data; Alice's data, carrying her sender tag; or a batch, carrying her sender tag so that Bob can file it. The types MUST encode themselves, with no version byte and no flag bits. A message travels as its own bytes and MUST NOT be wrapped in a classic message. It is encoded before the chunking stage and decoded after reassembly; how that stage splits, frames and pads the bytes is not part of the message format, and nothing this change adds outside the stage MUST depend on it. The forward path's routing security already reads each chunk back as a nym-sphinx fragment, for its route seed and its monitoring, which a replacement of the stage has to provide another way. The classic message formats (`NymMessage`, `RepliableMessageContent`, `ReplyMessageContent`) MUST NOT change.
+On the LP path a message SHALL be one of two types: plain data, or Alice's data, carrying her sender tag. The types MUST encode themselves, with no version byte and no flag bits. A message travels as its own bytes and MUST NOT be wrapped in a classic message. It is encoded before the chunking stage and decoded after reassembly; how that stage splits, frames and pads the bytes is not part of the message format, and nothing outside the stage MUST depend on it. A batch is not a message: it is a kind of payload frame. The classic message formats (`NymMessage`, `RepliableMessageContent`, `ReplyMessageContent`) MUST NOT change.
 
 A reply that Bob sends with a SURB SHALL be plain data. It carries no sender tag, because Alice finds the conversation from the SURB's identifier, and his status is not part of the message.
 
-A received message that is none of the three types MUST be dropped.
+A received message that is neither of the two types MUST be dropped.
 
 #### Scenario: Alice's data carries her tag
 - **WHEN** Alice sends data in a conversation
 - **THEN** the message Bob decodes carries her sender tag for that conversation and the data
-
-#### Scenario: A batch carries her tag
-- **WHEN** Alice sends a batch
-- **THEN** the message Bob decodes carries her sender tag for that conversation and the batch, and no data
 
 #### Scenario: A reply is plain data
 - **WHEN** Bob replies to a sender tag
 - **THEN** the message Alice reassembles is plain data
 
 #### Scenario: An unknown message is dropped
-- **WHEN** a reassembled message is none of the three types
+- **WHEN** a reassembled message is neither of the two types
+- **THEN** it is dropped and nothing is delivered
+
+### Requirement: Every sphinx payload is an LP frame that names its kind
+
+What a sphinx packet carries on the LP path SHALL be one LP frame: the 16-byte LP frame header, a kind and 14 attribute bytes, in front of the content. The kind SHALL be one of three: data, the content of a packet to a recipient; reply data, the content of a packet to a sender tag, with Bob's status in its attributes; or a batch. The three take numbers of their own among the kinds of LP frames, apart from those of the frames a link carries.
+
+The header SHALL be written by the payload framing stage of the outbound pipeline, which sits behind the reliability stage and in front of the obfuscation stage, for every packet that leaves it: data for a packet to a recipient, reply data for a packet to a sender tag, a batch for a batch. The routing security stage MUST wrap what it is handed as bytes, for a recipient or with the SURB taken for the packet, and MUST NOT read or write anything in them.
+
+On arrival the kind SHALL be read as soon as the sphinx layer has been removed, and MUST be checked against the way the packet came: on a SURB only reply data is accepted, and reply data that did not arrive on a SURB MUST be dropped. A payload whose kind is none of the three MUST be dropped, and a frame a link carries MUST NOT be accepted with one of the three kinds. A batch is filed and goes no further; the content of data and of reply data goes on to the reliability stage and reassembly.
+
+A whole header is used where one byte would name the kind, so that the status and a batch's fields have a place outside the content, and so that a later kind, such as a control message, is one more number.
+
+#### Scenario: A packet to a recipient is framed as data
+- **WHEN** a message is sent to a recipient
+- **THEN** the payload of each of its packets is a frame of the data kind
+
+#### Scenario: A reply is framed as reply data
+- **WHEN** Bob replies to a sender tag
+- **THEN** the payload of each of the reply's packets is a frame of the reply data kind, with his status in its attributes
+
+#### Scenario: A batch cannot arrive on a SURB
+- **WHEN** a packet built with one of Alice's SURBs carries a frame of the batch kind
+- **THEN** it is dropped and no SURB is filed
+
+#### Scenario: Reply data off a SURB is dropped
+- **WHEN** a forward packet carries a frame of the reply data kind
+- **THEN** it is dropped and no status is applied
+
+#### Scenario: A link cannot deliver a bare batch
+- **WHEN** a gateway hands a client a frame of the batch kind that is not inside a sphinx packet
+- **THEN** it is refused and no SURB is filed
+
+#### Scenario: An unknown kind is dropped
+- **WHEN** a sphinx payload names a kind that is none of the three
 - **THEN** it is dropped and nothing is delivered
 
 ### Requirement: The classic-shaped calls work on an LP client
@@ -110,11 +144,13 @@ The SDK's classic-shaped calls MUST work on an LP client: a regular message is p
 
 ### Requirement: Every reply packet carries Bob's status, written when its SURB is taken
 
-Every reply packet SHALL carry Bob's status in front of its chunk: how many SURBs he holds for the tag once this one is taken, how many more he wants, and the highest batch number he has received in the conversation. The status MUST be written at the moment the SURB for that packet is taken, and MUST NOT be fixed when the message is built or chunked. It is not part of the reply message. Bob sends no status without data.
+Every reply packet SHALL carry Bob's status in the attributes of its payload frame: how many SURBs he holds for the tag once this one is taken, how many more he wants, and the highest batch number he has received in the conversation. The status MUST be written at the moment the SURB for that packet is taken, by the payload framing stage, and MUST NOT be fixed when the message is built or chunked. It is not part of the reply message. Bob sends no status without data.
 
-Alice SHALL read the status as soon as she has recovered a reply's plaintext, before reassembly, so that a reply whose message never completes still delivers its status.
+Alice SHALL read the status as soon as she has recovered a reply's plaintext, before the reliability stage or reassembly sees its content, so that a reply whose message never completes still delivers its status.
 
 A status fixed before the packet waits for a SURB would be as old as the wait: Alice would count the SURBs Bob spent meanwhile as still travelling to him, and a download with packets queued at Bob would lose its supply.
+
+The SURB is taken in front of the obfuscation stage. A status MAY therefore be older by the time its reply spends in that stage, and two replies MAY leave in the other order than their statuses were written. Alice applies every status as it arrives (`lp-reply-surb-supply`).
 
 #### Scenario: A packet that waited carries current numbers
 - **WHEN** a reply packet waits for a SURB while two batches arrive and are spent on packets ahead of it, and is then sent
@@ -128,43 +164,54 @@ A status fixed before the packet waits for a SURB would be as old as the wait: A
 - **WHEN** one of a reply's three packets is lost
 - **THEN** Alice has read and applied the status of each of the two that arrived
 
-### Requirement: A reply packet is the size of a forward packet, and both chunk sizes come from one source
+### Requirement: Every packet's payload is the same size, and every size comes from one source
 
-The chunk size of a message SHALL be the frame budget less the routing security overhead for that message's destination. The overhead for a message to a sender tag includes the status, so such a message is split into chunks smaller by the size of the status than those of a message to a recipient: 2407 bytes for a recipient and 2399 for a sender tag at the standard MTU. How much of a chunk is left for the message itself SHALL be reported by the chunking stage, and MUST NOT be derived elsewhere from that stage's framing. The sphinx payload of a reply packet MUST be the same size as that of a forward packet.
+The chunk size of a message SHALL be the frame budget less what each later stage adds: the routing security overhead, the header of the payload frame and the reliability overhead. Each stage SHALL report the bytes it adds itself. The chunk size MUST NOT depend on the message's destination: a message to a recipient and one to a sender tag are split into chunks of the same size, 2391 bytes at the standard MTU. How much of a chunk is left for the message itself is the chunking stage's own business, and MUST NOT be derived elsewhere from that stage's framing. The sphinx payload of a reply packet, and of a packet carrying a batch, MUST be the same size as that of a forward packet carrying data.
 
-A message is wholly to a recipient or wholly to a sender tag, and one pipeline type MUST chunk either at the size of its destination. A batch is a message to a recipient. Anything else that needs a chunk size (a later reliability layer's segment size) MUST take it from the same source for the kind of message it sends.
+Anything else that needs a size (the number of SURBs in a batch, a later reliability layer's segment size) MUST take it from the same source.
 
 #### Scenario: Replies do not stand out by size
 - **WHEN** a reply packet and a forward packet are built at the same MTU
 - **THEN** their sphinx payloads are the same size
 
-#### Scenario: A message is chunked at the size of its destination
+#### Scenario: A batch does not stand out by size
+- **WHEN** a packet carrying a batch and a packet carrying data are built at the same MTU
+- **THEN** their sphinx payloads are the same size
+
+#### Scenario: A message chunks alike whatever its destination
 - **WHEN** the same data is sent once to a recipient and once to a sender tag
-- **THEN** the chunks to the sender tag are smaller by the size of the status
+- **THEN** both are split into the same number of chunks of the same size
 
-### Requirement: The wire layout of the status, the batch and the messages is fixed
+### Requirement: The wire layout of the frame, the status, the batch and the messages is fixed
 
-All integers SHALL be big-endian.
+All integers SHALL be big-endian, except the frame's kind, which is little-endian, as in every LP frame header.
 
 | Item | Layout | Size |
 |---|---|---|
+| Payload frame | `kind` u16, little-endian (7 data, 8 reply data, 9 batch), 14 attribute bytes, then the content | 16 bytes before the content |
+| Data | attributes: unused; content: what the reliability stage handed on, a chunk of a message | 16 bytes and the chunk |
+| Reply data | attributes: the status in the first 8 bytes; content: as for data | 16 bytes and the chunk |
+| Batch | attributes: `epoch_id` u32, `key_rotation_id` u32, `batch_number` u32 in the first 12 bytes; content: a 16-byte sender tag, then SURBs to the end | 32 bytes and 368 per SURB |
 | Status | `available` u16, `wanted` u16, `batch_number` u32 | 8 bytes |
 | SURB in a batch | sphinx header, payload key seed (16 bytes), first hop's node id u32 | 368 bytes at five hops |
-| Batch | `epoch_id` u32, `key_rotation_id` u32, `batch_number` u32, then SURBs to the end of the message | 12 bytes and 368 per SURB |
-| Message | one byte naming the type, then: plain data; or a 16-byte sender tag and data; or a 16-byte sender tag and a batch | 1, 17 or 29 bytes before the content |
+| Message | one byte naming the type, then: plain data; or a 16-byte sender tag and data | 1 or 17 bytes before the content |
 
-A batch has no count field: it is the whole of its message, so its SURBs are what follows the header, and a batch whose remaining bytes are not a whole number of SURBs MUST be refused. A message whose type byte names none of the three types, or that is too short for its type, MUST be refused.
+Attribute bytes a kind does not use MUST be written as zero. A batch has no count field: its SURBs are what follows the sender tag in its frame's content, and a batch whose remaining bytes are not a whole number of SURBs MUST be refused. A payload too short for a frame header, or a batch too short for its sender tag, MUST be refused. A message whose type byte names neither type, or that is too short for its type, MUST be refused.
 
 #### Scenario: A status is eight bytes
 - **WHEN** Bob writes a status reporting `available` 10, `wanted` 96 and batch number 7
 - **THEN** it is 8 bytes, and Alice reads back the same three values
 
-#### Scenario: A batch's SURBs run to the end of the message
-- **WHEN** a batch message carries a 12-byte header followed by 2208 bytes
+#### Scenario: A batch's fields are in the attributes
+- **WHEN** Alice sends a batch built in epoch 9 under key rotation 4 with batch number 7
+- **THEN** Bob reads those three values from the attributes of its frame
+
+#### Scenario: A batch's SURBs run to the end of its content
+- **WHEN** the content of a batch's frame is a 16-byte sender tag followed by 2208 bytes
 - **THEN** Bob decodes 6 SURBs
 
 #### Scenario: A ragged batch is refused
-- **WHEN** the bytes after a batch's header are not a multiple of the SURB size
+- **WHEN** the bytes after a batch's sender tag are not a multiple of the SURB size
 - **THEN** the batch is refused and nothing is filed
 
 #### Scenario: A truncated message is refused

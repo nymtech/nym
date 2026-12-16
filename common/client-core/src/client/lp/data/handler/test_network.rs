@@ -35,24 +35,25 @@ use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NymNodeRoutingAddress;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
-use nym_sphinx::preparer::{FragmentPreparer, PreparedLpReplySurb};
+use nym_sphinx::preparer::lp::{LpPacketPreparer, PreparedLpReplySurb};
 use nym_sphinx::{NodeAddressBytes, ProcessedPacketData, SphinxPacket, SurbReplyRecovery};
+use nym_task::ShutdownToken;
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NodeId, NymTopologyMetadata, SupportedRoles};
 use time::OffsetDateTime;
 
 use super::messages::ClientMessage;
-use super::pipeline::outbound::LpDestination;
-use super::pipeline::routing_security::AnonymousReplyPreparer;
-use super::pipeline::{LpInboundPipeline, LpOutboundOptions, LpOutboundPipeline};
+use super::pipeline::{LpInboundPipeline, LpOutboundPipeline};
 use crate::client::lp::data::shared::{LpGatewaySession, LpGatewaySessions, SharedLpDataState};
+use crate::client::lp::data::surb_batch_builder::SurbBatchBuilder;
 use crate::client::lp::message::{LpMessage, LpReceivedMessage};
-use crate::client::lp::reply_surbs::SurbBatch;
-use crate::client::lp::reply_surbs::recovery::SharedReplySurbRecoveryStore;
+use crate::client::lp::payload_frame::PayloadFrame;
 use crate::client::lp::reply_surbs::supply::BatchOrder;
 use crate::client::lp::reply_surbs::test_helpers::{
-    BATCH_SIZE, KNOWN_EPOCH, holding_queue_config, shared_store,
+    BATCH_SIZE, KNOWN_EPOCH, controller, holding_queue_config,
 };
+use crate::client::lp::reply_surbs::{ReplySurbStatus, SurbBatch};
+use crate::client::lp::stages::payload_framing::{LpDestination, LpOutboundOptions};
 use crate::client::topology_control::LpTopologyAccessor;
 
 /// How many mix hops a packet takes, which is what `random_path_to_egress` builds.
@@ -159,11 +160,20 @@ impl TestNetwork {
             };
         }
 
-        let routing_nodes = mixes
+        let routing_nodes: Vec<_> = mixes
             .iter()
             .chain(std::iter::once(&egress))
             .map(|node| node.routing.clone())
             .collect();
+
+        // the epoch the reply SURB controller starts in and the fixtures' stores and supplies know,
+        // so that a batch the client builds is of the epoch its supply counts in
+        let topology_accessor = LpTopologyAccessor::new();
+        topology_accessor.manually_change_topology(Self::topology_showing(
+            KNOWN_EPOCH,
+            &rewarded_set,
+            &routing_nodes,
+        ));
 
         // the recipient is behind the egress gateway, which is how a route to them is found
         let recipient_keys = Arc::new(x25519::KeyPair::new(&mut rand::rng()));
@@ -185,7 +195,7 @@ impl TestNetwork {
             data_address: gateway_address,
         });
 
-        let network = TestNetwork {
+        TestNetwork {
             mix_addresses: mixes
                 .iter()
                 .map(|mix| (mix.routing.node_id, mix.sphinx_address()))
@@ -202,40 +212,59 @@ impl TestNetwork {
             gateway_session: sessions.responder,
             recipient,
             recipient_keys,
-            topology_accessor: LpTopologyAccessor::new(),
             shared_state: SharedLpDataState::new(
                 gateway_sessions,
-                shared_store(),
-                SharedReplySurbRecoveryStore::default(),
+                controller(topology_accessor.clone(), Instant::now()),
             ),
-        };
-
-        // the epoch the supply and stores of the reply SURB fixtures start out knowing, so that a
-        // batch the client builds is of the epoch its supply counts in
-        network.show_epoch(KNOWN_EPOCH);
-        network
+            topology_accessor,
+        }
     }
 
     /// Have the topology show `epoch`, as a refresh does once the network has moved on.
     pub(super) fn show_epoch(&self, epoch: EpochId) {
-        let metadata = NymTopologyMetadata::new(KEY_ROTATION, epoch, OffsetDateTime::now_utc());
         self.topology_accessor
-            .manually_change_topology(LpTopology::new(
-                metadata,
-                self.rewarded_set.clone(),
-                self.routing_nodes.clone(),
+            .manually_change_topology(Self::topology_showing(
+                epoch,
+                &self.rewarded_set,
+                &self.routing_nodes,
             ));
     }
 
-    /// The client's own pipeline: it builds its SURBs for itself, the recipient.
+    /// The network's nodes, as a topology showing `epoch`.
+    fn topology_showing(
+        epoch: EpochId,
+        rewarded_set: &CachedEpochRewardedSet,
+        routing_nodes: &[LpRoutingNode],
+    ) -> LpTopology {
+        let metadata = NymTopologyMetadata::new(KEY_ROTATION, epoch, OffsetDateTime::now_utc());
+        LpTopology::new(metadata, rewarded_set.clone(), routing_nodes.to_vec())
+    }
+
+    /// The plaintext of every sphinx packet the client builds: a framed payload.
+    pub(super) fn plaintext_size() -> usize {
+        LpOutboundPipeline::<OsRng>::framed_payload_size()
+    }
+
+    /// A packet preparer as the client builds one from its default config.
+    pub(super) fn preparer() -> LpPacketPreparer<OsRng> {
+        let traffic = DebugConfig::default().traffic;
+        LpPacketPreparer::new(
+            os_rng(),
+            traffic.disable_mix_hops,
+            traffic.average_packet_delay,
+        )
+    }
+
+    /// The client's outbound pipeline: it replies to sender tags through the controller both
+    /// directions share.
     pub(super) fn outbound(&self) -> LpOutboundPipeline<OsRng> {
         LpOutboundPipeline::new(
             os_rng(),
             DebugConfig::default(),
             self.topology_accessor.clone(),
             self.shared_state.sessions().clone(),
-            self.shared_state.reply_surb_recovery_store().clone(),
-            self.recipient,
+            self.shared_state.reply_surb_controller().clone(),
+            holding_queue_config(),
         )
     }
 
@@ -243,19 +272,31 @@ impl TestNetwork {
         LpInboundPipeline::new(self.shared_state.clone(), self.recipient_keys.clone())
     }
 
-    /// The pipeline the client's outbound tick runs: it replies to sender tags through the store
-    /// both directions share.
-    pub(super) fn replying_outbound(&self) -> LpOutboundPipeline<OsRng> {
-        self.outbound()
-            .with_anonymous_reply_preparer(self.anonymous_reply_preparer())
+    /// The client's batch builder: it builds its SURBs for itself, the recipient.
+    pub(super) fn builder(&self) -> SurbBatchBuilder<OsRng> {
+        SurbBatchBuilder::new(
+            os_rng(),
+            DebugConfig::default(),
+            self.topology_accessor.clone(),
+            self.shared_state.sessions().clone(),
+            self.recipient,
+            self.shared_state.reply_surb_controller().clone(),
+            ShutdownToken::default(),
+        )
     }
 
-    fn anonymous_reply_preparer(&self) -> AnonymousReplyPreparer {
-        AnonymousReplyPreparer::new(
-            self.shared_state.reply_surb_store().clone(),
-            holding_queue_config(),
-            self.topology_accessor.clone(),
-        )
+    /// The next `orders` orders the controller has placed, built as the builder's thread builds
+    /// them.
+    pub(super) fn build_orders(&self, orders: usize) {
+        let mut builder = self.builder();
+        for _ in 0..orders {
+            let order = self
+                .shared_state
+                .reply_surb_controller()
+                .wait_for_order()
+                .expect("fewer orders were placed than expected");
+            builder.build(order);
+        }
     }
 
     /// What `bob` sends for a reply of `data` to `sender_tag`, as the gateway forwards it.
@@ -280,11 +321,11 @@ impl TestNetwork {
 
     /// A batch of SURBs that end at this network's client, built as Alice builds them.
     pub(super) fn alice_batch(&self, batch_number: u32) -> AliceBatch {
-        let mut outbound = self.outbound();
+        let mut preparer = Self::preparer();
         let topology = self.topology_accessor.current_route_provider().unwrap();
         let (surbs, recoveries) = (0..BATCH_SIZE)
             .map(|_| {
-                let prepared: PreparedLpReplySurb = outbound
+                let prepared: PreparedLpReplySurb = preparer
                     .generate_reply_surb_for_lp(&topology, &self.recipient)
                     .unwrap();
                 (prepared.surb, prepared.recovery)
@@ -302,24 +343,34 @@ impl TestNetwork {
         }
     }
 
-    /// The batches `orders` asks for, the whole way: built as a worker builds them, entering their
-    /// recovery material, and filed into Bob's store by the client's inbound. Bob's store files
-    /// them only once a tick has told it the epoch.
+    /// The batches `orders` asks for, the whole way: built by the builder, which enters their
+    /// recovery material, let into the pipeline by its next run, and filed into Bob's store by the
+    /// client's inbound.
     pub(super) fn send_batches(&mut self, orders: Vec<BatchOrder>, now: Instant) {
-        let mut alice = self.outbound();
+        let mut builder = self.builder();
         for order in orders {
-            let packets = alice
-                .process_batch_order(AddressedTimedData::new_addressed(
-                    now,
-                    order,
-                    self.gateway_address,
-                ))
-                .unwrap();
-            assert!(
-                self.receive_packets(packets, now).is_empty(),
-                "a batch was handed on"
-            );
+            builder.build(order);
         }
+
+        let packets = self.outbound().process(None, now).unwrap();
+        assert!(
+            self.receive_packets(packets, now).is_empty(),
+            "a batch was handed on"
+        );
+    }
+
+    /// A forward packet to this network's client carrying `plaintext` as its payload, as the
+    /// gateway forwards it.
+    pub(super) fn forward_packet_carrying(&self, plaintext: &[u8]) -> LpFrame {
+        let topology = self.topology_accessor.current_route_provider().unwrap();
+        Self::preparer()
+            .prepare_chunk_for_lp(
+                plaintext,
+                Self::plaintext_size(),
+                &topology,
+                &self.recipient,
+            )
+            .unwrap()
     }
 
     /// A message from Alice the whole way to this network's client: what its inbound hands on.
@@ -373,12 +424,12 @@ impl TestNetwork {
     }
 
     /// A reply packet the whole way to this network's client, recovered with whichever of
-    /// `recoveries` its identifier names: the status, then the chunk.
+    /// `recoveries` its identifier names: the status its frame carries, and its chunk.
     pub(super) fn recover_reply(
         &self,
         frame: LpFrame,
         recoveries: &[SurbReplyRecovery],
-    ) -> Vec<u8> {
+    ) -> (ReplySurbStatus, Vec<u8>) {
         let attributes = ForwardSphinxFrameAttributes::try_from(frame.header.frame_attributes)
             .expect("the forwarding attributes did not parse back");
         let arriving = self.route_to_recipient(attributes.next_hop, &frame.content);
@@ -400,7 +451,14 @@ impl TestNetwork {
             .iter()
             .find(|recovery| recovery.identifier() == &identifier)
             .expect("the reply named a SURB that was not in the batch");
-        recovery.recover_plaintext(payload).unwrap()
+        let plaintext = recovery.recover_plaintext(payload).unwrap();
+
+        let PayloadFrame::ReplyData { status, data } = PayloadFrame::try_from_bytes(plaintext)
+            .expect("the reply's payload is not a payload frame")
+        else {
+            panic!("the reply did not come framed as reply data");
+        };
+        (status, data)
     }
 
     /// What the entry gateway does with the client's packets: decrypt the LP layer, and put back

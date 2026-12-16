@@ -55,4 +55,4 @@ The probe MUST expose a `Probe` API that the agent links and calls in-process (`
 - **Web framework**: axum + tower-http (CORS, tracing); OpenAPI via utoipa/utoipa-swagger-ui/utoipauto.
 - **Persistence**: PostgreSQL via `sqlx` (compile-time checked queries, migrations in `./migrations_pg`); in-memory read caching via `moka`.
 - **Concurrency**: `tokio` multi-thread runtime; graceful shutdown via `nym_task::ShutdownManager`; DB claims made concurrency-safe with `FOR UPDATE ... SKIP LOCKED`.
-- **Related specs**: [[overview]], [[node-status-api-http]], [[node-status-api-persistence]]
+- **Related specs**: [[node-status-api-http]], [[node-status-api-persistence]]. Overview: `docs/specs/intent/overview/node-status.md`

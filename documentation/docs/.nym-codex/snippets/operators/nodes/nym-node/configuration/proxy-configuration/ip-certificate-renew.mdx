@@ -1,0 +1,39 @@
+### Renew the certificate [#ip-certificate-renew]
+
+- Create `/etc/systemd/system/lego-renew.service`. List the same addresses as in the request. While another `lego` run holds the lock, the unit ends without error. The reload after each run also repeats a reload that failed after an earlier renewal:
+
+```ini
+[Unit]
+Description=Renew the IP address certificate with lego
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=flock -n -E 0 /run/lock/lego.lock /usr/local/bin/lego run --path /var/lib/lego --server https://acme-v02.api.letsencrypt.org/directory --email <EMAIL> --accept-tos --key-type EC384 --http --http.webroot /var/www/nym-ip --cert.name nym-ip --profile shortlived -d <PUBLIC_IP> -d <PUBLIC_IPV6>
+ExecStartPost=systemctl reload nginx
+```
+
+- Create `/etc/systemd/system/lego-renew.timer`:
+
+```ini
+[Unit]
+Description=Check the IP address certificate for renewal four times a day
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+systemctl daemon-reload
+systemctl enable --now lego-renew.timer
+systemctl start lego-renew.service
+journalctl -u lego-renew -n 5 --no-pager
+```
+
+- The output contains `Skip renewal` while the certificate is not yet due.

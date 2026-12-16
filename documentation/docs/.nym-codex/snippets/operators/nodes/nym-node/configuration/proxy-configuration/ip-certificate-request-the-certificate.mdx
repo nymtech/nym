@@ -1,0 +1,17 @@
+### Request the certificate [#ip-certificate-request-the-certificate]
+
+- List each public address with `-d`. Leave out `-d <PUBLIC_IPV6>` when the server has no public IPv6 address. Write the IPv6 address in its short form, as `ip -6 addr` prints it. The renewal compares the addresses as text with the certificate. The lock in front of `lego` stops a renewal run from writing to `/var/lib/lego` at the same time:
+
+```sh
+flock /run/lock/lego.lock lego run --path /var/lib/lego --server https://acme-v02.api.letsencrypt.org/directory \
+  --email <EMAIL> --accept-tos --key-type EC384 \
+  --http --http.webroot /var/www/nym-ip \
+  --cert.name nym-ip --profile shortlived --no-random-sleep --force-cert-domains \
+  -d <PUBLIC_IP> -d <PUBLIC_IPV6>
+```
+
+- If the command fails because of the IPv6 address, run it again with `-d <PUBLIC_IP>` only. The certificate then does not cover `<PUBLIC_IPV6>`, so stop announcing that address before you announce the WSS port. To add the IPv6 address later, run the full command again.
+
+- `--force-cert-domains` makes `lego` order a new certificate when the addresses in the existing certificate differ from the `-d` addresses. Without it, `lego` keeps the addresses of the existing certificate.
+
+- The certificate is `/var/lib/lego/certificates/nym-ip.crt` and the key is `/var/lib/lego/certificates/nym-ip.key`.

@@ -215,13 +215,18 @@ if [[ -z "${MODE:-}" ]]; then
   exit 1
 fi
 
-# determine public IP (fallback if ifconfig.me fails)
-echo -e "\n* * * Discovering public IP (IPv4) * * *"
-if ! PUBLIC_IP="$(curl -fsS -4 https://ifconfig.me)"; then
-  PUBLIC_IP="$(curl -fsS https://api.ipify.org || echo '')"
+# determine public IP (fallback if ifconfig.me fails); a PUBLIC_IP from env.sh wins, as in
+# setup-nginx-proxy-wss.sh, so that the node announces the address the certificate covers
+if [[ -z "${PUBLIC_IP:-}" ]]; then
+  echo -e "\n* * * Discovering public IP (IPv4) * * *"
+  if ! PUBLIC_IP="$(curl -fsS -4 https://ifconfig.me)"; then
+    PUBLIC_IP="$(curl -fsS https://api.ipify.org || echo '')"
+  fi
 fi
+# nym-node needs an address, and the IP address certificate always holds the IPv4 address
 if [[ -z "${PUBLIC_IP}" ]]; then
-  echo "WARNING: Could not determine public IP automatically."
+  echo "ERROR: Could not determine the public IPv4 address. Set PUBLIC_IP in env.sh and run again."
+  exit 1
 fi
 
 # respect existing WIREGUARD; for gateways: prompt if unset OR if we kept config and ASK_WG=1
@@ -262,11 +267,21 @@ if [[ -n "$ENV_PATH" ]]; then
 fi
 
 # helpers: ensure optional env vars exist (avoid -u issues)
-HOSTNAME="${HOSTNAME:-}"
+# bash sets HOSTNAME to the machine name when the environment has none; only a HOSTNAME
+# from the environment or env.sh (exported) is the node's DNS name
+if [[ "$(declare -p HOSTNAME 2>/dev/null)" != "declare -x "* ]]; then
+  HOSTNAME=""
+fi
 LOCATION="${LOCATION:-}"
 EMAIL="${EMAIL:-}"
 MONIKER="${MONIKER:-}"
 DESCRIPTION="${DESCRIPTION:-}"
+
+# landing page: the hostname web root, or the IP web root of setup-nginx-proxy-wss.sh
+LANDING_PAGE_DIR="/var/www/${HOSTNAME:-nym-ip}"
+
+# WSS is not announced here: setup-nginx-proxy-wss.sh announces it once its IP address
+# certificate covers every announced address. An existing config keeps its WSS port
 
 # initialize node config
 case "${MODE}" in
@@ -274,7 +289,7 @@ case "${MODE}" in
     echo -e "\n* * * Initialising nym-node in mode: mixnode * * *"
     "${NYM_NODE}" run \
       --mode mixnode \
-      ${PUBLIC_IP:+--public-ips "$PUBLIC_IP"} \
+      ${PUBLIC_IP:+--public-ips "${PUBLIC_IP}${PUBLIC_IPV6:+,${PUBLIC_IPV6}}"} \
       ${HOSTNAME:+--hostname "$HOSTNAME"} \
       ${LOCATION:+--location "$LOCATION"} \
       -w \
@@ -284,29 +299,28 @@ case "${MODE}" in
     echo -e "\n* * * Initialising nym-node in mode: entry-gateway * * *"
     "${NYM_NODE}" run \
       --mode entry-gateway \
-      ${PUBLIC_IP:+--public-ips "$PUBLIC_IP"} \
+      ${PUBLIC_IP:+--public-ips "${PUBLIC_IP}${PUBLIC_IPV6:+,${PUBLIC_IPV6}}"} \
       ${HOSTNAME:+--hostname "$HOSTNAME"} \
       ${LOCATION:+--location "$LOCATION"} \
       --wireguard-enabled "${WIREGUARD}" \
-      ${HOSTNAME:+--landing-page-assets-path "/var/www/${HOSTNAME}"} \
-      ${HOSTNAME:+${EMAIL:+--announce-wss-port 9001}} \
+      --landing-page-assets-path "${LANDING_PAGE_DIR}" \
       -w \
       --init-only
     ;;
   exit-gateway)
     echo -e "\n* * * Initialising nym-node in mode: exit-gateway * * *"
-    if [[ -z "${HOSTNAME:-}" || -z "${LOCATION:-}" ]]; then
-      echo "ERROR: HOSTNAME and LOCATION must be exported for exit-gateway."
+    # a hostname is optional: every gateway gets an IP address certificate
+    if [[ -z "${LOCATION:-}" ]]; then
+      echo "ERROR: LOCATION must be exported for exit-gateway."
       exit 1
     fi
     "${NYM_NODE}" run \
       --mode exit-gateway \
-      ${PUBLIC_IP:+--public-ips "$PUBLIC_IP"} \
-      --hostname "$HOSTNAME" \
+      ${PUBLIC_IP:+--public-ips "${PUBLIC_IP}${PUBLIC_IPV6:+,${PUBLIC_IPV6}}"} \
+      ${HOSTNAME:+--hostname "$HOSTNAME"} \
       --location "$LOCATION" \
       --wireguard-enabled "${WIREGUARD:-false}" \
-      --announce-wss-port 9001 \
-      --landing-page-assets-path "/var/www/${HOSTNAME}" \
+      --landing-page-assets-path "${LANDING_PAGE_DIR}" \
       -w \
       --init-only
     ;;

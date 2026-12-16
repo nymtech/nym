@@ -1,0 +1,46 @@
+---
+# do-release-upgrade moves to the next LTS release only: 22.04 -> 24.04, 24.04 -> 26.04.
+# The non-interactive frontend keeps every changed config file (sshd, nginx, ...)
+
+- name: Install the release upgrader
+  apt:
+    name: ubuntu-release-upgrader-core
+    state: present
+
+- name: Upgrade from LTS to LTS only
+  lineinfile:
+    path: /etc/update-manager/release-upgrades
+    regexp: '^Prompt='
+    line: Prompt=lts
+
+- name: Check that Ubuntu offers the next LTS release
+  command: do-release-upgrade -c
+  environment: "{{ dist_upgrade_env }}"
+  register: dist_upgrade_offer
+  changed_when: false
+  failed_when: false
+
+- name: Stop when the next LTS release is not offered
+  fail:
+    msg: >-
+      Ubuntu does not offer {{ dist_upgrade_to }} to {{ inventory_hostname }}:
+      {{ (dist_upgrade_offer.stdout_lines + dist_upgrade_offer.stderr_lines) | last | default('no output') }}.
+      Nothing was upgraded.
+  when: dist_upgrade_offer.rc != 0
+
+- name: Run the release upgrade
+  command: do-release-upgrade -f DistUpgradeViewNonInteractive
+  environment: "{{ dist_upgrade_env }}"
+  register: dist_upgrade_release
+  changed_when: true
+  async: "{{ dist_upgrade_timeout | int }}"
+  poll: 30
+  failed_when: false
+
+- name: Stop when the release upgrade failed
+  fail:
+    msg: >-
+      do-release-upgrade failed on {{ inventory_hostname }} (exit code {{ dist_upgrade_release.rc | default('?') }}).
+      Check /var/log/dist-upgrade/main.log and /var/log/dist-upgrade/apt-term.log on the node.
+      The node has not rebooted. The backup is {{ dist_upgrade_backup_file }}.
+  when: dist_upgrade_release.rc | default(1) != 0

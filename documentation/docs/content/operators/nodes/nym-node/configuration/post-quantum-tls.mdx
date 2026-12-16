@@ -92,7 +92,7 @@ To check your gateway, follow the [Validate step](/operators/changelog#pq-tls-up
 
 ## What comes next [#what-comes-next]
 
-Gateways without a hostname get IP address certificates, so that they can serve `wss://`.
+Every gateway gets an IP address certificate, so that a gateway without a hostname can serve `wss://`. See [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates).
 
 Nym clients will negotiate `X25519MLKEM768` first and P-384 second. Until that client release, native Nym clients built with the default `tls-ring` feature negotiate X25519 with every gateway.
 

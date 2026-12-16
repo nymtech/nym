@@ -1,0 +1,14 @@
+[Unit]
+Description=Renew the IP address certificate with lego
+Wants=network-online.target
+After=network-online.target
+
+# lego renews only when the certificate is due: at about half of its lifetime for a
+# short-lived certificate, or earlier when the CA asks for it through ARI. While the play or
+# the setup script holds the lock, the run ends without error. The reload after each run
+# also repeats a reload that failed after an earlier renewal
+[Service]
+Type=oneshot
+ExecStart=flock -n -E 0 {{ lego_lock }} {{ lego_bin }} run --path {{ lego_path }} --server {{ lego_server }} --email {{ email }} --accept-tos --key-type EC384 --http --http.webroot {{ nginx_ip_site.web_root }} --cert.name nym-ip --profile shortlived{% for address in ip_cert_covered %} -d {{ address }}{% endfor %}
+
+ExecStartPost=systemctl reload nginx

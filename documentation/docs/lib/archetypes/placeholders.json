@@ -628,5 +628,10 @@
     "name": "<YOUR_NAME>",
     "description": "The name of the operator, to sign a message",
     "example": "Alice"
+  },
+  {
+    "name": "<ARCH>",
+    "description": "The CPU architecture name of a release download: `amd64` on `x86_64`, `arm64` on `aarch64`",
+    "example": "amd64"
   }
 ]

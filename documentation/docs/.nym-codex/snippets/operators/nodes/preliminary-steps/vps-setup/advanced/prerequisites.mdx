@@ -8,9 +8,11 @@ This step is essential part of legal self defense because it may prevent your pr
 Additionally, before purchasing a large server, **contact the provider and ask if the offered CPU supports Virtualization Technology (VT)**, without this feature you will not be able to proceed.
 </Callout>
 
-Start with obtaining a server with Ubuntu 22.04 LTS:
+Start with obtaining a server with Ubuntu LTS. 26.04 is the newest, and 22.04 and 24.04 work too. The host needs no OpenSSL 3.5, only the VMs do:
 - Make sure that your server meets [minimum requirements](../vps-setup#vps-hardware-specs) multiplied by number of `nym-node` instance you aim to run on it.
-- Most people rent a server from a provider and it comes with a pre-installed OS (in this guide we use Ubuntu 22.04). In case your choice is a bare-metal machine, you probably know what you are doing, there are some useful guides to install a new OS, like [this one on ostechnix.com](https://ostechnix.com/install-ubuntu-server/).
+- Most people rent a server from a provider and it comes with a pre-installed OS (in this guide we use Ubuntu LTS). In case your choice is a bare-metal machine, you probably know what you are doing, there are some useful guides to install a new OS, like [this one on ostechnix.com](https://ostechnix.com/install-ubuntu-server/).
+
+- Update the host with `apt update && apt upgrade` before you create VMs. The update also brings a newer `osinfo-db`, the list of operating systems that `virt-install` knows.
 
 Make sure thay your system actually supports hardware virtualisation:
 - Check out the methods documented in [this guide by ostechnix.com](https://ostechnix.com/how-to-find-if-a-cpu-supports-virtualization-technology-vt/).

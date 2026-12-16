@@ -1,0 +1,45 @@
+---
+# Writes the announced addresses, and the WSS port unless nym_announce_wss is false, and
+# restarts nym-node when the running node announces something else. The nginx role includes
+# this file once the IP address certificate exists: with nym_announce_ips set to every
+# address when the certificate covers them all, or to the covered addresses only, without
+# the WSS port, to write them back after a failed coverage check.
+# --public-ips is passed here too, because a run with -t nginx skips config.yml, and a new
+# public_ipv6 must still reach the config.
+# The restart decision comes from the running node, not from the config file: config.yml
+# writes --public-ips earlier in the play, and a failed init can save the config before it
+# fails, so a checksum pair around this command can miss a change.
+
+- name: Write the announced addresses to the nym-node config
+  command:
+    cmd: >-
+      {{ nym_install_dir }}/nym-node run
+      --mode {{ mode }}
+      -w --init-only
+      --public-ips {{ nym_announce_ips | join(',') }}
+      {% if nym_announce_wss | default(true) | bool %}--announce-wss-port {{ wss_port }}{% endif %}
+  changed_when: false
+
+- name: Read the announced WSS port from the running node
+  uri:
+    url: "http://127.0.0.1:{{ http_bind_address.split(':') | last }}/api/v1/gateway/client-interfaces/mixnet-websockets"
+    return_content: true
+  register: nym_running_websockets
+  failed_when: false
+  when: nym_announce_wss | default(true) | bool
+
+- name: Read the announced addresses from the running node
+  uri:
+    url: "http://127.0.0.1:{{ http_bind_address.split(':') | last }}/api/v1/host-information"
+    return_content: true
+  register: nym_running_host
+  failed_when: false
+
+- name: Restart nym-node to publish the announcement
+  systemd:
+    name: nym-node
+    state: restarted
+  when: >-
+    (nym_announce_wss | default(true) | bool
+     and nym_running_websockets.json.wss_port | default(0) | int != wss_port | int)
+    or (nym_running_host.json.data.ip_address | default([]) | sort) != (nym_announce_ips | sort)

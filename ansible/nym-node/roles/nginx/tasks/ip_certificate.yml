@@ -1,0 +1,65 @@
+---
+# IP address certificate: request it with lego, read which addresses it covers, and
+# install the renewal timer.
+
+- name: Request the IP address certificate
+  import_tasks: ip_certificate_lego.yml
+
+- name: Check whether the IP address certificate exists
+  stat:
+    path: "{{ nginx_ip_site.fullchain }}"
+  register: nginx_ip_cert
+
+- name: Check which addresses the IP address certificate covers
+  command: "openssl x509 -in {{ nginx_ip_site.fullchain }} -noout -checkip {{ item }}"
+  loop: "{{ ip_cert_addresses }}"
+  register: nginx_ip_cert_checks
+  changed_when: false
+  # OpenSSL 3.5 exits 1 for an address the certificate does not cover
+  failed_when: false
+  check_mode: false
+  when: nginx_ip_cert.stat.exists
+
+# an expired certificate covers no address
+- name: Check whether the IP address certificate has expired
+  command: "openssl x509 -in {{ nginx_ip_site.fullchain }} -noout -checkend 0"
+  register: nginx_ip_cert_checkend
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: nginx_ip_cert.stat.exists
+
+# the addresses keep the notation of ip_cert_addresses, which the node also announces
+- name: Set the covered addresses
+  set_fact:
+    nginx_ip_cert_present: "{{ nginx_ip_cert.stat.exists }}"
+    ip_cert_covered: >-
+      {{ [] if nginx_ip_cert_checkend.rc | default(1) != 0 else
+         nginx_ip_cert_checks.results | default([])
+         | rejectattr('skipped', 'defined')
+         | selectattr('stdout', 'search', ' does match certificate')
+         | map(attribute='item') | list }}
+
+- name: Install the lego renewal service
+  template:
+    src: lego-renew.service.j2
+    dest: /etc/systemd/system/lego-renew.service
+    mode: "0644"
+  register: lego_renew_service
+  when: ip_cert_covered | length > 0
+
+- name: Install the lego renewal timer
+  template:
+    src: lego-renew.timer.j2
+    dest: /etc/systemd/system/lego-renew.timer
+    mode: "0644"
+  register: lego_renew_timer
+  when: ip_cert_covered | length > 0
+
+- name: Enable and start the lego renewal timer
+  systemd:
+    name: lego-renew.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ lego_renew_service is changed or lego_renew_timer is changed }}"
+  when: ip_cert_covered | length > 0

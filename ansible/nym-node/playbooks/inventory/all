@@ -15,13 +15,15 @@
 
 ## --REQUIRED VARS--
 ## required per node: 
-## ansible_host, hostname, location
+## ansible_host, location
 
 ## --OPTIONAL VARS--
 ## can be set in the group_vars/all.yml or per node here:
 ## email, ansible_user, moniker, description,  mode, wireguard_enabled
+## hostname: a DNS name that points to the node; with it the node also gets a hostname certificate. Without it the node has only the IP address certificate
 ## nginx_enabled: landing page + reverse proxy + WSS, default true for gateways, false for mixnodes
-## announce_wss: announce the WSS port to clients, default follows nginx; set true if you run your own WSS proxy
+## announce_wss: set true only if you run your own WSS proxy; the nym role then announces the WSS port at setup. Default false: the nginx role announces it once the IP address certificate covers every announced address
+## public_ipv6: the node's public IPv6 address, announced and put in the IP address certificate; set it only when port 80 is reachable on it
 
 ## --PRIORITY ORDER--
 ## anything setup globaly can be overwritten in this file per node  

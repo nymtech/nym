@@ -7,7 +7,7 @@ To serve `nym-node` HTTP requests and a custom [landing page](snippet:nym/operat
 The [Web Secure Socket setup](snippet:nym/operators/nodes/nym-node/configuration/proxy-configuration/web-secure-socket-setup) adds a secure websocket (wss), which encrypts the connections that come to your node. Follow [this guide](snippet:nym/operators/nodes/nym-node/configuration/proxy-configuration/web-secure-socket-setup) for installation.
 
 <Callout type="info" emoji="ℹ️">
-Since SSL certificates can only be issued for a domain name and not an IP address, it is essential for you to register a new domain name and configure a domain record pointing to your node's IP address
+A domain name is optional. Every gateway can get a certificate for its IP addresses: see [Get a certificate without a domain name](snippet:nym/operators/nodes/nym-node/configuration/proxy-configuration/get-a-certificate-without-a-domain-name). The certbot steps and the hostname in the WSS steps below apply only to a node with a domain name, with a domain record that points to the node's IP address.
 </Callout>
 
 <VarInfo />

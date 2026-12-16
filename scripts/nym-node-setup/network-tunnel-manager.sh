@@ -168,13 +168,18 @@ ensure_jq() {
 }
 
 install_iptables_persistent() {
-  if ! dpkg -s iptables-persistent >/dev/null 2>&1; then
+  # dpkg -s also passes for a package that was removed but kept its config (rc). From Ubuntu
+  # 24.04 and Debian 13 on, installing ufw removes iptables-persistent that way, and the node
+  # then boots without its saved rules
+  if ! dpkg-query -W -f='${Status}' iptables-persistent 2>/dev/null | grep -q '^install ok installed$'; then
     info "installing iptables-persistent"
     apt-get update -y
     DEBIAN_FRONTEND=noninteractive apt-get install -y iptables-persistent
   else
     ok "iptables-persistent is already installed"
   fi
+  # the boot unit loads the saved rules; a reinstall after a removal can leave it disabled
+  systemctl enable netfilter-persistent >/dev/null 2>&1 || true
 }
 
 adjust_ip_forwarding() {
@@ -875,6 +880,9 @@ configure_network_firewall() {
   ufw_takeover_preflight || return 1
 
   if [[ "$HOST_INPUT_POLICY" == "DROP" ]]; then
+    # loads the saved rules at boot. without it a host where ufw was taken over comes back
+    # from a reboot with no firewall (only exit_policy_install installed it before)
+    install_iptables_persistent
     ufw_is_active && backup_ufw_state
     # fail open while rules are rebuilt: if this aborts midway the host stays reachable
     iptables -P INPUT ACCEPT

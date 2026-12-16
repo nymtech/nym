@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helpers for run.sh. They run inside a test VM as root: guest.sh COMMAND [ARGS]
+# Helpers for run.sh and run-phase2.sh. They run inside a test VM as root: guest.sh COMMAND [ARGS]
 set -euo pipefail
 
 TEST_HOSTNAME="${TEST_HOSTNAME:-gw.nymtls.test}"
@@ -14,7 +14,10 @@ export REQUESTS_CA_BUNDLE="${PEBBLE_DIR}/ca.pem"
 
 die() { echo "guest.sh: $*" >&2; exit 1; }
 
-# Pebble on this VM, with its own CA for the ACME endpoint, validating http-01 on port 80
+# Pebble on this VM, with its own CA for the ACME endpoint, validating http-01 on port 80.
+# lego (phase 2) asks for the shortlived profile. Pebble gives an order without a profile,
+# as from certbot, a random one, so both profiles last longer than the 30 days before
+# expiry at which certbot renews; the short profile is 40 days
 setup() {
   local binary="$1"
   install -m 0755 "$binary" /usr/local/bin/pebble
@@ -47,7 +50,10 @@ setup() {
     "tlsPort": 443,
     "ocspResponderURL": "",
     "externalAccountBindingRequired": false,
-    "certificateValidityPeriod": 7776000
+    "profiles": {
+      "default": { "description": "90 days, for certbot", "validityPeriod": 7776000 },
+      "shortlived": { "description": "40 days, for lego", "validityPeriod": 3456000 }
+    }
   }
 }
 EOF
@@ -233,12 +239,13 @@ reset() {
   acme_config
 }
 
-# run setup-nginx-proxy-wss.sh the way the docs tell operators to
+# run setup-nginx-proxy-wss.sh the way the docs tell operators to, with the VM's address and
+# Pebble for the IP address certificate; arguments NAME=VALUE override them
 run_script() {
   local script="$1"
   shift
   cd /root
-  env "$@" HOSTNAME="$TEST_HOSTNAME" EMAIL="$TEST_EMAIL" bash "$script"
+  env PUBLIC_IP=10.0.2.15 LEGO_SERVER="$ACME_SERVER" "$@" HOSTNAME="$TEST_HOSTNAME" EMAIL="$TEST_EMAIL" bash "$script"
 }
 
 # the HTTPS vhost and the port 80 redirect as the role and the script wrote them before the
@@ -269,6 +276,217 @@ ufw_allows() {
 has_pq_snippet() { grep -q '^ssl_ecdh_curve ' /etc/nginx/snippets/nym-ssl-options.conf; }
 
 nginx_active() { systemctl is-active nginx; }
+
+# Phase 2: the IP address certificate from lego, the nym-node stub and the lego lock
+
+LEGO_CERT=/var/lib/lego/certificates/nym-ip.crt
+LEGO_KEY=/var/lib/lego/certificates/nym-ip.key
+LEGO_LOCK=/run/lock/lego.lock
+STUB=/root/nym-binaries/nym-node
+STUB_CONFIG=/root/.nym/nym-nodes/default-nym-node/config/config.toml
+LOCK_TIMES=/run/nymtls-lock
+
+# the address in the fec0::/64 prefix of QEMU user networking (site scope, so not "global")
+ipv6_address() {
+  local address
+  for _ in $(seq 1 30); do
+    address="$(ip -6 -o addr show | awk '{ sub(/\/.*/, "", $4); print $4 }' | grep -m1 '^fec0:' || true)"
+    [[ -n "$address" ]] && { echo "$address"; return 0; }
+    sleep 1
+  done
+  die "no fec0::/64 address"
+}
+
+# stub_install STUB_FILE IPS: the nym-node stand-in at the path the role and the script use,
+# a config that announces IPS (comma separated) and no WSS port, and a nym-node unit that
+# serves the node API on port 8080
+stub_install() {
+  install -D -m 0755 "$1" "$STUB"
+  systemctl stop nym-node.service 2>/dev/null || true
+  rm -rf /root/.nym /var/log/nym-stub
+  "$STUB" run --mode entry-gateway -w --init-only --public-ips "$2" --hostname "$TEST_HOSTNAME"
+  rm -f /var/log/nym-stub/calls.log
+  cat > /etc/systemd/system/nym-node.service <<EOF
+[Unit]
+Description=nym-node test stub
+
+[Service]
+ExecStart=${STUB} run
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable nym-node.service >/dev/null 2>&1
+  systemctl restart nym-node.service
+  for _ in $(seq 1 30); do
+    curl -fsS -o /dev/null http://127.0.0.1:8080/api/v1/host-information && return 0
+    sleep 1
+  done
+  die "the nym-node stub does not answer on port 8080"
+}
+
+# "config_ips=A,B config_wss=N api_ips=A,B api_wss=N starts=N calls=N"
+stub_state() {
+  python3 -I - "$STUB_CONFIG" <<'EOF'
+import json, re, sys, urllib.request
+from pathlib import Path
+text = Path(sys.argv[1]).read_text()
+ips = re.findall(r"'([^']+)'", re.search(r"public_ips\s*=\s*\[([^\]]*)\]", text).group(1))
+wss = re.search(r"announce_wss_port\s*=\s*(\d+)", text).group(1)
+def get(path):
+    try:
+        return json.load(urllib.request.urlopen("http://127.0.0.1:8080" + path, timeout=5))
+    except Exception:
+        return None
+host = get("/api/v1/host-information")
+websockets = get("/api/v1/gateway/client-interfaces/mixnet-websockets")
+def lines(name):
+    path = Path("/var/log/nym-stub") / name
+    return len(path.read_text().splitlines()) if path.exists() else 0
+api_ips = ",".join(host["data"]["ip_address"]) if host else "down"
+api_wss = websockets["wss_port"] if websockets else "down"
+print(f"config_ips={','.join(ips)} config_wss={wss} api_ips={api_ips} api_wss={api_wss} starts={lines('starts.log')} calls={lines('calls.log')}")
+EOF
+}
+
+# the arguments of each --init-only stub call after the first SKIP calls of any kind
+stub_calls() {
+  tail -n +"$(( ${1:-0} + 1 ))" /var/log/nym-stub/calls.log 2>/dev/null | cut -d" " -f2- | grep -e --init-only || true
+}
+
+# host:port, with brackets for IPv6
+endpoint() {
+  if [[ "$1" == *:* ]]; then echo "[$1]:$2"; else echo "$1:$2"; fi
+}
+
+# lifetime of the IP address certificate in whole days, which names the Pebble profile
+cert_days() {
+  local start end
+  start="$(date -d "$(openssl x509 -in "$LEGO_CERT" -noout -startdate | cut -d= -f2)" +%s)"
+  end="$(date -d "$(openssl x509 -in "$LEGO_CERT" -noout -enddate | cut -d= -f2)" +%s)"
+  echo $(( (end - start + 43200) / 86400 ))
+}
+
+# "file <key> <fp> <sans> <days>", then "<address>:<port> <key> <fp>" for each address on 8443 and
+# 9001, from a client that sends no SNI
+ip_cert_info() {
+  local address port sans
+  if [[ -s "$LEGO_CERT" ]]; then
+    # OpenSSL prints an IPv6 address uncompressed; compare in canonical form
+    sans="$(openssl x509 -in "$LEGO_CERT" -noout -ext subjectAltName 2>/dev/null | sed -n '2s/ //gp' \
+      | python3 -I -c 'import ipaddress, sys; print(",".join(sorted(str(ipaddress.ip_address(s.split(":", 1)[1])) for s in sys.stdin.read().strip().split(",") if s.startswith("IPAddress:"))))')"
+    echo "file $(describe_cert < "$LEGO_CERT") ${sans:-none} $(cert_days)"
+  else
+    echo "file none none none 0"
+  fi
+  for address in "$@"; do
+    for port in 8443 9001; do
+      echo "${address}:${port} $(timeout 10 openssl s_client -connect "$(endpoint "$address" "$port")" -noservername \
+        </dev/null 2>/dev/null | describe_cert)"
+    done
+  done
+}
+
+# certificates Pebble issued since it started, the hostname certificate included
+pebble_issued() {
+  local since
+  since="$(date -d "$(systemctl show -p ActiveEnterTimestamp --value pebble.service)" +%s)"
+  journalctl -u pebble.service --since "@$since" -o cat --no-pager | grep -c 'Issued certificate serial' || true
+}
+
+# the root of Pebble's issuing chain, for phase2.sh; Pebble makes a new one at each start
+pebble_root() {
+  curl -fsS https://localhost:15000/roots/0
+}
+
+# lock_hold SECONDS: hold the lego lock in the background, as another lego run would
+lock_hold() {
+  rm -f "$LOCK_TIMES".*
+  systemctl stop nymtls-lock.service 2>/dev/null || true
+  systemctl reset-failed nymtls-lock.service 2>/dev/null || true
+  systemd-run --unit=nymtls-lock --quiet flock "$LEGO_LOCK" \
+    bash -c "date +%s.%N > $LOCK_TIMES.start; sleep $1; date +%s.%N > $LOCK_TIMES.end"
+  for _ in $(seq 1 50); do
+    [[ -s "$LOCK_TIMES.start" ]] && return 0
+    sleep 0.1
+  done
+  die "the lock holder did not start"
+}
+
+# when the lock holder released the lock, in epoch seconds; empty while it holds it
+lock_released() { cat "$LOCK_TIMES.end" 2>/dev/null || true; }
+
+cert_mtime() { date -r "$LEGO_CERT" +%s.%N 2>/dev/null || echo 0; }
+
+# the renewal unit and timer, one "key=value" line each
+renew_units() {
+  echo "exec=$(systemctl cat lego-renew.service 2>/dev/null | sed -n 's/^ExecStart=//p')"
+  echo "post=$(systemctl cat lego-renew.service 2>/dev/null | sed -n 's/^ExecStartPost=//p')"
+  echo "timer=$(systemctl is-enabled lego-renew.timer 2>/dev/null || true)/$(systemctl is-active lego-renew.timer 2>/dev/null || true)"
+}
+
+# renew_force on|off: lego reads LEGO_RENEW_FORCE, so the unit renews a certificate that is
+# not due. Test only
+renew_force() {
+  local dropin=/etc/systemd/system/lego-renew.service.d/nymtls-force.conf
+  if [[ "$1" == on ]]; then
+    mkdir -p "$(dirname "$dropin")"
+    printf '[Service]\nEnvironment=LEGO_RENEW_FORCE=true\n' > "$dropin"
+  else
+    rm -f "$dropin"
+  fi
+  systemctl daemon-reload
+}
+
+# Starts lego-renew.service once and waits for it. Prints
+# "rc=N result=R seconds=S lego_lines=N nginx_reloads=N", where lego_lines counts the lines
+# that lego wrote in this run; the lines themselves go to stderr
+renew_unit() {
+  local since started rc=0 invocation lines reloads
+  since="$(date +%s)"
+  started="$(date +%s.%N)"
+  systemctl start lego-renew.service || rc=$?
+  invocation="$(systemctl show -p InvocationID --value lego-renew.service)"
+  lines="$(journalctl _SYSTEMD_INVOCATION_ID="$invocation" -o cat --no-pager 2>/dev/null | grep -vc '^$' || true)"
+  reloads="$(journalctl -u nginx.service --since "@$since" -o cat --no-pager | grep -c '^Reloaded' || true)"
+  echo "rc=$rc result=$(systemctl show -p Result --value lego-renew.service) seconds=$(awk -v s="$started" -v e="$(date +%s.%N)" 'BEGIN { printf "%.1f", e - s }') lego_lines=$lines nginx_reloads=$reloads"
+  journalctl _SYSTEMD_INVOCATION_ID="$invocation" -o cat --no-pager >&2 || true
+}
+
+# the Location of the port 80 answer to a request for http://ADDRESS/
+ip_redirect() {
+  curl -g -sI "http://$(endpoint "$1" 80)/" | tr -d '\r' | sed -nE 's/^[Ll]ocation: //p'
+}
+
+# break_cert on ADDRESS | off: on serves a self-signed P-384 certificate for ADDRESS in
+# place of the lego one; off puts the lego one back
+break_cert() {
+  if [[ "$1" == on ]]; then
+    cp -p "$LEGO_CERT" "$LEGO_CERT.nymtls"
+    cp -p "$LEGO_KEY" "$LEGO_KEY.nymtls"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -days 2 \
+      -subj "/CN=wrong" -addext "subjectAltName=IP:$2" -keyout "$LEGO_KEY" -out "$LEGO_CERT" 2>/dev/null
+  else
+    mv "$LEGO_CERT.nymtls" "$LEGO_CERT"
+    mv "$LEGO_KEY.nymtls" "$LEGO_KEY"
+  fi
+  systemctl reload nginx
+  sleep 2
+}
+
+remove_ip_cert() { rm -f /var/lib/lego/certificates/nym-ip.*; }
+
+# back to a host with nginx and no Nym nginx configuration, certificate or lego state.
+# reset restarts Pebble, which then has no accounts, so lego registers a new one
+reset_phase2() {
+  systemctl disable --now lego-renew.timer >/dev/null 2>&1 || true
+  rm -rf /etc/systemd/system/lego-renew.* /var/lib/lego /var/www/nym-ip
+  rm -f /etc/nginx/sites-available/nym-ip*
+  systemctl daemon-reload
+  reset
+}
 
 command="${1:?usage: guest.sh COMMAND [ARGS]}"
 shift

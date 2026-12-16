@@ -1,0 +1,16 @@
+### Install lego [#ip-certificate-install-lego]
+
+- Take the pinned version and SHA-256 from `LEGO_VERSION`, `LEGO_SHA256_AMD64` and `LEGO_SHA256_ARM64` at the top of [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh). Use `amd64` for `<ARCH>` on `x86_64` and `arm64` on `aarch64`.
+- The command stops when the checksum does not match: `sha256sum` then prints `FAILED` or nothing, and the binary is not installed. Do not install it by hand in that case.
+
+```sh
+cd "$(mktemp -d)" && \
+  curl -fsSLO https://github.com/go-acme/lego/releases/download/v<VERSION>/lego_v<VERSION>_linux_<ARCH>.tar.gz && \
+  curl -fsSLO https://github.com/go-acme/lego/releases/download/v<VERSION>/lego_<VERSION>_checksums.txt && \
+  grep -x '<SHA_HASH>  lego_v<VERSION>_linux_<ARCH>.tar.gz' lego_<VERSION>_checksums.txt | sha256sum -c - && \
+  tar -xzf lego_v<VERSION>_linux_<ARCH>.tar.gz lego && \
+  install -m 0755 -o root -g root lego /usr/local/bin/lego && \
+  lego --version
+```
+
+- `sha256sum` prints `OK`, and the last line is `lego version <VERSION>`.

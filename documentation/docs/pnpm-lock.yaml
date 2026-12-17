@@ -90,8 +90,8 @@ importers:
         specifier: ^0.3.2
         version: 0.3.2
       '@nymproject/retrieval-indexer':
-        specifier: github:nymtech/retrieval-indexer#v0.9.0
-        version: https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/fbc7f2d28946261bbe059908cef73053891e3aa5
+        specifier: github:nymtech/retrieval-indexer#v0.9.1
+        version: https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/b013f2a140720b6bd1eeb8c84d3dc8c0d9a574cb
       '@nymproject/sdk-full-fat':
         specifier: '>=1.5.1-rc.0 || ^1.4.1'
         version: 1.4.1
@@ -1455,9 +1455,9 @@ packages:
   '@nymproject/mix-websocket@0.3.2':
     resolution: {integrity: sha512-UfX4t87Y/BA/rRLDwWGYbR4QOcs3fz57u49emSWcDGcgguV6h02qi3t5dRs0jwHDuhAGsNeQnCweBaA+u4n5Ag==}
 
-  '@nymproject/retrieval-indexer@https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/fbc7f2d28946261bbe059908cef73053891e3aa5':
-    resolution: {gitHosted: true, integrity: sha512-3tlNMNiKH1f2GC+UC/iiTyGnYtLO75hQqpbhJD8LKaM2gWL1/O7rmWqqCoe7OeH2YAnwXDrnb+B7UuV48tPGWg==, tarball: https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/fbc7f2d28946261bbe059908cef73053891e3aa5}
-    version: 0.9.0
+  '@nymproject/retrieval-indexer@https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/b013f2a140720b6bd1eeb8c84d3dc8c0d9a574cb':
+    resolution: {gitHosted: true, integrity: sha512-7+f2OHgD2huVJpq3ojUjYdcX3kJ2VbyOM9ok2dVFQQhF1G8GFh7Yuvx1JlVmmrF6vL0154VJOHg80XfboOHivw==, tarball: https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/b013f2a140720b6bd1eeb8c84d3dc8c0d9a574cb}
+    version: 0.9.1
     engines: {node: '>=20'}
     hasBin: true
 
@@ -8267,7 +8267,7 @@ snapshots:
     dependencies:
       '@nymproject/mix-tunnel': 0.3.2
 
-  '@nymproject/retrieval-indexer@https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/fbc7f2d28946261bbe059908cef73053891e3aa5':
+  '@nymproject/retrieval-indexer@https://codeload.github.com/nymtech/retrieval-indexer/tar.gz/b013f2a140720b6bd1eeb8c84d3dc8c0d9a574cb':
     dependencies:
       github-slugger: 2.0.0
       gray-matter: 4.0.3

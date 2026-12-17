@@ -8,8 +8,8 @@ name: codex-push
 # branch push/nym/<commit>, waits for the codex checks, and fast-forwards codex
 # main. It opens no pull request and deletes the branch.
 #
-# CODEX_PUSH_TOKEN can push to codex and read its check runs, and cannot write
-# check runs, commit statuses or workflow files. Only the Publish step gets it as
+# CODEX_PUSH_TOKEN can push to codex and read its Actions runs, and cannot write
+# commit statuses or workflow files. Only the Publish step gets it as
 # GH_TOKEN. GITHUB_TOKEN cannot write to another repository.
 
 on:

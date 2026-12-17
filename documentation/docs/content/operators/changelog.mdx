@@ -59,6 +59,10 @@ This page displays a full list of all the changes during our release cycle from 
 **Exit gateways and WireGuard entry gateways on Ubuntu 24.04 or newer, or Debian 13: check your firewall before the next reboot.** On these gateways NTM is the firewall, and `iptables-persistent` loads its saved rules at boot. On these releases, installing `ufw` removes `iptables-persistent`. Earlier versions of our Ansible installed `ufw` on every node, so such a gateway deployed or upgraded with Ansible could lose it and come back from a reboot without its firewall and NAT. Step 1 [below](#steps-to-upgrade-your-server) checks and fixes it.
 </Callout>
 
+<Callout type="warning" emoji="⚠️">
+**Mixnodes: open the Lewes Protocol ports `41264/tcp` and `51264/udp`.** Without them your mixnode can't do the LP handshake with other nodes or carry LP data. Ansible opens them in `ufw` on its next run; without Ansible, run two `ufw allow` commands. Step 4 [below](#steps-to-upgrade-your-server) has both.
+</Callout>
+
 The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design), [\#7501](https://github.com/nymtech/nym/pull/7501) (post-quantum TLS), [\#7502](https://github.com/nymtech/nym/pull/7502) (IP address certificates), [\#7517](https://github.com/nymtech/nym/pull/7517) (operating system and Ansible, merged with \#7502) and [\#7534](https://github.com/nymtech/nym/pull/7534) (this guide, the Ansible docs and bridge releases from the monorepo).
 
 <Callout type="warning" emoji="⚠️">
@@ -112,7 +116,7 @@ grep -q '^interpreter_python' ansible.cfg || perl -pi -e 's/^\[defaults\]\s*$/[d
 Do this on every exit gateway and WireGuard entry gateway on Ubuntu 24.04 or newer, or Debian 13. Mixnodes and entry gateways without WireGuard use `ufw` instead: skip this step and keep `ufw`.
 
 <div>
-<Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
 <MyTab>
 
 - Check that the loader is installed and enabled:
@@ -153,7 +157,7 @@ ansible-playbook deploy.yml --tags tunnel -l <INVENTORY_HOST>
 Optional. Your gateway works without it, with classical key exchange. Upgrade one node first. Each release step takes 20 to 40 minutes and reboots the server.
 
 <div>
-<Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
 <MyTab>
 
 - Back up the node: `/root/.nym`, `/etc/nym`, `/etc/nginx`, `/etc/letsencrypt`, `/etc/iptables` and `/etc/wireguard`
@@ -200,7 +204,7 @@ ansible-playbook dist_upgrade.yml -l <INVENTORY_HOST> -e dist_upgrade_confirm=tr
 Without these ports, your mixnode can't do the LP handshake with other nodes or carry LP data.
 
 <div>
-<Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
 <MyTab>
 
 ```sh
@@ -229,7 +233,7 @@ ansible-playbook deploy.yml --tags firewall -l <INVENTORY_HOST>
 ### Steps to Get an IP Certificate [#steps-to-get-an-ip-certificate]
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
 <IpCertificateUpgradeManual />
     </MyTab>
@@ -246,7 +250,7 @@ ansible-playbook deploy.yml --tags firewall -l <INVENTORY_HOST>
 ### Steps to Upgrade Gateway TLS [#steps-to-upgrade-gateway-tls]
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
 <PqTlsUpgradeManual />
     </MyTab>
@@ -373,7 +377,7 @@ When this actually starts to matter I will put out a fuller cheat sheet on what 
 ### Steps to Upgrade Bridges
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
 <BridgeUpgradeManual />
     </MyTab>
@@ -442,7 +446,7 @@ Five critical nginx vulnerabilities were published on 18 November 2026, plus a L
 Disabling HTTP/2 closes both. You lose nothing: WSS runs over HTTP/1.1 anyway.
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
 <CVENginx2ManualFix />
     </MyTab>
@@ -488,7 +492,7 @@ Full documentation for [NTM](/operators/nodes/nym-node/configuration#wireguard-e
 </Callout>
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
       <Steps>
 - Get the latest version of NTM & QUIC setup helper
@@ -1044,7 +1048,7 @@ cargo Profile:      release
 #### NIP-14 Update
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
       <Steps>
 - Get the latest version of NTM
@@ -1161,7 +1165,7 @@ In this release, we bring several news and updates. First of all, **we would lik
 - **[NIP-13](https://governator.nym.com/proposal/prop-909ddfc2-355f-430b-a9e4-16c693cbffdb) passed & [NTM updated](https://github.com/nymtech/nym/pull/6959): More services for NymVPN users are opened!** Please re-run [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM) on your hosting servers:
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
       <Steps>
 - Get the latest version of NTM
@@ -1297,7 +1301,7 @@ cargo Profile:      release
 - [**NIP-12 - NTM updated: More services for NymVPN users are opened!**](https://github.com/nymtech/nym-websites/pull/344) Please re-run [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM) on your hosting servers:
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
       <Steps>
 - Get the latest version of NTM
@@ -1450,7 +1454,7 @@ cargo Profile:      release
 - [**NIP-11 - NTM updated: Telegram voice and video call works now!**](https://github.com/nymtech/nym/pull/6807) Please re-run [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM) on your hosting servers:
 
 <div>
-  <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
     <MyTab>
       <Steps>
 - Get the latest version of NTM
@@ -4432,7 +4436,7 @@ As we finalising last details of *"Project Smoosh"*, where one binary - `nym-nod
 These are minimum requirements to become a part of SGPv2. We aim to have nodes on dedicated servers, with exceptions for much stronger VPS to meet the needed criteria while sharing server with other users.
 
 <div>
-  <Tabs items={[<><code>nym-node</code> - dedicated server</>, <><code>nym-node</code> - VPS</>,]} defaultIndex="0">
+  <Tabs items={[<span key="dedicated"><code>nym-node</code> - dedicated server</span>, <span key="vps"><code>nym-node</code> - VPS</span>]} defaultIndex="0">
     <MyTab>
 #### `nym-node` - dedicated server
 

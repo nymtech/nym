@@ -55,6 +55,10 @@ apt -y install ca-certificates jq curl wget ufw jq tmux pkg-config build-essenti
 apt install ufw --fix-missing
 ```
 
+<Callout type="warning" emoji="⚠️">
+**Gateways: don't install `ufw`.** On exit gateways and WireGuard entry gateways, [NTM](#configure-your-firewall) is the firewall and `iptables-persistent` loads its rules at boot. From Ubuntu 24.04 and Debian 13 on, installing `ufw` removes `iptables-persistent`, and the gateway reboots without its firewall and NAT. `ufw` is for mixnodes and entry gateways without WireGuard.
+</Callout>
+
 #### Synchronize time of your server [#synchronize-time-of-your-server]
 
 <NTPSync />

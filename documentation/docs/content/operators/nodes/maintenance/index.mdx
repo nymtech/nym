@@ -55,6 +55,10 @@ apt install ufw --fix-missing
 
 For a `nym-node` or Nyx validator to recieve traffic, you need to open ports on the server. The following commands will allow you to set up a firewall using `ufw`.
 
+<Callout type="warning" emoji="⚠️">
+**Gateways: don't install `ufw`.** On exit gateways and WireGuard entry gateways, [NTM](/operators/nodes/nym-node/configuration#routing-configuration) is the firewall and `iptables-persistent` loads its rules at boot. From Ubuntu 24.04 and Debian 13 on, installing `ufw` removes `iptables-persistent`, and the gateway reboots without its firewall and NAT. `ufw` is for mixnodes and entry gateways without WireGuard.
+</Callout>
+
 - Check if you have `ufw` installed:
 ```sh
 ufw version

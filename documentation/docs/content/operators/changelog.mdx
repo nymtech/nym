@@ -59,7 +59,7 @@ This page displays a full list of all the changes during our release cycle from 
 **Gateways on Ubuntu 24.04 or newer, or Debian 13: check your firewall before the next reboot.** On these releases, installing `ufw` removes `iptables-persistent`, which loads the firewall rules saved by NTM at boot. Earlier versions of our Ansible installed `ufw` on every node, so a gateway deployed or upgraded with Ansible could lose it and come back from a reboot without its firewall and NAT. Step 1 [below](#steps-to-upgrade-your-server) checks and fixes it.
 </Callout>
 
-The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design), [\#7501](https://github.com/nymtech/nym/pull/7501) (post-quantum TLS), [\#7502](https://github.com/nymtech/nym/pull/7502) (IP address certificates) and [\#7517](https://github.com/nymtech/nym/pull/7517) (operating system and Ansible, merged with \#7502).
+The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design), [\#7501](https://github.com/nymtech/nym/pull/7501) (post-quantum TLS), [\#7502](https://github.com/nymtech/nym/pull/7502) (IP address certificates), [\#7517](https://github.com/nymtech/nym/pull/7517) (operating system and Ansible, merged with \#7502) and [\#7534](https://github.com/nymtech/nym/pull/7534) (this guide, the Ansible docs and bridge releases from the monorepo).
 
 **Changes**
 
@@ -68,16 +68,14 @@ The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design)
   - Waits for cloud-init and unattended upgrades to release the package locks (`apt_lock_timeout`, default `1800` s) and finishes an interrupted `dpkg` run. No more `Could not get lock /var/lib/dpkg/lock-frontend`
   - `nym-node` listens on `[::]`, which takes IPv4 and IPv6, for the mixnet (`1789`), the HTTP API (`8080`) and WireGuard (`51822`). Before, it listened on IPv4 only. The next full run restarts `nym-node` once to move it
   - No `ufw` on exit gateways and WireGuard entry gateways, where NTM owns the firewall. The `tunnel` role installs and enables `iptables-persistent` before NTM runs
-  - Mixnodes get the [Lewes Protocol ports](/operators/nodes/maintenance) `41264/tcp` and `51264/udp` in `ufw`, like entry gateways without WireGuard
+  - Mixnodes get the [Lewes Protocol ports](/operators/nodes/maintenance#open-the-ports-for-nym-node) `41264/tcp` and `51264/udp` in `ufw`, like entry gateways without WireGuard
   - The machine hostname (`/etc/hostname`) is no longer changed. Set `set_system_hostname=true` to keep the old behaviour
   - [`upgrade.yml`](/operators/orchestration/ansible#upgrade) upgrades nodes in batches with `-e 'upgrade_serial=50%'`
   - `ansible.cfg` sets `transport = ssh`, because ansible-core 2.20 removes `smart`, and no longer prints the `ansible_managed` and Python interpreter warnings. [Update the playbook](/operators/orchestration/ansible#update-the-playbook) shows how to bring your copy up to date
 - [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh): installs `iptables-persistent` again when it was removed, and enables `netfilter-persistent`. `configure_network_firewall` installs it too, so the firewall survives a reboot when you run that command alone
-- [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): finds bridge releases in the [nym repository](https://github.com/nymtech/nym/tree/develop/nym-bridges), where they are tagged `nym-bridges-vX.Y.Z` since the bridges moved there. Releases up to `v0.4.0` still install from nym-bridges. The `.deb` is installed with `apt-get`, which waits for the package lock
+- [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): finds bridge releases in the [nym repository](https://github.com/nymtech/nym/tree/develop/nym-bridges), where the bridges moved in [\#7506](https://github.com/nymtech/nym/pull/7506) and are tagged `nym-bridges-vX.Y.Z`. Releases up to `v0.4.0` still install from nym-bridges. The `.deb` is installed with `apt-get`, which waits for the package lock
 - [Node specs](/operators/nodes): Ubuntu 26.04 LTS or Debian 13, and one node per server
 - [Virtualising a dedicated server](/operators/nodes/preliminary-steps/vps-setup/advanced): [`initialise-vm.sh`](https://github.com/nymtech/nym/blob/develop/scripts/kvm-setup/initialise-vm.sh) creates Ubuntu 26.04 (default), Debian 13 or Ubuntu 24.04 VMs (`--os`) and checks the image checksum. [`configure-vm.sh`](https://github.com/nymtech/nym/blob/develop/scripts/kvm-setup/configure-vm.sh) no longer generates a DSA host key, which OpenSSH 10 dropped
-
-
 
 ### Steps to Upgrade Your Server [#steps-to-upgrade-your-server]
 
@@ -209,9 +207,8 @@ ufw allow 51264/udp
 </MyTab>
 <MyTab>
 
+After you update the playbook, in `playbooks`:
 ```sh
-git pull
-cd playbooks
 ansible-playbook deploy.yml --tags firewall -l <INVENTORY_HOST>
 ```
 

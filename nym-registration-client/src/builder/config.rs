@@ -76,6 +76,10 @@ pub struct BuilderConfig {
     pub refresh_gateway_keys: bool,
     pub user_agent: UserAgent,
     pub custom_topology_provider: Box<dyn TopologyProvider + Send + Sync>,
+    /// Shared with the caller, so that what it learned about unreachable nym-api addresses carries
+    /// over to the mixnet client.
+    #[builder(default)]
+    pub nym_api_client: Option<nym_http_api_client::Client>,
     pub network_env: NymNetworkDetails,
     #[cfg(unix)]
     pub connection_fd_callback: Arc<dyn Fn(RawFd) + Send + Sync>,
@@ -175,6 +179,11 @@ impl BuilderConfig {
             .with_remember_me(remember_me)
             .custom_topology_provider(self.custom_topology_provider)
             .with_custom_bandwidth_provider(Box::new(self.bandwidth_request_sender));
+
+        let builder = match self.nym_api_client {
+            Some(nym_api_client) => builder.with_nym_api_client(nym_api_client),
+            None => builder,
+        };
 
         #[cfg(unix)]
         let builder = builder.with_connection_fd_callback(self.connection_fd_callback);

@@ -219,6 +219,10 @@ pub struct BaseClientBuilder<C, S: MixnetClientStorage> {
     // Optional API URLs for domain fronting support
     nym_api_urls: Option<Vec<nym_network_defaults::ApiUrl>>,
 
+    // When present, used instead of building a client from `nym_api_urls`, so that what it learned
+    // about unreachable addresses is shared with whoever else holds a clone.
+    nym_api_client: Option<nym_http_api_client::Client>,
+
     wait_for_gateway: bool,
     wait_for_initial_topology: bool,
     custom_topology_provider: Option<Box<dyn TopologyProvider + Send + Sync>>,
@@ -249,6 +253,7 @@ where
             client_store,
             dkg_query_client,
             nym_api_urls: None,
+            nym_api_client: None,
             wait_for_gateway: false,
             wait_for_initial_topology: false,
             custom_topology_provider: None,
@@ -270,6 +275,15 @@ where
     #[must_use]
     pub fn with_nym_api_urls(mut self, nym_api_urls: Vec<nym_network_defaults::ApiUrl>) -> Self {
         self.nym_api_urls = Some(nym_api_urls);
+        self.nym_api_client = None;
+        self
+    }
+
+    /// Use this client instead of building one, the last of this and `with_nym_api_urls` wins.
+    #[must_use]
+    pub fn with_nym_api_client(mut self, nym_api_client: nym_http_api_client::Client) -> Self {
+        self.nym_api_client = Some(nym_api_client);
+        self.nym_api_urls = None;
         self
     }
 
@@ -1018,11 +1032,14 @@ where
         // the components are started in very specific order. Unless you know what you are doing,
         // do not change that.
 
-        let nym_api_client = Self::construct_nym_api_client(
-            self.nym_api_urls.as_ref(),
-            &self.config,
-            self.user_agent.clone(),
-        )?;
+        let nym_api_client = match self.nym_api_client.take() {
+            Some(client) => client,
+            None => Self::construct_nym_api_client(
+                self.nym_api_urls.as_ref(),
+                &self.config,
+                self.user_agent.clone(),
+            )?,
+        };
         let key_rotation_config = Self::determine_key_rotation_state(&nym_api_client).await?;
 
         let topology_provider = Self::setup_topology_provider(

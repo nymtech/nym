@@ -14,26 +14,25 @@ use crate::{Client, ClientBuilder};
 static SHARED_FRONTING_POLICY: LazyLock<Arc<RwLock<FrontPolicy>>> =
     LazyLock::new(|| Arc::new(RwLock::new(FrontPolicy::Off)));
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Front {
     pub(crate) policy: Arc<RwLock<FrontPolicy>>,
-    // whether `OnRetry` currently sends through the fronted pool
-    enabled: AtomicBool,
-}
-
-impl Clone for Front {
-    fn clone(&self) -> Self {
-        Self {
-            policy: self.policy.clone(),
-            enabled: AtomicBool::new(false),
-        }
-    }
+    // whether `OnRetry` currently sends through the fronted pool, shared by clones
+    enabled: Arc<AtomicBool>,
 }
 
 impl Front {
+    /// The same policy with its own pool switch, for a client that does not share its pools.
+    pub(crate) fn fresh(&self) -> Self {
+        Self {
+            policy: self.policy.clone(),
+            enabled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
     pub(crate) fn new(policy: FrontPolicy) -> Self {
         Self {
-            enabled: AtomicBool::new(false),
+            enabled: Arc::new(AtomicBool::new(false)),
             policy: Arc::new(RwLock::new(policy)),
         }
     }
@@ -44,7 +43,7 @@ impl Front {
 
     pub(crate) fn shared() -> Self {
         Self {
-            enabled: AtomicBool::new(false),
+            enabled: Arc::new(AtomicBool::new(false)),
             policy: SHARED_FRONTING_POLICY.clone(),
         }
     }

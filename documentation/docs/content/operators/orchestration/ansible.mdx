@@ -98,6 +98,41 @@ cp -r <PATH_TO>/nym/ansible/nym-node ./
 
 Now you have the template of Ansible playbook for `nym-node` remote administration. To make it work, there are a few variables requiring your attention. 
 
+### Update the playbook [#update-the-playbook]
+
+Update the playbook before you run it after a new release or changelog entry. Pull the repository first:
+
+```sh
+cd <PATH_TO>/nym
+git checkout develop
+git pull origin develop
+```
+
+If you run the playbook from the repository, that is all. If you work in a copy, as in [Save the template](#save-the-template), copy the new files into it. This keeps your `group_vars`, your `inventory` and your `ansible.cfg`:
+
+```sh
+rsync -av --exclude 'group_vars/' --exclude 'inventory/' --exclude 'ansible.cfg' <PATH_TO>/nym/ansible/nym-node/ <PATH_TO>/ansible/nym-node/
+```
+
+Then compare your global variables with the template, and add the new ones you need:
+
+```sh
+diff <PATH_TO>/nym/ansible/nym-node/playbooks/group_vars/all.yml <PATH_TO>/ansible/nym-node/playbooks/group_vars/all.yml
+```
+
+<Callout type="warning" emoji="⚠️">
+**An older copy of `ansible.cfg` needs three changes.** ansible-core 2.20 removes `transport = smart`, `ansible_managed` prints a deprecation warning, and every host prints a warning about its Python interpreter. Run this in the `playbooks` directory of your copy. It works on Linux and macOS, and a second run changes nothing:
+
+```sh
+perl -ni -e 'print unless /^ansible_managed\s*=/' ansible.cfg
+perl -pi -e 's/^transport(\s*)=\s*smart\s*$/transport$1= ssh\n/' ansible.cfg
+grep -q '^interpreter_python' ansible.cfg || perl -pi -e 's/^\[defaults\]\s*$/[defaults]\ninterpreter_python = auto_silent\n/' ansible.cfg
+grep -nE '^transport|^ansible_managed|^interpreter_python' ansible.cfg
+```
+
+The last command prints `interpreter_python = auto_silent` and `transport = ssh`, and no `ansible_managed` line.
+</Callout>
+
 ## Configuration
 
 After [getting the ansible Nym node playbook](#ansible-installation) to your location, it's time to configure it for your own needs. 

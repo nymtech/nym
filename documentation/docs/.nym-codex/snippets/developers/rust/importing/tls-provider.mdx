@@ -6,7 +6,7 @@ To build without ring, turn the defaults off and select aws-lc-rs:
 
 ```toml
 [dependencies]
-nym-sdk = { version = "3.0.1", default-features = false, features = ["stream", "fs-storage", "tls-aws-lc-rs"] }
+nym-sdk = { version = "4.0.0", default-features = false, features = ["stream", "fs-storage", "tls-aws-lc-rs"] }
 ```
 
 With `default-features = false`, enable one of the two features. The SDK does not compile with neither, so a change of provider is always your choice.

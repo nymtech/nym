@@ -1,0 +1,77 @@
+name: codex-push
+
+# On each merge to develop, push this repository's snippets, records and
+# OpenSpec specifications to codex (openspec change add-codex-snippets, task 4.2,
+# design D8). push.mts writes snippets/nym/, openspec/nym/specs/, records/nym/ and specifications/nym/ (docs/specs/)
+# into a codex checkout. `retrieval-openspec publish` then stops when nym is not
+# on the codex public list or when codex holds a newer nym commit, pushes the
+# branch push/nym/<commit>, waits for the codex checks, and fast-forwards codex
+# main. It opens no pull request and deletes the branch.
+#
+# CODEX_PUSH_TOKEN can push to codex and read its Actions runs, and cannot write
+# commit statuses or workflow files. Only the Publish step gets it as
+# GH_TOKEN. GITHUB_TOKEN cannot write to another repository.
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "documentation/docs/.nym-codex/**"
+      - "documentation/docs/content/**"
+      - "documentation/docs/lib/snippets/**"
+      - "documentation/docs/lib/retrieval/**"
+      - "documentation/docs/package.json"
+      - "documentation/docs/pnpm-lock.yaml"
+      - "documentation/docs/lib/privacy-model/**"
+      - "openspec/specs/**"
+      - "docs/specs/**"
+      - "**/*.rs"
+      - ".github/workflows/codex-push.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One push of this repository at a time. A newer pending run replaces an older
+# pending one, which is safe: the newer commit holds its content. A push of
+# another producer can still move codex main: publish then retries.
+concurrency:
+  group: codex-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    if: github.repository == 'nymtech/nym' && github.ref == 'refs/heads/develop' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: documentation/docs
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          version: 11.1.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install project dependencies
+        run: pnpm i
+      - uses: actions/checkout@v6
+        with:
+          repository: nymtech/codex
+          token: ${{ secrets.CODEX_PUSH_TOKEN }}
+          path: codex
+          # The token stays off disk. publish gives it to its own git pushes.
+          persist-credentials: false
+      - name: Write the push into codex
+        run: node lib/snippets/push.mts --target "$GITHUB_WORKSPACE/codex"
+      - name: Publish to codex
+        env:
+          GH_TOKEN: ${{ secrets.CODEX_PUSH_TOKEN }}
+        run: |
+          git -C "$GITHUB_WORKSPACE/codex" config user.name "github-actions[bot]"
+          git -C "$GITHUB_WORKSPACE/codex" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          pnpm exec retrieval-openspec publish --target "$GITHUB_WORKSPACE/codex" --repo nym

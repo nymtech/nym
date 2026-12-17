@@ -8,8 +8,10 @@
 // manifest.json with the source commit and the enforced list. Writes
 // `openspec/<repo>/specs/` (each spec file as it is) and
 // `records/<repo>/openspec.jsonl` (the requirement records, with their authored
-// edges) through `writeOpenspec`. Each target is replaced in full, so a deleted
-// or renamed snippet or specification leaves codex.
+// edges) through `writeOpenspec`. Writes `specifications/<repo>/`, a copy of
+// `docs/specs/` at the repository root, through `writeSpecifications`, which
+// checks the tree against the codex taxonomy first. Each target is replaced in
+// full, so a deleted or renamed snippet, specification or page leaves codex.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +22,7 @@ import { openRepo, pageLinks, sitePages } from './repo.mts';
 import { buildAll } from './records.mts';
 import { codeCitations } from './extract.mts';
 import { writeOpenspec } from '@nymproject/retrieval-indexer/openspec';
+import { checkSpecifications, writeSpecifications } from '@nymproject/retrieval-indexer/specifications';
 
 const git = (root: string, ...args: string[]): string => execFileSync('git', ['-C', root, ...args], { encoding: 'utf-8' }).trim();
 
@@ -36,12 +39,15 @@ async function main(argv: string[]): Promise<void> {
   // The manifest names HEAD, so the pushed files must be the files of HEAD.
   // The cited source files are read by extractCode, so they must match HEAD too.
   const sources = [...new Set(codeCitations(repo).map((c) => c.id.slice(repo.repo.length + 1, c.id.indexOf('#'))))];
-  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, path.join(repo.dir, 'edges.json')), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs', ...sources);
+  const dirty = git(repo.root, 'status', '--porcelain', '--untracked-files=all', '--', path.relative(repo.root, repo.snippets), path.relative(repo.root, path.join(repo.dir, 'edges.json')), path.relative(repo.root, sitePages(repo, 'docs')), 'openspec/specs', 'docs/specs', ...sources);
   if (dirty) throw new Error(`commit or remove these changes first, or the push will not match HEAD:\n${dirty}`);
 
   const built = await buildAll(repo);
   const { errors } = built;
   if (errors.length) throw new Error(`the records have errors; run records.mts:\n${errors.join('\n')}`);
+  const docsSpecs = path.join(repo.root, 'docs', 'specs');
+  const specErrors = checkSpecifications({ dir: docsSpecs, repo: repo.repo, label: 'docs/specs' }).errors;
+  if (specErrors.length) throw new Error(`docs/specs/ has errors; run retrieval-openspec specs check:\n${specErrors.join('\n')}`);
 
   // snippets/<repo>/: replaced in full.
   const snippetsOut = path.join(target, 'snippets', repo.repo);
@@ -65,8 +71,13 @@ async function main(argv: string[]): Promise<void> {
     refs: new Map(built.requirement.filter((r) => r.refs.length).map((r) => [r.id, r.refs])),
   });
 
+  // specifications/<repo>/: replaced in full.
+  const specifications = writeSpecifications({ repo: repo.repo, dir: docsSpecs, target });
+  for (const warning of specifications.warnings) console.warn(`warning: ${warning}`);
+
   console.log(`snippets/${repo.repo}/: ${built.prose.length} prose, ${built.diagram.length} diagram, ${built.code.length} code, ${built.model.length} model records, ${Object.keys(links).length} page links; commit ${commit.slice(0, 10)}`);
   console.log(`openspec/${repo.repo}/specs/: ${openspec.specs} specifications; records/${repo.repo}/openspec.jsonl: ${openspec.records} requirements`);
+  console.log(`specifications/${repo.repo}/: ${specifications.pages} pages`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

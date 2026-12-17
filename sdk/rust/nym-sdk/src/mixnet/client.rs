@@ -86,6 +86,7 @@ pub struct MixnetClientBuilder<S: MixnetClientStorage = Ephemeral> {
     wait_for_gateway: bool,
     wait_for_initial_topology: bool,
     custom_topology_provider: Option<Box<dyn TopologyProvider + Send + Sync>>,
+    nym_api_client: Option<nym_http_api_client::Client>,
     custom_gateway_transceiver: Option<Box<dyn GatewayTransceiver + Send + Sync>>,
     #[cfg(feature = "credentials")]
     custom_bandwidth_provider: Option<Box<dyn BandwidthTicketProvider>>,
@@ -134,6 +135,7 @@ impl MixnetClientBuilder<OnDiskPersistent> {
             wait_for_gateway: false,
             wait_for_initial_topology: false,
             custom_topology_provider: None,
+            nym_api_client: None,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: None,
             storage: storage_paths
@@ -171,6 +173,7 @@ where
             wait_for_gateway: false,
             wait_for_initial_topology: false,
             custom_topology_provider: None,
+            nym_api_client: None,
             custom_gateway_transceiver: None,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: None,
@@ -201,6 +204,7 @@ where
             wait_for_gateway: self.wait_for_gateway,
             wait_for_initial_topology: self.wait_for_initial_topology,
             custom_topology_provider: self.custom_topology_provider,
+            nym_api_client: self.nym_api_client,
             custom_gateway_transceiver: self.custom_gateway_transceiver,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: self.custom_bandwidth_provider,
@@ -359,6 +363,15 @@ where
         self
     }
 
+    /// Use a nym-api client shared with the caller instead of building one from the network details.
+    /// It does not apply when the client connects over LP, which builds its own nym-api client.
+    /// Discovering gateways for a fresh client still uses the configured nym-api urls.
+    #[must_use]
+    pub fn with_nym_api_client(mut self, nym_api_client: nym_http_api_client::Client) -> Self {
+        self.nym_api_client = Some(nym_api_client);
+        self
+    }
+
     /// Use an externally managed shutdown mechanism.
     #[must_use]
     pub fn custom_shutdown(mut self, shutdown: ShutdownTracker) -> Self {
@@ -454,6 +467,7 @@ where
             client.custom_bandwidth_provider = self.custom_bandwidth_provider;
         }
         client.custom_topology_provider = self.custom_topology_provider;
+        client.nym_api_client = self.nym_api_client;
         client.custom_shutdown = self.custom_shutdown;
         client.wait_for_gateway = self.wait_for_gateway;
         client.wait_for_initial_topology = self.wait_for_initial_topology;
@@ -504,6 +518,9 @@ where
 
     /// Alternative provider of network topology used for constructing sphinx packets.
     custom_topology_provider: Option<Box<dyn TopologyProvider + Send + Sync>>,
+
+    /// nym-api client shared with the caller.
+    nym_api_client: Option<nym_http_api_client::Client>,
 
     /// advanced usage of custom gateways
     custom_gateway_transceiver: Option<Box<dyn GatewayTransceiver + Send + Sync>>,
@@ -591,6 +608,7 @@ where
             dkg_query_client,
             storage,
             custom_topology_provider: None,
+            nym_api_client: None,
             custom_gateway_transceiver: None,
             #[cfg(feature = "credentials")]
             custom_bandwidth_provider: None,
@@ -979,6 +997,10 @@ where
 
         if let Some(topology_provider) = self.custom_topology_provider {
             base_builder = base_builder.with_topology_provider(topology_provider);
+        }
+
+        if let Some(nym_api_client) = self.nym_api_client {
+            base_builder = base_builder.with_nym_api_client(nym_api_client);
         }
 
         // Use custom shutdown if provided, otherwise the sdk one will be used later down the line

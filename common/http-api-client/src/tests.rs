@@ -1036,3 +1036,29 @@ async fn undecodable_answer_shifts_the_pool() {
             .unwrap()
     );
 }
+
+#[test]
+fn start_at_wraps_and_ignores_another_list() {
+    let urls = vec![
+        "http://a.test".parse().unwrap(),
+        "http://b.test".parse().unwrap(),
+    ];
+    let client = ClientBuilder::new_with_urls(urls).unwrap().build().unwrap();
+    let position = AddressState {
+        generation: 3,
+        pool: 2,
+        ..Default::default()
+    };
+
+    assert!(!client.start_at(AddressState {
+        pool: 5,
+        ..position
+    }));
+    assert!(!client.start_at(AddressState {
+        fronted: true,
+        ..position
+    }));
+    assert_eq!(client.current_url().host_str(), Some("a.test"));
+    assert!(client.clone().start_at(position));
+    assert_eq!(client.current_url().host_str(), Some("b.test"));
+}

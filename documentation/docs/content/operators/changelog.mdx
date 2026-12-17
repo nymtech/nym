@@ -70,9 +70,11 @@ The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design)
   - The machine hostname (`/etc/hostname`) is no longer changed. Set `set_system_hostname=true` to keep the old behaviour
   - [`upgrade.yml`](/operators/orchestration/ansible#upgrade) upgrades nodes in batches with `-e 'upgrade_serial=50%'`
 - [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh): installs `iptables-persistent` again when it was removed, and enables `netfilter-persistent`. `configure_network_firewall` installs it too, so the firewall survives a reboot when you run that command alone
-- [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): installs the bridge `.deb` with `apt-get`, which waits for the package lock
+- [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): finds bridge releases in the [nym repository](https://github.com/nymtech/nym/tree/develop/nym-bridges), where they are tagged `nym-bridges-vX.Y.Z` since the bridges moved there. Releases up to `v0.4.0` still install from nym-bridges. The `.deb` is installed with `apt-get`, which waits for the package lock
 - [Node specs](/operators/nodes): Ubuntu 26.04 LTS or Debian 13, and one node per server
 - [Virtualising a dedicated server](/operators/nodes/preliminary-steps/vps-setup/advanced): [`initialise-vm.sh`](https://github.com/nymtech/nym/blob/develop/scripts/kvm-setup/initialise-vm.sh) creates Ubuntu 26.04 (default), Debian 13 or Ubuntu 24.04 VMs (`--os`) and checks the image checksum. [`configure-vm.sh`](https://github.com/nymtech/nym/blob/develop/scripts/kvm-setup/configure-vm.sh) no longer generates a DSA host key, which OpenSSH 10 dropped
+
+
 
 ### Steps to Upgrade Your Server [#steps-to-upgrade-your-server]
 

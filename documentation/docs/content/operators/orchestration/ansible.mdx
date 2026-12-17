@@ -231,6 +231,8 @@ Before the roles run, the playbook waits for other package activity, so a node t
 
 `nym-node` listens on `[::]` for the mixnet (`1789`), the HTTP API (`8080`) and WireGuard (`51822`). That one socket accepts IPv4 and IPv6. On a host without IPv6, or with `net.ipv6.bindv6only=1`, it listens on `0.0.0.0`, IPv4 only. A node set up by an earlier version of the playbook listens on `0.0.0.0`: the next run of the full playbook moves it to `[::]` and restarts `nym-node`. To keep another address, set `http_bind_address`, `mixnet_bind_address` or `wireguard_bind_address` in the inventory.
 
+On exit gateways and WireGuard entry gateways, the Network Tunnel Manager owns the firewall and saves its rules to `/etc/iptables`. The `base` role does not install `ufw` there: from Ubuntu 24.04 and Debian 13 on, installing `ufw` removes `iptables-persistent`, and the node comes back from a reboot without its firewall and NAT. Before NTM runs, the `tunnel` role installs `iptables-persistent`, without saving the live rules over the saved ones, and enables `netfilter-persistent`, which loads the saved rules at boot.
+
 The playbook does not set the machine hostname (`/etc/hostname`). `nym-node` takes `hostname` from its own configuration. Set `set_system_hostname=true` to have the `base` role set it.
 
 On every gateway, the `nginx` role sets up nginx and the TLS certificates:
@@ -430,9 +432,13 @@ Your `nodes.csv` can be used for other operations:
 
 A playbook to upgrade `nym-node` binary to the *Latest* by default. To pin a specific release, un-comment `nym_version` either in `playbooks/group_vars/all.yml` (fleet-wide) or in `roles/upgrade/defaults/main.yml`, and give the tag in full form, e.g. `nym-binaries-v2026.7-tola`.
 
-This playbook runs **one node at a time** (`serial: 1`) so the fleet is never restarted all at once. 
+This playbook runs **one node at a time** (`upgrade_serial`, default `1`) so the fleet is never restarted all at once.
 
-> Note: If you want to run it all nodes together, and get done with your upgrade faster, comment out the line (`serial: 1`) in `ansible/nym-node/playbooks/upgrade.yml`.
+To upgrade more nodes at once, pass `upgrade_serial`, for example half of the nodes per batch. `-f` raises the number of hosts Ansible works on in parallel (5 by default), so the whole batch runs at once:
+
+```sh
+ansible-playbook upgrade.yml -e 'upgrade_serial=50%' -f 50
+```
 
 ```sh
 cd playbooks
@@ -469,8 +475,9 @@ For each node, the playbook:
 - Stops before any change when the node has less than 4096 MiB free on `/` (`dist_upgrade_min_free_mb`).
 - Writes a backup of `/root/.nym`, `/etc/nym`, `/etc/nginx`, `/etc/letsencrypt`, `/etc/iptables`, `/etc/wireguard`, `/etc/netplan`, `/etc/apt`, `/var/lib/nym-node` and `/var/lib/lego` to `/root/pre-dist-upgrade-*.tgz`, readable by root only.
 - Waits for the package locks, installs the updates of the current release, and reboots when they need it.
+- Removes `ufw` when it is disabled and `iptables-persistent` is installed. The new release does not allow both, and the upgrade would otherwise remove `iptables-persistent`, which loads the saved firewall at boot. When `ufw` is active next to `iptables-persistent`, the node is reported and left alone: keep one of the two first.
 - Upgrades the release, keeps every config file you changed (sshd, nginx and others), and reboots.
-- Checks the release, and that `nym-node`, `nginx` and `nym-bridge` run again where they are enabled. The last task prints the OpenSSL version nginx runs with.
+- Checks the release, that `nym-node`, `nginx` and `nym-bridge` run again where they are enabled, and that the `INPUT` policy of `iptables` and `ip6tables` is the same as before the upgrade. The last task prints the OpenSSL version nginx runs with and the firewall policy.
 
 With `-e dist_upgrade_confirm=true` the nodes upgrade one at a time, and the first node that fails stops the run. Plan for up to an hour and two reboots per node. The node is offline during the reboots.
 
@@ -707,7 +714,7 @@ skips `command` and `shell` tasks, so anything that shells out is reported as
 
 #### dpkg lock failures [#dpkg-lock-failures]
 
-If a run fails with `Could not get lock /var/lib/dpkg/lock-frontend`, Ubuntu's `apt-daily.timer` / `unattended-upgrades` is holding the lock in the background. The playbooks raise the apt wait to 300s, which covers most cases. If it still collides, let the background job finish rather than killing it - interrupting `dpkg` mid-transaction can leave packages half-configured.
+If a run fails with `Could not get lock /var/lib/dpkg/lock-frontend`, Ubuntu's `apt-daily.timer` / `unattended-upgrades` held the lock for longer than the playbooks wait for it: `apt_lock_timeout` seconds, `1800` by default (see [Deploy](#deploy)). If it still collides, let the background job finish rather than killing it - interrupting `dpkg` mid-transaction can leave packages half-configured.
 
 Run the following **on the affected node** (not on the Ansible controller), as root. It stops the *timers* so no new run starts, then waits for the run already in progress to release the lock. Do not `systemctl stop apt-daily-upgrade.service`: that sends SIGTERM to the whole service cgroup, including the running `dpkg`, which causes exactly the half-configured state described above.
 

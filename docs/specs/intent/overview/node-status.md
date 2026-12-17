@@ -1,8 +1,8 @@
 # What is the Nym node status system?
 
-The node status system measures the health of Nym network nodes and publishes the results. It tests the dVPN capabilities of gateways first: WireGuard, the Lewes Protocol, SOCKS5, exit-policy ports and geolocation. It also measures mixnet routing and mixing performance. The dVPN gateway directories and the network dashboards read its results.
+The node status system measures the health of Nym network nodes and publishes the results. It tests the dVPN capabilities of gateways first: WireGuard, the Lewes Protocol, SOCKS5 and exit-policy ports. It also measures mixnet routing and mixing performance. The probe does not test location: the API reads verified node locations from the geolocation contract. The dVPN gateway directories and the network dashboards read its results.
 
-A test run goes through four steps. The node status API queues test runs for bonded gateways. An agent asks for a test run, and the API gives it the oldest queued run with ecash ticket material. The agent runs the gateway probe against the gateway and sends the signed result back. The API stores the result and the new score of the gateway, marks the run complete, and serves the data on its public read endpoints.
+A test run goes through four steps. The node status API queues test runs for bonded gateways. An agent asks for a test run, and the API gives it the oldest queued run with ecash ticket material. The agent runs the gateway probe against the gateway and sends the signed result back. The API marks the run complete, then stores the result and the new score of the gateway, and serves the data on its public read endpoints. These writes are not one transaction, so a run marked complete does not prove that its result and score were stored.
 
 ## Who runs what
 

@@ -46,11 +46,16 @@ SSH to your server as `root` or become one running `sudo -i` or `su`. If you pre
 ```sh
 apt update -y && apt --fix-broken install
 ```
+
+<Callout type="warning" emoji="⚠️">
+**Exit gateways and WireGuard entry gateways: don't install `ufw`.** On these gateways [NTM](#configure-your-firewall) is the firewall and `iptables-persistent` loads its rules at boot. On Ubuntu 24.04 and newer, and on Debian 12 and 13, installing `ufw` removes `iptables-persistent`, and the gateway reboots without its firewall and NAT. `ufw` is for mixnodes and entry gateways without WireGuard.
+</Callout>
+
 - Install dependencies
 ```sh
-apt -y install ca-certificates jq curl wget ufw jq tmux pkg-config build-essential libssl-dev git ntp ntpdate
+apt -y install ca-certificates jq curl wget tmux pkg-config build-essential libssl-dev git ntp ntpdate
 ```
-- Double check ufw is installed correctly
+- Mixnodes and entry gateways without WireGuard only: install `ufw`
 ```sh
 apt install ufw --fix-missing
 ```

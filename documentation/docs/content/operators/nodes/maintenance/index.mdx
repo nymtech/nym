@@ -41,12 +41,16 @@ SSH to your server as `root` or become one running `sudo -i` or `su`. If you pre
 apt update -y && apt --fix-broken install
 ```
 
+<Callout type="warning" emoji="⚠️">
+**Exit gateways and WireGuard entry gateways: don't install `ufw`.** On these gateways [NTM](/operators/nodes/nym-node/configuration#routing-configuration) is the firewall and `iptables-persistent` loads its rules at boot. On Ubuntu 24.04 and newer, and on Debian 12 and 13, installing `ufw` removes `iptables-persistent`, and the gateway reboots without its firewall and NAT. `ufw` is for mixnodes, entry gateways without WireGuard and validators.
+</Callout>
+
 - Install dependencies
 ```sh
-apt -y install ca-certificates jq curl wget ufw jq tmux pkg-config build-essential libssl-dev git
+apt -y install ca-certificates jq curl wget tmux pkg-config build-essential libssl-dev git
 ```
 
-- Double check ufw is installed correctly
+- Mixnodes, entry gateways without WireGuard and validators only: install `ufw`
 ```sh
 apt install ufw --fix-missing
 ```
@@ -54,6 +58,8 @@ apt install ufw --fix-missing
 ### Configure your firewall using Uncomplicated Firewall (UFW) [#configure-your-firewall-using-uncomplicated-firewall-ufw]
 
 For a `nym-node` or Nyx validator to recieve traffic, you need to open ports on the server. The following commands will allow you to set up a firewall using `ufw`.
+
+This section and the next are for mixnodes, entry gateways without WireGuard and validators. On exit gateways and WireGuard entry gateways, NTM is the firewall: skip both.
 
 - Check if you have `ufw` installed:
 ```sh
@@ -77,7 +83,7 @@ ufw status
 
 ### Open the ports for `nym-node` [#open-the-ports-for-nym-node]
 
-Open all needed ports to have your firewall for `nym-node` working correctly
+Open all needed ports to have your firewall for `nym-node` working correctly. These are `ufw` commands, for mixnodes, entry gateways without WireGuard and validators. On exit gateways and WireGuard entry gateways, NTM opens the ports: run its [`complete_networking_configuration`](/operators/nodes/nym-node/configuration#routing-configuration) instead.
 
 <div>
   <Tabs items={[<code>nym-node</code>, <code>validator</code>,]} defaultIndex="0">

@@ -1,13 +1,13 @@
 import { Steps } from 'nextra/components';
 import { Callout } from 'nextra/components';
 
-The manual path does the same work as the script, by hand. Full reference: [nym-bridges README](https://github.com/nymtech/nym-bridges/blob/main/README.md).
+The manual path does the same work as the script, by hand. Full reference: [nym-bridges README](https://github.com/nymtech/nym/blob/develop/nym-bridges/README.md).
 
 <Steps>
 ### Install the `nym-bridge` binary [#quic-manual-install-the-nym-bridge-binary]
-- amd64 with glibc ≥ 2.34 (Ubuntu 22.04+, Debian 12+). Download the `.deb` from [nym-bridges releases](https://github.com/nymtech/nym-bridges/releases) and install it — it ships both `nym-bridge` and `bridge-cfg`:
+- amd64 with glibc ≥ 2.34 (Ubuntu 22.04+, Debian 12+). Download the newest `.deb` and install it. It ships both `nym-bridge` and `bridge-cfg`. Releases after `v0.4.0` are tagged `nym-bridges-vX.Y.Z` in the [nym releases](https://github.com/nymtech/nym/releases?q=nym-bridges&expanded=true); `v0.4.0` and older are in the [nym-bridges releases](https://github.com/nymtech/nym-bridges/releases):
 ```sh
-dpkg -i nym-bridge_*_amd64.deb
+apt-get install -y ./nym-bridge_*_amd64.deb
 ```
 
 ### Generate the bridge config [#quic-manual-generate-the-bridge-config]

@@ -270,7 +270,7 @@ Make sure to keep your IPv4 address enabled while setting up IPv6, as the majori
 **The bridge is required for any node running WireGuard.** Compatible with `nym-node` from `v1.19.0` and newer. It serves QUIC on `udp/4443` and, as fallbacks NymVPN uses when QUIC is blocked, TLS on `tcp/443` and SSH on `tcp/2222`. TLS on `tcp/4443` and SSH on `tcp/4422` keep running alongside for existing clients. Read [bridge on port 443](#bridge-on-port-443) below for what this changes on your server.
 </Callout>
 
-Nym Network routes packets through [transport bridges](https://github.com/nymtech/nym-bridges/blob/main/README.md). Deploy the QUIC bridge with the setup script (recommended) or by hand:
+Nym Network routes packets through [transport bridges](https://github.com/nymtech/nym/blob/develop/nym-bridges/README.md). Deploy the QUIC bridge with the setup script (recommended) or by hand:
 
 <Tabs items={[
   'Script (recommended)',

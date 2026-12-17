@@ -14,11 +14,13 @@
 #   - This script makes NO firewall changes at all (no ufw/firewalld/iptables, and it does NOT
 #     run NTM). Host ports are owned by the Network Tunnel Manager (NTM), run as a separate step.
 #     At the end this script PRINTS the exact NTM command sequence to open the bridge ports.
-#   - Everything bridge-related is self-contained here: it does not call the nym-bridges repo
-#     scripts. The only artifact fetched from that repo is the release .deb (the binary).
+#   - Everything bridge-related is self-contained here: it does not call the nym-bridges
+#     scripts. The only artifact fetched is the release .deb (the binary).
+#   - nym-bridges lives in the nym monorepo (nym-bridges/). Releases after v0.4.0 are tagged
+#     nym-bridges-vX.Y.Z on nymtech/nym; v0.4.0 and older stay on nymtech/nym-bridges.
 #
-# read about nym-bridges: https://github.com/nymtech/nym-bridges
-# read about bridge-cfg:   https://github.com/nymtech/nym-bridges/tree/main/bridge-cfg
+# read about nym-bridges: https://github.com/nymtech/nym/tree/develop/nym-bridges
+# read about bridge-cfg:   https://github.com/nymtech/nym/tree/develop/nym-bridges/crates/bridge-cfg
 # RUN AS ROOT
 
 set -Eeuo pipefail
@@ -59,11 +61,16 @@ info()  { echo -e "${CYAN}$1${RESET}"; }
 # --------------------------------------------------------------------------------------
 # Tunables (env-overridable; flags below win)
 # --------------------------------------------------------------------------------------
-REPO="nymtech/nym-bridges"
+# Releases after the move into the monorepo: nymtech/nym, tags nym-bridges-vX.Y.Z.
+# v0.4.0 and older: nymtech/nym-bridges, tags vX.Y.Z.
+REPO="nymtech/nym"
+TAG_PREFIX="nym-bridges-"
+LEGACY_REPO="nymtech/nym-bridges"
 # Branch of nymtech/nym used to fetch the Network Tunnel Manager, if it isn't already present.
 BRANCH="${BRANCH:-develop}"
 # Release to install. Default 'latest' = newest published STABLE release (prereleases excluded),
-# resolved from the GitHub release assets. Pin a version with --tag vX.Y.Z or BRIDGE_TAG=... (e.g. an rc).
+# resolved from the GitHub release assets of both repos above. Pin a version with --tag vX.Y.Z
+# (or nym-bridges-vX.Y.Z) or BRIDGE_TAG=... (e.g. an rc).
 BRIDGE_TAG="${BRIDGE_TAG:-latest}"
 # Add the TLS + SSH entry transports (1) or keep QUIC only (0, via --no-tls-ssh)
 ADD_TLS_SSH="${ADD_TLS_SSH:-1}"
@@ -128,7 +135,7 @@ for arg in "$@"; do
     --bridge-ip=*)     BRIDGE_IP="${arg#*=}" ;;
     --ssh-port=*)      SSH_PORT="${arg#*=}" ;;
     --tag)             expect_tag=1 ;;
-    v[0-9]*)           BRIDGE_TAG="$arg" ;;   # bare tag, matches orchestrator/PR convention
+    v[0-9]*|nym-bridges-v[0-9]*) BRIDGE_TAG="$arg" ;;   # bare tag, matches orchestrator/PR convention
     -h|--help|help)    COMMAND="help" ;;
     --*)               err "unknown option: $arg"; exit 1 ;;
     *)                 COMMAND="${COMMAND:-$arg}" ;;
@@ -213,30 +220,44 @@ rollback() {
 # --------------------------------------------------------------------------------------
 # Binary install (release .deb only; keeps any /usr/local/bin path working via symlink)
 # --------------------------------------------------------------------------------------
+# "<version>\t<.deb url>" for every stable release of one repo that ships a .deb.
+# $1 = repo, $2 = tag prefix in front of vX.Y.Z (empty for the legacy repo)
+list_stable_debs() {
+  curl -fsSL "https://api.github.com/repos/$1/releases?per_page=100" 2>/dev/null \
+    | jq -r --arg p "$2" '.[]
+        | select(.draft != true)
+        | select(.tag_name | test("^" + $p + "v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+        | . as $r
+        | ($r.assets[]? | select(.name | endswith(".deb")) | .browser_download_url) as $deb
+        | "\($r.tag_name | ltrimstr($p))\t\($deb)"' 2>/dev/null || true
+}
+
+# .deb url of one tagged release, or nothing
+deb_of_tag() {
+  curl -fsSL "https://api.github.com/repos/$1/releases/tags/$2" 2>/dev/null \
+    | jq -r '.assets[]?|select(.name|endswith(".deb"))|.browser_download_url' 2>/dev/null | head -n1 || true
+}
+
 resolve_deb_url() {
-  # tag="latest" -> highest STABLE vX.Y.Z release that ships a .deb. Selected by version tag,
-  # deliberately IGNORING GitHub's 'latest'/prerelease flags: this repo marks its newest
-  # releases prerelease, so the API's /releases/latest points at an ancient build.
-  # tag=vX.Y.Z   -> that exact release.
-  local tag="$1" url="" tries=0
+  # tag="latest" -> highest STABLE vX.Y.Z release that ships a .deb, across nymtech/nym
+  # (nym-bridges-vX.Y.Z) and nymtech/nym-bridges (vX.Y.Z, up to v0.4.0). Selected by version tag,
+  # deliberately IGNORING GitHub's 'latest'/prerelease flags: the old repo marks its newest
+  # releases prerelease, and nymtech/nym's 'latest' is a nym-binaries release.
+  # tag=vX.Y.Z or nym-bridges-vX.Y.Z -> that exact release, looked up on nymtech/nym first.
+  local tag="$1" url="" tries=0 v
+  v="${tag#"$TAG_PREFIX"}"
   while [[ -z "$url" && "$tries" -lt 3 ]]; do
     if [[ "$tag" == "latest" ]]; then
-      url="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100" 2>/dev/null \
-              | jq -r '.[]
-                  | select(.draft != true)
-                  | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
-                  | . as $r
-                  | ($r.assets[]? | select(.name | endswith(".deb")) | .browser_download_url) as $deb
-                  | "\($r.tag_name)\t\($deb)"' 2>/dev/null \
+      url="$({ list_stable_debs "$REPO" "$TAG_PREFIX"; list_stable_debs "$LEGACY_REPO" ""; } \
               | sort -V | tail -n1 | cut -f2 || true)"
     else
-      url="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$tag" 2>/dev/null \
-              | jq -r '.assets[]?|select(.name|endswith(".deb"))|.browser_download_url' | head -n1 || true)"
+      url="$(deb_of_tag "$REPO" "${TAG_PREFIX}${v}")"
+      [[ -n "$url" && "$url" != "null" ]] || url="$(deb_of_tag "$LEGACY_REPO" "$v")"
     fi
     [[ -n "$url" && "$url" != "null" ]] && break
     tries=$((tries+1)); sleep 2
   done
-  [[ -n "$url" && "$url" != "null" ]] || { err "could not resolve a .deb for '$tag' from $REPO (rate-limited, or none published — pin one with --tag vX.Y.Z)"; return 1; }
+  [[ -n "$url" && "$url" != "null" ]] || { err "could not resolve a .deb for '$tag' from $REPO or $LEGACY_REPO (rate-limited, or none published — pin one with --tag vX.Y.Z)"; return 1; }
   printf '%s' "$url"
 }
 
@@ -713,7 +734,8 @@ Network Tunnel Manager (NTM) command sequence for you to open the ports as a sep
 
 Arguments / flags:
   full_bridge_setup     default action (setup or upgrade)
-  vX.Y.Z[-rc.N]         pin a specific release (default: latest stable); e.g. v0.3.0
+  vX.Y.Z[-rc.N]         pin a specific release (default: latest stable); e.g. v0.4.0
+                        (nym-bridges-vX.Y.Z also works; newer releases are on nymtech/nym)
   --tag <tag>           same as above
   --no-tls-ssh          upgrade/install binaries + QUIC only; do not add TLS/SSH
   --tls-port=PORT       TCP port when TLS is newly added (default: 4443)
@@ -725,7 +747,7 @@ Extra listeners: TLS on 443 and SSH on 2222 are added unless the port is taken. 
 the node HTTPS site on 8443, so it does not need 443.
 
 Environment:
-  BRIDGE_TAG            release to install: 'latest' (default) or a pinned vX.Y.Z
+  BRIDGE_TAG            release to install: 'latest' (default) or a pinned vX.Y.Z / nym-bridges-vX.Y.Z
   NODE_CFG             path to nym-node config.toml (skips autodetect/prompt)
   NONINTERACTIVE=1      no prompts
   BRANCH               nymtech/nym branch used in the printed NTM command (default: $BRANCH)

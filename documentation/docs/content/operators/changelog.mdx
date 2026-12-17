@@ -69,6 +69,7 @@ The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design)
   - Mixnodes get the [Lewes Protocol ports](/operators/nodes/maintenance) `41264/tcp` and `51264/udp` in `ufw`, like entry gateways without WireGuard
   - The machine hostname (`/etc/hostname`) is no longer changed. Set `set_system_hostname=true` to keep the old behaviour
   - [`upgrade.yml`](/operators/orchestration/ansible#upgrade) upgrades nodes in batches with `-e 'upgrade_serial=50%'`
+  - `ansible.cfg` sets `transport = ssh`, because ansible-core 2.20 removes `smart`, and no longer prints the `ansible_managed` and Python interpreter warnings. [Update the playbook](/operators/orchestration/ansible#update-the-playbook) shows how to bring your copy up to date
 - [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh): installs `iptables-persistent` again when it was removed, and enables `netfilter-persistent`. `configure_network_firewall` installs it too, so the firewall survives a reboot when you run that command alone
 - [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): finds bridge releases in the [nym repository](https://github.com/nymtech/nym/tree/develop/nym-bridges), where they are tagged `nym-bridges-vX.Y.Z` since the bridges moved there. Releases up to `v0.4.0` still install from nym-bridges. The `.deb` is installed with `apt-get`, which waits for the package lock
 - [Node specs](/operators/nodes): Ubuntu 26.04 LTS or Debian 13, and one node per server
@@ -78,6 +79,30 @@ The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design)
 
 ### Steps to Upgrade Your Server [#steps-to-upgrade-your-server]
 
+<AccordionTemplate name="Before you start, with Ansible: update your playbook">
+
+Do this before the Ansible steps below. Older playbooks install `ufw` again on gateways and remove the firewall loader.
+
+- Pull the repository:
+```sh
+cd <PATH_TO>/nym
+git checkout develop
+git pull origin develop
+```
+- If you work in a copy of the playbook, copy the new files into it. This keeps your `group_vars`, `inventory` and `ansible.cfg`:
+```sh
+rsync -av --exclude 'group_vars/' --exclude 'inventory/' --exclude 'ansible.cfg' <PATH_TO>/nym/ansible/nym-node/ <PATH_TO>/ansible/nym-node/
+```
+- Fix your copy of `ansible.cfg`, because ansible-core 2.20 removes `transport = smart`. Run this in the `playbooks` directory of your copy. It works on Linux and macOS, and a second run changes nothing:
+```sh
+perl -ni -e 'print unless /^ansible_managed\s*=/' ansible.cfg
+perl -pi -e 's/^transport(\s*)=\s*smart\s*$/transport$1= ssh\n/' ansible.cfg
+grep -q '^interpreter_python' ansible.cfg || perl -pi -e 's/^\[defaults\]\s*$/[defaults]\ninterpreter_python = auto_silent\n/' ansible.cfg
+```
+- The full description is in [Update the playbook](/operators/orchestration/ansible#update-the-playbook).
+
+</AccordionTemplate>
+<br />
 <AccordionTemplate name="1. Gateways: check the firewall loader">
 
 Do this on every gateway on Ubuntu 24.04 or newer, or Debian 13. Mixnodes can skip it.
@@ -103,12 +128,8 @@ chmod +x network-tunnel-manager.sh
 </MyTab>
 <MyTab>
 
-- Pull the playbooks first. Older playbooks install `ufw` again and remove the loader:
-```sh
-git pull
-cd playbooks
-```
-- Check every node. `1` and `enabled` mean nothing to do:
+- Update the playbook first, as in the accordion above. Older playbooks install `ufw` again and remove the loader.
+- In `playbooks`, check every node. `1` and `enabled` mean nothing to do. Ansible shows every node as `CHANGED`, which is normal for a shell command:
 ```sh
 ansible all -b -m shell -a "dpkg -l iptables-persistent | grep -c ^ii; systemctl is-enabled netfilter-persistent"
 ```

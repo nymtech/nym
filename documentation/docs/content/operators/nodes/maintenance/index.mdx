@@ -41,12 +41,16 @@ SSH to your server as `root` or become one running `sudo -i` or `su`. If you pre
 apt update -y && apt --fix-broken install
 ```
 
+<Callout type="warning" emoji="⚠️">
+**Exit gateways and WireGuard entry gateways: don't install `ufw`.** On these gateways [NTM](/operators/nodes/nym-node/configuration#routing-configuration) is the firewall and `iptables-persistent` loads its rules at boot. On Ubuntu 24.04 and newer, and on Debian 12 and 13, installing `ufw` removes `iptables-persistent`, and the gateway reboots without its firewall and NAT. `ufw` is for mixnodes and entry gateways without WireGuard.
+</Callout>
+
 - Install dependencies
 ```sh
-apt -y install ca-certificates jq curl wget ufw jq tmux pkg-config build-essential libssl-dev git
+apt -y install ca-certificates jq curl wget tmux pkg-config build-essential libssl-dev git
 ```
 
-- Double check ufw is installed correctly
+- Mixnodes and entry gateways without WireGuard only: install `ufw`
 ```sh
 apt install ufw --fix-missing
 ```
@@ -55,9 +59,7 @@ apt install ufw --fix-missing
 
 For a `nym-node` or Nyx validator to recieve traffic, you need to open ports on the server. The following commands will allow you to set up a firewall using `ufw`.
 
-<Callout type="warning" emoji="⚠️">
-**Gateways: don't install `ufw`.** On exit gateways and WireGuard entry gateways, [NTM](/operators/nodes/nym-node/configuration#routing-configuration) is the firewall and `iptables-persistent` loads its rules at boot. From Ubuntu 24.04 and Debian 13 on, installing `ufw` removes `iptables-persistent`, and the gateway reboots without its firewall and NAT. `ufw` is for mixnodes and entry gateways without WireGuard.
-</Callout>
+This section is for mixnodes and entry gateways without WireGuard. On exit gateways and WireGuard entry gateways, NTM is the firewall: skip it.
 
 - Check if you have `ufw` installed:
 ```sh

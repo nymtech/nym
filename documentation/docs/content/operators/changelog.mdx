@@ -56,7 +56,7 @@ This page displays a full list of all the changes during our release cycle from 
 </Callout>
 
 <Callout type="warning" emoji="⚠️">
-**Exit gateways and WireGuard entry gateways on Ubuntu 24.04 or newer, or Debian 13: check your firewall before the next reboot.** On these gateways NTM is the firewall, and `iptables-persistent` loads its saved rules at boot. On these releases, installing `ufw` removes `iptables-persistent`. Earlier versions of our Ansible installed `ufw` on every node, so such a gateway deployed or upgraded with Ansible could lose it and come back from a reboot without its firewall and NAT. Step 1 [below](#steps-to-upgrade-your-server) checks and fixes it.
+**Exit gateways and WireGuard entry gateways on Ubuntu 24.04 or newer, or Debian 12 or 13: check your firewall before the next reboot.** On these gateways NTM is the firewall, and `iptables-persistent` loads its saved rules at boot. On these releases, installing `ufw` removes `iptables-persistent`. Earlier versions of our Ansible installed `ufw` on every node, so such a gateway deployed or upgraded with Ansible could lose it and come back from a reboot without its firewall and NAT. Step 1 [below](#steps-to-upgrade-your-server) checks and fixes it.
 </Callout>
 
 <Callout type="warning" emoji="⚠️">
@@ -109,7 +109,7 @@ grep -q '^interpreter_python' ansible.cfg || perl -pi -e 's/^\[defaults\]\s*$/[d
 <br />
 <AccordionTemplate name="1. Exit and WireGuard gateways: check the firewall loader">
 
-Do this on every exit gateway and WireGuard entry gateway on Ubuntu 24.04 or newer, or Debian 13. Mixnodes and entry gateways without WireGuard use `ufw` instead: skip this step and keep `ufw`.
+Do this on every exit gateway and WireGuard entry gateway on Ubuntu 24.04 or newer, or Debian 12 or 13. Mixnodes and entry gateways without WireGuard use `ufw` instead: skip this step and keep `ufw`.
 
 <div>
 <Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">

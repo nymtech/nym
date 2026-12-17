@@ -61,6 +61,10 @@ This page displays a full list of all the changes during our release cycle from 
 
 The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design), [\#7501](https://github.com/nymtech/nym/pull/7501) (post-quantum TLS), [\#7502](https://github.com/nymtech/nym/pull/7502) (IP address certificates), [\#7517](https://github.com/nymtech/nym/pull/7517) (operating system and Ansible, merged with \#7502) and [\#7534](https://github.com/nymtech/nym/pull/7534) (this guide, the Ansible docs and bridge releases from the monorepo).
 
+<Callout type="warning" emoji="⚠️">
+**Mixnodes: open the Lewes Protocol ports `41264/tcp` and `51264/udp`.** Without them your mixnode can't do the LP handshake with other nodes or carry LP data. Ansible opens them in `ufw` on its next run; without Ansible, run two `ufw allow` commands. Step 4 [below](#steps-to-upgrade-your-server) has both.
+</Callout>
+
 **Changes**
 
 - [Upgrade the operating system](/operators/orchestration/ansible#upgrade-the-operating-system): new `dist_upgrade.yml` moves nodes to Ubuntu 26.04 or Debian 13, one release per run. Without `-e dist_upgrade_confirm=true` it only reports what it would do. It backs up keys and configuration to `/root`, stops on a node with less than 4 GB free on `/`, and after the reboot checks that `nym-node`, nginx, the bridge and the firewall are back

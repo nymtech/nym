@@ -41,16 +41,18 @@ This page displays a full list of all the changes during our release cycle from 
 
 <VarInfo />
 
-## Server Upgrade: Operating System, Ansible & Firewall [#server-upgrade-operating-system-ansible--firewall]
+## Gateway TLS Upgrade: Trusted Certificates Without a Domain [#gateway-tls-upgrade]
 
 <Callout>
-**Gateways get post-quantum key exchange and certificates for their IP addresses.** The upgrade has three parts: [Post-Quantum TLS](#post-quantum-tls-upgrade-guide) and [IP Address Certificates](#ip-address-certificates) below, and the operating system and Ansible changes in this entry. Read [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls) and [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates) first.
+**Every gateway can now have a web PKI certificate for its IP address.** Let's Encrypt issues it, and it is verified like any certificate for a domain. You don't need to buy a domain. From the January client release, Nym clients connect to `wss://<PUBLIC_IP>:9001` first: a fully verified TLS connection without a DNS lookup. A gateway with a domain keeps its hostname certificate and gets the IP certificate as well.
 
-**You can upgrade your servers now.** The setup scripts, Ansible and these docs run from `develop`. The client side comes with the January release.
+**The upgrade also brings:**
+- Post-quantum key exchange (ML-KEM) and bigger keys (ECDSA P-384 certificates). ML-KEM needs Ubuntu 26.04 or Debian 13, which ship OpenSSL 3.5. On older releases your gateway keeps its classical key exchange.
+- A playbook that upgrades your servers to Ubuntu 26.04 or Debian 13.
 
-**Post-quantum key exchange needs Ubuntu 26.04 or Debian 13**, which ship OpenSSL 3.5. On older releases your gateway keeps working with classical key exchange. Ansible can upgrade the operating system for you.
+**You can upgrade your servers now.** The setup scripts, Ansible and these docs run from `develop`. The client side comes with the January release. Open `tcp/80` and `tcp/8443` in the firewall or security group of your provider, for IPv4 and IPv6.
 
-**Please follow the [steps below](#steps-to-upgrade-your-server) in their order.**
+**Read [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates) and [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls) first, then follow the [steps below](#steps-to-upgrade-your-server) in their order.** The details are in [IP Address Certificates](#ip-address-certificates), [Post-Quantum TLS](#post-quantum-tls-upgrade-guide) and the changes listed in this entry.
 </Callout>
 
 <Callout type="warning" emoji="⚠️">

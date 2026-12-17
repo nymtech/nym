@@ -220,22 +220,59 @@ rollback() {
 # --------------------------------------------------------------------------------------
 # Binary install (release .deb only; keeps any /usr/local/bin path working via symlink)
 # --------------------------------------------------------------------------------------
-# "<version>\t<.deb url>" for every stable release of one repo that ships a .deb.
-# $1 = repo, $2 = tag prefix in front of vX.Y.Z (empty for the legacy repo)
-list_stable_debs() {
-  curl -fsSL "https://api.github.com/repos/$1/releases?per_page=100" 2>/dev/null \
-    | jq -r --arg p "$2" '.[]
-        | select(.draft != true)
-        | select(.tag_name | test("^" + $p + "v[0-9]+\\.[0-9]+\\.[0-9]+$"))
-        | . as $r
-        | ($r.assets[]? | select(.name | endswith(".deb")) | .browser_download_url) as $deb
-        | "\($r.tag_name | ltrimstr($p))\t\($deb)"' 2>/dev/null || true
+# GET a GitHub API url and print the body. Returns 0 on 200, 2 on 404 (not published),
+# 1 on any other failure (network, rate limit), so a failed lookup is never read as "none".
+gh_get() {
+  local out code
+  out="$(curl -sSL -w '\n%{http_code}' "$1" 2>/dev/null)" || return 1
+  code="${out##*$'\n'}"
+  out="${out%$'\n'*}"
+  case "$code" in
+    200) printf '%s' "$out" ;;
+    404) return 2 ;;
+    *)   return 1 ;;
+  esac
 }
 
-# .deb url of one tagged release, or nothing
+# .deb url of one tagged release (empty if it ships none). Returns like gh_get.
 deb_of_tag() {
-  curl -fsSL "https://api.github.com/repos/$1/releases/tags/$2" 2>/dev/null \
-    | jq -r '.assets[]?|select(.name|endswith(".deb"))|.browser_download_url' 2>/dev/null | head -n1 || true
+  local body rc=0
+  body="$(gh_get "https://api.github.com/repos/$1/releases/tags/$2")" || rc=$?
+  [[ "$rc" -eq 0 ]] || return "$rc"
+  jq -r '.assets[]?|select(.name|endswith(".deb"))|.browser_download_url' <<<"$body" | head -n1
+}
+
+# "<version>\t<.deb url>" for every stable release of the legacy repo that ships a .deb.
+# nymtech/nym-bridges is frozen at v0.4.0, so one page holds all of its releases.
+legacy_stable_debs() {
+  local body
+  body="$(gh_get "https://api.github.com/repos/$LEGACY_REPO/releases?per_page=100")" || return 1
+  jq -r '.[]
+      | select(.draft != true)
+      | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+      | . as $r
+      | ($r.assets[]? | select(.name | endswith(".deb")) | .browser_download_url) as $deb
+      | "\($r.tag_name)\t\($deb)"' <<<"$body"
+}
+
+# "<version>\t<.deb url>" of the highest stable bridge release on nymtech/nym, or nothing.
+# Lists only the nym-bridges-v* tags (git/matching-refs), so the monorepo's many other
+# releases can't push a bridge release out of view. Then takes the highest tag whose
+# published release ships a .deb.
+mono_latest_deb() {
+  local body tag url rc
+  body="$(gh_get "https://api.github.com/repos/$REPO/git/matching-refs/tags/${TAG_PREFIX}v?per_page=100")" || return 1
+  while read -r tag; do
+    [[ -n "$tag" ]] || continue
+    rc=0
+    url="$(deb_of_tag "$REPO" "$tag")" || rc=$?
+    [[ "$rc" -eq 1 ]] && return 1
+    if [[ "$rc" -eq 0 && -n "$url" && "$url" != "null" ]]; then
+      printf '%s\t%s\n' "${tag#"$TAG_PREFIX"}" "$url"
+      return 0
+    fi
+  done < <(jq -r --arg p "$TAG_PREFIX" '.[].ref | ltrimstr("refs/tags/") | select(test("^" + $p + "v[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<<"$body" | sort -rV)
+  return 0
 }
 
 resolve_deb_url() {
@@ -243,21 +280,29 @@ resolve_deb_url() {
   # (nym-bridges-vX.Y.Z) and nymtech/nym-bridges (vX.Y.Z, up to v0.4.0). Selected by version tag,
   # deliberately IGNORING GitHub's 'latest'/prerelease flags: the old repo marks its newest
   # releases prerelease, and nymtech/nym's 'latest' is a nym-binaries release.
+  # A failed lookup on either repo is retried, never answered with the other repo's release.
   # tag=vX.Y.Z or nym-bridges-vX.Y.Z -> that exact release, looked up on nymtech/nym first.
-  local tag="$1" url="" tries=0 v
+  local tag="$1" url="" tries=0 v mono legacy rc
   v="${tag#"$TAG_PREFIX"}"
   while [[ -z "$url" && "$tries" -lt 3 ]]; do
     if [[ "$tag" == "latest" ]]; then
-      url="$({ list_stable_debs "$REPO" "$TAG_PREFIX"; list_stable_debs "$LEGACY_REPO" ""; } \
-              | sort -V | tail -n1 | cut -f2 || true)"
+      if mono="$(mono_latest_deb)" && legacy="$(legacy_stable_debs)"; then
+        url="$(printf '%s\n%s\n' "$mono" "$legacy" | grep -v '^$' | sort -V | tail -n1 | cut -f2 || true)"
+      fi
     else
-      url="$(deb_of_tag "$REPO" "${TAG_PREFIX}${v}")"
-      [[ -n "$url" && "$url" != "null" ]] || url="$(deb_of_tag "$LEGACY_REPO" "$v")"
+      rc=0
+      url="$(deb_of_tag "$REPO" "${TAG_PREFIX}${v}")" || rc=$?
+      if [[ "$rc" -eq 2 || ( "$rc" -eq 0 && -z "$url" ) ]]; then
+        rc=0
+        url="$(deb_of_tag "$LEGACY_REPO" "$v")" || rc=$?
+      fi
+      [[ "$rc" -eq 0 ]] || url=""
     fi
     [[ -n "$url" && "$url" != "null" ]] && break
+    url=""
     tries=$((tries+1)); sleep 2
   done
-  [[ -n "$url" && "$url" != "null" ]] || { err "could not resolve a .deb for '$tag' from $REPO or $LEGACY_REPO (rate-limited, or none published — pin one with --tag vX.Y.Z)"; return 1; }
+  [[ -n "$url" ]] || { err "could not resolve a .deb for '$tag' from $REPO or $LEGACY_REPO (rate-limited, or none published — pin one with --tag vX.Y.Z)"; return 1; }
   printf '%s' "$url"
 }
 

@@ -56,7 +56,7 @@ This page displays a full list of all the changes during our release cycle from 
 </Callout>
 
 <Callout type="warning" emoji="⚠️">
-**Gateways on Ubuntu 24.04 or newer, or Debian 13: check your firewall before the next reboot.** On these releases, installing `ufw` removes `iptables-persistent`, which loads the firewall rules saved by NTM at boot. Earlier versions of our Ansible installed `ufw` on every node, so a gateway deployed or upgraded with Ansible could lose it and come back from a reboot without its firewall and NAT. Step 1 [below](#steps-to-upgrade-your-server) checks and fixes it.
+**Exit gateways and WireGuard entry gateways on Ubuntu 24.04 or newer, or Debian 13: check your firewall before the next reboot.** On these gateways NTM is the firewall, and `iptables-persistent` loads its saved rules at boot. On these releases, installing `ufw` removes `iptables-persistent`. Earlier versions of our Ansible installed `ufw` on every node, so such a gateway deployed or upgraded with Ansible could lose it and come back from a reboot without its firewall and NAT. Step 1 [below](#steps-to-upgrade-your-server) checks and fixes it.
 </Callout>
 
 The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design), [\#7501](https://github.com/nymtech/nym/pull/7501) (post-quantum TLS), [\#7502](https://github.com/nymtech/nym/pull/7502) (IP address certificates), [\#7517](https://github.com/nymtech/nym/pull/7517) (operating system and Ansible, merged with \#7502) and [\#7534](https://github.com/nymtech/nym/pull/7534) (this guide, the Ansible docs and bridge releases from the monorepo).
@@ -81,7 +81,7 @@ The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design)
 
 <AccordionTemplate name="Before you start, with Ansible: update your playbook">
 
-Do this before the Ansible steps below. Older playbooks install `ufw` again on gateways and remove the firewall loader.
+Do this before the Ansible steps below. Older playbooks install `ufw` again on exit gateways and WireGuard entry gateways and remove their firewall loader.
 
 - Pull the repository:
 ```sh
@@ -103,9 +103,9 @@ grep -q '^interpreter_python' ansible.cfg || perl -pi -e 's/^\[defaults\]\s*$/[d
 
 </AccordionTemplate>
 <br />
-<AccordionTemplate name="1. Gateways: check the firewall loader">
+<AccordionTemplate name="1. Exit and WireGuard gateways: check the firewall loader">
 
-Do this on every gateway on Ubuntu 24.04 or newer, or Debian 13. Mixnodes can skip it.
+Do this on every exit gateway and WireGuard entry gateway on Ubuntu 24.04 or newer, or Debian 13. Mixnodes and entry gateways without WireGuard use `ufw` instead: skip this step and keep `ufw`.
 
 <div>
 <Tabs items={[<>Manual steps</>, <>Ansible</>,]} defaultIndex="0">
@@ -123,17 +123,17 @@ curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/script
 chmod +x network-tunnel-manager.sh
 ./network-tunnel-manager.sh complete_networking_configuration
 ```
-- Do not install `ufw` on a gateway. NTM is its firewall.
+- Do not install `ufw` on these gateways. NTM is their firewall.
 
 </MyTab>
 <MyTab>
 
 - Update the playbook first, as in the accordion above. Older playbooks install `ufw` again and remove the loader.
-- In `playbooks`, check every node. `1` and `enabled` mean nothing to do. Ansible shows every node as `CHANGED`, which is normal for a shell command:
+- In `playbooks`, check every node. On exit gateways and WireGuard entry gateways, `1` and `enabled` mean nothing to do. Mixnodes and entry gateways without WireGuard print `0`, which is right for them. Ansible shows every node as `CHANGED`, which is normal for a shell command:
 ```sh
 ansible all -b -m shell -a "dpkg -l iptables-persistent | grep -c ^ii; systemctl is-enabled netfilter-persistent"
 ```
-- Fix the gateways that print `0` or `disabled`:
+- Fix the exit gateways and WireGuard entry gateways that print `0` or `disabled`:
 ```sh
 ansible-playbook deploy.yml --tags tunnel -l <INVENTORY_HOST>
 ```

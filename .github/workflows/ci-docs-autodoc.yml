@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Configure git identity
         run: |
           git config --global user.name "${{ env.CI_BOT_AUTHOR }}"

@@ -12,7 +12,7 @@ jobs:
   linkcheck:
     runs-on: arc-linux-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Check links
         uses: lycheeverse/lychee-action@v2

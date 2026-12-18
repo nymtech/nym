@@ -42,7 +42,7 @@ jobs:
       run:
         working-directory: documentation/docs
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Requirement ids
         run: python3 ../../openspec/scripts/check_ids.py check
       - uses: pnpm/action-setup@v5.0.0

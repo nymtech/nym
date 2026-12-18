@@ -10,7 +10,7 @@ jobs:
     name: Audit SNI/port/transport diversity
     runs-on: arc-linux-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Run audit
         env:
           NODE_STATUS_API_URL: ${{ vars.NODE_STATUS_API_URL }}

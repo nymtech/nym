@@ -9,7 +9,7 @@ use futures::{Future, Stream, StreamExt};
 use nym_crypto::rng::{OsRng, os_rng};
 use nym_sphinx::acknowledgements::AckKey;
 use nym_sphinx::addressing::clients::Recipient;
-use nym_sphinx::cover::generate_loop_cover_packet;
+use nym_sphinx::cover::{CoverType, generate_cover_packet};
 use nym_sphinx::params::{PacketSize, PacketType};
 use nym_sphinx::utils::sample_poisson_duration;
 use nym_statistics_common::clients::{ClientStatsSender, packet_statistics::PacketStatisticsEvent};
@@ -177,7 +177,7 @@ impl LoopCoverTrafficStream<OsRng> {
             }
         };
 
-        let cover_message = match generate_loop_cover_packet(
+        let cover_message = match generate_cover_packet(
             &mut self.rng,
             &topology,
             &self.ack_key,
@@ -186,6 +186,7 @@ impl LoopCoverTrafficStream<OsRng> {
             self.average_packet_delay,
             cover_traffic_packet_size,
             self.packet_type,
+            CoverType::Loop,
         ) {
             Ok(cover_message) => cover_message,
             Err(err) => {

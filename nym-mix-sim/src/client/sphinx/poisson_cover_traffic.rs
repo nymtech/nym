@@ -22,7 +22,7 @@
 use std::{sync::Arc, time::Instant};
 
 use nym_lp_data::{PipelinePayload, clients::traits::Obfuscation};
-use nym_sphinx::cover::LOOP_COVER_MESSAGE_PAYLOAD;
+use nym_sphinx::cover::COVER_MESSAGE_PAYLOAD;
 use rand::rngs::StdRng;
 
 use crate::{
@@ -112,7 +112,7 @@ impl Obfuscation<SphinxInputOptions> for PoissonCoverTraffic {
             let cover_options = self.cover_traffic_options();
             output.push(PipelinePayload::new(
                 timestamp,
-                LOOP_COVER_MESSAGE_PAYLOAD.to_vec(),
+                COVER_MESSAGE_PAYLOAD.to_vec(),
                 cover_options,
                 cover_options.first_hop.addr,
             ));
@@ -137,7 +137,7 @@ impl Obfuscation<SphinxInputOptions> for PoissonCoverTraffic {
                 let cover_options = self.cover_traffic_options();
                 output.push(PipelinePayload::new(
                     timestamp,
-                    LOOP_COVER_MESSAGE_PAYLOAD.to_vec(),
+                    COVER_MESSAGE_PAYLOAD.to_vec(),
                     cover_options,
                     cover_options.first_hop.addr,
                 ));

@@ -3,11 +3,12 @@
 
 use crate::node::key_rotation::active_keys::SphinxKeyGuard;
 use crate::node::mixnet::shared::SharedData;
-use crate::node::mixnet::shared::final_hop::FinalHopResult;
+use crate::node::mixnet::shared::final_hop::{FinalHopKind, FinalHopResult};
 use futures::StreamExt;
 use nym_mixnet_client::metrics::{MixnetMetric, PacketTrace, Traced};
 use nym_noise::connection::Connection;
 use nym_noise::upgrade_noise_responder;
+use nym_sphinx_addressing::nodes::DESTINATION_TO_DROP_PACKETS_BYTES;
 use nym_sphinx_forwarding::packet::MixPacket;
 use nym_sphinx_framing::codec::NymCodec;
 use nym_sphinx_framing::packet::FramedNymPacket;
@@ -16,7 +17,7 @@ use nym_sphinx_framing::processing::{
     PartialyUnwrappedPacketWithKeyRotation, ProcessedFinalHop, process_framed_packet,
 };
 use nym_sphinx_params::SphinxKeyRotation;
-use nym_sphinx_types::{Delay, REPLAY_TAG_SIZE};
+use nym_sphinx_types::{Delay, DestinationAddressBytes, REPLAY_TAG_SIZE};
 use std::collections::HashMap;
 use std::mem;
 use std::net::SocketAddr;
@@ -272,11 +273,19 @@ impl ConnectionHandler {
         let message = final_hop_data.message;
         let has_ack = final_hop_data.forward_ack.is_some();
 
+        let packet_type = if network_monitor_packet {
+            FinalHopKind::NetworkMonitor
+        } else if client == DestinationAddressBytes::from_bytes(DESTINATION_TO_DROP_PACKETS_BYTES) {
+            FinalHopKind::CoverDrop
+        } else {
+            FinalHopKind::Client
+        };
+
         // if possible push the message directly to the client, otherwise fall back to disk -
-        // unless it came from a monitor, whose packets are never persisted
+        // unless it's a drop cover packet or it came from a monitor, whose packets are never persisted
         match self
             .shared
-            .deliver_final_hop(client, message, network_monitor_packet)
+            .deliver_final_hop(client, message, packet_type)
             .await
         {
             FinalHopResult::Delivered => {
@@ -305,24 +314,32 @@ impl ConnectionHandler {
                 error!("Failed to store client data - {err}");
             }
             FinalHopResult::DroppedNoSession => {
-                Span::current().record("client_online", false);
-                debug!(
-                    event = "packet.dropped.unknown_recipient",
-                    remote_addr = %self.remote_address,
-                    "dropping packet: no live session for {client}"
-                );
-                if !network_monitor_packet {
-                    self.shared
+                // The packet is meant to be dropped, so no reason to mark the client
+                // status or alter the existing metrics which don't take this into account
+                // If later these drops need to be counted, a specific metric should be added
+                if !matches!(packet_type, FinalHopKind::CoverDrop) {
+                    Span::current().record("client_online", false);
+                    debug!(
+                        event = "packet.dropped.unknown_recipient",
+                        remote_addr = %self.remote_address,
+                        "dropping packet: no live session for {client}"
+                    );
+                }
+                match packet_type {
+                    FinalHopKind::NetworkMonitor => self
+                        .shared
                         .metrics
                         .mixnet
                         .egress
-                        .add_unknown_recipient_dropped_packet()
+                        .add_monitor_final_hop_packet_dropped(),
+                    FinalHopKind::Client => self
+                        .shared
+                        .metrics
+                        .mixnet
+                        .egress
+                        .add_unknown_recipient_dropped_packet(),
+                    _ => {}
                 }
-                self.shared
-                    .metrics
-                    .mixnet
-                    .egress
-                    .add_monitor_final_hop_packet_dropped();
                 self.shared
                     .dropped_final_hop_packet(self.remote_address.ip());
             }

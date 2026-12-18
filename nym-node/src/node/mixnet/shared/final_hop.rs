@@ -8,6 +8,13 @@ use nym_sphinx_types::DestinationAddressBytes;
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FinalHopKind {
+    NetworkMonitor,
+    CoverDrop,
+    Client,
+}
+
 /// What happened to a final-hop payload.
 pub(crate) enum FinalHopResult {
     /// Pushed straight into the recipient's live session.
@@ -22,7 +29,7 @@ pub(crate) enum FinalHopResult {
     StoreFailed(GatewayStorageError),
 
     /// Neither delivered nor persisted: either a monitor's packet, which is never stored, or an
-    /// unregistered recipient, whose inbox insert the store declines.
+    /// unregistered recipient, whose inbox insert the store declines, or a cover drop packet
     DroppedNoSession,
 }
 
@@ -40,8 +47,9 @@ impl SharedFinalHopData {
         }
     }
 
-    /// Push a final-hop payload into the recipient's live session, falling back to their on-disk
-    /// inbox - except for a network monitor's packet, which is dropped instead of persisted.
+    /// If a valid, non-null destination, push a final-hop payload into the recipient's live session,
+    /// falling back to their on-disk inbox - except for a network monitor's packet, which is dropped
+    /// instead of persisted.
     ///
     /// The monitor's agent scores a probe on what arrived on its socket, so a packet that missed
     /// the session must be definitively undelivered rather than waiting in an inbox nobody reads,
@@ -50,14 +58,18 @@ impl SharedFinalHopData {
         &self,
         client_address: DestinationAddressBytes,
         message: Vec<u8>,
-        network_monitor_packet: bool,
+        packet_type: FinalHopKind,
     ) -> FinalHopResult {
+        if matches!(packet_type, FinalHopKind::CoverDrop) {
+            return FinalHopResult::DroppedNoSession;
+        }
+
         let unsent = match self.try_push_message_to_client(client_address, message) {
             Ok(()) => return FinalHopResult::Delivered,
             Err(unsent) => unsent,
         };
 
-        if network_monitor_packet {
+        if matches!(packet_type, FinalHopKind::NetworkMonitor) {
             return FinalHopResult::DroppedNoSession;
         }
 
@@ -210,7 +222,7 @@ mod tests {
         register_recipient(&final_hop).await;
 
         let result = final_hop
-            .deliver_final_hop(recipient(), b"probe".to_vec(), true)
+            .deliver_final_hop(recipient(), b"probe".to_vec(), FinalHopKind::NetworkMonitor)
             .await;
 
         assert!(matches!(result, FinalHopResult::DroppedNoSession));
@@ -223,7 +235,7 @@ mod tests {
         register_recipient(&final_hop).await;
 
         let result = final_hop
-            .deliver_final_hop(recipient(), b"payload".to_vec(), false)
+            .deliver_final_hop(recipient(), b"payload".to_vec(), FinalHopKind::Client)
             .await;
 
         assert!(matches!(result, FinalHopResult::Stored));
@@ -238,7 +250,7 @@ mod tests {
         let final_hop = no_live_sessions().await;
 
         let result = final_hop
-            .deliver_final_hop(recipient(), b"payload".to_vec(), false)
+            .deliver_final_hop(recipient(), b"payload".to_vec(), FinalHopKind::Client)
             .await;
 
         assert!(matches!(result, FinalHopResult::DroppedNoSession));

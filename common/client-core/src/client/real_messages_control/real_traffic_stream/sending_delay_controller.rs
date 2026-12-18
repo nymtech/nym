@@ -104,8 +104,6 @@ impl SendingDelayController {
                 "Increasing sending delay multiplier to: {}",
                 self.current_multiplier
             );
-        } else {
-            tracing::warn!("Trying to increase delay multipler higher than allowed");
         }
     }
 
@@ -165,12 +163,10 @@ impl SendingDelayController {
                 "Poisson delay currently scaled by: {}",
                 self.current_multiplier()
             );
-            if self.current_multiplier() > 0 {
-                tracing::debug!("{status_str}");
-            } else if self.current_multiplier() > 1 {
-                tracing::info!("{status_str}");
-            } else if self.current_multiplier() > 2 {
+            if self.current_multiplier() > 2 {
                 tracing::warn!("{status_str}");
+            } else {
+                tracing::info!("{status_str}");
             }
             self.time_when_logged_about_elevated_multiplier = now;
         }

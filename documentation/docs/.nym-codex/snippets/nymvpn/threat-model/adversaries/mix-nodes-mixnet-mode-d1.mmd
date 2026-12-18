@@ -1,0 +1,33 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+  client["Client"]
+  entry["Entry gateway"]
+  subgraph layer2["Mix layer 1"]
+    c_l1_adv["mix"]
+    c_l1_a["mix"]
+    c_l1_b["mix"]
+  end
+  subgraph layer3["Mix layer 2"]
+    c_l2_a["mix"]
+    c_l2_adv["mix"]
+    c_l2_b["mix"]
+  end
+  subgraph layer4["Mix layer 3"]
+    c_l3_a["mix"]
+    c_l3_b["mix"]
+    c_l3_adv["mix"]
+  end
+  exit["Exit gateway"]
+  dest["Destination"]
+  client <-->|"mixnet"| entry
+  entry <--> c_l1_adv
+  c_l1_adv <--> c_l2_adv
+  c_l2_adv <--> c_l3_adv
+  c_l3_adv <--> exit
+  exit <--> dest
+  classDef adversary fill:#f8d0d0,stroke:#b00020
+  class c_l1_adv,c_l2_adv,c_l3_adv adversary

@@ -1,5 +1,7 @@
 ## AmneziaWG [#amneziawg]
 
-dVPN mode uses [AmneziaWG](https://docs.amnezia.org/documentation/amnezia-wg/), a fork of WireGuard that adds obfuscation techniques to make the protocol harder to fingerprint.
+dVPN mode uses [AmneziaWG](https://docs.amnezia.org/documentation/amnezia-wg/), a fork of WireGuard that makes the protocol harder to fingerprint, on the entry hop for each connection attempt that does not go through a bridge.
 
-AmneziaWG modifies the WireGuard handshake by introducing decoy packets before the handshake initiation. These decoy packets disrupt DPI rules that rely on matching the standard WireGuard handshake sequence. The actual WireGuard protocol behaviour is preserved; the modifications sit around the handshake rather than replacing it, so all of WireGuard's security properties (Curve25519 key exchange, ChaCha20-Poly1305 encryption, forward secrecy) remain intact.
+AmneziaWG sends junk packets before the handshake initiation. These packets break DPI rules that match the standard WireGuard handshake sequence. The WireGuard cryptography does not change, so its security properties (Curve25519 key exchange, ChaCha20-Poly1305 encryption, forward secrecy) stay the same.
+
+AmneziaWG makes simple protocol fingerprinting harder. It does not help against statistical analysis of packet timing and sizes, against blocks on known gateway IP addresses, or against active probing, where the censor sends packets to a suspected VPN server to confirm what it is.

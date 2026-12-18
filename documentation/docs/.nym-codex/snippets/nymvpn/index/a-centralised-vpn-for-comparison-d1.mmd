@@ -1,0 +1,16 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+    Client["Client generates\na WireGuard key"]
+    API["Acme API"]
+    S1["VPN server 1\n(has your key)"]
+    S2["VPN server 2\n(has your key)"]
+    S3["VPN server 3\n(has your key)"]
+    Client -->|"sends the public key"| API
+    API -->|"copies the key"| S1
+    API -->|"copies the key"| S2
+    API -->|"copies the key"| S3
+    Client -->|"connects to one server"| S2

@@ -27,7 +27,7 @@ export function coverage({ requirement, prose, code, model }: Records): Coverage
   return requirement.map((r) => ({
     id: r.id,
     spec: String(r.meta.spec),
-    threatModel: r.refs.filter((x) => x.id.includes('/threat-model/')).map((x) => x.id),
+    threatModel: r.refs.filter((x) => x.id.startsWith('nym/threat-model/')).map((x) => x.id),
     realisedBy: all.filter((o) => o.refs.some((x) => x.id === r.id && x.rel === 'realises')).map((o) => o.id),
   }));
 }

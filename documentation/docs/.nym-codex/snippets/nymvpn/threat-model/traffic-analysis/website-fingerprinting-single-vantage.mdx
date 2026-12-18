@@ -1,0 +1,11 @@
+## Website fingerprinting (single vantage) [#website-fingerprinting-single-vantage]
+
+An observer of the client-to-entry link alone, or an adversarial entry gateway, records the timing and size pattern of the encrypted traffic and compares it against a pre-built library of patterns for known websites. It never decrypts anything; it matches the *shape* of the traffic. The actor is either a **[local network observer](/threat-model/actors#actor-L3L)** (the access network or ISP) or an **adversarial gateway**, and the attack is **passive**.
+
+Three factors limit its practical success:
+
+- Research that reports high accuracy uses controlled conditions, which real traffic does not match.
+- It works against a *predefined list* of target pages, not against open browsing.
+- Base rates cap its value. Against a large space of possible destinations, a match is either unlikely or carries little information.
+
+Mixnet mode's traffic reshaping (mixing delay and cover traffic) raises the cost of this attack as a side effect, though it is designed for unlinkability, not as a fingerprinting defence. Outside Nym, a target website can also defend itself by randomising the size and timing of its responses.

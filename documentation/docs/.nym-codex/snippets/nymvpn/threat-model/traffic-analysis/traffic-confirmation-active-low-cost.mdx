@@ -1,0 +1,9 @@
+## Traffic confirmation (active, low-cost) [#traffic-confirmation-active-low-cost]
+
+A both-ends adversary need not wait for a passive match. It can **inject a signature** into the flow and look for the same signature at the other end. It drops, delays, reorders, or resizes packets at the entry, then checks whether the exit sees the matching disturbance. This confirms that the two ends belong to one connection, with near-certainty within seconds.
+
+The attack is cheap and effective, and it has one cost the passive version does not: it is **active**, so it is **detectable**. Sending wrong-sized packets, dropping packets, or deviating from the protocol is observable, in principle, by honest nodes on the route and by network monitoring. Candidate countermeasures are node-side checks (packet size and route validation) and dedicated detection mechanisms.
+
+<Callout type="info">
+Detectability is what separates the two end-to-end attacks. Correlation leaves no trace and cannot be caught. Confirmation is faster to certainty but perturbs the traffic, so it can, in principle, be caught and attributed. An adversary that cannot risk detection is limited to correlation.
+</Callout>

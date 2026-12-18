@@ -1,0 +1,8 @@
+## Quantum adversaries [#quantum-adversaries]
+
+An adversary that records traffic now and gains a quantum computer later ("harvest now, decrypt later") threatens each layer that uses only classical encryption. Two layers are at risk separately:
+
+- **Link level**, the encryption between nodes: breaking it exposes routing metadata to a network observer that kept the ciphertext.
+- **Payload level**, the onion-encrypted [Sphinx](/network/cryptography/sphinx) packet contents: breaking it exposes what the packets carried.
+
+[Post-quantum encryption](/network/cryptography/encryption-standards) at each layer is the countermeasure. In dVPN mode, the WireGuard tunnel adds a post-quantum pre-shared key (see [the open source software](snippet:nym/nymvpn/index/the-open-source-software)). The likelihood and timeline of a quantum adversary are unsettled.

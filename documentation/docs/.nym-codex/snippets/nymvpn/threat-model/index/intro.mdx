@@ -1,0 +1,14 @@
+---
+title: "NymVPN threat analysis"
+---
+
+The NymVPN threat analysis applies the [Nym threat model](/threat-model) to NymVPN. It covers what the Nym network and its observers can learn about a user's traffic.
+
+Nym clients route traffic through independent network intermediaries so that no single party sees both who a user is and what they do. The guarantee holds only while those intermediaries really are independent. The NymVPN threat analysis states when independence holds, who can break it, and the rules that keep it.
+
+The central risk is **shared control**: one entity that runs, or can watch, both ends of a route. Two mechanisms create it.
+
+- **Common operation.** One operator runs several nodes (a *node family*), and two of them are picked for the two ends of a route.
+- **Common infrastructure.** Two nodes sit in the same hosting provider, Autonomous System (ASN), or subnet (*co-location*), so one local network observer can watch both.
+
+Either one lets a single adversary link the two ends of a connection. The defences are routing rules that forbid such pairs. Planned operator identity checks would let clients verify that two operators are independent.

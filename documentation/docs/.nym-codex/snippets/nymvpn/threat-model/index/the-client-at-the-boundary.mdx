@@ -1,0 +1,3 @@
+## The client at the boundary [#the-client-at-the-boundary]
+
+A Nym client on the user's device holds the account credentials, the [zk-nym](/network/cryptography/zk-nym/zk-nym-overview) ticketbooks that pay for access, and, for a dVPN client such as NymVPN, the [WireGuard](/network/dvpn-mode) keys that build the tunnel. It selects gateways and enforces the routing rules that keep them independent. The NymVPN threat model covers everything the client sends out across the Nym network: who can observe or correlate the two ends of a route, and the independence rules that stop them.

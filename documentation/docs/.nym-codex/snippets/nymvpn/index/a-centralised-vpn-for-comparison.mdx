@@ -1,0 +1,20 @@
+## A centralised VPN, for comparison [#a-centralised-vpn-for-comparison]
+
+In a centralised VPN, one company, call it Acme Corp, runs every server. Acme rents the hardware and installs it in data centres. Acme also runs the account system and the software that you install. When you use the service, one company controls the app, the payment record, and the computer that your traffic goes out from, so it can log what you do on the internet, which hosts you connect to, and when.
+
+The sign-up steps show how closely these parts connect:
+
+1. You create an Acme Corp account, choose a plan, and pay.
+2. Acme activates your account when you pay.
+3. The Acme app has a built-in list of Acme's servers. It refreshes the list from Acme's API.
+4. The app makes a WireGuard key pair and sends the public key to Acme's API.
+5. Acme registers your key on its servers, and you connect to any of them.
+
+One key goes to every server:
+
+
+<Snippet id="nym/nymvpn/index/a-centralised-vpn-for-comparison-d1" />
+
+Acme knows the hardware, the location, and the network of each server, because Acme installed them. Acme also has the link between your payment and your use, because one company controls both sides. [Nym vs VPNs](/threat-model/comparisons#nym-vs-vpns) compares the two models against the threat-model actors.
+
+![A centralised VPN. Acme Corp runs the app, the account system, the payment record, and every server, so one company holds the link between your payment and your traffic.](/images/nymvpn/summary-acme-corp.png)

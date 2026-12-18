@@ -1,0 +1,11 @@
+## Who does what [#who-does-what]
+
+Each party in the Nym network runs or makes different parts, and each has limits on what it can do.
+
+| Party | What they run or make | What they cannot do |
+| --- | --- | --- |
+| Nym Technologies SA | The open source apps and network software, network monitoring, the rewarder and the discovery data | Cannot see traffic on nodes that it does not run, and does not control the nodes that independent operators run |
+| Node operators | `nym-node` instances on hardware that they own, across many countries and networks | Cannot link your payment to your use. An operator sees both ends of your route only if it runs, or colludes with, the nodes at both ends. |
+| Nym API signing authorities | Issue zk-nyms by threshold blind signing, and check them when they are spent | Blind signing hides what they sign, so they cannot link a zk-nym to the person who uses it or to when it is used |
+| The Nyx blockchain | The record of operators, bonds, rewards and declared node data | Cannot make an operator run honest hardware. It records claims and measurements, not confirmed facts. |
+| You | A client app such as NymVPN, your keys and, if you choose, your own NYM tokens | Not applicable: you hold the client-side secrets that no other party has |

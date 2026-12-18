@@ -102,11 +102,11 @@ export default function McpPanel() {
         </p>
 
         <p style={introStyle}>
-          <Link href="/use-with-ai/mcp" style={linkStyle} onClick={() => setOpen(false)}>
+          <Link href="/about/use-with-ai/mcp" style={linkStyle} onClick={() => setOpen(false)}>
             Full tool reference
           </Link>
           {' · '}
-          <Link href="/use-with-ai" style={linkStyle} onClick={() => setOpen(false)}>
+          <Link href="/about/use-with-ai" style={linkStyle} onClick={() => setOpen(false)}>
             Other ways to read these docs with AI
           </Link>
         </p>

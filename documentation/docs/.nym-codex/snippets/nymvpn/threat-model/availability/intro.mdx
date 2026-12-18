@@ -1,0 +1,12 @@
+---
+title: "Availability Adversaries"
+---
+
+NymVPN's network adversaries fall into two categories.
+
+- **Privacy adversaries** want to learn who a client is and link its identity to its activity. They run nodes or watch node infrastructure, and the model measures them by unlinkability. The [Adversaries](/nymvpn/threat-analysis/adversaries) page covers them.
+- **Availability adversaries** do not care what a client does. They want to stop or degrade the client's use of the service.
+
+The two categories attack different properties, so they need different defences: see [Unlinkability is not availability](/nymvpn/threat-analysis/limitations#unlinkability-is-not-availability). One organisation can be both, for example a national ISP that logs traffic and also blocks it.
+
+NymVPN has two availability adversaries in scope: a **censor**, which blocks the connection outright, and a **tar pit**, which permits the connection and then throttles it until it is useless.

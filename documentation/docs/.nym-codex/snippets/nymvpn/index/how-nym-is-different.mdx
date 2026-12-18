@@ -1,0 +1,12 @@
+## How NymVPN is different [#how-nym-is-different]
+
+NymVPN divides between several parties the job that a centralised VPN provider does alone. This changes what each party can know:
+
+| Part | Centralised VPN | NymVPN |
+| --- | --- | --- |
+| Servers | The provider installs and runs every server | Independent operators run the nodes on their own hardware. Anyone with NYM tokens can bond a node. |
+| Software | The provider's app | Open source, audited apps that Nym Technologies SA builds and publishes, including in the Apple App Store and Google Play |
+| Access | An account with the provider | zk-nyms that the Nym API signing authorities issue by distributed threshold signature |
+| Key registration | The provider's API copies your key to every server | The app makes a separate WireGuard key pair for each gateway that it uses, and registers it directly with that gateway |
+
+Nym Technologies SA also runs some services that the network depends on, such as network monitoring and the rewarder. The [System Map](/network/infrastructure/system-map) shows who runs each part, and links the work to decentralise these services.

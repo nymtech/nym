@@ -1,0 +1,10 @@
+## dVPN mode: 2-hop WireGuard [#dvpn-mode-2-hop-wireguard]
+
+[dVPN mode](/network/dvpn-mode) is a tunnel-in-tunnel WireGuard connection. Traffic goes from the client to the entry gateway, then to the exit gateway. The exit gateway ends the inner WireGuard tunnel and forwards the IP traffic to the public internet, so the exit acts as the user's proxy. The path is bidirectional: replies return exit to entry to client.
+
+Privacy in dVPN mode holds when:
+
+1. Entry and exit are run by **distinct, independent** entities that do not collude.
+2. Entry and exit are **not co-located**, so they are not exposed to the same local network observer.
+
+If both conditions hold, the entry gateway learns the user's IP but not the destination, and the exit gateway learns the destination but not the user's IP. If either fails, one party can join the two halves.

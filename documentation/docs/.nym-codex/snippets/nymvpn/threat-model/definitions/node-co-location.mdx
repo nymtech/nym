@@ -1,0 +1,11 @@
+## Node co-location [#node-co-location]
+
+Two nodes are **co-located** if they share any of:
+
+- an internet subnet (the client compares the IP prefixes that the nodes' ASNs announce),
+- a hosting provider, or
+- an Autonomous System Number (ASN).
+
+Any one shared attribute is enough to treat the nodes as co-located.
+
+These are heuristics for a **shared surveillance domain**. They do not prove that one observer watches both nodes, but they are observable signals of correlated infrastructure risk. The point of the rule is to avoid putting the two ends of a route inside the same domain, where one [local network adversary](/nymvpn/threat-analysis/adversaries#local-network-adversaries-gateways-only) could watch both.

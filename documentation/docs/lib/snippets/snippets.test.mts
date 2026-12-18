@@ -214,6 +214,20 @@ describe('record builder', () => {
     })).toEqual([]);
   });
 
+  it('counts a snippet that a page component reads as in use, and routes a link to it to that page', () => {
+    const root = repoWith({
+      ...base,
+      'documentation/docs/.nym-codex/manifest.json': JSON.stringify({
+        repo: 'nym', github: 'x',
+        sites: { codex: { pages: 'documentation/docs/.nym-codex/pages', owns: ['area'], reads: { 'area/page.mdx': ['area/page/read'] } } },
+      }),
+      'documentation/docs/.nym-codex/snippets/area/page/read/two.mdx': '---\ntitle: Two\n---\n\nBody of two.\n',
+    });
+    const repo = openRepo(root);
+    expect(buildRecords(repo).errors).toEqual([]);
+    expect(pageLinks(repo, 'codex').get(`${D}/read/two`)).toEqual({ page: 'area/page', anchor: null });
+  });
+
   it('fails on an unknown relation', () => {
     expect(errorsOf({ ...base, 'documentation/docs/.nym-codex/snippets/area/page/one.mdx': `---\nrefs:\n  - { id: ${D}/intro, rel: dependsOn }\n---\n\n## One [#one]\n` }))
       .toContainEqual(expect.stringContaining('relation "dependsOn"'));

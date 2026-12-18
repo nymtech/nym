@@ -1,0 +1,14 @@
+## Node family (operator family) [#node-family-operator-family]
+
+An **operator** is any entity that runs one or more nodes ([mix nodes](/network/infrastructure/nym-nodes#node-modes) or gateways) in the Nym network.
+
+A **node family** is the set of nodes that an operator declares as its own. A family belongs to a Nyx account. The account creates the family and invites nodes, and each node joins only when it accepts the invitation. The node families contract on the Nyx chain records the families and their members. [Node families](/operators/nodes/nym-node/families) gives the steps.
+
+This gives two guarantees:
+
+- **No unwanted members.** A family cannot add a node that did not accept its invitation.
+- **Public membership.** Anyone can read from the chain which nodes are in a family.
+
+<Callout type="info">
+A family is a **declared** relationship, recorded on chain. It does not, on its own, reveal undeclared common ownership. That gap is what the [sock puppet](/nymvpn/threat-analysis/limitations#sock-puppets) limitation covers.
+</Callout>

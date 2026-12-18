@@ -192,7 +192,7 @@ const expected = {
   changelog: "/operators/changelog",
   mixnet: "/network",
   sphinx: "/network",
-  "threat model": "/network/threat-model",
+  "threat model": "/threat-model",
   smolmix: "/developers/smolmix",
   "rust sdk": "/developers/rust",
   "mix-fetch": "/developers/mix-fetch",

@@ -1,0 +1,7 @@
+## Independence on the path [#independence-on-the-path]
+
+Both modes reduce to the same requirement: on the path from client to destination, the parties must be independent. dVPN mode needs two independent gateways. Mixnet mode needs one honest layer, which in turn needs the nodes in that layer to be independent of the other layers.
+
+Independence protects **unlinkability**: it stops any one party from learning who a user is talking to, up to and including a global observer that mixnet mode is built to resist. It does not protect **availability**: see [Unlinkability is not availability](/nymvpn/threat-analysis/limitations#unlinkability-is-not-availability).
+
+The [NymVPN adversaries](/nymvpn/threat-analysis/adversaries) page covers the ways independence can fail, and the rules that protect it.

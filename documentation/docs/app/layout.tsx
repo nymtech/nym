@@ -5,6 +5,7 @@ import { Providers } from "./providers";
 import "nextra-theme-docs/style.css";
 import "./styles.css";
 import "./threat-model-viz.css";
+import "./system-map.css";
 
 // Bare root layout: it owns <html>/<body>, the theme <Head> (accent colour via its `color`
 // prop, Nextra 4's replacement for the old primaryHue/primarySaturation), the global styles,

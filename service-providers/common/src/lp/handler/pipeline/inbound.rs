@@ -60,16 +60,14 @@ impl SpInboundPipeline {
 /// No transport to strip and no frames to reassemble: the gateway handed the packet over a channel.
 impl NoOpWireUnwrapper for SpInboundPipeline {}
 
-impl ClientUnwrappingPipeline<Vec<u8>, ()> for SpInboundPipeline {
-    type Output = LpReceivedMessage;
-
+impl ClientUnwrappingPipeline<Vec<u8>, (), LpReceivedMessage> for SpInboundPipeline {
     /// A completed request with the sender tag it carried, or `None` while one is still missing
     /// fragments or when a batch of reply SURBs was filed.
     ///
     /// What comes out here goes straight to the provider, with none of the
     /// client's delivery machinery in between.
     // TODO : add cover traffic and reliability handling
-    fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<Self::Output> {
+    fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<LpReceivedMessage> {
         forward_frame::recover_forward_frame(&self.encryption_keys, &payload.data)
             .and_then(|frame| {
                 forward_frame::process_forward_frame(

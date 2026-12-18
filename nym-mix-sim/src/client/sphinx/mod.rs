@@ -278,8 +278,6 @@ pub struct SphinxClientUnwrapping {
 impl NoOpWireUnwrapper for SphinxClientUnwrapping {}
 
 impl ClientUnwrappingPipeline<Vec<u8>, ()> for SphinxClientUnwrapping {
-    type Output = Vec<u8>;
-
     fn process_unwrapped(&mut self, timed_plaintext: TimedPayload, _: ()) -> Option<Vec<u8>> {
         let plaintext = timed_plaintext.data;
 

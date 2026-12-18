@@ -219,8 +219,6 @@ impl TransportUnwrap<SimplePacket> for SimpleClientUnwrapping {
 impl WireUnwrappingPipeline<SimplePacket, ()> for SimpleClientUnwrapping {}
 
 impl ClientUnwrappingPipeline<SimplePacket, ()> for SimpleClientUnwrapping {
-    type Output = Vec<u8>;
-
     fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<Vec<u8>> {
         let mut data = payload.data;
         if let Some(pos) = data.iter().rposition(|&b| b == 1) {

@@ -51,7 +51,7 @@
 ## 7. Pipeline traits in `nym-lp-data`
 
 - [x] 7.1 `RoutingSecurity`: the overhead constant becomes a method, `overhead_size`, and `encrypt` takes an optional payload and the tick's timestamp and returns any number of payloads; `ClientWrappingPipeline::chunk_size` becomes a method too, and `process` computes it once it has the message and calls `encrypt` per chunk or once with no input; what the two size methods are asked with is 7.4 (design Decisions 13 and 14)
-- [x] 7.2 `ClientUnwrappingPipeline`: the output becomes an associated type
+- [x] 7.2 `ClientUnwrappingPipeline`: the output becomes a type parameter that defaults to bytes
 - [x] 7.3 Follow through in the composed `Pipeline`, the no-op helper and the two implementors (the client's and the provider's outbound and inbound pipelines), with no change in what they do; the crate's and both pipelines' existing tests pass, the 5.6 and 6.3 tests asking the chunk size of a message to a recipient
 - [x] 7.4 The size methods are asked with what the overhead depends on, not with a message's whole options: `RoutingSecurity` names it as an associated type (`OverheadKind`) and reads it off the options (`overhead_kind`), `overhead_size` and `ClientWrappingPipeline::chunk_size` take it, and `process` maps the message's options; the composed `Pipeline`, the no-op helper and the test mock follow. On LP it is the sphinx packet a chunk becomes (`SphinxPacketKind`, forward or reply), read off the destination and shared by the client's and the provider's pipeline, so a start-up and a test ask the size of a chunk without building a recipient (design Decision 13)
 

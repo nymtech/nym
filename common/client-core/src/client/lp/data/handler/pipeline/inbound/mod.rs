@@ -194,9 +194,9 @@ impl FramingUnwrap<ClientMessage> for LpInboundPipeline {
 
 impl WireUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPipeline {}
 
-impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPipeline {
-    type Output = LpReceivedMessage;
-
+impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage, LpReceivedMessage>
+    for LpInboundPipeline
+{
     /// Hand the frame to whatever handles its kind.
     ///
     /// Every arm reports failure the same way, so a new [`ClientMessage`] variant is a new arm
@@ -205,7 +205,7 @@ impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPip
         &mut self,
         payload: TimedPayload,
         kind: ClientMessage,
-    ) -> Option<Self::Output> {
+    ) -> Option<LpReceivedMessage> {
         let processed = match kind {
             // the metadata only carries key rotation info, which is irrelevant to clients
             ClientMessage::Sphinx(_metadata) => self.process_sphinx(payload),

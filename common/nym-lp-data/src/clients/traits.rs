@@ -287,9 +287,7 @@ where
 /// # Type Parameters
 /// - `Pkt`: Transport packet type consumed as input.
 /// - `Mk`: Message-kind marker returned alongside reassembled payloads.
-///
-/// # Associated Types
-/// - `Output`: What a complete message decodes to.
+/// - `Out`: What a complete message decodes to; bytes unless the pipeline says otherwise.
 ///
 /// # Required Methods
 /// - `process_unwrapped`: Called with the reassembled payload and its message kind
@@ -300,16 +298,12 @@ where
 /// # Provided Methods
 /// - `unwrap`: Strips the wire layers via [`WireUnwrappingPipeline::wire_unwrap`],
 ///   then delegates to `process_unwrapped`.
-pub trait ClientUnwrappingPipeline<Pkt, Mk>: WireUnwrappingPipeline<Pkt, Mk> {
-    type Output;
+pub trait ClientUnwrappingPipeline<Pkt, Mk, Out = Vec<u8>>:
+    WireUnwrappingPipeline<Pkt, Mk>
+{
+    fn process_unwrapped(&mut self, payload: TimedPayload, kind: Mk) -> Option<Out>;
 
-    fn process_unwrapped(&mut self, payload: TimedPayload, kind: Mk) -> Option<Self::Output>;
-
-    fn unwrap(
-        &mut self,
-        input: Pkt,
-        timestamp: Instant,
-    ) -> Result<Option<Self::Output>, Self::Error> {
+    fn unwrap(&mut self, input: Pkt, timestamp: Instant) -> Result<Option<Out>, Self::Error> {
         Ok(self
             .wire_unwrap(input, timestamp)?
             .and_then(|(payload, kind)| self.process_unwrapped(payload, kind)))

@@ -68,6 +68,9 @@ pub enum GatewayError {
     #[error("failed to startup local {typ}")]
     ServiceProviderStartupFailure { typ: &'static str },
 
+    #[error("the LP view of the hosted providers shows no epoch")]
+    NoLpViewEpoch,
+
     #[error("there are no nym API endpoints available")]
     NoNymApisAvailable,
 

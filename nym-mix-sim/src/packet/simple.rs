@@ -227,9 +227,7 @@ impl Transport<SimplePacket> for SimpleWireWrapper {
 }
 
 impl WireWrappingPipeline<SimplePacket, ()> for SimpleWireWrapper {
-    fn packet_size(&self) -> usize {
-        SimplePacket::SIZE
-    }
+    const PACKET_SIZE: usize = SimplePacket::SIZE;
 }
 
 /// Unwrapping building block: `SimplePacket` → payload.

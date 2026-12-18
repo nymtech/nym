@@ -146,14 +146,11 @@ impl IpPacketRouter {
         Ok(start_lp_data_plane(
             lp,
             &self.config.storage_paths.common_paths,
-            self.config.base.debug,
             &self.shutdown,
             "ip packet router",
         )
         .inspect_err(|err| {
-            log::error!(
-                "ip packet router: could not read the keys its LP pipelines peel with: {err}"
-            )
+            log::error!("ip packet router: could not start its LP data plane: {err}")
         })?)
     }
 

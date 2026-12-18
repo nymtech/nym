@@ -10,15 +10,15 @@
 use std::{sync::Arc, time::Instant};
 
 use nym_lp_data::{
-    AddressedTimedData, PipelineInput, PipelinePayload, TimedPayload,
-    clients::traits::{
-        Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline, Obfuscation, Reliability,
-        RoutingSecurity,
+    AddressedTimedData, AddressedTimedPayload, PipelineInput, PipelinePayload, TimedPayload,
+    clients::{
+        helpers::NoOpPayloadFraming,
+        traits::{
+            Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline, Obfuscation, Reliability,
+            RoutingSecurity,
+        },
     },
-    common::{
-        helpers::{NoOpWireUnwrapper, NoOpWireWrapper},
-        traits::{Framing, Transport, WireWrappingPipeline},
-    },
+    common::helpers::{NoOpWireUnwrapper, NoOpWireWrapper},
 };
 use nym_sphinx::{
     Delay, SphinxPacketBuilder,
@@ -201,11 +201,12 @@ impl Obfuscation<SphinxInputOptions> for SphinxClientWrappingPipeline {
     }
 }
 
+impl NoOpPayloadFraming for SphinxClientWrappingPipeline {}
+
 impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
     const OVERHEAD_SIZE: usize = nym_sphinx::HEADER_SIZE + nym_sphinx::PAYLOAD_OVERHEAD_SIZE;
-    fn nb_frames(&self) -> usize {
-        1
-    }
+    const NB_FRAMES: usize = 1;
+
     /// Wrap `input` in a Sphinx onion packet with a 3-hop route.
     ///
     /// The route is built by taking `input_options.next_hop` as the first hop
@@ -216,7 +217,7 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
     fn encrypt(
         &mut self,
         input: PipelinePayload<SphinxInputOptions>,
-    ) -> PipelinePayload<SphinxInputOptions> {
+    ) -> Option<AddressedTimedPayload> {
         let first_hop = input.options.first_hop.as_sphinx_node_socket();
 
         let route = std::iter::once(first_hop)
@@ -238,11 +239,7 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
             .collect::<Vec<_>>();
 
         // Useful payload size is packet size - transport overhead - framing overhead - routing overhead
-        let plaintext_size =
-            <Self as WireWrappingPipeline<SimMixPacket, SphinxInputOptions>>::packet_size(self)
-                - <Self as Framing<SphinxInputOptions>>::OVERHEAD_SIZE
-                - <Self as Transport<SimMixPacket>>::OVERHEAD_SIZE
-                - <Self as RoutingSecurity<_>>::OVERHEAD_SIZE;
+        let plaintext_size = Self::framed_payload_size();
 
         // Packet builder's size includes the payload overhead so we have to add it
         let packet_builder = SphinxPacketBuilder::new()
@@ -255,12 +252,11 @@ impl RoutingSecurity<SphinxInputOptions> for SphinxClientWrappingPipeline {
             .build_packet(input.data.data, &route, &destination, &delays)
             .unwrap();
 
-        PipelinePayload::new(
+        Some(AddressedTimedData::new_addressed(
             input.data.timestamp,
             packet.to_bytes(),
-            input.options,
             input.dst,
-        )
+        ))
     }
 }
 

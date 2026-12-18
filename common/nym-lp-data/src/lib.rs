@@ -9,7 +9,7 @@
 //! | Module | Purpose |
 //! |--------|---------|
 //! | [`common`]        | Framing and transport traits shared by clients and nym-nodes, composed into wire-wrapping and wire-unwrapping supertraits |
-//! | [`clients`]       | Client-side pipeline traits and types: chunking, reliability, obfuscation, routing security, plus a composition struct and a tick-driven driver |
+//! | [`clients`]       | Client-side pipeline traits and types: chunking, reliability, payload framing, obfuscation, routing security, plus a composition struct and a tick-driven driver |
 //! | [`nymnodes`]      | Nym-node pipeline trait: reassemble an inbound frame, mix it, re-frame the results for their next hops |
 //! | [`packet`]        | LP wire types: packets, headers, frames, MTU-derived size budgets and version negotiation |
 //! | [`fragmentation`] | Splitting an [`LpFrame`](packet::LpFrame) into fragments and reassembling them |
@@ -80,8 +80,8 @@ impl<D> TimedData<D> {
 /// A timestamped payload extended with pipeline-stage options and a destination address.
 ///
 /// `PipelineData` is the value flowing between client-side pipeline stages
-/// ([`Chunking`], [`Reliability`], [`Obfuscation`], [`RoutingSecurity`], [`Framing`],
-/// [`Transport`]).  It carries:
+/// ([`Chunking`], [`Reliability`], [`PayloadFraming`], [`Obfuscation`], [`RoutingSecurity`],
+/// [`Framing`], [`Transport`]).  It carries:
 ///
 /// - `data`: a [`TimedData`] pairing the payload with its scheduled timestamp,
 /// - `options`: opaque per-message metadata threaded through the pipeline (`()`
@@ -90,6 +90,7 @@ impl<D> TimedData<D> {
 ///
 /// [`Chunking`]: crate::clients::traits::Chunking
 /// [`Reliability`]: crate::clients::traits::Reliability
+/// [`PayloadFraming`]: crate::clients::traits::PayloadFraming
 /// [`Obfuscation`]: crate::clients::traits::Obfuscation
 /// [`RoutingSecurity`]: crate::clients::traits::RoutingSecurity
 /// [`Framing`]: crate::common::traits::Framing

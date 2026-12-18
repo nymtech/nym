@@ -9,13 +9,14 @@
 
 use crate::client::base_client::BaseClientBuilder;
 use crate::client::base_client::storage::MixnetClientStorage;
-use crate::client::lp::constants::MAX_LP_MESSAGE_SIZE;
+use crate::client::lp::constants::{MAX_LP_MESSAGE_SIZE, MESSAGES_PER_OUTBOUND_TICK};
 use crate::client::lp::control::LpClientControlSetup;
 use crate::client::lp::data::LpDataSetup;
 use crate::client::lp::data::input::{
     LpOutboundMessage, LpOutboundMessageReceiver, LpOutboundMessageSender,
 };
 use crate::client::lp::data::shared::LpGatewaySessions;
+use crate::client::lp::message::LpReceivedMessage;
 use crate::client::topology_control::{
     LpTopologyAccessor, LpTopologyProvider, LpTopologyRefresher, NymApiLpTopologyProvider,
     TopologyRefresherConfig,
@@ -85,7 +86,7 @@ pub struct LpBaseClient {
     ///
     /// Kept private so it lives exactly as long as the client: nothing can drop it while the
     /// client still runs.
-    output_receiver: ReceiverStream<Vec<u8>>,
+    output_receiver: ReceiverStream<LpReceivedMessage>,
 
     /// Nothing on the LP path spends bandwidth yet; this keeps the controller reachable for
     /// whatever will.
@@ -109,11 +110,11 @@ impl LpBaseClient {
     }
 }
 
-/// The messages this client receives, one per item.
+/// The messages this client receives, one per item, each with the sender tag it carried, if any.
 ///
 /// Ends once the client has shut down and everything received before that has been read.
 impl Stream for LpBaseClient {
-    type Item = Vec<u8>;
+    type Item = LpReceivedMessage;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         Pin::new(&mut self.output_receiver).poll_next(cx)
@@ -256,7 +257,7 @@ where
         encryption_keys: Arc<x25519::KeyPair>,
         topology_accessor: LpTopologyAccessor,
         input_receiver: LpOutboundMessageReceiver,
-        received_tx: mpsc::Sender<Vec<u8>>,
+        received_tx: mpsc::Sender<LpReceivedMessage>,
         shutdown_tracker: &ShutdownTracker,
     ) -> Result<(), ClientCoreError> {
         let sessions = LpGatewaySessions::default();
@@ -291,7 +292,7 @@ where
             topology_accessor,
             received_tx,
             input_receiver,
-            gateway,
+            self_address,
             shutdown_tracker.clone(),
         )
         .await?
@@ -356,7 +357,9 @@ where
             gateway,
         );
 
-        let (input_sender, input_receiver) = mpsc::channel(1);
+        // the outbound tick takes at most as many messages as this channel holds, one, so a sender
+        // refilling it waits for the next tick
+        let (input_sender, input_receiver) = mpsc::channel(MESSAGES_PER_OUTBOUND_TICK);
         let (output_sender, output_receiver) = mpsc::channel(10_000);
 
         Self::build_lp_tasks(

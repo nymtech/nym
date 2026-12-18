@@ -4,8 +4,10 @@
 //! Packets off the wire, messages into the client.
 //!
 //! Everything the client's inbound direction owns. Its counterpart is
-//! [`outbound`](super::outbound), and the two share nothing but the tick that drives them -
-//! retiring either is deleting its file and its field.
+//! [`outbound`](super::outbound); the two share the tick that drives them and state behind handles
+//! (the sessions, the reply SURBs held for sender tags, which inbound files and outbound takes, and
+//! the recovery material of the SURBs this client sent, which the batch builder enters and inbound
+//! takes); retiring either is deleting its file and its field.
 
 use std::sync::mpsc;
 use std::time::Instant;
@@ -19,9 +21,10 @@ use tracing::{debug, trace, warn};
 use super::pipeline::LpInboundPipeline;
 use super::worker_pool::{Worker, WorkerPool};
 use crate::client::lp::LpDataHandlerError;
+use crate::client::lp::message::LpReceivedMessage;
 
 /// A message, when the packet completed one.
-type InboundOutput = Result<Option<Vec<u8>>, LpDataHandlerError>;
+type InboundOutput = Result<Option<LpReceivedMessage>, LpDataHandlerError>;
 
 /// Takes arriving packets to finished messages and delivers them.
 pub(crate) struct ClientInbound {
@@ -31,14 +34,15 @@ pub(crate) struct ClientInbound {
     /// Where a packet is decrypted, unframed, unwrapped and reassembled.
     pool: WorkerPool<TimedData<EncryptedLpPacket>, InboundOutput>,
 
-    output_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    /// Where finished messages go to the application, each with the sender tag it carried, if any.
+    output_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
 }
 
 impl ClientInbound {
     pub(crate) fn new(
         pipeline: LpInboundPipeline,
         input_rx: mpsc::Receiver<EncryptedLpPacket>,
-        output_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+        output_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
         worker_count: usize,
         shutdown_tracker: &ShutdownTracker,
     ) -> Self {

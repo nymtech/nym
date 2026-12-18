@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
-use crate::client::lp::constants::PACKET_BUFFER_SIZE;
+use crate::client::lp::constants::{PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP};
 use crate::client::lp::data::handler::LpDataHandler;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
@@ -11,15 +12,21 @@ use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPi
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
+use crate::client::lp::data::surb_batch_builder::SurbBatchBuilder;
+use crate::client::lp::message::LpReceivedMessage;
+use crate::client::lp::reply_surbs::SurbBatch;
+use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
+use crate::client::lp::reply_surbs::controller::ReplySurbController;
 use crate::client::topology_control::LpTopologyAccessor;
 use crate::config::Config;
 use crate::error::ClientCoreError;
 
 use nym_crypto::asymmetric::x25519;
-use nym_crypto::rng::os_rng;
+use nym_crypto::rng::{OsRng, os_rng};
 use nym_lp::transport::LpDatagramChannel;
+use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_gateway_client::LpGatewayDataClient;
-use nym_sphinx::addressing::nodes::NodeIdentity;
+use nym_sphinx::addressing::clients::Recipient;
 use nym_task::ShutdownTracker;
 use tokio::net::UdpSocket;
 use tracing::info;
@@ -28,6 +35,7 @@ pub mod handler;
 pub mod input;
 mod listener;
 pub mod shared;
+pub mod surb_batch_builder;
 
 pub struct LpDataSetup<D = UdpSocket>
 where
@@ -36,6 +44,8 @@ where
     listener: LpDataListener<D>,
 
     handler: LpDataHandler,
+
+    surb_batch_builder: SurbBatchBuilder<OsRng>,
 
     /// Shutdown coordination
     shutdown: ShutdownTracker,
@@ -56,9 +66,9 @@ where
         encryption_keys: Arc<x25519::KeyPair>,
         gateway_sessions: LpGatewaySessions,
         topology_accessor: LpTopologyAccessor,
-        received_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+        received_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
         outbound_input_rx: LpOutboundMessageReceiver,
-        gateway: NodeIdentity,
+        self_address: Recipient,
         shutdown: ShutdownTracker,
     ) -> Result<Self, ClientCoreError> {
         let socket =
@@ -66,15 +76,49 @@ where
 
         info!("LP data socket bound on {}", socket.local_address()?);
 
-        // what both directions need; anything only one of them touches stays with that one
-        let shared_state = SharedLpDataState::new(gateway_sessions);
+        // a batch fills the content of one payload frame, so the reply SURB defaults follow from
+        // the room the outbound pipeline's type reports, before any pipeline is built
+        let reply_surb_configs = ReplySurbConfigs::new(
+            SurbBatch::max_surbs(LpOutboundPipeline::<OsRng>::payload_content_size()),
+            REPLY_SURB_BYTE_CAP,
+        );
 
-        // the workers get one of each of these, cloned from them
+        // starts in the epoch her LP view shows; with none there is nothing to build SURBs
+        // against, so the client does not start. It makes the buffer of ready batches her supply
+        // issues from, and returns the end the builder fills it through
+        let (reply_surb_controller, ready_batch_tx) = ReplySurbController::new(
+            reply_surb_configs.store,
+            reply_surb_configs.supply,
+            topology_accessor.clone(),
+            Instant::now(),
+        )?;
+
+        // what both directions need; anything only one of them touches stays with that one
+        let shared_state =
+            SharedLpDataState::new(gateway_sessions.clone(), reply_surb_controller.clone());
+
+        // the buffer is kept full on a thread of its own. The builder holds the buffer's sending
+        // end and no handle to the controller, so it stops once the controller is gone: with the
+        // handler's task and the inbound workers, on a shutdown or with a runtime dropped without
+        // one
+        let surb_batch_builder = SurbBatchBuilder::new(
+            os_rng(),
+            config.debug,
+            topology_accessor.clone(),
+            gateway_sessions.clone(),
+            self_address,
+            reply_surb_configs.supply.batch_size,
+            ready_batch_tx,
+        );
+
+        // the inbound workers get a clone of theirs each; the outbound tick runs its one itself
         let outbound_pipeline = LpOutboundPipeline::new(
             os_rng(),
             config.debug,
             topology_accessor,
-            shared_state.clone(),
+            gateway_sessions,
+            reply_surb_controller,
+            reply_surb_configs.holding_queue,
         );
         let inbound_pipeline = LpInboundPipeline::new(shared_state.clone(), encryption_keys);
 
@@ -105,9 +149,7 @@ where
             outbound_input_rx,
             outbound_output_tx,
             shared_state,
-            gateway,
-            worker_count,
-            &shutdown,
+            self_address.gateway(),
         );
 
         let handler = LpDataHandler::new(inbound, outbound, &shutdown);
@@ -115,6 +157,7 @@ where
         Ok(LpDataSetup {
             listener,
             handler,
+            surb_batch_builder,
             shutdown,
         })
     }
@@ -125,6 +168,12 @@ where
         let mut listener = self.listener;
         self.shutdown
             .try_spawn_named(async move { listener.run().await }, "LP::LpDataListener");
+
+        // the builder builds, and blocks while its buffer is full, so it holds a blocking thread
+        // rather than a task
+        let surb_batch_builder = self.surb_batch_builder;
+        self.shutdown
+            .spawn_blocking(move || surb_batch_builder.run());
 
         // the handler ticks both directions: inbound decrypts, unwraps and reassembles for the
         // client to read, outbound wraps what the client sends

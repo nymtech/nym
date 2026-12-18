@@ -6,7 +6,7 @@
 
 use crate::nodes::{NODE_IDENTITY_SIZE, NodeIdentity, NymNodeRoutingAddress};
 use nym_crypto::asymmetric::{ed25519, x25519};
-use nym_sphinx_types::Destination;
+use nym_sphinx_types::{Destination, Node};
 use serde::de::{Error as SerdeError, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt::{self, Formatter};
@@ -96,7 +96,7 @@ pub enum RecipientFormattingError {
 pub type RecipientBytes = [u8; Recipient::LEN];
 
 // TODO: this should a different home... somewhere, but where?
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Recipient {
     client_identity: ClientIdentity,
 
@@ -227,8 +227,14 @@ impl Recipient {
         )
     }
 
-    pub fn as_sphinx_hop(&self) -> NymNodeRoutingAddress {
-        NymNodeRoutingAddress::Client(self.client_address)
+    /// This client as the last hop of a route.
+    pub fn as_sphinx_node(&self) -> Node {
+        // SAFETY: a client address fits the sphinx addressing scheme
+        #[expect(clippy::unwrap_used)]
+        let address = NymNodeRoutingAddress::Client(self.client_address)
+            .try_into()
+            .unwrap();
+        Node::new(address, self.client_encryption_key.into())
     }
 
     pub fn identity(&self) -> &ClientIdentity {

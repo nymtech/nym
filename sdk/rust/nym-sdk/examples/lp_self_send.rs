@@ -12,6 +12,9 @@
 //! cargo run --example lp_self_send -- mainnet <gateway-identity>
 //! ```
 //!
+//! A first message can be lost while the LP sessions between the nodes on its route are set up, so
+//! if nothing comes back, try again or try another gateway.
+//!
 
 use futures::StreamExt;
 use nym_sdk::mixnet::{self, IncludedSurbs, MixnetMessageSender};
@@ -44,8 +47,8 @@ async fn main() -> anyhow::Result<()> {
     let our_address = *client.nym_address();
     println!("Connected over LP on {network}, our address is {our_address}");
 
-    // LP carries no reply SURBs yet, so the message goes without any: the recipient (us) gets the
-    // payload and nothing about who sent it.
+    // Sent as plain data, with no sender tag: the recipient (us) gets the payload and nothing
+    // about who sent it.
     client
         .send_message(
             our_address,

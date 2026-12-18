@@ -4,7 +4,8 @@
 //! Sphinx from the node, plaintext to the provider.
 //!
 //! Everything the provider's inbound direction owns. Its counterpart is [`outbound`](super::outbound),
-//! and the two share nothing - retiring either is deleting its file and its field.
+//! and what the two share is the reply SURB controller: this direction files the batches that
+//! arrive, the other takes a SURB for each reply and makes the controller's call per tick.
 //!
 //! Unlike its counterpart there is no tick here, because nothing on the way in is scheduled: a
 //! packet is peeled when it arrives and either completes a message or does not. A tick would be
@@ -13,8 +14,9 @@
 //! There is a pool, though, which the counterpart also has no use for. Peeling is the expensive
 //! half - an x25519 operation and an AEAD open per packet - and packets are independent of one
 //! another, so every worker pulls straight from the node's channel, each holding a clone of the
-//! pipeline. What the clones share is the reassembler, behind its own lock, so whichever worker
-//! happens to receive a message's last fragment is the one that completes it.
+//! pipeline. What the clones share is the reassembler and the reply SURB controller, each locking
+//! what it guards, so whichever worker happens to receive a message's last fragment is the one
+//! that completes it.
 
 use std::time::Instant;
 
@@ -72,7 +74,7 @@ struct SpInboundWorker {
     /// packet goes to whichever is free.
     from_node: ProviderInputReceiver,
 
-    /// Where completed messages go, as plaintext.
+    /// Where completed messages go, as plaintext with the sender tag they carried.
     to_provider: tokio::sync::mpsc::Sender<ReconstructedMessage>,
 }
 
@@ -91,18 +93,13 @@ impl SpInboundWorker {
                 }
             };
 
-            // `None` is ordinary: cover traffic, or a fragment that did not complete its message
-            let Some(plaintext) = unwrapped else {
+            // `None` is ordinary: cover traffic, a fragment that did not complete its message, or a
+            // batch of reply SURBs, which the pipeline filed
+            let Some(received) = unwrapped else {
                 continue;
             };
 
-            let message = ReconstructedMessage {
-                message: plaintext,
-                // TODO: the tag of the sender's reply SURBs, which this pipeline does not keep yet
-                sender_tag: None,
-            };
-
-            if self.to_provider.blocking_send(message).is_err() {
+            if self.to_provider.blocking_send(received.into()).is_err() {
                 debug!("LP provider inbound: the provider stopped listening");
                 return;
             }

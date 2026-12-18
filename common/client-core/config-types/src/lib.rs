@@ -412,6 +412,7 @@ pub struct Traffic {
     pub disable_main_poisson_packet_distribution: bool,
 
     /// Specify whether route selection should be determined by the packet header.
+    /// The classic path's only: the LP path always draws routes pseudorandomly.
     pub deterministic_route_selection: bool,
 
     /// Specify how many times particular packet can be retransmitted
@@ -780,10 +781,9 @@ impl Default for DebugConfig {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LewesProtocol {
-    /// How many blocking threads take packets through the wrapping and unwrapping pipelines.
+    /// How many blocking threads take arriving packets through the unwrapping pipeline.
     ///
-    /// The count applies to each direction, so this many are spawned for inbound and as many again
-    /// for outbound.
+    /// Sizes the inbound pool only: outbound wraps on the handler's tick.
     pub worker_threads: usize,
 
     /// Where the data socket binds. Unspecified with port 0 lets the OS choose both.

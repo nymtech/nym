@@ -3,9 +3,8 @@
 
 //! A pool of blocking workers, all pulling from one shared queue.
 //!
-//! Both directions of the data plane want the same thing: hand a job to whichever of N threads is
-//! free, collect whatever they finish. Only the job and the result differ, so they are the type
-//! parameters.
+//! Hand a job to whichever of N threads is free, collect whatever they finish; the job and the
+//! result are the type parameters. The client's inbound direction runs on one.
 
 use std::sync::mpsc;
 
@@ -22,8 +21,6 @@ use crate::client::lp::constants::{PACKET_BUFFER_SIZE, WORKER_QUEUE_DEPTH};
 ///
 /// [`Clone`] is how the pool populates itself: it is handed one of these and clones it per thread,
 /// so what a clone shares is what the pool shares.
-///
-/// [`LpOutboundPipeline`]: super::pipeline::LpOutboundPipeline
 pub(crate) trait Worker: Clone + Send + 'static {
     /// What the pool dispatches.
     type I: Send + 'static;

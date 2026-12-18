@@ -595,17 +595,22 @@ impl MessageInput {
 
 /// The LP message an [`InputMessage`] stands for, if LP can carry it.
 ///
-/// Lanes, retransmissions and packet types have no meaning on LP and are ignored.
+/// Lanes, retransmissions and packet types have no meaning on LP and are ignored, and so is the
+/// number of reply SURBs an anonymous message asks for: the client supplies a conversation itself.
 fn lp_message(message: InputMessage) -> Result<LpOutboundMessage> {
     match message {
         InputMessage::Regular {
             recipient, data, ..
         } => Ok(LpOutboundMessage::to_recipient(recipient, data)),
         InputMessage::MessageWrapper { message, .. } => lp_message(*message),
-        InputMessage::Anonymous { .. } => {
-            Err(Error::UnsupportedOverLp("a message carrying reply SURBs"))
-        }
-        InputMessage::Reply { .. } => Err(Error::UnsupportedOverLp("a reply over a SURB")),
+        InputMessage::Anonymous {
+            recipient, data, ..
+        } => Ok(LpOutboundMessage::in_conversation_with(recipient, data)),
+        InputMessage::Reply {
+            recipient_tag,
+            data,
+            ..
+        } => Ok(LpOutboundMessage::to_sender_tag(recipient_tag, data)),
         InputMessage::Premade { .. } => {
             Err(Error::UnsupportedOverLp("an already-built sphinx packet"))
         }

@@ -21,6 +21,9 @@ pub enum LpFrameKind {
     FragmentedData = 4,
     SphinxPacket = 5,        // Sphinx Packet to process, delay and forward
     ForwardSphinxPacket = 6, // Sphinx Packet to immediately forward
+    PayloadData = 7,         // In a sphinx payload: a chunk of a message to a recipient
+    PayloadReplyData = 8,    // In a sphinx payload: a chunk of a reply sent on a SURB
+    PayloadSurbBatch = 9,    // In a sphinx payload: a batch of reply SURBs
 
     #[num_enum(catch_all)]
     Unknown(u16),

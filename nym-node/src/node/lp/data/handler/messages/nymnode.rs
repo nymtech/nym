@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use nym_lp_data::packet::frame::{
-    ForwardSphinxFrameAttributes, LpFrameHeader, LpFrameKind, SphinxFrameAttributes,
+    ForwardSphinxFrameAttributes, LpFrameHeader, LpFrameKind, PingFrameAttributes,
+    SphinxFrameAttributes,
 };
 use nym_node_metrics::mixnet::PacketKind;
 use nym_sphinx_forwarding::packet::MixPacketFormattingError;
@@ -14,6 +15,12 @@ use crate::node::lp::data::handler::{error::LpDataHandlerError, messages::MixMes
 pub enum NymNodeMessage {
     Mix(MixMessage),
     ForwardSphinx(ForwardSphinxFrameAttributes),
+
+    /// A registered client asking whether this node still holds its session.
+    Ping(PingFrameAttributes),
+
+    /// The answer, on the way back. Never accepted inbound: a node pings nobody.
+    Pong(PingFrameAttributes),
 }
 
 impl NymNodeMessage {
@@ -33,6 +40,7 @@ impl TryFrom<LpFrameHeader> for NymNodeMessage {
                     .map_err(MixPacketFormattingError::InvalidKeyRotation)?;
                 Ok(NymNodeMessage::ForwardSphinx(attributes))
             }
+            LpFrameKind::Ping => Ok(NymNodeMessage::Ping(value.frame_attributes.into())),
             _ => Err(LpDataHandlerError::UnsupportedLpFrameKind { typ: value.kind }),
         }
     }
@@ -43,6 +51,7 @@ impl From<NymNodeMessage> for PacketKind {
         match value {
             NymNodeMessage::Mix(msg) => msg.into(),
             NymNodeMessage::ForwardSphinx(_) => PacketKind::LpSphinx,
+            NymNodeMessage::Ping(_) | NymNodeMessage::Pong(_) => PacketKind::LpPing,
         }
     }
 }
@@ -60,6 +69,8 @@ impl From<NymNodeMessage> for LpFrameHeader {
             NymNodeMessage::ForwardSphinx(msg) => {
                 LpFrameHeader::new(LpFrameKind::ForwardSphinxPacket, msg)
             }
+            NymNodeMessage::Ping(attributes) => LpFrameHeader::new(LpFrameKind::Ping, attributes),
+            NymNodeMessage::Pong(attributes) => LpFrameHeader::new(LpFrameKind::Pong, attributes),
         }
     }
 }

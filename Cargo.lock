@@ -8193,6 +8193,7 @@ dependencies = [
  "dashmap",
  "num_enum",
  "nym-common",
+ "nym-sphinx-addressing",
  "nym-sphinx-params",
  "rand 0.10.2",
  "semver 1.0.28",
@@ -8247,7 +8248,7 @@ dependencies = [
 
 [[package]]
 name = "nym-mix-sim"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "clap",

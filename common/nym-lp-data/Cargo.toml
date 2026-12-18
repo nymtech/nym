@@ -23,6 +23,7 @@ thiserror.workspace = true
 rand.workspace = true
 
 nym-common.workspace = true
+nym-sphinx-addressing.workspace = true
 nym-sphinx-params.workspace = true
 
 

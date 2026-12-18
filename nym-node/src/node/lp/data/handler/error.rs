@@ -1,13 +1,14 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use nym_lp_data::packet::frame::LpFrameKind;
+use nym_lp_data::packet::frame::{LpFrameKind, PingContentError};
 use nym_sphinx_addressing::clients::ClientAddress;
 use nym_sphinx_addressing::nodes::NymNodeRoutingAddressError;
 use nym_sphinx_forwarding::packet::MixPacketFormattingError;
 use nym_sphinx_framing::processing::PacketProcessingError;
 use nym_sphinx_types::SphinxError;
 use nym_topology::NodeId;
+use std::net::SocketAddr;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -46,6 +47,17 @@ pub enum LpDataHandlerError {
 
     #[error("the outgoing packet channel is closed")]
     OutgoingChannelClosed,
+
+    #[error("received a malformed ping: {0}")]
+    MalformedPing(#[from] PingContentError),
+
+    #[error(
+        "received a ping from {source_address} naming client {claimed}, which is not seen there"
+    )]
+    UnboundPing {
+        claimed: ClientAddress,
+        source_address: SocketAddr,
+    },
 
     #[error("{0}")]
     Internal(String),

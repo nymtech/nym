@@ -616,6 +616,13 @@ impl NymTopology {
         }
     }
 
+    pub fn all_gateways(&self) -> impl Iterator<Item = &RoutingNode> {
+        self.node_details.values().filter(|n| {
+            self.rewarded_set.entry_gateways.contains(&n.node_id)
+                || self.rewarded_set.exit_gateways.contains(&n.node_id)
+        })
+    }
+
     pub fn entry_gateways(&self) -> impl Iterator<Item = &RoutingNode> {
         self.node_details
             .values()

@@ -5,7 +5,7 @@ use crate::config::Config;
 use crate::node::key_rotation::active_keys::ActiveSphinxKeys;
 use crate::node::mixnet::SharedFinalHopData;
 use crate::node::mixnet::handler::ConnectionHandler;
-use crate::node::mixnet::shared::final_hop::FinalHopResult;
+use crate::node::mixnet::shared::final_hop::{FinalHopKind, FinalHopResult};
 use crate::node::replay_protection::bloomfilter::ReplayProtectionBloomfilters;
 use crate::node::routing_filter::network_filter::RoutableNetworkMonitors;
 use nym_mixnet_client::forwarder::{MixForwardingSender, PacketToForward};
@@ -261,10 +261,10 @@ impl SharedData {
         &self,
         client: DestinationAddressBytes,
         message: Vec<u8>,
-        network_monitor_packet: bool,
+        packet_type: FinalHopKind,
     ) -> FinalHopResult {
         self.final_hop
-            .deliver_final_hop(client, message, network_monitor_packet)
+            .deliver_final_hop(client, message, packet_type)
             .await
     }
 }

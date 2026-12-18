@@ -53,6 +53,9 @@ struct ReceivedMessagesBufferInner<R: MessageReceiver> {
 
     stats_tx: ClientStatsSender,
 
+    // Count how many drop cover packets we need to even out the unbalance
+    counter_sender: mpsc::Sender<u8>,
+
     // Periodically check for stale buffers to clean up
     last_stale_check: crate::client::helpers::Instant,
 }
@@ -75,6 +78,10 @@ impl<R: MessageReceiver> ReceivedMessagesBufferInner<R> {
 
         self.stats_tx
             .report(PacketStatisticsEvent::RealPacketReceived(fragment_data_size).into());
+
+        if self.counter_sender.try_send(1).is_err() {
+            debug!("Failed to send counter message");
+        }
 
         let fragment = match self.message_receiver.recover_fragment(fragment_data) {
             Err(err) => {
@@ -189,6 +196,7 @@ impl<R: MessageReceiver> ReceivedMessagesBuffer<R> {
         reply_key_storage: SentReplyKeys,
         reply_controller_sender: ReplyControllerSender,
         stats_tx: ClientStatsSender,
+        counter_sender: mpsc::Sender<u8>,
         shutdown_token: ShutdownToken,
     ) -> Self {
         ReceivedMessagesBuffer {
@@ -199,6 +207,7 @@ impl<R: MessageReceiver> ReceivedMessagesBuffer<R> {
                 message_sender: None,
                 recently_reconstructed: HashSet::new(),
                 stats_tx,
+                counter_sender,
                 last_stale_check: get_time_now(),
             })),
             reply_key_storage,
@@ -553,6 +562,7 @@ pub(crate) struct ReceivedMessagesBufferController<R: MessageReceiver> {
     request_receiver: RequestReceiver<R>,
 }
 
+#[allow(clippy::too_many_arguments)]
 impl<R: MessageReceiver + Clone + Send + 'static> ReceivedMessagesBufferController<R> {
     pub(crate) fn new(
         local_encryption_keypair: Arc<x25519::KeyPair>,
@@ -561,6 +571,7 @@ impl<R: MessageReceiver + Clone + Send + 'static> ReceivedMessagesBufferControll
         reply_key_storage: SentReplyKeys,
         reply_controller_sender: ReplyControllerSender,
         metrics_reporter: ClientStatsSender,
+        counter_sender: mpsc::Sender<u8>,
         shutdown_token: ShutdownToken,
     ) -> Self {
         let received_buffer = ReceivedMessagesBuffer::new(
@@ -568,6 +579,7 @@ impl<R: MessageReceiver + Clone + Send + 'static> ReceivedMessagesBufferControll
             reply_key_storage,
             reply_controller_sender,
             metrics_reporter,
+            counter_sender,
             shutdown_token.clone(),
         );
 

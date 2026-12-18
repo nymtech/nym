@@ -42,6 +42,12 @@ impl GatewayClientConfig {
     }
 
     #[must_use]
+    pub fn with_listener_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connection.listener_connect_timeout = timeout;
+        self
+    }
+
+    #[must_use]
     pub fn with_reconnection_attempts(mut self, reconnection_attempts: usize) -> Self {
         self.connection.reconnection_attempts = reconnection_attempts;
         self
@@ -71,6 +77,10 @@ pub struct Connection {
 
     /// Specifies whether the hostname of the client should be resolved using the hickory DNS resolver.
     pub use_hickory_dns: bool,
+
+    /// Time limit for one gateway listener, from the TCP connect to the end of the WebSocket
+    /// upgrade. After it the client tries the next listener.
+    pub listener_connect_timeout: Duration,
 }
 
 impl Connection {
@@ -80,6 +90,9 @@ impl Connection {
     pub const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
     pub const DEFAULT_RECONNECTION_ATTEMPTS: usize = 10;
     pub const DEFAULT_RECONNECTION_BACKOFF: Duration = Duration::from_secs(5);
+    // only a silent listener uses the whole limit: a refused connection or a rejected
+    // certificate fails at once
+    pub const DEFAULT_LISTENER_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 }
 
 impl Default for Connection {
@@ -90,6 +103,7 @@ impl Default for Connection {
             reconnection_attempts: Self::DEFAULT_RECONNECTION_ATTEMPTS,
             reconnection_backoff: Self::DEFAULT_RECONNECTION_BACKOFF,
             use_hickory_dns: true,
+            listener_connect_timeout: Self::DEFAULT_LISTENER_CONNECT_TIMEOUT,
         }
     }
 }

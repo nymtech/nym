@@ -15,7 +15,8 @@ use crate::init::helpers::{
     choose_gateway_by_latency, get_specified_gateway, uniformly_random_gateway,
 };
 use crate::init::types::{
-    GatewaySelectionSpecification, GatewaySetup, InitialisationResult, SelectedGateway,
+    GatewaySelectionSpecification, GatewaySetup, InitialisationResult, ListenerOptions,
+    SelectedGateway, connect_listeners, gateway_listeners, key_refresh_published_data,
 };
 use nym_client_core_gateways_storage::{GatewayDetails, GatewayRegistration};
 use nym_client_core_gateways_storage::{GatewayPublishedData, GatewaysDetailsStore, GenerationId};
@@ -24,6 +25,7 @@ use nym_gateway_client::client::InitGatewayClient;
 use nym_topology::node::RoutingNode;
 use rand::CryptoRng;
 use serde::Serialize;
+use std::time::Duration;
 #[cfg(unix)]
 use std::{os::fd::RawFd, sync::Arc};
 
@@ -55,6 +57,7 @@ async fn setup_new_gateway<K, D>(
     details_store: &D,
     selection_specification: GatewaySelectionSpecification,
     available_gateways: Vec<RoutingNode>,
+    listener_connect_timeout: Duration,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<InitialisationResult, ClientCoreError>
 where
@@ -71,28 +74,17 @@ where
     let mut rng = os_rng();
 
     let selected_gateway = match selection_specification {
-        GatewaySelectionSpecification::UniformRemote {
-            must_use_tls,
-            no_hostname,
-        } => {
-            let gateway = uniformly_random_gateway(&mut rng, &available_gateways, must_use_tls)?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?
+        GatewaySelectionSpecification::UniformRemote { options } => {
+            let gateway = uniformly_random_gateway(&mut rng, &available_gateways, options)?;
+            SelectedGateway::from_topology_node(gateway, options)?
         }
-        GatewaySelectionSpecification::RemoteByLatency {
-            must_use_tls,
-            no_hostname,
-        } => {
-            let gateway =
-                choose_gateway_by_latency(&mut rng, &available_gateways, must_use_tls).await?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?
+        GatewaySelectionSpecification::RemoteByLatency { options } => {
+            let gateway = choose_gateway_by_latency(&mut rng, &available_gateways, options).await?;
+            SelectedGateway::from_topology_node(gateway, options)?
         }
-        GatewaySelectionSpecification::Specified {
-            must_use_tls,
-            no_hostname,
-            identity,
-        } => {
-            let gateway = get_specified_gateway(&identity, &available_gateways, must_use_tls)?;
-            SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?
+        GatewaySelectionSpecification::Specified { options, identity } => {
+            let gateway = get_specified_gateway(&identity, &available_gateways)?;
+            SelectedGateway::from_topology_node(gateway, options)?
         }
         GatewaySelectionSpecification::Custom {
             gateway_identity,
@@ -125,6 +117,7 @@ where
                 gateway_id,
                 gateway_listeners.clone(),
                 gateway_keys.identity_keypair(),
+                listener_connect_timeout,
                 #[cfg(unix)]
                 connection_fd_callback,
             )
@@ -163,11 +156,16 @@ where
 }
 
 /// Registers again with a gateway that has a stored registration, legacy or derived, under the
-/// keys of a newly drawn generation id, dialling the listeners stored with the registration.
+/// keys of a newly drawn generation id. It dials the gateway's current topology entry under the
+/// current rules, or the stored listeners when the gateway is not in `available_gateways`, and
+/// stores the list it dialled.
 async fn refresh_gateway_keys<K, D>(
     key_store: &K,
     details_store: &D,
     gateway_id: Option<String>,
+    available_gateways: Vec<RoutingNode>,
+    options: ListenerOptions,
+    listener_connect_timeout: Duration,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<InitialisationResult, ClientCoreError>
 where
@@ -184,14 +182,25 @@ where
         });
     };
 
+    let topology_node = available_gateways
+        .iter()
+        .find(|node| node.identity_key == gateway_id);
+    let published_data =
+        key_refresh_published_data(&details.published_data, topology_node, options).ok_or_else(
+            || ClientCoreError::NoUsableListener {
+                gateway_id: gateway_id.to_base58_string(),
+            },
+        )?;
+
     let client_keys = load_client_keys(key_store).await?;
     let generation_id = GenerationId::new_random(&mut os_rng());
     let gateway_keys = client_keys.gateway_keys(gateway_id, Some(generation_id));
 
     let new_registration = helpers::register_with_gateway(
         gateway_id,
-        details.published_data.listeners.clone(),
+        published_data.listeners.clone(),
         gateway_keys.identity_keypair(),
+        listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback,
     )
@@ -206,12 +215,13 @@ where
         new_registration.shared_keys.clone(),
     )
     .await?;
+    update_stored_published_data_gateway(details_store, &gateway_id, &published_data).await?;
 
     let gateway_registration = GatewayRegistration {
         details: GatewayDetails::new_remote(
             gateway_id,
             new_registration.shared_keys,
-            details.published_data,
+            published_data,
             generation_id,
         ),
         registration_timestamp: registration.registration_timestamp,
@@ -224,12 +234,13 @@ where
     })
 }
 
+/// Stores the listeners of the gateway's current topology entry under the current settings. A
+/// stored list without a `ws://` entry keeps TLS required, as at start and at key refresh.
 pub async fn refresh_gateway_published_data<D>(
     details_store: &D,
     registration: GatewayRegistration,
     available_gateways: Vec<RoutingNode>,
-    must_use_tls: bool,
-    no_hostname: bool,
+    options: ListenerOptions,
 ) -> Result<(), ClientCoreError>
 where
     D: GatewaysDetailsStore,
@@ -237,20 +248,18 @@ where
     let gateway_id = registration.gateway_id().to_base58_string();
     tracing::trace!("Updating gateway details : {gateway_id}");
 
-    let gateway = get_specified_gateway(&gateway_id, &available_gateways, must_use_tls)?;
-    let selected_gateway = SelectedGateway::from_topology_node(gateway, must_use_tls, no_hostname)?;
-
-    let new_gateway_listeners = match selected_gateway {
-        SelectedGateway::Remote {
-            gateway_listeners, ..
-        } => gateway_listeners,
-        SelectedGateway::Custom { .. } => {
-            // this should not happen, as `from_topology_node` returns a Remote
-            Err(ClientCoreError::UnexpectedCustomGatewaySelection)?
+    let gateway = get_specified_gateway(&gateway_id, &available_gateways)?;
+    let new_listeners = match &registration.details {
+        GatewayDetails::Remote(details) => {
+            connect_listeners(&details.published_data.listeners, &gateway, options).ok_or_else(
+                || ClientCoreError::NoUsableListener {
+                    gateway_id: gateway_id.clone(),
+                },
+            )?
         }
+        _ => gateway_listeners(&gateway, options)?,
     };
-
-    let new_published_data = GatewayPublishedData::new(new_gateway_listeners);
+    let new_published_data = GatewayPublishedData::new(new_listeners);
 
     // update gateway details
     update_stored_published_data_gateway(
@@ -329,6 +338,9 @@ where
         }
         GatewaySetup::RefreshKeys {
             gateway_id,
+            available_gateways,
+            options,
+            listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback,
         } => {
@@ -337,6 +349,9 @@ where
                 key_store,
                 details_store,
                 gateway_id,
+                available_gateways,
+                options,
+                listener_connect_timeout,
                 #[cfg(unix)]
                 connection_fd_callback,
             )
@@ -345,6 +360,7 @@ where
         GatewaySetup::New {
             specification,
             available_gateways,
+            listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback,
         } => {
@@ -354,6 +370,7 @@ where
                 details_store,
                 specification,
                 available_gateways,
+                listener_connect_timeout,
                 #[cfg(unix)]
                 connection_fd_callback,
             )

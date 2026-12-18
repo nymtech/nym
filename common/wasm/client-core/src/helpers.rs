@@ -11,11 +11,12 @@ use nym_client_core::client::replies::reply_storage::browser_backend;
 use nym_client_core::config;
 use nym_client_core::error::ClientCoreError;
 use nym_client_core::init::helpers::gateways_for_init;
-use nym_client_core::init::types::GatewaySelectionSpecification;
+use nym_client_core::init::types::{GatewaySelectionSpecification, ListenerOptions};
 use nym_client_core::init::{
     self, setup_gateway,
     types::{GatewaySetup, InitialisationResult},
 };
+use nym_gateway_client::client::config::Connection;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_topology::wasm_helpers::WasmFriendlyNymTopology;
@@ -138,12 +139,19 @@ pub async fn setup_gateway_wasm(
     {
         GatewaySetup::MustLoad { gateway_id: None }
     } else {
-        let selection_spec =
-            GatewaySelectionSpecification::new(chosen_gateway.clone(), None, force_tls, false);
+        let selection_spec = GatewaySelectionSpecification::new(
+            chosen_gateway.clone(),
+            None,
+            ListenerOptions {
+                plain_ws: !force_tls,
+                ..ListenerOptions::default()
+            },
+        );
 
         GatewaySetup::New {
             specification: selection_spec,
             available_gateways: gateways,
+            listener_connect_timeout: Connection::DEFAULT_LISTENER_CONNECT_TIMEOUT,
         }
     };
 
@@ -217,8 +225,10 @@ pub async fn add_gateway(
     let selection_spec = GatewaySelectionSpecification::new(
         preferred_gateway.clone(),
         latency_based_selection,
-        force_tls,
-        false,
+        ListenerOptions {
+            plain_ws: !force_tls,
+            ..ListenerOptions::default()
+        },
     );
 
     let preferred_gateway = preferred_gateway
@@ -268,6 +278,7 @@ pub async fn add_gateway(
     let gateway_setup = GatewaySetup::New {
         specification: selection_spec,
         available_gateways,
+        listener_connect_timeout: Connection::DEFAULT_LISTENER_CONNECT_TIMEOUT,
     };
 
     let init_details = setup_gateway(gateway_setup, storage, storage).await?;

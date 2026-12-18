@@ -32,7 +32,6 @@ use time::OffsetDateTime;
 use tracing::instrument;
 use tracing::*;
 use tungstenite::protocol::Message;
-use url::Url;
 
 #[cfg(unix)]
 use std::os::fd::RawFd;
@@ -47,11 +46,13 @@ use std::os::raw::c_int as RawFd;
 use wasmtimer::tokio::sleep;
 
 pub mod config;
+pub mod listeners;
+pub use listeners::GatewayListeners;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod websockets;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::client::websockets::connect_async_with_fallback;
+use crate::client::websockets::connect_to_listeners;
 
 pub struct GatewayConfig {
     pub gateway_identity: ed25519::PublicKey,
@@ -66,12 +67,6 @@ impl GatewayConfig {
             gateway_listeners,
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct GatewayListeners {
-    pub primary: Url,
-    pub fallback: Option<Url>,
 }
 
 #[must_use]
@@ -197,20 +192,16 @@ impl GatewayClient {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn establish_connection(&mut self) -> Result<(), GatewayClientError> {
-        if let Some(fallback_url) = &self.gateway_addresses.fallback {
-            debug!(
-                "Attempting to establish connection to gateway at: {}, with fallback at: {fallback_url}",
-                self.gateway_addresses.primary
-            );
-        } else {
-            debug!(
-                "Attempting to establish connection to gateway at: {}",
-                self.gateway_addresses.primary
-            );
-        }
-        let (ws_stream, _) = connect_async_with_fallback(
+        debug!(
+            "Attempting to establish connection to gateway at: {:?}",
+            self.gateway_addresses
+                .entries()
+                .map(url::Url::as_str)
+                .collect::<Vec<_>>()
+        );
+        let (ws_stream, _) = connect_to_listeners(
             &self.gateway_addresses,
-            self.cfg.connection.use_hickory_dns,
+            &self.cfg.connection,
             #[cfg(unix)]
             self.connection_fd_callback.clone(),
         )
@@ -223,15 +214,29 @@ impl GatewayClient {
 
     #[cfg(target_arch = "wasm32")]
     pub async fn establish_connection(&mut self) -> Result<(), GatewayClientError> {
-        let ws_stream = match JSWebsocket::new(self.gateway_addresses.primary.as_ref()) {
-            Ok(ws_stream) => ws_stream,
-            Err(e) => {
-                return Err(GatewayClientError::NetworkErrorWasm(e));
+        // a browser blocks a plain `ws://` connection from an HTTPS page
+        let https_page = nym_wasm_utils::page_is_https();
+        let mut failures = Vec::new();
+        for listener in self.gateway_addresses.entries() {
+            if https_page && listener.scheme() == "ws" {
+                failures.push(format!("{listener}: plain ws:// from an HTTPS page"));
+                continue;
             }
-        };
-
-        self.connection = SocketState::Available(Box::new(ws_stream));
-        Ok(())
+            let limit = self.cfg.connection.listener_connect_timeout;
+            match JSWebsocket::open_with_timeout(listener.as_str(), limit).await {
+                Ok(ws_stream) => {
+                    self.connection = SocketState::Available(Box::new(ws_stream));
+                    return Ok(());
+                }
+                Err(failure) => {
+                    warn!("could not connect to gateway listener {listener}: {failure}");
+                    failures.push(format!("{listener}: {failure}"));
+                }
+            }
+        }
+        Err(GatewayClientError::NoListenerConnected {
+            failures: failures.join("; "),
+        })
     }
 
     // ignore the current socket state (with which we can't do much anyway)
@@ -616,7 +621,7 @@ impl GatewayClient {
     #[instrument(skip_all,
         fields(
             gateway = %self.gateway_identity,
-            gateway_address = %self.gateway_addresses.primary
+            gateway_address = %self.gateway_addresses.primary()
         )
     )]
     pub async fn perform_initial_authentication(
@@ -1116,6 +1121,7 @@ impl InitGatewayClient {
         gateway_listeners: GatewayListeners,
         gateway_identity: ed25519::PublicKey,
         local_identity: Arc<ed25519::KeyPair>,
+        listener_connect_timeout: std::time::Duration,
         #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
     ) -> Self {
         log::trace!("Initialising gateway client");
@@ -1133,7 +1139,9 @@ impl InitGatewayClient {
         let bandwidth_provider = Box::new(BandwidthControllerRequestSender::new(bc_tx));
 
         Self(GatewayClient {
-            cfg: GatewayClientConfig::default().with_disabled_credentials_mode(true),
+            cfg: GatewayClientConfig::default()
+                .with_disabled_credentials_mode(true)
+                .with_listener_connect_timeout(listener_connect_timeout),
             authenticated: false,
             bandwidth: ClientBandwidth::new_empty(),
             gateway_addresses: gateway_listeners,

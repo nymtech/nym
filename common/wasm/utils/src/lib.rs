@@ -106,6 +106,17 @@ pub fn hex_preview(buf: &[u8], max_bytes: usize) -> String {
     }
 }
 
+/// Whether the page or worker that runs this code was loaded over HTTPS. A browser blocks a plain
+/// `ws://` connection from such a page. Outside a browser (no `location`) this is `false`.
+pub fn page_is_https() -> bool {
+    let global = js_sys::global();
+    js_sys::Reflect::get(&global, &"location".into())
+        .and_then(|location| js_sys::Reflect::get(&location, &"protocol".into()))
+        .ok()
+        .and_then(|protocol| protocol.as_string())
+        .is_some_and(|protocol| protocol == "https:")
+}
+
 #[wasm_bindgen]
 pub fn set_panic_hook() {
     // When the `console_error_panic_hook` feature is enabled, we can call the

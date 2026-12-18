@@ -221,10 +221,7 @@ mod tests {
         gateway_seed: u64,
         generation_id: Option<GenerationId>,
     ) -> GatewayRegistration {
-        let listeners = GatewayListeners {
-            primary: "ws://127.0.0.1:9000".parse().unwrap(),
-            fallback: None,
-        };
+        let listeners = GatewayListeners::single("ws://127.0.0.1:9000".parse().unwrap());
         GatewayDetails::Remote(RemoteGatewayDetails {
             gateway_id: *dummy_ed25519_keypair(gateway_seed).public_key(),
             shared_key: shared_key(1),

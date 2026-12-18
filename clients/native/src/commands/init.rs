@@ -6,7 +6,7 @@ use crate::client::config::{
 };
 use crate::commands::CliNativeClient;
 use crate::{
-    client::config::Config,
+    client::config::{BaseClientConfig, Config},
     commands::{override_config, OverrideConfig},
     error::ClientError,
 };
@@ -40,6 +40,10 @@ impl InitialisableClient for CliNativeClient {
         override_config(
             Config::new(&init_args.common_args.id),
             OverrideConfig::from(init_args.clone()),
+        )
+        .with_base(
+            BaseClientConfig::with_address_family,
+            init_args.common_args.address_family.unwrap_or_default(),
         )
     }
 }

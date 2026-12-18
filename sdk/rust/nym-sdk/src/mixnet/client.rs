@@ -1,7 +1,7 @@
 // Copyright 2022-2023 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{connection_state::BuilderState, Config};
+use super::{connection_state::BuilderState, AddressFamily, Config};
 use crate::mixnet::native_client::{LegacyClient, MixnetClientInner};
 use crate::mixnet::{MixnetClient, Recipient};
 use crate::GatewayTransceiver;
@@ -12,7 +12,7 @@ use nym_client_core::client::base_client::lp_client::LpBaseClientBuilder;
 use nym_client_core::client::base_client::storage::gateways_storage::GatewayRegistration;
 use nym_client_core::client::base_client::storage::helpers::{
     get_active_gateway_identity, get_all_registered_identities, has_gateway_details,
-    load_active_gateway_details, set_active_gateway,
+    set_active_gateway,
 };
 use nym_client_core::client::base_client::storage::{
     Ephemeral, GatewaysDetailsStore, MixnetClientStorage,
@@ -23,7 +23,7 @@ use nym_client_core::client::key_manager::persistence::{KeyStore, KeyStoreError}
 use nym_client_core::config::{DebugConfig, ForgetMe, RememberMe, StatsReporting};
 use nym_client_core::error::ClientCoreError;
 use nym_client_core::init::helpers::gateways_for_init;
-use nym_client_core::init::types::{GatewaySelectionSpecification, GatewaySetup};
+use nym_client_core::init::types::{GatewaySelectionSpecification, GatewaySetup, ListenerOptions};
 use nym_client_core::init::{refresh_gateway_published_data, setup_gateway};
 use nym_sphinx::addressing::nodes::NodeIdentity;
 use nym_task::ShutdownTracker;
@@ -319,10 +319,19 @@ where
         self
     }
 
-    /// Attempt to only choose a gateway with its IP address only, ignored if force_tls is set
+    /// Dial the gateway by its announced IP addresses only, without its hostname listeners.
     #[must_use]
     pub fn no_hostname(mut self, no_hostname: bool) -> Self {
         self.no_hostname = no_hostname;
+        self
+    }
+
+    /// The IP address families the client dials on its gateway. The default is IPv4 only;
+    /// `Ipv4AndIpv6` tries IPv6 first. Set it after [`Self::debug_config`], which replaces the
+    /// whole debug configuration.
+    #[must_use]
+    pub fn address_family(mut self, address_family: AddressFamily) -> Self {
+        self.config.debug_config.gateway_connection.address_family = address_family;
         self
     }
 
@@ -547,7 +556,7 @@ where
     /// Force the client to connect using wss protocol with the gateway.
     force_tls: bool,
 
-    /// Force the client to pick gateway IP and not hostname, ignored if force_tls is set
+    /// Dial the gateway by its announced IP addresses only, without its hostname listeners.
     no_hostname: bool,
 
     /// Allows passing an externally controlled shutdown handle.
@@ -639,6 +648,14 @@ where
             .filter_map(|details| details.api_url.as_ref())
             .filter_map(|s| Url::parse(s).ok())
             .collect()
+    }
+
+    fn listener_options(&self) -> ListenerOptions {
+        ListenerOptions {
+            address_family: self.config.debug_config.gateway_connection.address_family,
+            no_hostname: self.no_hostname,
+            plain_ws: !self.force_tls,
+        }
     }
 
     fn get_nyxd_endpoints(&self) -> Vec<Url> {
@@ -749,8 +766,7 @@ where
         let selection_spec = GatewaySelectionSpecification::new(
             self.config.user_chosen_gateway.clone(),
             None,
-            self.force_tls,
-            self.no_hostname,
+            self.listener_options(),
         );
 
         let available_gateways = self.available_gateways().await?;
@@ -765,6 +781,11 @@ where
         Ok(GatewaySetup::New {
             specification: selection_spec,
             available_gateways,
+            listener_connect_timeout: self
+                .config
+                .debug_config
+                .gateway_connection
+                .listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback: self.connection_fd_callback.clone(),
         })
@@ -776,17 +797,21 @@ where
             return Ok(GatewaySetup::MustLoad { gateway_id: None });
         }
 
-        // a refresh dials the stored listeners, so expired ones are replaced before it, not after
-        let registration = load_active_gateway_details(self.storage.gateway_details_store())
-            .await?
-            .registration
-            .ok_or(ClientCoreError::NoActiveGatewaySet)?;
-        if registration.details.published_data_expired() {
-            self.refresh_gateway_published_data(registration).await?;
-        }
+        // without the gateways the refresh dials the stored listeners
+        let available_gateways = self.available_gateways().await.unwrap_or_else(|err| {
+            warn!("could not get the gateways for the key refresh: {err}");
+            Vec::new()
+        });
 
         Ok(GatewaySetup::RefreshKeys {
             gateway_id: None,
+            available_gateways,
+            options: self.listener_options(),
+            listener_connect_timeout: self
+                .config
+                .debug_config
+                .gateway_connection
+                .listener_connect_timeout,
             #[cfg(unix)]
             connection_fd_callback: self.connection_fd_callback.clone(),
         })
@@ -801,8 +826,7 @@ where
             self.storage.gateway_details_store(),
             gateway_registration,
             available_gateways,
-            self.force_tls,
-            self.no_hostname,
+            self.listener_options(),
         )
         .await
     }
@@ -985,13 +1009,15 @@ where
             self.config.network_details.nym_api_urls().len()
         );
 
+        let listener_options = self.listener_options();
         let mut base_builder: BaseClientBuilder<_, _> =
             BaseClientBuilder::new(base_config, self.storage, self.dkg_query_client)
                 .with_wait_for_gateway(self.wait_for_gateway)
                 .with_wait_for_initial_topology(self.wait_for_initial_topology)
                 .with_forget_me(&self.forget_me)
                 .with_remember_me(&self.remember_me)
-                .with_nym_api_urls(self.config.network_details.nym_api_urls());
+                .with_nym_api_urls(self.config.network_details.nym_api_urls())
+                .with_listener_options(listener_options);
 
         if let Some(user_agent) = self.user_agent {
             base_builder = base_builder.with_user_agent(user_agent);

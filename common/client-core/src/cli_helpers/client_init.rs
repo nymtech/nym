@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::cli_helpers::traits::{CliClient, CliClientConfig};
+use crate::config::AddressFamily;
 use crate::error::ClientCoreError;
 use crate::{
     client::{
@@ -10,7 +11,7 @@ use crate::{
         },
         key_manager::persistence::{OnDiskKeys, Passphrase},
     },
-    init::types::{GatewaySelectionSpecification, GatewaySetup, InitResults},
+    init::types::{GatewaySelectionSpecification, GatewaySetup, InitResults, ListenerOptions},
 };
 use nym_client_core_gateways_storage::GatewayDetails;
 use nym_crypto::asymmetric::ed25519;
@@ -19,6 +20,7 @@ use nym_sphinx::addressing::Recipient;
 use nym_topology::NymTopology;
 use nym_validator_client::UserAgent;
 use std::path::PathBuf;
+use strum::VariantNames;
 use tracing::info;
 
 // we can suppress this warning (as suggested by linter itself) since we're only using it in our own code
@@ -31,6 +33,14 @@ pub trait InitialisableClient: CliClient {
     fn default_config_path(id: &str) -> PathBuf;
 
     fn construct_config(init_args: &Self::InitArgs) -> Self::Config;
+}
+
+/// Parses an address family; the help and the error list the permitted values.
+pub(crate) fn address_family_parser() -> impl clap::builder::TypedValueParser<Value = AddressFamily>
+{
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(AddressFamily::VARIANTS)
+        .try_map(|value| value.parse::<AddressFamily>())
 }
 
 #[derive(clap::Args, Debug, Clone)]
@@ -46,6 +56,11 @@ pub struct CommonClientInitArgs {
     /// Specifies whether the client will attempt to enforce tls connection to the desired gateway.
     #[clap(long)]
     pub force_tls_gateway: bool,
+
+    /// IP address families to dial on the gateway: ipv4-only (the default), ipv4-and-ipv6 (IPv6
+    /// first) or ipv6-only. Saved in the client configuration.
+    #[clap(long, value_parser = address_family_parser())]
+    pub address_family: Option<AddressFamily>,
 
     /// Specifies whether the new gateway should be determined based by latency as opposed to being chosen
     /// uniformly.
@@ -131,20 +146,23 @@ where
     let user_chosen_gateway_id = common_args.gateway;
     tracing::debug!("User chosen gateway id: {user_chosen_gateway_id:?}");
 
-    let selection_spec = GatewaySelectionSpecification::new(
-        user_chosen_gateway_id.map(|id| id.to_base58_string()),
-        Some(common_args.latency_based_selection),
-        common_args.force_tls_gateway,
-        false,
-    );
-    tracing::debug!("Gateway selection specification: {selection_spec:?}");
-
     // Load and potentially override config
     tracing::debug!("Init arguments: {init_args:#?}");
     let config = C::construct_config(&init_args);
     tracing::debug!("Constructed config: {config:#?}");
     let paths = config.common_paths();
     let core = config.core_config();
+
+    let selection_spec = GatewaySelectionSpecification::new(
+        user_chosen_gateway_id.map(|id| id.to_base58_string()),
+        Some(common_args.latency_based_selection),
+        ListenerOptions {
+            address_family: core.debug.gateway_connection.address_family,
+            no_hostname: false,
+            plain_ws: !common_args.force_tls_gateway,
+        },
+    );
+    tracing::debug!("Gateway selection specification: {selection_spec:?}");
 
     tracing::info!(
         "Using nym-api: {}",
@@ -192,6 +210,7 @@ where
     let gateway_setup = GatewaySetup::New {
         specification: selection_spec,
         available_gateways,
+        listener_connect_timeout: core.debug.gateway_connection.listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback: None,
     };
@@ -235,4 +254,28 @@ where
         config,
         init_results,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[clap(long, value_parser = address_family_parser())]
+        address_family: Option<AddressFamily>,
+    }
+
+    #[test]
+    fn the_address_family_argument_lists_the_permitted_values() {
+        let parsed = Cli::try_parse_from(["cli", "--address-family", "ipv4-and-ipv6"]).unwrap();
+        assert_eq!(parsed.address_family, Some(AddressFamily::Ipv4AndIpv6));
+
+        let Err(err) = Cli::try_parse_from(["cli", "--address-family", "ipv6"]) else {
+            panic!("expected an error")
+        };
+        let err = err.to_string();
+        assert!(err.contains("ipv4-only, ipv4-and-ipv6, ipv6-only"), "{err}");
+    }
 }

@@ -205,47 +205,49 @@ impl GatewayPublishedData {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
 pub struct RawGatewayPublishedData {
+    /// The first listener of the list.
     pub gateway_listener: String,
+    /// The other listeners, in order, separated by single spaces. A row from an older client
+    /// holds one listener here, which reads as a list of one.
     pub fallback_listener: Option<String>,
     pub expiration_timestamp: OffsetDateTime,
 }
 
 impl<'a> From<&'a GatewayPublishedData> for RawGatewayPublishedData {
     fn from(value: &'a GatewayPublishedData) -> Self {
+        let others = value.listeners.others();
+        let fallback_listener = (!others.is_empty())
+            .then(|| others.iter().map(Url::as_str).collect::<Vec<_>>().join(" "));
         Self {
-            gateway_listener: value.listeners.primary.to_string(),
-            fallback_listener: value.listeners.fallback.as_ref().map(|uri| uri.to_string()),
+            gateway_listener: value.listeners.primary().to_string(),
+            fallback_listener,
             expiration_timestamp: value.expiration_timestamp,
         }
     }
+}
+
+fn parse_listener(raw_listener: &str) -> Result<Url, BadGateway> {
+    Url::parse(raw_listener).map_err(|source| BadGateway::MalformedListenerNoId {
+        raw_listener: raw_listener.to_owned(),
+        source,
+    })
 }
 
 impl TryFrom<RawGatewayPublishedData> for GatewayPublishedData {
     type Error = BadGateway;
 
     fn try_from(value: RawGatewayPublishedData) -> Result<Self, Self::Error> {
-        let gateway_listener: Url = Url::parse(&value.gateway_listener).map_err(|source| {
-            BadGateway::MalformedListenerNoId {
-                raw_listener: value.gateway_listener.clone(),
-                source,
-            }
-        })?;
-        let fallback_listener = value
+        let primary = parse_listener(&value.gateway_listener)?;
+        let others = value
             .fallback_listener
-            .as_ref()
-            .map(|uri| {
-                Url::parse(uri).map_err(|source| BadGateway::MalformedListenerNoId {
-                    raw_listener: uri.to_owned(),
-                    source,
-                })
-            })
-            .transpose()?;
+            .as_deref()
+            .into_iter()
+            .flat_map(str::split_whitespace)
+            .map(parse_listener)
+            .collect::<Result<Vec<_>, _>>()?;
 
         Ok(GatewayPublishedData {
-            listeners: GatewayListeners {
-                primary: gateway_listener,
-                fallback: fallback_listener,
-            },
+            listeners: GatewayListeners::with_others(primary, others),
             expiration_timestamp: value.expiration_timestamp,
         })
     }
@@ -415,6 +417,73 @@ mod tests {
         assert!(matches!(
             RemoteGatewayDetails::try_from(raw),
             Err(BadGateway::MalformedGenerationId { length, .. }) if length == GENERATION_ID_SIZE - 1
+        ));
+    }
+
+    fn published_data(listeners: &[&str]) -> GatewayPublishedData {
+        GatewayPublishedData::new(
+            GatewayListeners::new(listeners.iter().map(|url| url.parse().unwrap()).collect())
+                .unwrap(),
+        )
+    }
+
+    const SIX_LISTENERS: [&str; 6] = [
+        "wss://[2001:db8::1]:9001/",
+        "wss://1.2.3.4:9001/",
+        "wss://gateway.example:9001/",
+        "ws://[2001:db8::1]:9000/",
+        "ws://1.2.3.4:9000/",
+        "ws://gateway.example:9000/",
+    ];
+
+    #[test]
+    fn six_listeners_round_trip_as_the_first_and_the_others() {
+        let raw = RawGatewayPublishedData::from(&published_data(&SIX_LISTENERS));
+        assert_eq!(raw.gateway_listener, SIX_LISTENERS[0]);
+        assert_eq!(
+            raw.fallback_listener.as_deref(),
+            Some(SIX_LISTENERS[1..].join(" ").as_str())
+        );
+
+        let loaded = GatewayPublishedData::try_from(raw).unwrap();
+        let loaded: Vec<&str> = loaded.listeners.entries().map(Url::as_str).collect();
+        assert_eq!(loaded, SIX_LISTENERS);
+    }
+
+    #[test]
+    fn a_single_listener_leaves_the_fallback_empty() {
+        let raw = RawGatewayPublishedData::from(&published_data(&["wss://1.2.3.4:9001/"]));
+        assert_eq!(raw.fallback_listener, None);
+    }
+
+    #[test]
+    fn a_row_from_an_older_client_reads_as_a_list_of_two() {
+        let raw = RawGatewayPublishedData {
+            gateway_listener: "wss://gateway.example:9001".to_string(),
+            fallback_listener: Some("ws://1.2.3.4:9000".to_string()),
+            expiration_timestamp: OffsetDateTime::now_utc(),
+        };
+        let loaded = GatewayPublishedData::try_from(raw).unwrap();
+        assert_eq!(
+            loaded
+                .listeners
+                .entries()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            ["wss://gateway.example:9001/", "ws://1.2.3.4:9000/"]
+        );
+    }
+
+    #[test]
+    fn a_malformed_fallback_listener_is_rejected() {
+        let raw = RawGatewayPublishedData {
+            gateway_listener: "wss://1.2.3.4:9001".to_string(),
+            fallback_listener: Some("ws://1.2.3.4:9000 not-a-url".to_string()),
+            expiration_timestamp: OffsetDateTime::now_utc(),
+        };
+        assert!(matches!(
+            GatewayPublishedData::try_from(raw),
+            Err(BadGateway::MalformedListenerNoId { .. })
         ));
     }
 }

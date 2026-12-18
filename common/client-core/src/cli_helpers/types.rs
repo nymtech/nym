@@ -16,7 +16,8 @@ pub struct GatewayInfo {
 
     pub typ: String,
     pub endpoint: Option<Url>,
-    pub fallback_endpoint: Option<Url>,
+    /// The other listeners, in the order the client dials them.
+    pub fallback_endpoints: Vec<Url>,
 }
 
 impl Display for GatewayInfo {
@@ -32,7 +33,7 @@ impl Display for GatewayInfo {
         if let Some(endpoint) = &self.endpoint {
             write!(f, " endpoint: {endpoint}")?;
         }
-        if let Some(fallback_endpoint) = &self.fallback_endpoint {
+        for fallback_endpoint in &self.fallback_endpoints {
             write!(f, " fallback: {fallback_endpoint}")?;
         }
         Ok(())

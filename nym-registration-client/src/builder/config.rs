@@ -6,8 +6,8 @@ use nym_registration_common::NymNodeInformation;
 use nym_sdk::{
     DebugConfig, NymNetworkDetails, RememberMe, TopologyProvider, UserAgent,
     mixnet::{
-        KeySecret, MixnetClient, MixnetClientBuilder, MixnetClientStorage, OnDiskPersistent,
-        StoragePaths, x25519,
+        AddressFamily, KeySecret, MixnetClient, MixnetClientBuilder, MixnetClientStorage,
+        OnDiskPersistent, StoragePaths, x25519,
     },
 };
 
@@ -107,6 +107,10 @@ pub struct MixnetClientConfig {
 
     /// Average message sending delay in milliseconds.
     pub message_sending_average_delay: Option<Duration>,
+
+    /// The IP address families the mixnet client dials on the entry gateway. The default is IPv4
+    /// only. Select IPv6 only when the host and the VPN firewall permit it.
+    pub address_family: AddressFamily,
 }
 impl BuilderConfig {
     pub fn mixnet_client_debug_config(&self) -> DebugConfig {
@@ -170,6 +174,7 @@ impl BuilderConfig {
             .refresh_gateway_keys(self.refresh_gateway_keys)
             .network_details(self.network_env)
             .debug_config(debug_config)
+            .address_family(self.mixnet_client_config.address_family)
             .credentials_mode(true)
             .no_hostname(true)
             .with_remember_me(remember_me)

@@ -3,6 +3,7 @@
 
 use crate::error::ClientCoreError;
 use crate::init::types::RegistrationResult;
+use crate::init::types::{ListenerOptions, entry_listeners};
 use futures::{SinkExt, StreamExt};
 use nym_crypto::asymmetric::ed25519;
 use nym_gateway_client::client::{GatewayListeners, InitGatewayClient};
@@ -47,16 +48,15 @@ const CONCURRENT_GATEWAYS_MEASURED: usize = 20;
 const MEASUREMENTS: usize = 3;
 const DEFAULT_NYM_API_RETRIES: usize = 3;
 
-#[cfg(not(target_arch = "wasm32"))]
-const CONN_TIMEOUT: Duration = Duration::from_millis(1500);
+const CONN_TIMEOUT: Duration = Duration::from_secs(2);
 const PING_TIMEOUT: Duration = Duration::from_millis(1000);
 
 // The abstraction that some of these helpers use
 pub trait ConnectableGateway {
     fn node_id(&self) -> NodeId;
     fn identity(&self) -> ed25519::PublicKey;
-    fn clients_address(&self, prefer_ipv6: bool) -> Option<String>;
-    fn is_wss(&self) -> bool;
+    /// The listeners in the order the client dials them.
+    fn clients_addresses(&self, options: ListenerOptions) -> Vec<String>;
 }
 
 impl ConnectableGateway for RoutingNode {
@@ -68,13 +68,8 @@ impl ConnectableGateway for RoutingNode {
         self.identity_key
     }
 
-    fn clients_address(&self, prefer_ipv6: bool) -> Option<String> {
-        self.ws_entry_address(prefer_ipv6)
-    }
-
-    fn is_wss(&self) -> bool {
-        // A WSS port alone is not enough; the TLS address also needs a hostname.
-        self.ws_entry_address_tls().is_some()
+    fn clients_addresses(&self, options: ListenerOptions) -> Vec<String> {
+        entry_listeners(self, options)
     }
 }
 
@@ -199,24 +194,54 @@ async fn connect(endpoint: &str) -> Result<WsConn, ClientCoreError> {
 
 #[cfg(target_arch = "wasm32")]
 async fn connect(endpoint: &str) -> Result<WsConn, ClientCoreError> {
-    JSWebsocket::new(endpoint).map_err(|_| ClientCoreError::GatewayJsConnectionFailure)
+    use nym_wasm_utils::websocket::OpenError;
+
+    JSWebsocket::open_with_timeout(endpoint, CONN_TIMEOUT)
+        .await
+        .map_err(|err| match err {
+            OpenError::TimedOut(_) => ClientCoreError::GatewayConnectionTimeout,
+            OpenError::Create(_) | OpenError::Failed(_) => {
+                ClientCoreError::GatewayJsConnectionFailure
+            }
+        })
 }
 
-async fn measure_latency<G>(gateway: &G) -> Result<GatewayWithLatency<'_, G>, ClientCoreError>
+/// Connects to the first listener of the list that answers.
+async fn connect_to_first_listener<G>(
+    gateway: &G,
+    options: ListenerOptions,
+) -> Result<WsConn, ClientCoreError>
 where
     G: ConnectableGateway,
 {
-    let Some(addr) = gateway.clients_address(false) else {
-        return Err(ClientCoreError::UnsupportedEntry {
-            id: gateway.node_id(),
-            identity: gateway.identity().to_string(),
-        });
+    let mut last_error = ClientCoreError::UnsupportedEntry {
+        id: gateway.node_id(),
+        identity: gateway.identity().to_string(),
     };
-    trace!(
-        "establishing connection to {} ({addr})...",
-        gateway.identity(),
-    );
-    let mut stream = connect(&addr).await?;
+    for addr in gateway.clients_addresses(options) {
+        trace!(
+            "establishing connection to {} ({addr})...",
+            gateway.identity(),
+        );
+        match connect(&addr).await {
+            Ok(stream) => return Ok(stream),
+            Err(err) => {
+                debug!("could not connect to {addr}: {err}");
+                last_error = err;
+            }
+        }
+    }
+    Err(last_error)
+}
+
+async fn measure_latency<G>(
+    gateway: &G,
+    options: ListenerOptions,
+) -> Result<GatewayWithLatency<'_, G>, ClientCoreError>
+where
+    G: ConnectableGateway,
+{
+    let mut stream = connect_to_first_listener(gateway, options).await?;
 
     let mut results = Vec::new();
     for _ in 0..MEASUREMENTS {
@@ -272,9 +297,9 @@ where
 pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
     rng: &mut R,
     gateways: &[G],
-    must_use_tls: bool,
+    options: ListenerOptions,
 ) -> Result<G, ClientCoreError> {
-    let gateways = filter_by_tls(gateways, must_use_tls)?;
+    let gateways = filter_by_listeners(gateways, options)?;
 
     info!(
         "choosing gateway by latency, pinging {} gateways ...",
@@ -286,7 +311,7 @@ pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
         .for_each_concurrent(CONCURRENT_GATEWAYS_MEASURED, |gateway| async {
             let id = gateway.identity();
             trace!("measuring latency to {id}...");
-            match measure_latency(gateway).await {
+            match measure_latency(gateway, options).await {
                 Ok(with_latency) => {
                     debug!("{id}: {:?}", with_latency.latency);
                     gateways_with_latency.lock().await.push(with_latency);
@@ -312,29 +337,29 @@ pub async fn choose_gateway_by_latency<R: Rng, G: ConnectableGateway + Clone>(
     Ok(chosen.gateway.clone())
 }
 
-fn filter_by_tls<G: ConnectableGateway>(
+/// The gateways for which the listener rules leave at least one listener. Without `plain_ws` the
+/// rules leave out `ws://`, so a gateway without a WSS port has none.
+fn filter_by_listeners<G: ConnectableGateway>(
     gateways: &[G],
-    must_use_tls: bool,
+    options: ListenerOptions,
 ) -> Result<Vec<&G>, ClientCoreError> {
-    if must_use_tls {
-        let filtered = gateways.iter().filter(|g| g.is_wss()).collect::<Vec<_>>();
+    let filtered = gateways
+        .iter()
+        .filter(|gateway| !gateway.clients_addresses(options).is_empty())
+        .collect::<Vec<_>>();
 
-        if filtered.is_empty() {
-            return Err(ClientCoreError::NoWssGateways);
-        }
-
-        Ok(filtered)
-    } else {
-        Ok(gateways.iter().collect())
+    if filtered.is_empty() && !options.plain_ws {
+        return Err(ClientCoreError::NoWssGateways);
     }
+    Ok(filtered)
 }
 
 pub(super) fn uniformly_random_gateway<R: Rng>(
     rng: &mut R,
     gateways: &[RoutingNode],
-    must_use_tls: bool,
+    options: ListenerOptions,
 ) -> Result<RoutingNode, ClientCoreError> {
-    filter_by_tls(gateways, must_use_tls)?
+    filter_by_listeners(gateways, options)?
         .choose(rng)
         .ok_or(ClientCoreError::NoGatewaysOnNetwork)
         .map(|&r| r.clone())
@@ -343,7 +368,6 @@ pub(super) fn uniformly_random_gateway<R: Rng>(
 pub(super) fn get_specified_gateway(
     gateway_identity: IdentityKeyRef,
     gateways: &[RoutingNode],
-    must_use_tls: bool,
 ) -> Result<RoutingNode, ClientCoreError> {
     tracing::debug!("Requesting specified gateway: {gateway_identity}");
 
@@ -361,16 +385,10 @@ pub(super) fn get_specified_gateway(
             ClientCoreError::NoGatewayWithId(gateway_identity.to_string())
         })?;
 
-    let Some(entry_details) = gateway.entry.as_ref() else {
+    if gateway.entry.is_none() {
         return Err(ClientCoreError::UnsupportedEntry {
             id: gateway.node_id,
             identity: gateway.identity().to_string(),
-        });
-    };
-
-    if must_use_tls && entry_details.clients_wss_port.is_none() {
-        return Err(ClientCoreError::UnsupportedWssProtocol {
-            gateway: gateway_identity.to_string(),
         });
     }
 
@@ -381,12 +399,14 @@ pub(super) async fn register_with_gateway(
     gateway_id: ed25519::PublicKey,
     gateway_listeners: GatewayListeners,
     our_identity: Arc<ed25519::KeyPair>,
+    listener_connect_timeout: Duration,
     #[cfg(unix)] connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 ) -> Result<RegistrationResult, ClientCoreError> {
     let mut init_gateway_client = InitGatewayClient::new(
         gateway_listeners,
         gateway_id,
         our_identity.clone(),
+        listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback,
     );
@@ -422,54 +442,7 @@ pub(super) async fn register_with_gateway(
 
 #[cfg(test)]
 mod tests {
-    use super::{ConnectableGateway, filter_by_tls};
-    use nym_topology::node::{EntryDetails, RoutingNode, SupportedRoles};
     use url::Url;
-
-    fn gateway(hostname: Option<&str>, clients_wss_port: Option<u16>) -> RoutingNode {
-        RoutingNode {
-            node_id: 1,
-            mix_host: "1.2.3.4:1789".parse().unwrap(),
-            entry: Some(EntryDetails {
-                ip_addresses: vec!["1.2.3.4".parse().unwrap()],
-                clients_ws_port: 9000,
-                hostname: hostname.map(str::to_string),
-                clients_wss_port,
-            }),
-            identity_key: "GLdR2NRVZBiCoCbv4fNqt9wUJZAnNjGXHkx3TjVAUzrK"
-                .parse()
-                .unwrap(),
-            sphinx_key: "CBmYewWf43iarBq349KhbfYMc9ys2ebXWd4Vp4CLQ5Rq"
-                .parse()
-                .unwrap(),
-            supported_roles: SupportedRoles {
-                mixnode: false,
-                mixnet_entry: true,
-                mixnet_exit: false,
-            },
-        }
-    }
-
-    #[test]
-    fn is_wss_needs_a_port_and_a_hostname() {
-        assert!(gateway(Some("gw.example.com"), Some(9001)).is_wss());
-        assert!(!gateway(None, Some(9001)).is_wss());
-        assert!(!gateway(Some("gw.example.com"), None).is_wss());
-    }
-
-    #[test]
-    fn tls_filter_drops_a_gateway_without_a_hostname() {
-        let gateways = [
-            gateway(None, Some(9001)),
-            gateway(Some("gw.example.com"), Some(9001)),
-        ];
-        let filtered = filter_by_tls(&gateways, true).unwrap();
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(
-            filtered[0].entry.as_ref().unwrap().hostname.as_deref(),
-            Some("gw.example.com")
-        );
-    }
 
     #[test]
     fn test_single_url_builds_without_retries() {

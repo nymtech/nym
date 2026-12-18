@@ -83,10 +83,11 @@ pub struct WasmRawGatewayPublishedData {
 
 impl<'a> From<&'a GatewayPublishedData> for WasmRawGatewayPublishedData {
     fn from(value: &'a GatewayPublishedData) -> Self {
+        let raw = RawGatewayPublishedData::from(value);
         WasmRawGatewayPublishedData {
-            gateway_listener: value.listeners.primary.to_string(),
-            fallback_listener: value.listeners.fallback.as_ref().map(|uri| uri.to_string()),
-            expiration_timestamp: value.expiration_timestamp,
+            gateway_listener: raw.gateway_listener,
+            fallback_listener: raw.fallback_listener,
+            expiration_timestamp: raw.expiration_timestamp,
         }
     }
 }

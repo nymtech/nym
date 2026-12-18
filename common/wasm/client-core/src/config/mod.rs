@@ -318,6 +318,8 @@ impl From<GatewayConnectionWasm> for ConfigGatewayConnection {
             gateway_response_timeout: Duration::from_millis(
                 gateway_connection.gateway_response_timeout_ms as u64,
             ),
+            // the wasm configuration exposes neither the address family nor the listener limit
+            ..Default::default()
         }
     }
 }

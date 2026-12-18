@@ -1,16 +1,18 @@
 // Copyright 2024 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::cli_helpers::client_init::address_family_parser;
 use crate::cli_helpers::types::GatewayInfo;
 use crate::cli_helpers::{CliClient, CliClientConfig};
 use crate::client::base_client::non_wasm_helpers::setup_fs_gateways_storage;
+use crate::config::AddressFamily;
 use crate::{
     client::{
         base_client::storage::helpers::{get_all_registered_identities, set_active_gateway},
         key_manager::persistence::{OnDiskKeys, Passphrase},
     },
     error::ClientCoreError,
-    init::types::{GatewaySelectionSpecification, GatewaySetup},
+    init::types::{GatewaySelectionSpecification, GatewaySetup, ListenerOptions},
 };
 use nym_client_core_gateways_storage::GatewayDetails;
 use nym_crypto::asymmetric::ed25519;
@@ -33,6 +35,11 @@ pub struct CommonClientAddGatewayArgs {
     /// Specifies whether the client will attempt to enforce tls connection to the desired gateway.
     #[clap(long)]
     pub force_tls_gateway: bool,
+
+    /// IP address families to dial on the gateway: ipv4-only, ipv4-and-ipv6 (IPv6 first) or
+    /// ipv6-only. Defaults to the value in the client configuration.
+    #[clap(long, value_parser = address_family_parser())]
+    pub address_family: Option<AddressFamily>,
 
     /// Specifies whether the new gateway should be determined based by latency as opposed to being chosen
     /// uniformly.
@@ -85,8 +92,13 @@ where
     let selection_spec = GatewaySelectionSpecification::new(
         user_chosen_gateway_id.map(|id| id.to_base58_string()),
         Some(common_args.latency_based_selection),
-        common_args.force_tls_gateway,
-        false,
+        ListenerOptions {
+            address_family: common_args
+                .address_family
+                .unwrap_or(core.debug.gateway_connection.address_family),
+            no_hostname: false,
+            plain_ws: !common_args.force_tls_gateway,
+        },
     );
     tracing::debug!("Gateway selection specification: {selection_spec:?}");
 
@@ -138,6 +150,7 @@ where
     let gateway_setup = GatewaySetup::New {
         specification: selection_spec,
         available_gateways,
+        listener_connect_timeout: core.debug.gateway_connection.listener_connect_timeout,
         #[cfg(unix)]
         connection_fd_callback: None,
     };
@@ -165,12 +178,13 @@ where
         );
     }
 
+    let listeners = &gateway_details.published_data.listeners;
     Ok(GatewayInfo {
         registration: gateway_registration.registration_timestamp,
         identity: gateway_details.gateway_id,
         active: common_args.set_active,
         typ: gateway_registration.details.typ().to_string(),
-        endpoint: Some(gateway_details.published_data.listeners.primary.clone()),
-        fallback_endpoint: gateway_details.published_data.listeners.fallback.clone(),
+        endpoint: Some(listeners.primary().clone()),
+        fallback_endpoints: listeners.others().to_vec(),
     })
 }

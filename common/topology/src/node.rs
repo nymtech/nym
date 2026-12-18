@@ -109,55 +109,6 @@ impl RoutingNode {
         self.ws_entry_address_no_tls(prefer_ipv6)
     }
 
-    pub fn ws_entry_address_with_fallback(
-        &self,
-        prefer_ipv6: bool,
-        no_hostname: bool,
-    ) -> (Option<String>, Option<String>) {
-        let Some(entry) = &self.entry else {
-            return (None, None);
-        };
-
-        // Put ipv6 first or keep them as is
-        let ips: Vec<&IpAddr> = if prefer_ipv6 {
-            entry
-                .ip_addresses
-                .iter()
-                .filter(|ip| ip.is_ipv6())
-                .chain(entry.ip_addresses.iter().filter(|ip| ip.is_ipv4()))
-                .collect()
-        } else {
-            entry.ip_addresses.iter().collect()
-        };
-        let mut ip_ws_addresses = ips
-            .into_iter()
-            .map(|ip| format!("ws://{}", SocketAddr::new(*ip, entry.clients_ws_port)));
-
-        // wss requires the hostname, so prefer it whenever we're allowed to use one
-        if !no_hostname && let Some(wss_address) = self.ws_entry_address_tls() {
-            return (Some(wss_address), ip_ws_addresses.next());
-        }
-
-        // Put hostname first if we want it
-        let maybe_hostname_ws_address = if !no_hostname {
-            entry
-                .hostname
-                .as_ref()
-                .map(|hostname| format!("ws://{hostname}:{}", entry.clients_ws_port))
-        } else {
-            None
-        };
-
-        // chain everything and keep the top two as ws addresses
-        let ws_addresses: Vec<_> = maybe_hostname_ws_address
-            .into_iter()
-            .chain(ip_ws_addresses)
-            .take(2)
-            .collect();
-
-        (ws_addresses.first().cloned(), ws_addresses.get(1).cloned())
-    }
-
     pub fn identity(&self) -> ed25519::PublicKey {
         self.identity_key
     }
@@ -235,61 +186,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ws_entry_address_with_fallback_prefers_wss_with_ip_fallback() {
-        let node = gateway(Some("gateway.example"), Some(9001));
-        assert_eq!(
-            node.ws_entry_address_with_fallback(false, false),
-            (
-                Some("wss://gateway.example:9001".to_string()),
-                Some("ws://1.2.3.4:9000".to_string())
-            )
-        );
-    }
+    const IPV6: &str = "2001:db8::1";
 
     #[test]
-    fn ws_entry_address_with_fallback_without_wss_port_uses_ws_hostname() {
-        let node = gateway(Some("gateway.example"), None);
-        assert_eq!(
-            node.ws_entry_address_with_fallback(false, false),
-            (
-                Some("ws://gateway.example:9000".to_string()),
-                Some("ws://1.2.3.4:9000".to_string())
-            )
-        );
-    }
-
-    #[test]
-    fn ws_entry_address_with_fallback_without_hostname_uses_ws_ip() {
-        let node = gateway(None, Some(9001));
-        assert_eq!(
-            node.ws_entry_address_with_fallback(false, false),
-            (Some("ws://1.2.3.4:9000".to_string()), None)
-        );
-    }
-
-    #[test]
-    fn ws_entry_addresses_bracket_ipv6() {
+    fn ws_entry_address_no_tls_brackets_ipv6() {
         let mut node = gateway(None, None);
         if let Some(entry) = node.entry.as_mut() {
-            entry.ip_addresses = vec!["2001:db8::1".parse().unwrap()];
+            entry.ip_addresses = vec![IPV6.parse().unwrap()];
         }
-        assert_eq!(
-            node.ws_entry_address_with_fallback(true, false),
-            (Some("ws://[2001:db8::1]:9000".to_string()), None)
-        );
         assert_eq!(
             node.ws_entry_address_no_tls(true),
             Some("ws://[2001:db8::1]:9000".to_string())
-        );
-    }
-
-    #[test]
-    fn ws_entry_address_with_fallback_no_hostname_skips_wss() {
-        let node = gateway(Some("gateway.example"), Some(9001));
-        assert_eq!(
-            node.ws_entry_address_with_fallback(false, true),
-            (Some("ws://1.2.3.4:9000".to_string()), None)
         );
     }
 }

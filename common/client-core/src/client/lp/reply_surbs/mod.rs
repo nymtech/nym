@@ -9,8 +9,10 @@
 use crate::client::lp::LpDataHandlerError;
 use nym_lp_data::packet::frame::LpFrameAttributes;
 use nym_mixnet_contract_common::{EpochId, KeyRotationId};
+use nym_sphinx::SurbReplyRecovery;
 use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::{AnonymousSenderTag, SENDER_TAG_SIZE};
+use std::net::SocketAddr;
 
 pub mod byte_size;
 pub mod configs;
@@ -101,6 +103,25 @@ impl SurbBatch {
         };
         Ok((AnonymousSenderTag::from_bytes(*sender_tag), batch))
     }
+}
+
+/// SURBs built ahead of need from one topology snapshot, for no conversation yet. The buffer the
+/// supply issues from is a bounded channel of these.
+pub struct ReadyBatch {
+    pub surbs: Vec<LpReplySurb>,
+
+    /// The recovery material of `surbs`.
+    pub recoveries: Vec<SurbReplyRecovery>,
+
+    /// The epoch of the topology snapshot the SURBs were built from.
+    pub epoch_id: EpochId,
+
+    /// The key rotation of that snapshot.
+    pub key_rotation_id: KeyRotationId,
+
+    /// The data address of the main gateway, which every batch leaves through, as it was when
+    /// the SURBs were built.
+    pub gateway_address: SocketAddr,
 }
 
 /// Parsed form of the 14-byte frame attributes of a

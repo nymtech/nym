@@ -47,11 +47,10 @@ use crate::client::lp::data::shared::{LpGatewaySession, LpGatewaySessions, Share
 use crate::client::lp::data::surb_batch_builder::SurbBatchBuilder;
 use crate::client::lp::message::{LpMessage, LpReceivedMessage};
 use crate::client::lp::payload_frame::PayloadFrame;
-use crate::client::lp::reply_surbs::supply::BatchOrder;
 use crate::client::lp::reply_surbs::test_helpers::{
-    BATCH_SIZE, KNOWN_EPOCH, controller, holding_queue_config,
+    BATCH_SIZE, KNOWN_EPOCH, OPENER, controller, holding_queue_config,
 };
-use crate::client::lp::reply_surbs::{ReplySurbStatus, SurbBatch};
+use crate::client::lp::reply_surbs::{ReadyBatch, ReplySurbStatus, SurbBatch};
 use crate::client::lp::stages::payload_framing::{LpDestination, LpOutboundOptions};
 use crate::client::topology_control::LpTopologyAccessor;
 
@@ -138,6 +137,10 @@ pub(super) struct TestNetwork {
 
     pub(super) topology_accessor: LpTopologyAccessor,
     pub(super) shared_state: SharedLpDataState,
+
+    /// The sending end of the controller's buffer of ready batches, which a builder stepped by
+    /// the test fills.
+    ready_batch_tx: tokio::sync::mpsc::Sender<ReadyBatch>,
 }
 
 impl TestNetwork {
@@ -194,6 +197,9 @@ impl TestNetwork {
             data_address: gateway_address,
         });
 
+        let (reply_surb_controller, ready_batch_tx) =
+            controller(topology_accessor.clone(), Instant::now());
+
         TestNetwork {
             mix_addresses: mixes
                 .iter()
@@ -211,11 +217,9 @@ impl TestNetwork {
             gateway_session: sessions.responder,
             recipient,
             recipient_keys,
-            shared_state: SharedLpDataState::new(
-                gateway_sessions,
-                controller(topology_accessor.clone(), Instant::now()),
-            ),
+            shared_state: SharedLpDataState::new(gateway_sessions, reply_surb_controller),
             topology_accessor,
+            ready_batch_tx,
         }
     }
 
@@ -271,25 +275,38 @@ impl TestNetwork {
         LpInboundPipeline::new(self.shared_state.clone(), self.recipient_keys.clone())
     }
 
-    /// The client's batch builder: it builds its SURBs for itself, the recipient. The tests step it
-    /// order by order, so nothing arrives on its queue.
-    pub(super) fn builder(&self) -> SurbBatchBuilder<OsRng> {
+    /// A batch builder as the client builds one, filling `ready_batches`: it builds its SURBs for
+    /// itself, the recipient, with `sessions` to look its main gateway up in.
+    pub(super) fn builder(
+        &self,
+        sessions: LpGatewaySessions,
+        ready_batches: tokio::sync::mpsc::Sender<ReadyBatch>,
+    ) -> SurbBatchBuilder<OsRng> {
         SurbBatchBuilder::new(
             os_rng(),
             DebugConfig::default(),
             self.topology_accessor.clone(),
-            self.shared_state.sessions().clone(),
+            sessions,
             self.recipient,
-            self.shared_state.reply_surb_controller().clone(),
-            crossbeam_channel::never(),
+            BATCH_SIZE,
+            ready_batches,
         )
     }
 
-    /// `orders` built as the builder's thread builds them.
-    pub(super) fn build_orders(&self, orders: Vec<BatchOrder>) {
-        let mut builder = self.builder();
-        for order in orders {
-            builder.build(order);
+    /// `batches` more ready batches in the controller's buffer, built as the builder's thread
+    /// builds them, against the topology as it stands.
+    pub(super) fn build_ready_batches(&self, batches: usize) {
+        let mut builder = self.builder(
+            self.shared_state.sessions().clone(),
+            self.ready_batch_tx.clone(),
+        );
+        for _ in 0..batches {
+            let batch = builder
+                .build_batch()
+                .expect("the builder could not build a batch");
+            self.ready_batch_tx
+                .try_send(batch)
+                .expect("the buffer of ready batches has no room");
         }
     }
 
@@ -337,17 +354,22 @@ impl TestNetwork {
         }
     }
 
-    /// The batches `orders` asks for, the whole way: built by the builder, which enters their
-    /// recovery material, let into the pipeline by its next run, and filed into Bob's store by the
-    /// client's inbound.
-    pub(super) fn send_batches(&mut self, orders: Vec<BatchOrder>, now: Instant) {
-        self.build_orders(orders);
+    /// Alice's conversation with this network's client started and its opener sent the whole way:
+    /// issued from ready batches by a run of her pipeline, which enters their recovery material,
+    /// and filed into Bob's store by the client's inbound. Her sender tag in it.
+    pub(super) fn send_opener(&mut self, now: Instant) -> AnonymousSenderTag {
+        self.build_ready_batches(OPENER / BATCH_SIZE);
+        let sender_tag = self
+            .shared_state
+            .reply_surb_controller()
+            .record_data_sent(self.recipient, now);
 
         let packets = self.outbound().process(None, now).unwrap();
         assert!(
             self.receive_packets(packets, now).is_empty(),
             "a batch was handed on"
         );
+        sender_tag
     }
 
     /// A forward packet to this network's client carrying `plaintext` as its payload, as the

@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::known_epoch::KnownEpoch;
+use super::{ReadyBatch, SurbBatch};
 use nym_mixnet_contract_common::EpochId;
+use nym_sphinx::SurbReplyRecovery;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use rand::Rng;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 
 pub use conversation::SharedConversation;
 
@@ -65,18 +69,25 @@ impl ReplySurbSupplyConfig {
 
     /// One epoch.
     pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+    /// The batches one epoch top-up takes.
+    pub fn top_up_batches(&self) -> usize {
+        self.top_up_size.div_ceil(self.batch_size)
+    }
 }
 
-/// A batch the tick has ordered, with what the builder needs to build it and send it.
-pub struct BatchOrder {
-    /// The conversation the batch is for, which names its recipient and the sender tag the batch
-    /// travels with.
+/// A batch the supply has issued, numbered and counted, with the conversation it is for, which
+/// names its recipient and the sender tag the batch travels with.
+pub struct IssuedBatch {
     pub conversation: SharedConversation,
 
-    pub batch_number: u32,
+    pub batch: SurbBatch,
 
-    /// SURBs to build.
-    pub size: usize,
+    /// The recovery material of the batch's SURBs.
+    pub recoveries: Vec<SurbReplyRecovery>,
+
+    /// The gateway address its ready batch named.
+    pub gateway_address: SocketAddr,
 }
 
 /// The SURBs Alice supplies to the recipients she writes to, one conversation per recipient.
@@ -145,11 +156,16 @@ impl ReplySurbSupply {
         }
     }
 
-    /// Orders the batches every conversation is due on this tick.
-    pub fn issue_batches(&self, now: Instant) -> Vec<BatchOrder> {
+    /// Issues the batches every conversation is due now, each from one taken out of
+    /// `ready_batches`; a batch that finds none ready is due again on the next call.
+    pub fn issue_batches(
+        &self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+        now: Instant,
+    ) -> Vec<IssuedBatch> {
         self.conversations
             .values()
-            .flat_map(|conversation| conversation.issue_batches(now))
+            .flat_map(|conversation| conversation.issue_batches(ready_batches, now))
             .collect()
     }
 
@@ -185,16 +201,20 @@ mod tests {
     use crate::client::lp::constants::REPLY_SURB_EPOCH_OVERLAP;
     use crate::client::lp::reply_surbs::test_helpers::{
         BATCH_SIZE, CEILING, KNOWN_EPOCH, OPENER, SILENCE_PUSH_FIRST_WAIT, TOP_UP_MAX_DELAY,
-        TOP_UP_SIZE, recipient, status, supply, supply_without_pushes,
+        TOP_UP_SIZE, ready_batch, ready_batches, recipient, status, supply, supply_without_pushes,
     };
     use nym_test_utils::helpers::deterministic_rng;
+
+    /// More ready batches than any of these tests issues in one epoch.
+    const PLENTY: usize = 3 * CEILING / BATCH_SIZE;
 
     #[test]
     fn a_bob_claiming_an_empty_stock_gets_one_ceiling_a_window_and_the_rest_later() {
         let start = Instant::now();
         let mut supply = supply(start);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
         supply.record_data_sent(recipient(1), start);
-        let opener = supply.issue_batches(start);
+        let opener = supply.issue_batches(&mut ready, start);
         let conversation = opener[0].conversation.clone();
 
         // every reply claims nothing held, more than the ceiling wanted, and the latest batch
@@ -202,7 +222,7 @@ mod tests {
         for _ in 0..10 {
             let latest = issued as u32 - 1;
             conversation.record_reply(status(0, 300, latest), KNOWN_EPOCH, start);
-            issued += supply.issue_batches(start).len();
+            issued += supply.issue_batches(&mut ready, start).len();
         }
         assert_eq!(CEILING / BATCH_SIZE, issued);
 
@@ -210,11 +230,11 @@ mod tests {
         let next_window = start + Duration::from_secs(1);
         assert_eq!(
             CEILING / BATCH_SIZE,
-            supply.issue_batches(next_window).len()
+            supply.issue_batches(&mut ready, next_window).len()
         );
         assert!(
             supply
-                .issue_batches(next_window + Duration::from_secs(1))
+                .issue_batches(&mut ready, next_window + Duration::from_secs(1))
                 .is_empty()
         );
     }
@@ -223,29 +243,31 @@ mod tests {
     fn the_count_is_capped_at_the_new_epochs_unredeemed_surbs_once_the_overlap_ends() {
         let start = Instant::now();
         let mut supply = supply_without_pushes(start);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
         supply.record_data_sent(recipient(1), start);
-        let opener = supply.issue_batches(start);
+        let opener = supply.issue_batches(&mut ready, start);
         let conversation = opener[0].conversation.clone();
         // ramp to the ceiling, all in the old epoch
-        let latest = opener.last().unwrap().batch_number;
+        let latest = opener.last().unwrap().batch.batch_number;
         let wanted = (CEILING - OPENER) as u16;
         conversation.record_reply(status(OPENER as u16, wanted, latest), KNOWN_EPOCH, start);
-        supply.issue_batches(start);
+        supply.issue_batches(&mut ready, start);
 
         let epoch_change = start + Duration::from_secs(60);
         supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
-        let top_up = supply.issue_batches(epoch_change + TOP_UP_MAX_DELAY);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH + 1);
+        let top_up = supply.issue_batches(&mut ready, epoch_change + TOP_UP_MAX_DELAY);
 
         // a batch's worth of replies on SURBs of each epoch: Bob holds 200 over both piles and asks
         // for more
         let reply = epoch_change + Duration::from_secs(6 * 60);
-        let latest = top_up.last().unwrap().batch_number;
+        let latest = top_up.last().unwrap().batch.batch_number;
         for surb_epoch in [KNOWN_EPOCH, KNOWN_EPOCH + 1] {
             for _ in 0..BATCH_SIZE {
                 conversation.record_reply(status(200, 100, latest), surb_epoch, reply);
             }
         }
-        let refill = supply.issue_batches(reply).len();
+        let refill = supply.issue_batches(&mut ready, reply).len();
         // only the replies on new-epoch SURBs redeemed any of the new epoch's
         let new_epoch_unredeemed = TOP_UP_SIZE + refill * BATCH_SIZE - BATCH_SIZE;
 
@@ -253,13 +275,13 @@ mod tests {
         let overlap_end = epoch_change + REPLY_SURB_EPOCH_OVERLAP + Duration::from_secs(60);
         let just_before = overlap_end - Duration::from_secs(1);
         supply.update_known_epoch(KNOWN_EPOCH + 1, just_before, &mut deterministic_rng());
-        assert!(supply.issue_batches(just_before).is_empty());
+        assert!(supply.issue_batches(&mut ready, just_before).is_empty());
 
         // after it the count is what the new epoch backs, and the level rule refills the rest
         supply.update_known_epoch(KNOWN_EPOCH + 1, overlap_end, &mut deterministic_rng());
         assert_eq!(
             (CEILING - new_epoch_unredeemed) / BATCH_SIZE,
-            supply.issue_batches(overlap_end).len()
+            supply.issue_batches(&mut ready, overlap_end).len()
         );
     }
 
@@ -267,68 +289,219 @@ mod tests {
     fn an_epoch_change_tops_up_an_active_conversation_at_a_full_count_but_not_an_idle_one() {
         let start = Instant::now();
         let mut supply = supply_without_pushes(start);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
         // used once, then idle past the timeout
         supply.record_data_sent(recipient(2), start);
-        supply.issue_batches(start);
+        supply.issue_batches(&mut ready, start);
 
         let later = start + Duration::from_secs(2 * 60 * 60);
         let active_tag = supply.record_data_sent(recipient(1), later);
-        let opener = supply.issue_batches(later);
+        let opener = supply.issue_batches(&mut ready, later);
         let conversation = opener[0].conversation.clone();
-        let latest = opener.last().unwrap().batch_number;
+        let latest = opener.last().unwrap().batch.batch_number;
         let wanted = (CEILING - OPENER) as u16;
         conversation.record_reply(status(OPENER as u16, wanted, latest), KNOWN_EPOCH, later);
-        supply.issue_batches(later);
+        supply.issue_batches(&mut ready, later);
 
         let epoch_change = later + Duration::from_secs(60);
         supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
-        let top_up = supply.issue_batches(epoch_change + TOP_UP_MAX_DELAY);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH + 1);
+        let top_up = supply.issue_batches(&mut ready, epoch_change + TOP_UP_MAX_DELAY);
         assert_eq!(TOP_UP_SIZE / BATCH_SIZE, top_up.len());
         assert!(
             top_up
                 .iter()
-                .all(|order| order.conversation.sender_tag() == active_tag)
+                .all(|issued| issued.conversation.sender_tag() == active_tag)
         );
 
         // the level restarted at the top-up size: a status reporting nothing held refills only that
         // far
         let reply = epoch_change + Duration::from_secs(6 * 60);
-        let latest = top_up.last().unwrap().batch_number;
+        let latest = top_up.last().unwrap().batch.batch_number;
         conversation.record_reply(status(0, 0, latest), KNOWN_EPOCH + 1, reply);
-        assert_eq!(TOP_UP_SIZE / BATCH_SIZE, supply.issue_batches(reply).len());
+        assert_eq!(
+            TOP_UP_SIZE / BATCH_SIZE,
+            supply.issue_batches(&mut ready, reply).len()
+        );
     }
 
     #[test]
     fn a_close_drops_what_is_pending_and_reopening_supplies_only_what_the_count_lacks() {
         let start = Instant::now();
         let mut supply = supply(start);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
         let bob = recipient(1);
         supply.record_data_sent(bob, start);
-        assert_eq!(OPENER / BATCH_SIZE, supply.issue_batches(start).len());
+        assert_eq!(
+            OPENER / BATCH_SIZE,
+            supply.issue_batches(&mut ready, start).len()
+        );
 
         // reopening while the count still covers the opener issues nothing
         supply.close_conversation(bob);
         let reopened = start + Duration::from_secs(2);
         supply.record_data_sent(bob, reopened);
-        assert!(supply.issue_batches(reopened).is_empty());
+        assert!(supply.issue_batches(&mut ready, reopened).is_empty());
 
         // an epoch top-up and a silence push pending at a close are never sent
         let epoch_change = reopened + Duration::from_secs(1);
         supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH + 1);
         supply.close_conversation(bob);
         let past_both = epoch_change + TOP_UP_MAX_DELAY + Duration::from_secs(60);
-        assert!(supply.issue_batches(past_both).is_empty());
+        assert!(supply.issue_batches(&mut ready, past_both).is_empty());
 
         // writing again refills only up to the level the epoch change restarted
         supply.record_data_sent(bob, past_both);
         assert_eq!(
             (TOP_UP_SIZE - OPENER) / BATCH_SIZE,
-            supply.issue_batches(past_both).len()
+            supply.issue_batches(&mut ready, past_both).len()
         );
 
         // and the silence pushes count from that message: one batch after the first wait, though
         // the count is at the level
         let first_push = past_both + SILENCE_PUSH_FIRST_WAIT;
-        assert_eq!(1, supply.issue_batches(first_push).len());
+        assert_eq!(1, supply.issue_batches(&mut ready, first_push).len());
+    }
+
+    #[test]
+    fn a_batch_with_none_ready_is_not_numbered_and_is_issued_once_one_is() {
+        let start = Instant::now();
+        let mut supply = supply_without_pushes(start);
+        supply.record_data_sent(recipient(1), start);
+
+        // the opener is due and nothing is ready
+        let mut none_ready = ready_batches(0, KNOWN_EPOCH);
+        assert!(supply.issue_batches(&mut none_ready, start).is_empty());
+
+        // two become ready: they take the first two numbers, so none was given out meanwhile
+        let later = start + Duration::from_millis(1);
+        let numbers = |issued: Vec<IssuedBatch>| -> Vec<u32> {
+            issued
+                .into_iter()
+                .map(|issued| issued.batch.batch_number)
+                .collect()
+        };
+        let mut two_ready = ready_batches(2, KNOWN_EPOCH);
+        assert_eq!(
+            vec![0, 1],
+            numbers(supply.issue_batches(&mut two_ready, later))
+        );
+
+        // and the rest of the opener follows once it is ready, with no new status
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
+        assert_eq!(vec![2], numbers(supply.issue_batches(&mut ready, later)));
+    }
+
+    #[test]
+    fn a_silence_push_with_none_ready_goes_out_once_one_is_and_counts_its_wait_from_then() {
+        let start = Instant::now();
+        let mut supply = supply(start);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
+        supply.record_data_sent(recipient(1), start);
+        supply.issue_batches(&mut ready, start);
+
+        // the push is due and nothing is ready, then and a second later
+        let due = start + SILENCE_PUSH_FIRST_WAIT;
+        let mut none_ready = ready_batches(0, KNOWN_EPOCH);
+        assert!(supply.issue_batches(&mut none_ready, due).is_empty());
+        let still_due = due + Duration::from_secs(1);
+        assert!(supply.issue_batches(&mut none_ready, still_due).is_empty());
+
+        // it goes out as soon as one is ready
+        let sent = due + Duration::from_secs(2);
+        assert_eq!(1, supply.issue_batches(&mut ready, sent).len());
+
+        // and the doubled wait runs from when it went out, not from when it fell due
+        let next = sent + 2 * SILENCE_PUSH_FIRST_WAIT;
+        let just_before = next - Duration::from_secs(1);
+        assert!(supply.issue_batches(&mut ready, just_before).is_empty());
+        assert_eq!(1, supply.issue_batches(&mut ready, next).len());
+    }
+
+    #[test]
+    fn a_top_up_that_finds_too_few_ready_is_finished_over_later_calls() {
+        let start = Instant::now();
+        let mut supply = supply_without_pushes(start);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
+        supply.record_data_sent(recipient(1), start);
+        let opener = supply.issue_batches(&mut ready, start);
+        let conversation = opener[0].conversation.clone();
+        // ramp to the ceiling, so that after the epoch change only the top-up is due
+        let latest = opener.last().unwrap().batch.batch_number;
+        let wanted = (CEILING - OPENER) as u16;
+        conversation.record_reply(status(OPENER as u16, wanted, latest), KNOWN_EPOCH, start);
+        supply.issue_batches(&mut ready, start);
+
+        let epoch_change = start + Duration::from_secs(60);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
+        let top_up_due = epoch_change + TOP_UP_MAX_DELAY;
+
+        // four are ready when it falls due, then none, then plenty
+        let mut four_ready = ready_batches(4, KNOWN_EPOCH + 1);
+        assert_eq!(4, supply.issue_batches(&mut four_ready, top_up_due).len());
+        let later = top_up_due + Duration::from_millis(1);
+        assert!(supply.issue_batches(&mut four_ready, later).is_empty());
+
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH + 1);
+        let rest = TOP_UP_SIZE / BATCH_SIZE - 4;
+        assert_eq!(rest, supply.issue_batches(&mut ready, later).len());
+
+        // the whole top-up went out, once
+        let after = later + Duration::from_millis(1);
+        assert!(supply.issue_batches(&mut ready, after).is_empty());
+    }
+
+    #[test]
+    fn what_a_top_up_still_owes_is_dropped_when_the_next_epoch_starts() {
+        let start = Instant::now();
+        let mut supply = supply_without_pushes(start);
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH);
+        supply.record_data_sent(recipient(1), start);
+        let opener = supply.issue_batches(&mut ready, start);
+        let conversation = opener[0].conversation.clone();
+        // ramp to the ceiling, so that after the epoch change only the top-up is due
+        let latest = opener.last().unwrap().batch.batch_number;
+        let wanted = (CEILING - OPENER) as u16;
+        conversation.record_reply(status(OPENER as u16, wanted, latest), KNOWN_EPOCH, start);
+        supply.issue_batches(&mut ready, start);
+
+        let epoch_change = start + Duration::from_secs(60);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, epoch_change, &mut deterministic_rng());
+        let top_up_due = epoch_change + TOP_UP_MAX_DELAY;
+
+        // four are ready when it falls due
+        let mut four_ready = ready_batches(4, KNOWN_EPOCH + 1);
+        assert_eq!(4, supply.issue_batches(&mut four_ready, top_up_due).len());
+
+        // the next epoch starts with seven still owed: they are dropped, and that epoch's own
+        // top-up waits for its delay
+        supply.update_known_epoch(KNOWN_EPOCH + 2, top_up_due, &mut deterministic_rng());
+        let mut ready = ready_batches(PLENTY, KNOWN_EPOCH + 2);
+        assert!(supply.issue_batches(&mut ready, top_up_due).is_empty());
+    }
+
+    #[test]
+    fn a_ready_batch_of_an_older_epoch_is_discarded_and_not_issued() {
+        let start = Instant::now();
+        let mut supply = supply_without_pushes(start);
+        supply.record_data_sent(recipient(1), start);
+        supply.update_known_epoch(KNOWN_EPOCH + 1, start, &mut deterministic_rng());
+
+        // two built before the change are ready ahead of one built after it
+        let (ready_batch_tx, mut ready) = mpsc::channel(3);
+        for epoch_id in [KNOWN_EPOCH, KNOWN_EPOCH, KNOWN_EPOCH + 1] {
+            ready_batch_tx
+                .try_send(ready_batch(epoch_id, vec![[0; 16]; BATCH_SIZE]))
+                .unwrap();
+        }
+
+        let issued = supply.issue_batches(&mut ready, start);
+        assert_eq!(1, issued.len());
+        assert_eq!(KNOWN_EPOCH + 1, issued[0].batch.epoch_id);
+        assert_eq!(0, issued[0].batch.batch_number);
+
+        // the older two are gone from the buffer, not left for a later call
+        assert!(ready.try_recv().is_err());
     }
 }

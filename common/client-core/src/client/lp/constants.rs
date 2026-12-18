@@ -19,10 +19,6 @@ pub const MAX_LP_MESSAGE_SIZE: usize = 64 * 1024;
 /// the most bytes of replies waiting for them.
 pub const REPLY_SURB_BYTE_CAP: usize = 64 * 1024 * 1024;
 
-/// Reply SURB batch orders waiting for the builder: a ramp from the opener (41) or a lying Bob's
-/// window (44) fits.
-pub(crate) const REPLY_SURB_ORDER_QUEUE_BOUND: usize = 64;
-
 /// How long an epoch's reply SURBs stay usable once the newer epoch is first seen: the client's
 /// topology refresh plus nym-api's lag. Both ends of a conversation must use the same value.
 pub(crate) const REPLY_SURB_EPOCH_OVERLAP: Duration = Duration::from_secs(10 * 60);

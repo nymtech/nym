@@ -15,9 +15,9 @@
 //! The provider's pipelines are built by its own start-up's function. Its outbound one is driven
 //! through the handler's tick, since a reply held for a SURB leaves on a later one.
 //!
-//! Alice runs as a client does where replies are concerned: her tick's call to her controller
-//! orders her batches, her builder builds them, her outbound pipeline lets them in, and her inbound
-//! reads the replies and applies their statuses, all over that one controller.
+//! Alice runs as a client does where replies are concerned: her builder keeps ready batches in her
+//! controller's buffer, her outbound pipeline issues the ones that are due, and her inbound reads
+//! the replies and applies their statuses, all over that one controller.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -32,6 +32,7 @@ use nym_client_core::client::lp::data::surb_batch_builder::SurbBatchBuilder;
 use nym_client_core::client::lp::message::{LpMessage, LpReceivedMessage};
 use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
 use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
+use nym_client_core::client::lp::reply_surbs::ReadyBatch;
 use nym_client_core::client::lp::stages::payload_framing::{
     LpDestination, LpFramedOptions, LpOutboundOptions,
 };
@@ -174,15 +175,15 @@ impl TestNetwork {
         }
     }
 
-    /// Alice as a client starts: one controller, from the defaults at her batch size, and her
-    /// builder and pipelines over it.
+    /// Alice as a client starts: one controller, from the defaults at her batch size, her builder
+    /// and pipelines over it, and her buffer of ready batches full.
     fn alice(&self, now: Instant) -> TestAlice {
         let mut debug_config = DebugConfig::default();
         // one gateway is a whole route, which is all this test needs to reach a final hop
         debug_config.traffic.disable_mix_hops = true;
 
         let reply_surb_configs = ReplySurbConfigs::new(BATCH_SIZE, REPLY_SURB_BYTE_CAP);
-        let controller = ReplySurbController::new(
+        let (controller, ready_batch_tx) = ReplySurbController::new(
             reply_surb_configs.store,
             reply_surb_configs.supply,
             self.topology_accessor.clone(),
@@ -199,17 +200,18 @@ impl TestNetwork {
             data_address: "127.0.0.1:0".parse().unwrap(),
         });
 
-        TestAlice {
-            // stepped order by order by her `send_batches`, so nothing arrives on its queue
+        let mut alice = TestAlice {
+            // stepped batch by batch by her `fill_ready_batches`, not run on its thread
             builder: SurbBatchBuilder::new(
                 os_rng(),
                 debug_config,
                 self.topology_accessor.clone(),
                 sessions.clone(),
                 self.alice_address,
-                controller.clone(),
-                crossbeam_channel::never(),
+                BATCH_SIZE,
+                ready_batch_tx.clone(),
             ),
+            ready_batch_tx,
             outbound: LpOutboundPipeline::new(
                 os_rng(),
                 debug_config,
@@ -223,7 +225,9 @@ impl TestNetwork {
                 self.alice_keys.clone(),
             ),
             controller,
-        }
+        };
+        alice.fill_ready_batches();
+        alice
     }
 
     /// Frames Alice's gateway is handed, the whole way to the provider: what its inbound hands on.
@@ -322,16 +326,33 @@ impl TestProvider {
     }
 }
 
-/// Alice as a client runs: her one reply SURB controller, the builder its orders go to, and her
-/// two pipelines over it.
+/// Alice as a client runs: her one reply SURB controller, the builder that fills its buffer of
+/// ready batches, and her two pipelines over it.
 struct TestAlice {
     controller: ReplySurbController,
     builder: SurbBatchBuilder<OsRng>,
+
+    /// The sending end of her controller's buffer, which her builder's batches go into.
+    ready_batch_tx: tokio::sync::mpsc::Sender<ReadyBatch>,
+
     outbound: LpOutboundPipeline<OsRng>,
     inbound: LpInboundPipeline,
 }
 
 impl TestAlice {
+    /// Her builder building until the buffer is full, as its thread does.
+    fn fill_ready_batches(&mut self) {
+        while self.ready_batch_tx.capacity() > 0 {
+            let batch = self
+                .builder
+                .build_batch()
+                .expect("her builder could not build a batch");
+            self.ready_batch_tx
+                .try_send(batch)
+                .expect("the buffer of ready batches has no room");
+        }
+    }
+
     /// Her message as her pipeline wraps it for the provider, short of the two wire stages that
     /// encrypt for her gateway and split for the MTU: one frame per sphinx packet, as her gateway
     /// reads it.
@@ -390,22 +411,20 @@ impl TestAlice {
         network.deliver(provider, frames, now)
     }
 
-    /// The batches her tick at `now` orders, built by her builder, let in by her pipeline's next
-    /// run and sent the whole way to the provider, which files them and hands nothing on; how many
-    /// there were.
+    /// The batches due at `now`, on a tick of hers with nothing of her own to send: issued from the
+    /// ready ones her builder keeps and sent the whole way to the provider, which files them and
+    /// hands nothing on; how many there were.
     fn send_batches(
         &mut self,
         network: &TestNetwork,
         provider: &mut TestProvider,
         now: Instant,
     ) -> usize {
-        // 1. her tick's call to her controller, which orders what her supply issues, each order
-        // built as her builder's thread builds them
-        for order in self.controller.tick(now) {
-            self.builder.build(order);
-        }
+        // 1. her tick's call to her controller, with her builder having refilled its buffer
+        self.controller.tick(now);
+        self.fill_ready_batches();
 
-        // 2. the finished batches, let in by a run with nothing of her own to send
+        // 2. the batches due, issued by her payload framing stage's first call of the tick
         let framed = self.outbound.frame_payload(None, now);
         let frames = self.encrypt(framed);
         let sent = frames.len();
@@ -505,8 +524,8 @@ fn a_reply_to_a_request_leaves_through_a_surb_held_for_its_tag() {
         received.sender_tag,
         "the request reached the provider without its sender tag"
     );
-    alice.send_batches(&network, &mut provider, now);
 
+    // her opener left ahead of her request, on the same tick, so the provider already holds SURBs
     provider.reply(sender_tag, b"a reply");
     let frames = provider.tick(now);
     assert_eq!(
@@ -564,7 +583,7 @@ fn a_reply_longer_than_the_opener_reaches_alice_through_the_replacements_her_sta
     let mut now = Instant::now();
     let mut alice = network.alice(now);
 
-    // Alice opens the conversation: her request with her tag, then the opener's batches
+    // Alice opens the conversation: the opener's batches, then her request with her tag
     let request = LpMessage::Conversation {
         sender_tag: alice
             .controller
@@ -574,7 +593,6 @@ fn a_reply_longer_than_the_opener_reaches_alice_through_the_replacements_her_sta
     let received = alice
         .deliver(&network, &mut provider, request, now)
         .expect("the request did not complete");
-    alice.send_batches(&network, &mut provider, now);
 
     // 43 packets, against the opener's 18 SURBs
     let reply = vec![0xcd; 100 * 1024];
@@ -582,8 +600,8 @@ fn a_reply_longer_than_the_opener_reaches_alice_through_the_replacements_her_sta
     let mut read = alice.receive(&network, provider.tick(now), now);
     assert!(read.is_empty(), "the opener alone carried the whole reply");
 
-    // a round: Alice's tick sends the batches her controller orders, then the provider's tick
-    // sends what the SURBs filed since carry
+    // a round: Alice's tick sends the batches that are due, then the provider's tick sends what
+    // the SURBs filed since carry
     while read.is_empty() {
         now += PIPELINE_TICKING_DURATION;
         let batches = alice.send_batches(&network, &mut provider, now);

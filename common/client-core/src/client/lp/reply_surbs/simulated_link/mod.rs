@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A sender and a receiver driven through a simulated link in each direction, with no pipeline and
-//! no sphinx: a SURB is a stand-in that carries only its identifier.
+//! no sphinx: a SURB is a stand-in that carries only its identifier. The sender's buffer of ready
+//! batches is kept full, so that no rule ever finds it short.
 
 use super::byte_size::ByteSize;
 use super::holding_queue::{HoldingQueue, HoldingQueueConfig, ReplyWithSurb};
 use super::recovery::ReplySurbRecoveryStore;
 use super::store::ReplySurbStore;
-use super::supply::{BatchOrder, ReplySurbSupply};
-use super::test_helpers::{HOLD_LIMIT, KNOWN_EPOCH, QUEUE_BOUND, recovery, store, supply, surb};
-use super::{ReplySurbStatus, SurbBatch};
+use super::supply::{IssuedBatch, ReplySurbSupply};
+use super::test_helpers::{
+    BATCH_SIZE, HOLD_LIMIT, KNOWN_EPOCH, QUEUE_BOUND, ready_batch, store, supply,
+};
+use super::{ReadyBatch, ReplySurbStatus, SurbBatch};
 use crate::client::lp::constants::PIPELINE_TICKING_DURATION;
 use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{FRAMES_PER_SPHINX_PACKET, MAX_FRAME_PAYLOAD_SIZE};
@@ -24,8 +27,13 @@ use rand::RngExt;
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 
 mod flows;
+
+/// How many ready batches the sender's buffer holds, refilled before every tick: more than one
+/// tick ever issues, so no rule finds it short and the flows show the rules alone.
+const READY_BATCH_BUFFER: usize = 128;
 
 /// A link's one-way delay unless a flow sets another: the design's 2 s round trip on average.
 const DEFAULT_ONE_WAY_DELAY: RangeInclusive<Duration> =
@@ -153,10 +161,14 @@ struct Sender {
     /// Draws the top-up delays.
     rng: DeterministicRng,
 
+    /// The buffer of ready batches the supply issues from, kept full as a builder would.
+    ready_batch_tx: mpsc::Sender<ReadyBatch>,
+    ready_batches: mpsc::Receiver<ReadyBatch>,
+
     /// The next stand-in SURB's identifier; zero marks a forward packet.
     next_identifier: u128,
 
-    surbs_ordered: usize,
+    surbs_issued: usize,
 
     replies_recovered: usize,
 
@@ -169,30 +181,46 @@ struct Sender {
 
 impl Sender {
     fn new(seed: u64, now: Instant) -> Self {
+        let (ready_batch_tx, ready_batches) = mpsc::channel(READY_BATCH_BUFFER);
         Sender {
             supply: supply(now),
             recovery_store: ReplySurbRecoveryStore::default(),
             epoch: KNOWN_EPOCH,
             rng: u64_seeded_rng(seed),
+            ready_batch_tx,
+            ready_batches,
             next_identifier: 1,
-            surbs_ordered: 0,
+            surbs_issued: 0,
             replies_recovered: 0,
             replies_unknown: 0,
             replies_dropped_closed: 0,
         }
     }
 
-    /// Learns the epoch, expires recovery entries and builds the batches due.
+    /// Learns the epoch, expires recovery entries, has the buffer filled, and issues the batches
+    /// due.
     fn tick(&mut self, now: Instant) -> Vec<ToReceiver> {
         self.supply
             .update_known_epoch(self.epoch, now, &mut self.rng);
         self.recovery_store
             .drop_expired(self.supply.first_recoverable_epoch(now));
+        self.fill_ready_batches();
         self.supply
-            .issue_batches(now)
+            .issue_batches(&mut self.ready_batches, now)
             .into_iter()
-            .map(|order| self.build_batch(order))
+            .map(|issued| self.send_batch(issued))
             .collect()
+    }
+
+    /// Builds ready batches of stand-in SURBs, in the epoch the topology shows, until the buffer
+    /// is full.
+    fn fill_ready_batches(&mut self) {
+        while self.ready_batch_tx.capacity() > 0 {
+            let identifiers = (0..BATCH_SIZE).map(|_| self.take_identifier()).collect();
+            self.ready_batch_tx
+                .try_send(ready_batch(self.epoch, identifiers))
+                .unwrap();
+        }
     }
 
     /// Takes out the recovery entry of the reply's SURB and, unless its conversation is closed,
@@ -212,28 +240,18 @@ impl Sender {
         self.replies_recovered += 1;
     }
 
-    /// Builds the batch `order` asks for from stand-in SURBs and enters their recovery material.
-    fn build_batch(&mut self, order: BatchOrder) -> ToReceiver {
-        let mut recoveries = Vec::new();
-        let mut surbs = Vec::new();
-        for _ in 0..order.size {
-            let identifier = self.take_identifier();
-            recoveries.push(recovery(identifier));
-            surbs.push(surb(identifier));
-        }
-        self.recovery_store
-            .insert_batch(&order.conversation, self.epoch, recoveries);
-        self.surbs_ordered += order.size;
+    /// Enters the recovery material of an issued batch and puts the batch on its way.
+    fn send_batch(&mut self, issued: IssuedBatch) -> ToReceiver {
+        self.recovery_store.insert_batch(
+            &issued.conversation,
+            issued.batch.epoch_id,
+            issued.recoveries,
+        );
+        self.surbs_issued += issued.batch.surbs.len();
 
-        let batch = SurbBatch {
-            epoch_id: self.epoch,
-            key_rotation_id: self.epoch,
-            batch_number: order.batch_number,
-            surbs,
-        };
         ToReceiver::Batch {
-            tag: order.conversation.sender_tag(),
-            batch,
+            tag: issued.conversation.sender_tag(),
+            batch: issued.batch,
         }
     }
 

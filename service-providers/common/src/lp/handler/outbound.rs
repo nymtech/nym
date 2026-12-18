@@ -111,8 +111,7 @@ where
     /// to wrap.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
         // 1. the reply SURB controller's one call per tick: the store follows the epoch the node's
-        // view shows, so it files the batches built in it and drops the piles past their time. A
-        // provider's supply orders no batches, so the orders the call returns are always none
+        // view shows, so it files the batches built in it and drops the piles past their time
         self.reply_surb_controller.tick(now);
 
         // 2. take everything the provider has queued before wrapping any

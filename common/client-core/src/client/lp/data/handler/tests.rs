@@ -4,8 +4,9 @@
 //! The client's outbound handler on the handler's [`TestNetwork`], driven tick by tick with
 //! explicit instants.
 //!
-//! Its builder is stepped by the test rather than run on its thread: a tick queues the orders, the
-//! test takes them off the queue and builds them, and the next tick lets the batches in.
+//! Its builder is stepped by the test rather than run on its thread: the test has it put ready
+//! batches in the buffer, and the next tick issues from them. Where the builder does run, at the
+//! end of this file, the test only waits for its thread to end.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -17,13 +18,11 @@ use nym_sphinx::params::SphinxKeyRotation;
 
 use super::outbound::ClientOutbound;
 use super::test_network::{KEY_ROTATION, TestNetwork};
-use crate::client::lp::constants::{
-    MESSAGES_PER_OUTBOUND_TICK, REPLY_SURB_EPOCH_OVERLAP, REPLY_SURB_ORDER_QUEUE_BOUND,
-};
+use crate::client::lp::constants::{MESSAGES_PER_OUTBOUND_TICK, REPLY_SURB_EPOCH_OVERLAP};
 use crate::client::lp::data::input::LpOutboundMessage;
-use crate::client::lp::reply_surbs::supply::BatchOrder;
+use crate::client::lp::data::shared::LpGatewaySessions;
 use crate::client::lp::reply_surbs::test_helpers::{
-    BATCH_SIZE, KNOWN_EPOCH, OPENER, TOP_UP_MAX_DELAY, TOP_UP_SIZE, supply_without_pushes, tag,
+    BATCH_SIZE, KNOWN_EPOCH, OPENER, TOP_UP_MAX_DELAY, TOP_UP_SIZE, tag,
 };
 
 /// The client's outbound handler, with the far ends of its channels.
@@ -31,7 +30,6 @@ struct TestClient {
     outbound: ClientOutbound,
     input_tx: tokio::sync::mpsc::Sender<LpOutboundMessage>,
     output_rx: tokio::sync::mpsc::Receiver<(EncryptedLpPacket, SocketAddr)>,
-    order_rx: crossbeam_channel::Receiver<BatchOrder>,
 }
 
 impl TestClient {
@@ -44,20 +42,17 @@ impl TestClient {
     fn with_input_depth(network: &TestNetwork, input_depth: usize) -> Self {
         let (input_tx, input_rx) = tokio::sync::mpsc::channel(input_depth);
         let (output_tx, output_rx) = tokio::sync::mpsc::channel(256);
-        let (order_tx, order_rx) = crossbeam_channel::bounded(REPLY_SURB_ORDER_QUEUE_BOUND);
 
         TestClient {
             outbound: ClientOutbound::new(
                 network.outbound(),
                 input_rx,
                 output_tx,
-                order_tx,
                 network.shared_state.clone(),
                 network.recipient.gateway(),
             ),
             input_tx,
             output_rx,
-            order_rx,
         }
     }
 
@@ -77,26 +72,6 @@ impl TestClient {
         self.outbound.tick(now);
     }
 
-    /// Have the builder build the next `orders` orders the handler has queued for it.
-    fn build_orders(&self, network: &TestNetwork, orders: usize) {
-        let queued = (0..orders)
-            .map(|_| {
-                self.order_rx
-                    .try_recv()
-                    .expect("fewer orders were queued than expected")
-            })
-            .collect();
-        network.build_orders(queued);
-    }
-
-    /// Tick at `now`, have the builder build the `orders` that tick queued, and tick at `now`
-    /// again, which lets the batches in.
-    fn tick_and_build(&mut self, network: &TestNetwork, now: Instant, orders: usize) {
-        self.tick(now);
-        self.build_orders(network, orders);
-        self.tick(now);
-    }
-
     /// What was released since this was last asked, as the gateway forwards it.
     fn released(&mut self, network: &mut TestNetwork, now: Instant) -> Vec<LpFrame> {
         let packets = std::iter::from_fn(|| self.output_rx.try_recv().ok())
@@ -105,15 +80,15 @@ impl TestClient {
         network.forwarded(packets, now)
     }
 
-    /// Alice writes to herself in a conversation: the frames of her data, and of the opener the
-    /// tick after the one that took her data orders.
+    /// Alice writes to herself in a conversation with its opener ready: the frames of the opener,
+    /// issued on the tick that takes her data, and of her data.
     fn start_conversation(&mut self, network: &mut TestNetwork, now: Instant) -> Vec<LpFrame> {
+        network.build_ready_batches(OPENER / BATCH_SIZE);
         self.send_in_conversation(network, b"hello bob");
         self.tick(now);
-        self.tick_and_build(network, now, OPENER / BATCH_SIZE);
 
         let frames = self.released(network, now);
-        assert_eq!(1 + OPENER / BATCH_SIZE, frames.len());
+        assert_eq!(OPENER / BATCH_SIZE + 1, frames.len());
         frames
     }
 }
@@ -249,8 +224,8 @@ async fn a_reply_is_recovered_once_and_handed_on_with_no_sender() {
 }
 
 /// A new epoch shown to the tick restarts the conversation's level at the top-up size, which
-/// orders at once what the opener left short of it, and schedules the top-up, which goes out once
-/// its delay has passed.
+/// issues what the opener left short of it once batches of the new epoch are ready, and schedules
+/// the top-up, which goes out once its delay has passed.
 #[tokio::test]
 async fn a_new_epoch_shown_to_the_tick_restarts_the_level_and_brings_the_top_up() {
     let mut network = TestNetwork::new();
@@ -258,15 +233,25 @@ async fn a_new_epoch_shown_to_the_tick_restarts_the_level_and_brings_the_top_up(
     let mut client = TestClient::new(&network);
     client.start_conversation(&mut network, start);
 
+    // a batch built before the change is still ready when the tick sees the new epoch: it is
+    // discarded and nothing is issued
+    network.build_ready_batches(1);
     let epoch_change = start + Duration::from_secs(1);
     network.show_epoch(KNOWN_EPOCH + 1);
+    client.tick(epoch_change);
+    assert!(client.released(&mut network, epoch_change).is_empty());
+
+    // the builder has since built against the new epoch
     let restarted = (TOP_UP_SIZE - OPENER) / BATCH_SIZE;
-    client.tick_and_build(&network, epoch_change, restarted);
-    assert_eq!(restarted, client.released(&mut network, epoch_change).len());
+    network.build_ready_batches(restarted);
+    let rebuilt = epoch_change + Duration::from_millis(1);
+    client.tick(rebuilt);
+    assert_eq!(restarted, client.released(&mut network, rebuilt).len());
 
     // the delay is drawn up to its maximum
+    network.build_ready_batches(TOP_UP_SIZE / BATCH_SIZE);
     let topped_up = epoch_change + TOP_UP_MAX_DELAY;
-    client.tick_and_build(&network, topped_up, TOP_UP_SIZE / BATCH_SIZE);
+    client.tick(topped_up);
     assert_eq!(
         TOP_UP_SIZE / BATCH_SIZE,
         client.released(&mut network, topped_up).len()
@@ -282,11 +267,9 @@ async fn a_reply_whose_recovery_entry_expired_on_a_tick_is_dropped() {
     let start = Instant::now();
     let mut bob = network.outbound();
 
-    // Alice's batches are built and filed here, so that the handler's own supply, which only
-    // follows the epoch, orders nothing
-    let mut supply = supply_without_pushes(start);
-    let alices_tag = supply.record_data_sent(network.recipient, start);
-    network.send_batches(supply.issue_batches(start), start);
+    // Alice's opener reaches Bob before the handler runs; no batch is ready after it, so the
+    // handler's ticks only follow the epoch
+    let alices_tag = network.send_opener(start);
 
     let mut client = TestClient::new(&network);
     client.tick(start);
@@ -312,67 +295,120 @@ async fn a_reply_whose_recovery_entry_expired_on_a_tick_is_dropped() {
     );
 }
 
-/// A batch the builder has finished leaves ahead of the data of the tick that lets it in.
+/// With batches ready, a conversation's opener leaves on the tick of its first message, ahead of
+/// that message's packets.
 #[tokio::test]
-async fn a_finished_batch_leaves_ahead_of_the_data_of_the_tick_that_takes_it() {
+async fn the_opener_leaves_on_the_tick_of_the_first_message_ahead_of_it() {
     let mut network = TestNetwork::new();
     let start = Instant::now();
     let mut client = TestClient::new(&network);
 
-    // her first data starts the conversation, and the next tick orders its opener
-    client.send_in_conversation(&network, b"hello bob");
-    client.tick(start);
-    assert_eq!(1, client.released(&mut network, start).len());
-    client.tick(start);
-    client.build_orders(&network, OPENER / BATCH_SIZE);
+    let frames = client.start_conversation(&mut network, start);
 
-    // her next data is taken on the tick that lets the batches in
-    client.send_in_conversation(&network, b"more");
-    client.tick(start);
-    let frames = client.released(&mut network, start);
-
-    // one at a time, as they left: the batches are filed, then her data is handed on
-    let handed_on: Vec<_> = frames
-        .into_iter()
-        .map(|frame| network.receive(vec![frame], start).len())
-        .collect();
-    let mut batches_then_data = vec![0; OPENER / BATCH_SIZE];
-    batches_then_data.push(1);
-    assert_eq!(batches_then_data, handed_on);
+    assert_eq!(
+        batches_then_one_message(OPENER / BATCH_SIZE),
+        handed_on_one_at_a_time(&network, frames, start)
+    );
 }
 
-/// Her data's queue being full when the tick orders a batch keeps it neither from being ordered
-/// nor from being built and sent.
+/// A batch that found no SURBs ready is issued on a later tick, once they are, and leaves ahead
+/// of the data that tick takes. Her data's queue is full on that tick, which keeps no batch from
+/// being issued.
 #[tokio::test]
-async fn a_full_data_queue_keeps_no_batch_from_being_ordered_and_built() {
+async fn a_batch_issued_on_a_later_tick_leaves_ahead_of_that_ticks_data() {
     let mut network = TestNetwork::new();
     let start = Instant::now();
     let mut client = TestClient::new(&network);
 
-    // her first data starts the conversation
+    // her first data starts the conversation; nothing is ready, so it leaves alone
     client.send_in_conversation(&network, b"hello bob");
     client.tick(start);
     assert_eq!(1, client.released(&mut network, start).len());
 
-    // her data's queue is full when the tick orders the opener
-    let mut queued = 0;
-    while client
-        .input_tx
-        .try_send(LpOutboundMessage::in_conversation_with(
-            network.recipient,
-            b"more".to_vec(),
-        ))
-        .is_ok()
-    {
-        queued += 1;
-    }
-    client.tick_and_build(&network, start, OPENER / BATCH_SIZE);
+    // the opener is ready by the tick that takes her next data, which fills her data's queue
+    network.build_ready_batches(OPENER / BATCH_SIZE);
+    client.send_in_conversation(&network, b"more");
+    let next = start + Duration::from_millis(1);
+    client.tick(next);
+    let frames = client.released(&mut network, next);
 
-    let frames = client.released(&mut network, start);
-    assert_eq!(queued + OPENER / BATCH_SIZE, frames.len());
     assert_eq!(
-        queued,
-        network.receive(frames, start).len(),
-        "a batch was handed on"
+        batches_then_one_message(OPENER / BATCH_SIZE),
+        handed_on_one_at_a_time(&network, frames, next)
     );
+}
+
+/// With no session with the main gateway the builder builds nothing; with one, a ready batch of
+/// the epoch its topology shows, to leave through that gateway's address.
+#[test]
+fn the_builder_builds_only_with_a_session_with_the_main_gateway() {
+    let network = TestNetwork::new();
+    let (ready_batch_tx, _ready_batches) = tokio::sync::mpsc::channel(1);
+
+    let mut without_session = network.builder(LpGatewaySessions::default(), ready_batch_tx.clone());
+    assert!(without_session.build_batch().is_none());
+
+    let mut with_session = network.builder(network.shared_state.sessions().clone(), ready_batch_tx);
+    let batch = with_session
+        .build_batch()
+        .expect("the builder built nothing");
+    assert_eq!(BATCH_SIZE, batch.surbs.len());
+    assert_eq!(BATCH_SIZE, batch.recoveries.len());
+    assert_eq!(KNOWN_EPOCH, batch.epoch_id);
+    assert_eq!(network.gateway_address, batch.gateway_address);
+}
+
+/// A builder whose buffer is full ends once the buffer closes.
+#[test]
+fn the_builder_ends_once_its_full_buffer_closes() {
+    let network = TestNetwork::new();
+    let (ready_batch_tx, ready_batches) = tokio::sync::mpsc::channel(1);
+    let builder = network.builder(
+        network.shared_state.sessions().clone(),
+        ready_batch_tx.clone(),
+    );
+    let running = std::thread::spawn(move || builder.run());
+
+    // the buffer is full, so the builder's next batch has nowhere to go
+    while ready_batch_tx.capacity() > 0 {
+        std::thread::yield_now();
+    }
+    drop(ready_batches);
+
+    running.join().expect("the builder's thread panicked");
+}
+
+/// A builder that cannot build, here for want of a session, ends once the buffer has closed: it
+/// asks before each try.
+#[test]
+fn a_builder_that_cannot_build_ends_once_its_buffer_has_closed() {
+    let network = TestNetwork::new();
+    let (ready_batch_tx, ready_batches) = tokio::sync::mpsc::channel(1);
+    let builder = network.builder(LpGatewaySessions::default(), ready_batch_tx);
+    let running = std::thread::spawn(move || builder.run());
+
+    drop(ready_batches);
+
+    running.join().expect("the builder's thread panicked");
+}
+
+/// What the client's inbound hands on for each of `frames`, taken one at a time in the order they
+/// left: a batch is filed and hands on nothing, a message's packet hands on one message.
+fn handed_on_one_at_a_time(
+    network: &TestNetwork,
+    frames: Vec<LpFrame>,
+    now: Instant,
+) -> Vec<usize> {
+    frames
+        .into_iter()
+        .map(|frame| network.receive(vec![frame], now).len())
+        .collect()
+}
+
+/// What [`handed_on_one_at_a_time`] gives for `batches` batches followed by a message of one
+/// packet.
+fn batches_then_one_message(batches: usize) -> Vec<usize> {
+    let mut handed_on = vec![0; batches];
+    handed_on.push(1);
+    handed_on
 }

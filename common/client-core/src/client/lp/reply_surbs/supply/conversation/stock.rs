@@ -65,7 +65,7 @@ impl Stock {
     }
 
     /// Gives a new batch the next number and counts its SURBs as on their way to Bob.
-    pub(super) fn order_batch(&mut self, batch_size: usize) {
+    pub(super) fn issue_batch(&mut self, batch_size: usize) {
         self.next_batch_number += 1;
         self.count += batch_size;
     }
@@ -80,7 +80,7 @@ mod tests {
     fn a_status_counts_what_bob_holds_plus_the_batches_still_travelling() {
         let mut stock = Stock::default();
         for _ in 0..=10 {
-            stock.order_batch(BATCH_SIZE);
+            stock.issue_batch(BATCH_SIZE);
         }
 
         // batch 7 was lost and 8 arrived, so 9 and 10 are still on their way

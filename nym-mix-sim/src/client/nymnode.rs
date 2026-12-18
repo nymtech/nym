@@ -98,7 +98,7 @@ impl SimNymClient {
             SurbBatch::max_surbs(LpOutboundPipeline::<StdRng>::payload_content_size()),
             REPLY_SURB_BYTE_CAP,
         );
-        let reply_surb_controller = ReplySurbController::new(
+        let (reply_surb_controller, _) = ReplySurbController::new(
             reply_surb_configs.store,
             reply_surb_configs.supply,
             topology_accessor.clone(),
@@ -153,8 +153,8 @@ pub struct SimNymProcessingClient {
     wrapper: LpOutboundPipeline<StdRng>,
     unwrapper: LpInboundPipeline,
 
-    /// Called on each `process`, as a client's outbound tick calls it. No builder takes its orders:
-    /// this client only sends plain messages, so its supply never orders any.
+    /// Called on each `process`, as a client's outbound tick calls it. No builder fills its buffer
+    /// of ready batches: this client only sends plain messages, so its supply never issues any.
     reply_surb_controller: ReplySurbController,
 }
 

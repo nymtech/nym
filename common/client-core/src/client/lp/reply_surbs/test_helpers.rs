@@ -5,7 +5,7 @@ use super::controller::ReplySurbController;
 use super::holding_queue::HoldingQueueConfig;
 use super::store::{ReplySurbStore, ReplySurbStoreConfig};
 use super::supply::{ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
-use super::{ReplySurbStatus, SurbBatch};
+use super::{ReadyBatch, ReplySurbStatus, SurbBatch};
 use crate::client::topology_control::LpTopologyAccessor;
 use nym_crypto::asymmetric::x25519;
 use nym_lp::peer::LpRemotePeer;
@@ -17,8 +17,10 @@ use nym_sphinx::{HEADER_SIZE, SURBIdentifier, SphinxHeader, SurbReplyRecovery};
 use nym_test_utils::helpers::{dummy_ed25519_keypair, u64_seeded_rng};
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NymTopologyMetadata, SupportedRoles};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
+use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 /// The epoch every test store and supply starts out knowing.
@@ -84,6 +86,29 @@ pub(crate) fn surb(identifier: SURBIdentifier) -> LpReplySurb {
     }
 }
 
+/// A ready batch of stand-in SURBs with `identifiers`, built in `epoch_id`, which is its key
+/// rotation too.
+pub(super) fn ready_batch(epoch_id: EpochId, identifiers: Vec<SURBIdentifier>) -> ReadyBatch {
+    ReadyBatch {
+        surbs: identifiers.iter().map(|id| surb(*id)).collect(),
+        recoveries: identifiers.iter().map(|id| recovery(*id)).collect(),
+        epoch_id,
+        key_rotation_id: epoch_id,
+        gateway_address: SocketAddr::from(([10, 0, 0, 1], 51264)),
+    }
+}
+
+/// A buffer holding `batches` ready batches of `epoch_id`, which nothing refills.
+pub(super) fn ready_batches(batches: usize, epoch_id: EpochId) -> mpsc::Receiver<ReadyBatch> {
+    let (ready_batch_tx, ready_batches) = mpsc::channel(batches.max(1));
+    for _ in 0..batches {
+        ready_batch_tx
+            .try_send(ready_batch(epoch_id, vec![[0; 16]; BATCH_SIZE]))
+            .unwrap();
+    }
+    ready_batches
+}
+
 /// Alice's supply with the design's values, starting in `KNOWN_EPOCH`.
 pub(crate) fn supply(now: Instant) -> ReplySurbSupply {
     ReplySurbSupply::new(supply_config(), KNOWN_EPOCH, now)
@@ -118,11 +143,12 @@ fn supply_config() -> ReplySurbSupplyConfig {
 }
 
 /// A controller with the test store's and supply's values, in the epoch `topology_accessor` shows,
-/// whose silence pushes never fall due within a test.
+/// whose silence pushes never fall due within a test, and the sending end of its buffer of ready
+/// batches.
 pub(crate) fn controller(
     topology_accessor: LpTopologyAccessor,
     now: Instant,
-) -> ReplySurbController {
+) -> (ReplySurbController, mpsc::Sender<ReadyBatch>) {
     ReplySurbController::new(
         store_config(usize::MAX),
         supply_config_without_pushes(),
@@ -170,11 +196,14 @@ pub(super) fn show_epoch(accessor: &LpTopologyAccessor, epoch: EpochId) {
     accessor.manually_change_topology(LpTopology::new(metadata, rewarded_set, vec![mix]));
 }
 
-/// The handle of a supply's only conversation, taken from its opener.
+/// The handle of a supply's only conversation, taken from the first batch of its opener.
 pub(super) fn conversation(now: Instant) -> SharedConversation {
     let mut supply = supply(now);
     supply.record_data_sent(recipient(1), now);
-    supply.issue_batches(now).remove(0).conversation
+    supply
+        .issue_batches(&mut ready_batches(1, KNOWN_EPOCH), now)
+        .remove(0)
+        .conversation
 }
 
 pub(super) fn recipient(seed: u64) -> Recipient {

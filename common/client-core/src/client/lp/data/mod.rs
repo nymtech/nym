@@ -4,9 +4,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use crate::client::lp::constants::{
-    PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP, REPLY_SURB_ORDER_QUEUE_BOUND,
-};
+use crate::client::lp::constants::{PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP};
 use crate::client::lp::data::handler::LpDataHandler;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
@@ -86,8 +84,9 @@ where
         );
 
         // starts in the epoch her LP view shows; with none there is nothing to build SURBs
-        // against, so the client does not start
-        let reply_surb_controller = ReplySurbController::new(
+        // against, so the client does not start. It makes the buffer of ready batches her supply
+        // issues from, and returns the end the builder fills it through
+        let (reply_surb_controller, ready_batch_tx) = ReplySurbController::new(
             reply_surb_configs.store,
             reply_surb_configs.supply,
             topology_accessor.clone(),
@@ -98,18 +97,18 @@ where
         let shared_state =
             SharedLpDataState::new(gateway_sessions.clone(), reply_surb_controller.clone());
 
-        // the batches the outbound tick orders are built on a thread of their own. The outbound
-        // handler holds the only sending end of their queue, so the builder stops once the
-        // handler's task is gone, on a shutdown or with a runtime dropped without one
-        let (order_tx, order_rx) = crossbeam_channel::bounded(REPLY_SURB_ORDER_QUEUE_BOUND);
+        // the buffer is kept full on a thread of its own. The builder holds the buffer's sending
+        // end and no handle to the controller, so it stops once the controller is gone: with the
+        // handler's task and the inbound workers, on a shutdown or with a runtime dropped without
+        // one
         let surb_batch_builder = SurbBatchBuilder::new(
             os_rng(),
             config.debug,
             topology_accessor.clone(),
             gateway_sessions.clone(),
             self_address,
-            reply_surb_controller.clone(),
-            order_rx,
+            reply_surb_configs.supply.batch_size,
+            ready_batch_tx,
         );
 
         // the inbound workers get a clone of theirs each; the outbound tick runs its one itself
@@ -149,7 +148,6 @@ where
             outbound_pipeline,
             outbound_input_rx,
             outbound_output_tx,
-            order_tx,
             shared_state,
             self_address.gateway(),
         );
@@ -171,7 +169,8 @@ where
         self.shutdown
             .try_spawn_named(async move { listener.run().await }, "LP::LpDataListener");
 
-        // the builder waits for orders and builds, so it holds a blocking thread rather than a task
+        // the builder builds, and blocks while its buffer is full, so it holds a blocking thread
+        // rather than a task
         let surb_batch_builder = self.surb_batch_builder;
         self.shutdown
             .spawn_blocking(move || surb_batch_builder.run());

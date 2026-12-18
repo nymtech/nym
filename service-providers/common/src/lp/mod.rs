@@ -102,8 +102,8 @@ fn build_pipelines(
 
     // starts in the epoch the node's LP view shows; the node seeds that view before it starts a
     // provider, and with no epoch the provider does not start. Its supply stays empty: a provider
-    // never builds SURBs
-    let reply_surb_controller = ReplySurbController::new(
+    // never builds SURBs, so it has no use for the sending end of the buffer of ready batches
+    let (reply_surb_controller, _) = ReplySurbController::new(
         reply_surb_configs.store,
         reply_surb_configs.supply,
         topology,

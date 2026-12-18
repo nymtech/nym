@@ -33,7 +33,7 @@ use crate::client::lp::data::handler::test_network::{BATCH_KEY_ROTATION, TestNet
 use crate::client::lp::message::LpMessage;
 use crate::client::lp::payload_frame::PayloadFrame;
 use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
-use crate::client::lp::reply_surbs::test_helpers::{BATCH_SIZE, batch, supply_without_pushes, tag};
+use crate::client::lp::reply_surbs::test_helpers::{BATCH_SIZE, batch, tag};
 use crate::client::lp::reply_surbs::{ReplySurbStatus, SurbBatch};
 use crate::client::lp::stages::chunking;
 use crate::client::lp::stages::payload_framing::{LpDestination, LpOutboundOptions};
@@ -338,12 +338,13 @@ fn a_reply_and_a_batch_are_each_the_size_of_a_data_packet() {
         .process(full_chunk(LpDestination::SenderTag(tag(1))), now)
         .unwrap();
 
-    // a batch the builder finished, the first the tick orders, let in by a run with no input
+    // the one batch ready of a conversation's opener, issued by a run with no input on the next
+    // tick
     controller.record_data_sent(network.recipient, now);
-    let mut orders = controller.tick(now);
-    orders.truncate(1);
-    network.build_orders(orders);
-    let batch = outbound.process(None, now).unwrap();
+    network.build_ready_batches(1);
+    let batch = outbound
+        .process(None, now + Duration::from_millis(1))
+        .unwrap();
 
     let sizes: Vec<_> = [data, reply, batch]
         .into_iter()
@@ -394,12 +395,10 @@ fn alices_data_comes_with_her_tag_and_her_batch_feeds_the_replies_to_it() {
     let now = Instant::now();
     let controller = network.shared_state.reply_surb_controller().clone();
 
-    // her conversation starts, and the first batch of its opener is built before her data is
-    // wrapped, so both leave together
+    // her conversation starts with one batch of its opener ready, so the batch is issued as her
+    // data is wrapped and both leave together
     let alices_tag = controller.record_data_sent(network.recipient, now);
-    let mut orders = controller.tick(now);
-    orders.truncate(1);
-    network.build_orders(orders);
+    network.build_ready_batches(1);
     let received = network.deliver(
         LpMessage::Conversation {
             sender_tag: alices_tag,
@@ -415,7 +414,7 @@ fn alices_data_comes_with_her_tag_and_her_batch_feeds_the_replies_to_it() {
     let frames = network.replies(&mut bob, alices_tag, b"hello alice".to_vec(), later);
     assert_eq!(1, frames.len(), "the reply took no SURB from the batch");
 
-    // recovered through the entry the builder made for the SURB that carried it
+    // recovered through the entry made for the SURB that carried it as its batch was issued
     let received = network.receive(frames, later);
     assert_eq!(1, received.len(), "the reply was not handed on");
     assert_eq!(b"hello alice".to_vec(), received[0].data);
@@ -430,12 +429,12 @@ fn a_replys_status_is_applied_though_its_message_never_completes() {
     let mut bob = network.outbound();
     let now = Instant::now();
 
-    let mut supply = supply_without_pushes(now);
-    let alices_tag = supply.record_data_sent(network.recipient, now);
-    let opener = supply.issue_batches(now);
-    network.send_batches(opener, now);
+    let controller = network.shared_state.reply_surb_controller().clone();
+    let alices_tag = network.send_opener(now);
+    // a batch is ready from here on, so that one is issued as soon as a rule calls for it
+    network.build_ready_batches(1);
     assert!(
-        supply.issue_batches(now).is_empty(),
+        controller.issue_batches(now).is_empty(),
         "the opener left her count short of her level"
     );
 
@@ -451,7 +450,7 @@ fn a_replys_status_is_applied_though_its_message_never_completes() {
 
     // once its SURB was taken Bob held less than his low threshold, so his status asked for more
     assert!(
-        !supply.issue_batches(now).is_empty(),
+        !controller.issue_batches(now).is_empty(),
         "the status of the packet that arrived was not applied"
     );
 }
@@ -468,10 +467,8 @@ fn a_reply_that_is_not_plain_data_is_dropped() {
 
     // two of her batches: one Bob holds for her tag, the other's SURBs used by hand
     let alices_tag = controller.record_data_sent(network.recipient, now);
-    let mut orders = controller.tick(now);
-    orders.truncate(2);
-    network.build_orders(orders);
-    let mut finished = controller.take_finished_batches();
+    network.build_ready_batches(2);
+    let mut finished = controller.issue_batches(now);
     controller.file_batch(alices_tag, finished.remove(0).batch, now);
     let mut by_hand = finished.remove(0).batch;
 

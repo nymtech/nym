@@ -19,7 +19,7 @@ fn a_backlog_raises_the_level_to_the_ceiling_once_packets_wait() {
     harness.fix_delay(ONE_WAY);
     harness.send_request(recipient(1), QUEUE_BOUND);
     harness.step();
-    assert_eq!(OPENER, harness.sender.surbs_ordered);
+    assert_eq!(OPENER, harness.sender.surbs_issued);
 
     // the request and the opener land together: the opener's SURBs are taken at once, with
     // nothing waiting behind them yet, so their statuses ask only for the low threshold
@@ -35,9 +35,9 @@ fn a_backlog_raises_the_level_to_the_ceiling_once_packets_wait() {
     harness.run_for(ROUND_TRIP);
     assert_eq!(QUEUE_BOUND, harness.sender.replies_recovered);
 
-    // what was ordered is what the replies used and a full stock at the ceiling, nothing more
+    // what was issued is what the replies used and a full stock at the ceiling, nothing more
     harness.run_for(ROUND_TRIP);
-    assert_eq!(QUEUE_BOUND + CEILING, harness.sender.surbs_ordered);
+    assert_eq!(QUEUE_BOUND + CEILING, harness.sender.surbs_issued);
     assert_eq!(0, harness.sender.replies_unknown);
 }
 
@@ -60,7 +60,7 @@ fn a_light_stream_settles_at_the_low_threshold_and_never_waits() {
     harness.run_for(ROUND_TRIP);
     assert_eq!(requests, harness.sender.replies_recovered);
     // the first status asks for the low threshold, so the stock settles there, not at the opener
-    let stock = harness.sender.surbs_ordered - requests;
+    let stock = harness.sender.surbs_issued - requests;
     assert!(
         stock > LOW_THRESHOLD - BATCH_SIZE && stock <= LOW_THRESHOLD,
         "stock of {stock}"
@@ -104,7 +104,7 @@ fn a_lost_batch_is_replaced_and_costs_no_reply() {
 
     // the next batch to arrive shows the lost one gone and the count drops by it
     assert_eq!(baseline.replies, lost_batch.replies);
-    assert_eq!(baseline.ordered + BATCH_SIZE, lost_batch.ordered);
+    assert_eq!(baseline.issued + BATCH_SIZE, lost_batch.issued);
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn a_lost_status_loses_its_reply_and_nothing_else() {
 
     // the next status says all the lost one did
     assert_eq!(baseline.replies - 1, lost_status.replies);
-    assert_eq!(baseline.ordered, lost_status.ordered);
+    assert_eq!(baseline.issued, lost_status.issued);
 }
 
 #[test]
@@ -126,12 +126,13 @@ fn batches_overtaking_each_other_in_a_ramp_re_issue_at_most_a_ceiling() {
     harness.run_for(Duration::from_secs(10));
     assert_eq!(QUEUE_BOUND, harness.sender.replies_recovered);
 
-    // on an exact timeline the same backlog orders its replies and one stock at the ceiling
+    // on an exact timeline the same backlog is issued its replies' SURBs and one stock at the
+    // ceiling
     let exact = QUEUE_BOUND + CEILING;
     assert!(
-        harness.sender.surbs_ordered <= exact + CEILING,
-        "ordered {}",
-        harness.sender.surbs_ordered
+        harness.sender.surbs_issued <= exact + CEILING,
+        "issued {}",
+        harness.sender.surbs_issued
     );
 }
 
@@ -237,9 +238,9 @@ fn an_idle_conversation_comes_back_when_the_receiver_writes() {
     let tag = harness.send_request(recipient(1), BATCH_SIZE);
     // past the run of silence pushes, then past the idle timeout
     harness.run_for(Duration::from_secs(5 * 60));
-    let ordered = harness.sender.surbs_ordered;
+    let issued = harness.sender.surbs_issued;
     harness.run_for(Duration::from_secs(60 * 60));
-    assert_eq!(ordered, harness.sender.surbs_ordered);
+    assert_eq!(issued, harness.sender.surbs_issued);
 
     // the receiver still holds live SURBs, and a reply recovered on one makes the conversation
     // active again, so the sender refills what it used
@@ -247,7 +248,7 @@ fn an_idle_conversation_comes_back_when_the_receiver_writes() {
     harness.receiver.write(tag, written);
     harness.run_for(ROUND_TRIP + ONE_WAY);
     assert_eq!(BATCH_SIZE + written, harness.sender.replies_recovered);
-    assert!(harness.sender.surbs_ordered > ordered);
+    assert!(harness.sender.surbs_issued > issued);
 }
 
 #[test]
@@ -259,24 +260,24 @@ fn a_close_drops_the_replies_still_arriving_until_the_next_data() {
     // ramp flow
     harness.run_for(Duration::from_millis(4500));
     harness.sender.supply.close_conversation(recipient(1));
-    let ordered = harness.sender.surbs_ordered;
+    let issued = harness.sender.surbs_issued;
     let recovered = harness.sender.replies_recovered;
     assert_eq!(OPENER + LOW_THRESHOLD, recovered);
 
-    // the rest of the backlog arrives and is dropped unsealed, and nothing more is ordered
+    // the rest of the backlog arrives and is dropped unsealed, and nothing more is issued
     harness.run_for(Duration::from_secs(20));
     assert_eq!(recovered, harness.sender.replies_recovered);
     assert_eq!(
         QUEUE_BOUND - recovered,
         harness.sender.replies_dropped_closed
     );
-    assert_eq!(ordered, harness.sender.surbs_ordered);
+    assert_eq!(issued, harness.sender.surbs_issued);
 
     // the next data reopens it: its reply goes on a SURB the receiver still holds
     harness.send_request(recipient(1), BATCH_SIZE);
     harness.run_for(ROUND_TRIP + ONE_WAY);
     assert_eq!(recovered + BATCH_SIZE, harness.sender.replies_recovered);
-    assert!(harness.sender.surbs_ordered > ordered);
+    assert!(harness.sender.surbs_issued > issued);
 }
 
 // a receiver who lies in its status
@@ -293,9 +294,9 @@ fn a_receiver_claiming_an_empty_stock_is_held_to_one_ceiling_a_second() {
     // per reply; the issue-rate cap holds it to exactly one a second (the default delay spreads the
     // replies, so statuses arrive in every window)
     for _ in 0..3 {
-        let ordered = harness.sender.surbs_ordered;
+        let issued = harness.sender.surbs_issued;
         harness.stream(tag, 30, Duration::from_secs(10));
-        assert_eq!(10 * CEILING, harness.sender.surbs_ordered - ordered);
+        assert_eq!(10 * CEILING, harness.sender.surbs_issued - issued);
     }
 }
 
@@ -309,7 +310,7 @@ enum TargetedLoss {
 /// What a trickle ends with.
 struct Outcome {
     replies: usize,
-    ordered: usize,
+    issued: usize,
 }
 
 /// A reply packet every 500 ms for a minute on an exact timeline, losing `loss` 20 s in.
@@ -331,7 +332,7 @@ fn trickle(loss: TargetedLoss) -> Outcome {
     harness.run_for(ROUND_TRIP + ONE_WAY);
     Outcome {
         replies: harness.sender.replies_recovered,
-        ordered: harness.sender.surbs_ordered,
+        issued: harness.sender.surbs_issued,
     }
 }
 

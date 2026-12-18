@@ -1,8 +1,8 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{BatchOrder, ReplySurbSupplyConfig};
-use crate::client::lp::reply_surbs::ReplySurbStatus;
+use super::{IssuedBatch, ReplySurbSupplyConfig};
+use crate::client::lp::reply_surbs::{ReadyBatch, ReplySurbStatus, SurbBatch};
 use activity::Activity;
 use issue_window::IssueWindow;
 use nym_mixnet_contract_common::EpochId;
@@ -10,10 +10,10 @@ use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use rand::{Rng, RngExt};
 use silence_pushes::SilencePushes;
-use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use stock::Stock;
+use tokio::sync::mpsc;
 use unredeemed::UnredeemedSurbs;
 
 mod activity;
@@ -22,7 +22,7 @@ mod silence_pushes;
 mod stock;
 mod unredeemed;
 
-/// A conversation shared by the outbound tick, the builder and the inbound workers.
+/// A conversation shared by the outbound tick and the inbound workers.
 #[derive(Clone)]
 pub struct SharedConversation {
     inner: Arc<ConversationInner>,
@@ -73,12 +73,19 @@ impl SharedConversation {
         self.lock().close();
     }
 
-    /// Orders the batches the conversation is due now.
-    pub(super) fn issue_batches(&self, now: Instant) -> Vec<BatchOrder> {
+    /// Issues the batches the conversation is due now, each from one taken out of `ready_batches`.
+    pub(super) fn issue_batches(
+        &self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+        now: Instant,
+    ) -> Vec<IssuedBatch> {
         let mut conversation = self.lock();
+        let first_number = conversation.stock.next_batch_number();
         conversation
-            .order_due_batches(now)
-            .map(|batch_number| self.batch_order(&conversation, batch_number))
+            .issue_due_batches(ready_batches, now)
+            .into_iter()
+            .zip(first_number..)
+            .map(|(ready, batch_number)| self.issued_batch(ready, batch_number))
             .collect()
     }
 
@@ -90,11 +97,17 @@ impl SharedConversation {
         self.lock().cap_count_at_unredeemed();
     }
 
-    fn batch_order(&self, conversation: &Conversation, batch_number: u32) -> BatchOrder {
-        BatchOrder {
+    fn issued_batch(&self, ready: ReadyBatch, batch_number: u32) -> IssuedBatch {
+        IssuedBatch {
             conversation: self.clone(),
-            batch_number,
-            size: conversation.config.batch_size,
+            batch: SurbBatch {
+                epoch_id: ready.epoch_id,
+                key_rotation_id: ready.key_rotation_id,
+                batch_number,
+                surbs: ready.surbs,
+            },
+            recoveries: ready.recoveries,
+            gateway_address: ready.gateway_address,
         }
     }
 
@@ -129,8 +142,11 @@ struct Conversation {
 
     unredeemed: UnredeemedSurbs,
 
-    /// When this epoch's top-up goes out; `None` once it has.
+    /// When this epoch's top-up falls due; `None` once it has.
     top_up_due: Option<Instant>,
+
+    /// The batches still to be issued of a top-up that fell due.
+    top_up_batches_owed: usize,
 
     silence_pushes: SilencePushes,
 
@@ -145,6 +161,7 @@ impl Conversation {
             issue_window: IssueWindow::new(now),
             unredeemed: UnredeemedSurbs::new(epoch_id),
             top_up_due: None,
+            top_up_batches_owed: 0,
             silence_pushes: SilencePushes::default(),
             activity: Activity::default(),
         }
@@ -186,11 +203,12 @@ impl Conversation {
             .raise_level(self.config.opener, self.config.ceiling);
     }
 
-    /// Ends supply at once, dropping a pending top-up, until Alice next sends data; a pending push
-    /// is held back while closed and cleared as she reopens.
+    /// Ends supply at once, dropping a pending top-up and what is still owed of one, until Alice
+    /// next sends data; a pending push is held back while closed and cleared as she reopens.
     fn close(&mut self) {
         self.activity.close();
         self.top_up_due = None;
+        self.top_up_batches_owed = 0;
     }
 
     fn is_active(&self, now: Instant) -> bool {
@@ -198,11 +216,13 @@ impl Conversation {
     }
 
     /// Restarts the level at the top-up size, counts the new epoch's unredeemed SURBs from zero and,
-    /// if the conversation is active, draws from `rng` when its top-up goes out.
+    /// if the conversation is active, draws from `rng` when its top-up falls due; what is still
+    /// owed of the previous epoch's top-up is dropped.
     fn start_epoch<R: Rng>(&mut self, epoch_id: EpochId, now: Instant, rng: &mut R) {
         self.stock.restart_level(self.config.top_up_size);
         self.unredeemed.start_epoch(epoch_id);
         self.top_up_due = self.is_active(now).then(|| now + self.top_up_delay(rng));
+        self.top_up_batches_owed = 0;
     }
 
     /// A delay drawn uniformly between zero and the top-up's maximum delay.
@@ -216,52 +236,88 @@ impl Conversation {
         self.stock.cap_count(self.unredeemed.surbs());
     }
 
-    /// Orders the epoch top-up and a silence push once they are due, then what the level rule
-    /// calls for, returning the numbers of the batches ordered; nothing while the conversation is
-    /// not active.
-    fn order_due_batches(&mut self, now: Instant) -> Range<u32> {
-        let first = self.stock.next_batch_number();
-        if self.is_active(now) {
-            self.order_top_up_if_due(now);
-            self.order_silence_push_if_due(now);
-            self.order_level_batches(now);
+    /// Issues what is owed of the epoch top-up and a silence push once it is due, then what the
+    /// level rule calls for, returning the ready batches taken for them in the order they were
+    /// numbered; nothing while the conversation is not active.
+    fn issue_due_batches(
+        &mut self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+        now: Instant,
+    ) -> Vec<ReadyBatch> {
+        if !self.is_active(now) {
+            return Vec::new();
         }
-        first..self.stock.next_batch_number()
+        self.owe_top_up_if_due(now);
+
+        let mut issued = self.issue_owed_top_up_batches(ready_batches);
+        issued.extend(self.issue_silence_push_if_due(ready_batches, now));
+        issued.extend(self.issue_level_batches(ready_batches, now));
+        issued
     }
 
-    /// Orders the epoch top-up once it is due, whatever the count says and outside the issue-rate
-    /// cap.
-    fn order_top_up_if_due(&mut self, now: Instant) {
+    /// Owes the batches of the epoch top-up once it is due.
+    fn owe_top_up_if_due(&mut self, now: Instant) {
         if !self.is_top_up_due(now) {
             return;
         }
         self.top_up_due = None;
-        let batches = self.config.top_up_size.div_ceil(self.config.batch_size);
-        for _ in 0..batches {
-            self.order_batch();
-        }
+        self.top_up_batches_owed = self.config.top_up_batches();
     }
 
     fn is_top_up_due(&self, now: Instant) -> bool {
         self.top_up_due.is_some_and(|due| now >= due)
     }
 
-    /// Orders a single batch once a silence push is due, whatever the count says and outside the
-    /// issue-rate cap.
-    fn order_silence_push_if_due(&mut self, now: Instant) {
-        let max_wait = self.config.silence_push_max_wait;
-        if self.silence_pushes.take_due_push(now, max_wait) {
-            self.order_batch();
+    /// Issues the batches still owed of the epoch top-up while one is ready, whatever the count
+    /// says and outside the issue-rate cap; the rest stay owed.
+    fn issue_owed_top_up_batches(
+        &mut self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+    ) -> Vec<ReadyBatch> {
+        let mut issued = Vec::new();
+        while self.top_up_batches_owed > 0
+            && let Some(batch) = self.issue_batch(ready_batches)
+        {
+            self.top_up_batches_owed -= 1;
+            issued.push(batch);
         }
+        issued
     }
 
-    /// Orders whole batches while the count is a batch below the level, as far as the issue-rate
-    /// cap allows; what it holds back is ordered on a later tick.
-    fn order_level_batches(&mut self, now: Instant) {
-        self.issue_window.start_new_if_due(now);
-        while self.level_calls_for_a_batch() {
-            self.order_level_batch();
+    /// Issues a single batch once a silence push is due, whatever the count says and outside the
+    /// issue-rate cap; with no batch ready the push stays due and its schedule does not move on.
+    fn issue_silence_push_if_due(
+        &mut self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+        now: Instant,
+    ) -> Option<ReadyBatch> {
+        if !self.silence_pushes.is_push_due(now) {
+            return None;
         }
+        let batch = self.issue_batch(ready_batches)?;
+        self.silence_pushes
+            .record_push(now, self.config.silence_push_max_wait);
+        Some(batch)
+    }
+
+    /// Issues whole batches while the count is a batch below the level, the issue-rate cap allows
+    /// and one is ready, each counting against the cap; what is held back is issued on a later
+    /// call.
+    fn issue_level_batches(
+        &mut self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+        now: Instant,
+    ) -> Vec<ReadyBatch> {
+        self.issue_window.start_new_if_due(now);
+
+        let mut issued = Vec::new();
+        while self.level_calls_for_a_batch()
+            && let Some(batch) = self.issue_batch(ready_batches)
+        {
+            self.issue_window.record(self.config.batch_size);
+            issued.push(batch);
+        }
+        issued
     }
 
     /// Whether the count is a batch below the level and the issue-rate cap has room for one.
@@ -273,16 +329,29 @@ impl Conversation {
                 .has_room_for(batch_size, self.config.issue_rate_cap)
     }
 
-    /// Orders a batch for the level rule, which counts against the issue-rate cap.
-    fn order_level_batch(&mut self) {
-        self.issue_window.record(self.config.batch_size);
-        self.order_batch();
+    /// Takes a ready batch, gives it the next number and counts its SURBs, as on their way to Bob
+    /// and as unredeemed; with none ready nothing is numbered or counted.
+    fn issue_batch(
+        &mut self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+    ) -> Option<ReadyBatch> {
+        let ready = self.take_ready_batch(ready_batches)?;
+        self.unredeemed.record_issued(self.config.batch_size);
+        self.stock.issue_batch(self.config.batch_size);
+        Some(ready)
     }
 
-    /// Gives a new batch the next number and counts its SURBs, as on their way to Bob and as
-    /// unredeemed.
-    fn order_batch(&mut self) {
-        self.unredeemed.record_ordered(self.config.batch_size);
-        self.stock.order_batch(self.config.batch_size);
+    /// Takes the next ready batch that is not of an epoch older than the one the supply knows,
+    /// discarding the older ones before it.
+    fn take_ready_batch(
+        &self,
+        ready_batches: &mut mpsc::Receiver<ReadyBatch>,
+    ) -> Option<ReadyBatch> {
+        loop {
+            let ready = ready_batches.try_recv().ok()?;
+            if ready.epoch_id >= self.unredeemed.epoch_id() {
+                return Some(ready);
+            }
+        }
     }
 }

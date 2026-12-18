@@ -45,10 +45,11 @@ mod routing_security;
 
 /// Wraps outbound messages for the LP path.
 ///
-/// The client runs one, on its outbound tick, for every message and every finished reply SURB
-/// batch. Its stages are synchronous, which the topology accessor is fine with: reads there are
-/// wait-free, so they need neither the runtime nor a lock. The one lock taken is the reply SURB
-/// store's, when a reply takes a SURB, and once a tick to release the held ones.
+/// The client runs one, on its outbound tick, for every message and every reply SURB batch that
+/// is due. Its stages are synchronous, which the topology accessor is fine with: reads there are
+/// wait-free, so they need neither the runtime nor a lock. The locks taken are the reply SURB
+/// controller's: its store's when a reply takes a SURB and once a tick to release the held ones,
+/// and its supply's once a tick to issue the batches due.
 pub struct LpOutboundPipeline<R> {
     /// Builds the sphinx packets; its RNG also chunks and fragments.
     preparer: LpPacketPreparer<R>,

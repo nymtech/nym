@@ -151,7 +151,7 @@ mod tests {
         payload: TimedPayload,
     ) -> Result<Option<Vec<u8>>, LpDataHandlerError> {
         let frame = recover_forward_frame(encryption_keys, &payload.data)?;
-        let controller = controller(topology_showing(KNOWN_EPOCH), payload.timestamp);
+        let (controller, _) = controller(topology_showing(KNOWN_EPOCH), payload.timestamp);
         let received = process_forward_frame(reconstructor, &controller, frame, payload.timestamp)?;
         Ok(received.map(|message| message.data))
     }

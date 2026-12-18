@@ -6,8 +6,8 @@
 //! Everything the client's outbound direction owns: one pipeline, run on the tick with every stage
 //! for every message. Its counterpart is [`inbound`](super::inbound); the two share the tick that
 //! drives them and state behind handles (the sessions, and the reply SURB controller, through which
-//! inbound files batches and recovers replies and outbound takes SURBs and records its
-//! conversations) - retiring either is deleting its file and its field.
+//! inbound files batches and recovers replies and outbound takes SURBs, issues its batches and
+//! records its conversations) - retiring either is deleting its file and its field.
 
 use std::net::SocketAddr;
 use std::time::Instant;
@@ -18,14 +18,13 @@ use nym_lp_data::PipelineInput;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_data::packet::EncryptedLpPacket;
 use tokio::sync::mpsc::error::TrySendError;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use super::pipeline::LpOutboundPipeline;
 use crate::client::lp::constants::MESSAGES_PER_OUTBOUND_TICK;
 use crate::client::lp::data::input::{LpOutboundMessage, LpOutboundMessageReceiver, LpSendTo};
 use crate::client::lp::data::shared::SharedLpDataState;
 use crate::client::lp::message::LpMessage;
-use crate::client::lp::reply_surbs::supply::BatchOrder;
 use crate::client::lp::stages::payload_framing::LpOutboundOptions;
 use nym_sphinx::addressing::nodes::NodeIdentity;
 
@@ -54,10 +53,6 @@ pub(crate) struct ClientOutbound {
 
     /// Where released packets go to be written to the socket.
     output_tx: tokio::sync::mpsc::Sender<(EncryptedLpPacket, SocketAddr)>,
-
-    /// Where the batches the reply SURB controller orders go to the builder. The only sending end:
-    /// once this handler is gone the queue closes, which is what stops the builder.
-    order_tx: crossbeam_channel::Sender<BatchOrder>,
 }
 
 impl ClientOutbound {
@@ -65,7 +60,6 @@ impl ClientOutbound {
         pipeline: LpOutboundPipeline<OsRng>,
         input_rx: LpOutboundMessageReceiver,
         output_tx: tokio::sync::mpsc::Sender<(EncryptedLpPacket, SocketAddr)>,
-        order_tx: crossbeam_channel::Sender<BatchOrder>,
         shared_state: SharedLpDataState,
         main_gateway: NodeIdentity,
     ) -> Self {
@@ -76,28 +70,21 @@ impl ClientOutbound {
             main_gateway,
             packet_buffer: Vec::new(),
             output_tx,
-            order_tx,
         }
     }
 
-    /// One turn of this direction: have the reply SURB controller follow the epoch and order
-    /// batches, take what is waiting, wrap it, release what is due.
+    /// One turn of this direction: have the reply SURB controller follow the epoch, take what is
+    /// waiting, wrap it, release what is due.
     pub(crate) fn tick(&mut self, now: Instant) {
-        // 1. the reply SURB controller's one call per tick: both sides follow the epoch, and the
-        // batches the supply orders are queued for the builder; one dropped on a full queue stays
-        // in its conversation's count until a later status or a silence push repairs it
-        for order in self.shared_state.reply_surb_controller().tick(now) {
-            if self.order_tx.try_send(order).is_err() {
-                debug!("dropping a reply SURB batch order: the builder's queue is full");
-            }
-        }
+        // 1. the reply SURB controller's one call per tick: both sides follow the epoch
+        self.shared_state.reply_surb_controller().tick(now);
 
         // 2. take what is waiting before wrapping any: at most as many messages as the channel
         // holds, one, so a sender refilling it meanwhile waits for the next tick
         let messages = self.collect_waiting(now);
 
         // 3. wrap each, or run the pipeline once with none, so held replies whose SURBs have since
-        // arrived, and batches since finished, still go out
+        // arrived, and batches that are due, still go out
         self.wrap_messages(messages, now);
 
         // 4. send every buffered packet whose time has come

@@ -3,10 +3,10 @@
 
 use nym_mixnet_contract_common::EpochId;
 
-/// The SURBs ordered in the current epoch whose replies have not been recovered: all a count can
+/// The SURBs issued in the current epoch whose replies have not been recovered: all a count can
 /// still be backed by once the previous epoch's overlap has ended.
 pub(super) struct UnredeemedSurbs {
-    /// The epoch whose ordered SURBs are counted.
+    /// The epoch whose issued SURBs are counted: the one the supply knows.
     epoch_id: EpochId,
 
     surbs: usize,
@@ -15,6 +15,10 @@ pub(super) struct UnredeemedSurbs {
 impl UnredeemedSurbs {
     pub(super) fn new(epoch_id: EpochId) -> Self {
         UnredeemedSurbs { epoch_id, surbs: 0 }
+    }
+
+    pub(super) fn epoch_id(&self) -> EpochId {
+        self.epoch_id
     }
 
     pub(super) fn surbs(&self) -> usize {
@@ -27,7 +31,7 @@ impl UnredeemedSurbs {
         self.surbs = 0;
     }
 
-    pub(super) fn record_ordered(&mut self, surbs: usize) {
+    pub(super) fn record_issued(&mut self, surbs: usize) {
         self.surbs += surbs;
     }
 

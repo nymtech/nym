@@ -1,24 +1,26 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-//! Building the reply SURB batches Alice's supply orders, on a thread of its own, so the outbound
-//! tick never waits for one.
+//! Building reply SURB batches ahead of need, on a thread of its own, so the outbound tick never
+//! waits for one: the builder keeps full the buffer of ready batches Alice's supply issues from.
 
-use crossbeam_channel::Receiver;
+use std::time::Duration;
+
 use nym_client_core_config_types::DebugConfig;
-use nym_sphinx::SurbReplyRecovery;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::preparer::lp::LpPacketPreparer;
 use rand::{CryptoRng, Rng};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::client::lp::data::shared::LpGatewaySessions;
-use crate::client::lp::reply_surbs::SurbBatch;
-use crate::client::lp::reply_surbs::controller::{FinishedBatch, ReplySurbController};
-use crate::client::lp::reply_surbs::supply::BatchOrder;
+use crate::client::lp::reply_surbs::ReadyBatch;
 use crate::client::topology_control::LpTopologyAccessor;
 
-/// Builds the batches the supply orders and hands each back through the controller.
+/// How long the builder waits before it tries again when it cannot build a batch.
+const BUILD_RETRY_WAIT: Duration = Duration::from_secs(1);
+
+/// Keeps a buffer of ready batches full until it closes.
 ///
 /// Only a client runs one: a provider builds no SURBs.
 pub struct SurbBatchBuilder<R> {
@@ -35,12 +37,12 @@ pub struct SurbBatchBuilder<R> {
     /// through.
     self_address: Recipient,
 
-    /// Where the finished batches go.
-    controller: ReplySurbController,
+    /// SURBs in every batch.
+    batch_size: usize,
 
-    /// The batches the outbound tick orders. The queue closes once the client's outbound handler,
-    /// which holds its only sending end, is gone.
-    orders: Receiver<BatchOrder>,
+    /// The buffer's sending end. The buffer closes once the reply SURB controller, which holds
+    /// its receiving end, is gone.
+    ready_batches: mpsc::Sender<ReadyBatch>,
 }
 
 impl<R> SurbBatchBuilder<R>
@@ -53,8 +55,8 @@ where
         topology_accessor: LpTopologyAccessor,
         sessions: LpGatewaySessions,
         self_address: Recipient,
-        controller: ReplySurbController,
-        orders: Receiver<BatchOrder>,
+        batch_size: usize,
+        ready_batches: mpsc::Sender<ReadyBatch>,
     ) -> Self {
         SurbBatchBuilder {
             preparer: LpPacketPreparer::new(
@@ -65,45 +67,31 @@ where
             topology_accessor,
             sessions,
             self_address,
-            controller,
-            orders,
+            batch_size,
+            ready_batches,
         }
     }
 
-    /// Builds the batch `order` asks for and hands it back through the controller; with no session
-    /// to the main gateway, or nothing to build it against, the order is dropped.
-    pub fn build(&mut self, order: BatchOrder) {
+    /// A ready batch: its SURBs and their recovery material, all built from one topology snapshot
+    /// so that all of them build or none does, with the main gateway's data address. `None` with
+    /// no session with the main gateway, or nothing to build against.
+    pub fn build_batch(&mut self) -> Option<ReadyBatch> {
         // 1. the address the batch leaves through, before anything is built for it
         let main_gateway = self.self_address.gateway();
         let Some(gateway_address) = self.sessions.data_address(main_gateway) else {
             warn!("LP reply SURBs: no session with the main gateway {main_gateway}");
-            return;
+            return None;
         };
 
-        // 2. the SURBs and their recovery material
-        let Some((batch, recoveries)) = self.build_batch(&order) else {
-            return;
-        };
-
-        // 3. entries before the batch, both through the controller
-        let finished = FinishedBatch {
-            conversation: order.conversation,
-            batch,
-            gateway_address,
-        };
-        self.controller.hand_back_batch(finished, recoveries);
-    }
-
-    /// The batch `order` asks for, with the recovery material of its SURBs, all built from one
-    /// topology snapshot so that all of them build or none does.
-    fn build_batch(&mut self, order: &BatchOrder) -> Option<(SurbBatch, Vec<SurbReplyRecovery>)> {
+        // 2. one topology snapshot for the whole batch
         let Some(topology) = self.topology_accessor.current_route_provider() else {
             warn!("LP reply SURBs: no topology to build a batch against");
             return None;
         };
         let metadata = topology.metadata();
 
-        let (surbs, recoveries): (Vec<_>, Vec<_>) = (0..order.size)
+        // 3. the SURBs and their recovery material
+        let (surbs, recoveries): (Vec<_>, Vec<_>) = (0..self.batch_size)
             .map(|_| {
                 self.preparer
                     .generate_reply_surb_for_lp(&topology, &self.self_address)
@@ -113,21 +101,28 @@ where
             .inspect_err(|err| warn!("LP reply SURBs: could not build a batch: {err}"))
             .ok()?;
 
-        let batch = SurbBatch {
+        Some(ReadyBatch {
+            surbs,
+            recoveries,
             epoch_id: metadata.absolute_epoch_id,
             key_rotation_id: metadata.key_rotation_id,
-            batch_number: order.batch_number,
-            surbs,
-        };
-        Some((batch, recoveries))
+            gateway_address,
+        })
     }
 
-    /// Builds what is ordered until the order queue closes.
+    /// Keeps the buffer full until it closes: blocks while it is full, and tries again after a
+    /// wait when a batch cannot be built.
     pub fn run(mut self) {
         info!("LP reply SURB batch builder: starting");
 
-        while let Ok(order) = self.orders.recv() {
-            self.build(order);
+        while !self.ready_batches.is_closed() {
+            let Some(batch) = self.build_batch() else {
+                std::thread::sleep(BUILD_RETRY_WAIT);
+                continue;
+            };
+            if self.ready_batches.blocking_send(batch).is_err() {
+                break;
+            }
         }
 
         info!("LP reply SURB batch builder: shutdown complete");

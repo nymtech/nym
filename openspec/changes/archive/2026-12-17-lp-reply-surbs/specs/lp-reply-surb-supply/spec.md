@@ -144,7 +144,7 @@ When a conversation becomes active (Alice's first message to a recipient, or her
 
 ### Requirement: Each active conversation gets a top-up once per epoch
 
-When her topology moves to a new epoch, Alice SHALL send each active conversation one top-up of new-epoch SURBs, of at least Bob's low threshold in size (66 SURBs by default), after a delay drawn uniformly at random between 0 and 5 minutes for that conversation. The top-up MUST be sent whatever her count says. From the moment her topology shows the new epoch, every batch she builds is of the new epoch.
+When her topology moves to a new epoch, Alice SHALL send each active conversation one top-up of new-epoch SURBs, of at least Bob's low threshold in size (66 SURBs by default), after a delay drawn uniformly at random between 0 and 5 minutes for that conversation. The top-up MUST be sent whatever her count says, and whole: batches of it that find no SURBs ready follow as they are built. From the moment her topology shows the new epoch, every batch she issues is of the new epoch: SURBs built in an older epoch and not yet issued MUST be discarded.
 
 The top-up is outside the ceiling because a stock that ramped to the ceiling in the old epoch is still counted through the overlap, and without the top-up Bob's new pile would never reach his threshold. The delay keeps her idle conversations from all moving at the one moment her topology refreshes.
 
@@ -159,6 +159,10 @@ The top-up is outside the ceiling because a stock that ramped to the ceiling in 
 #### Scenario: An inactive conversation gets no top-up
 - **WHEN** a conversation has passed its idle timeout
 - **THEN** no top-up is sent to it
+
+#### Scenario: SURBs of the old epoch are not issued
+- **WHEN** her topology moves to a new epoch while SURBs built in the old one are ready
+- **THEN** none of them is issued, and her next batch is of the new epoch
 
 ### Requirement: Alice pushes SURBs on silence
 
@@ -244,33 +248,63 @@ A client that never builds SURBs, as a service provider does not, MUST drop a pa
 - **WHEN** a packet built with one of her SURBs carries a frame of the batch kind
 - **THEN** it is dropped, no SURB is filed and no status is applied
 
-### Requirement: A batch that is not sent stays in her count
+### Requirement: A batch that cannot leave is not issued, and one lost after it is issued stays in her count
 
-A batch that could not be built or sent (no route, no topology, no gateway session, or no room in one of the builder's queues) SHALL stay in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
+A batch SHALL be issued, which is when it is numbered and counted, only when SURBs for it are ready, built in the epoch her topology shows. A batch that a rule calls for and that finds none ready MUST NOT be numbered or counted. It MUST be issued on a later tick, once SURBs are ready, without a new status being needed: it is delayed, never dropped. This holds for every rule that issues: the level rule, the epoch top-up and the silence pushes.
 
-Batches are ordered by Alice's supply logic, not by the application, and are built on a thread of their own, apart from her data.
+SURBs SHALL be built only while she has a session with the gateway her batches leave through, and a batch leaves through that gateway's address as it was when its SURBs were built. The session is not looked at again when the batch is issued: a batch whose session has been replaced at another address since its SURBs were built is lost after it is issued.
 
-#### Scenario: A batch that was never sent is written off like a lost one
-- **WHEN** an order was dropped because the builder's queue of orders was full, and a later batch reaches Bob
+A batch lost after it is issued, in her pipeline or on its way, SHALL stay in her count. Bob is then refilled once a later batch is reported by a status, or by a silence push.
+
+Batches are issued by Alice's supply logic, not by the application.
+
+#### Scenario: A batch with no SURBs ready waits
+- **WHEN** her count is a batch below the level and no SURBs are ready
+- **THEN** no batch is numbered or counted, and the batch is issued once SURBs are ready
+
+#### Scenario: No SURBs are built without a gateway session
+- **WHEN** she has no session with the gateway her batches leave through
+- **THEN** no SURBs are built, and a batch that is due waits for them
+
+#### Scenario: A silence push that finds no SURBs ready still goes out
+- **WHEN** a silence push is due and no SURBs are ready
+- **THEN** the push is sent once SURBs are ready
+
+#### Scenario: A batch lost after it was issued is written off like any lost one
+- **WHEN** an issued batch is dropped before it reaches Bob, and a later batch reaches him
 - **THEN** his next status leaves the missing batch out of her count and she issues what it lacks
 
-### Requirement: A finished batch goes ahead of data
+### Requirement: Her SURBs are built ahead of need, and a batch goes ahead of data
 
-Alice's batches SHALL be built on a thread of their own, which only a client runs, from the orders her supply logic places on the outbound tick, so that her data cannot delay the building. Orders and finished batches MUST each cross to and from that thread through a bounded queue of their own, apart from her data's, so that data filling its queue does not keep a batch out. A full queue drops what arrives.
+Alice's SURBs SHALL be built on a thread of their own, which only a client runs, ahead of need and not to order: the thread keeps a bounded buffer of ready SURBs, in whole batches each built against one view of her topology, and builds whenever the buffer has room, so that her data cannot delay the building. The buffer MUST be apart from her data's queue, so that data filling its queue does not keep a batch out. It holds as many batches as one epoch top-up (11 at the standard MTU), which follows from her supply values and is not a setting.
 
-A finished batch SHALL enter her outbound pipeline at the payload framing stage, on each call of that stage, ahead of that call's data. From there it SHALL take every stage her data takes, leaving at no rate of its own. It does not pass chunking or reliability (`lp-reply-surbs`). A finished batch MAY wait behind data that is already past the payload framing stage.
+Her supply logic SHALL issue the batches due at the payload framing stage of her outbound pipeline, on that stage's first call of a tick, each from the SURBs ready at that moment. The recovery material of a batch's SURBs MUST be entered as the batch is issued, before it leaves the stage, so that no reply arrives ahead of its entry.
 
-#### Scenario: A finished batch goes ahead of a tick's data
-- **WHEN** a batch is finished and the next tick also brings data
+An issued batch SHALL enter her outbound pipeline at that stage, ahead of that call's data. From there it SHALL take every stage her data takes, leaving at no rate of its own. It does not pass chunking or reliability (`lp-reply-surbs`). A batch MAY wait behind data that is already past the payload framing stage.
+
+#### Scenario: A batch goes ahead of a tick's data
+- **WHEN** a batch is due, SURBs are ready and the tick also brings data
 - **THEN** the batch's packet leaves the payload framing stage before that data's packets
 
+#### Scenario: The opener goes ahead of a conversation's first message
+- **WHEN** Alice sends her first message with reply SURBs to a recipient and SURBs are ready
+- **THEN** the opener's batches leave the payload framing stage on the same tick, before the message's packets
+
 #### Scenario: Data filling its queue does not keep a batch out
-- **WHEN** her data's queue is full and a batch is ordered
-- **THEN** the batch is ordered and built all the same
+- **WHEN** her data's queue is full and a batch is due
+- **THEN** the batch is issued all the same
 
 #### Scenario: A batch leaves as data does
 - **WHEN** a batch is sent
 - **THEN** its packet is a forward packet of the size a data packet is, released by the same step that releases data
+
+#### Scenario: The buffer is refilled without being asked
+- **WHEN** batches have been issued from the buffer
+- **THEN** the thread builds until the buffer is full again, with no request from her supply logic
+
+#### Scenario: A burst larger than the buffer is delayed, not dropped
+- **WHEN** a status raises the level by more batches than are ready
+- **THEN** the ready ones are issued on that tick and the rest on later ticks, as they are built
 
 ### Requirement: Alice's supply values are computed defaults
 

@@ -45,14 +45,19 @@ impl SilencePushes {
         });
     }
 
-    /// Whether a push is due now, in which case it is counted as sent.
-    pub(super) fn take_due_push(&mut self, now: Instant, max_wait: Duration) -> bool {
+    /// Whether a push is due now; it stays due until it is recorded as sent.
+    pub(super) fn is_push_due(&self, now: Instant) -> bool {
+        self.armed
+            .as_ref()
+            .is_some_and(|armed| now >= armed.next_push)
+    }
+
+    /// Records the due push as sent at `now`, which moves the schedule on: the wait doubles, up to
+    /// `max_wait`, and a run has one push fewer left.
+    pub(super) fn record_push(&mut self, now: Instant, max_wait: Duration) {
         let Some(armed) = self.armed.as_mut() else {
-            return false;
+            return;
         };
-        if now < armed.next_push {
-            return false;
-        }
         armed.wait = (armed.wait * 2).min(max_wait);
         armed.next_push = now + armed.wait;
         if let Some(pushes_left) = armed.pushes_left.as_mut() {
@@ -61,7 +66,6 @@ impl SilencePushes {
                 self.armed = None;
             }
         }
-        true
     }
 
     fn is_waiting_for_a_reply(&self) -> bool {
@@ -122,10 +126,16 @@ mod tests {
     }
 
     /// The seconds after `start`, up to `until`, at which a push falls due when the schedule is
-    /// checked once a second.
+    /// checked once a second and every due push is sent at once.
     fn push_seconds(pushes: &mut SilencePushes, start: Instant, until: u64) -> Vec<u64> {
-        (0..=until)
-            .filter(|second| pushes.take_due_push(start + Duration::from_secs(*second), MAX_WAIT))
-            .collect()
+        let mut seconds = Vec::new();
+        for second in 0..=until {
+            let now = start + Duration::from_secs(second);
+            if pushes.is_push_due(now) {
+                pushes.record_push(now, MAX_WAIT);
+                seconds.push(second);
+            }
+        }
+        seconds
     }
 }

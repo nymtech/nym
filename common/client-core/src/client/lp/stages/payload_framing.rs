@@ -67,7 +67,7 @@ pub enum LpFramedDestination {
 }
 
 /// Writes every packet as the [`PayloadFrame`] of its kind: data to a recipient, a reply on the
-/// SURB taken for it, or a batch the builder finished.
+/// SURB taken for it, or a reply SURB batch the controller issues.
 ///
 /// A packet to a sender tag takes a SURB here, or waits here until one arrives. Each pipeline
 /// builds its own.
@@ -77,8 +77,8 @@ pub struct LpPayloadFramer {
     /// Packets to sender tags waiting for a SURB.
     held_replies: HoldingQueue<PipelinePayload<LpOutboundOptions>>,
 
-    /// The tick held packets were last released on.
-    last_release: Option<Instant>,
+    /// The tick the stage was last called on.
+    last_tick: Option<Instant>,
 }
 
 impl LpPayloadFramer {
@@ -86,35 +86,37 @@ impl LpPayloadFramer {
         LpPayloadFramer {
             controller,
             held_replies: HoldingQueue::new(holding_queue),
-            last_release: None,
+            last_tick: None,
         }
     }
 
-    /// The batches the builder has finished since the last call.
-    fn take_finished_batches(&self, timestamp: Instant) -> Vec<PipelinePayload<LpFramedOptions>> {
+    /// Records a call on the tick at `timestamp`, returning whether it is that tick's first.
+    fn record_tick(&mut self, timestamp: Instant) -> bool {
+        let is_first = self.last_tick != Some(timestamp);
+        self.last_tick = Some(timestamp);
+        is_first
+    }
+
+    /// The reply SURB batches due now, issued and framed; a provider's controller issues none.
+    fn issue_batches(&self, timestamp: Instant) -> Vec<PipelinePayload<LpFramedOptions>> {
         self.controller
-            .take_finished_batches()
+            .issue_batches(timestamp)
             .into_iter()
             .map(|finished| Self::frame_batch(finished, timestamp))
             .collect()
     }
 
     /// The held packets whose SURBs have since arrived, each tag's in the order they were held,
-    /// dropping those held too long. On the first call of a tick only, so a reply of many packets
-    /// goes through the waiting tags once.
+    /// dropping those held too long.
     fn release_held(&mut self, timestamp: Instant) -> Vec<PipelinePayload<LpFramedOptions>> {
-        if self.last_release == Some(timestamp) {
-            return Vec::new();
-        }
-        self.last_release = Some(timestamp);
-
         let released = self
             .controller
             .release_held(&mut self.held_replies, timestamp);
         released.into_iter().map(Self::frame_reply).collect()
     }
 
-    /// A finished batch as a packet to its conversation's recipient, through the gateway it names.
+    /// An issued batch as a packet to its conversation's recipient, through the gateway address
+    /// it names.
     fn frame_batch(
         finished: FinishedBatch,
         timestamp: Instant,
@@ -182,13 +184,16 @@ impl PayloadFraming<LpOutboundOptions> for LpPayloadFramer {
         input: Option<PipelinePayload<LpOutboundOptions>>,
         timestamp: Instant,
     ) -> Vec<PipelinePayload<LpFramedOptions>> {
-        // 1. the batches the builder has finished, ahead of everything else
-        let mut framed = self.take_finished_batches(timestamp);
+        // 1. on the first call of a tick only, since each goes through every conversation or
+        // every waiting tag: the batches due now, ahead of everything else, then the held packets
+        // SURBs have since arrived for
+        let mut framed = Vec::new();
+        if self.record_tick(timestamp) {
+            framed.extend(self.issue_batches(timestamp));
+            framed.extend(self.release_held(timestamp));
+        }
 
-        // 2. on the first call of a tick, the held packets SURBs have since arrived for
-        framed.extend(self.release_held(timestamp));
-
-        // 3. this call's packet behind them: data, or a reply that takes a SURB or waits for one
+        // 2. this call's packet behind them: data, or a reply that takes a SURB or waits for one
         let Some(packet) = input else {
             return framed;
         };

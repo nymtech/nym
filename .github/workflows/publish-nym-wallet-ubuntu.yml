@@ -33,7 +33,7 @@ jobs:
           version: 11.1.2
 
       - name: Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: 'pnpm'
@@ -107,7 +107,7 @@ jobs:
           head -50 "${GITHUB_WORKSPACE}/nym-wallet/appimage-bundled-graphics-libs.txt" || true
 
       - name: Upload AppImage graphics lib inventory
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: nym-wallet-appimage-lib-inventory
           path: nym-wallet/appimage-bundled-graphics-libs.txt

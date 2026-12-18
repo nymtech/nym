@@ -64,7 +64,7 @@ jobs:
         uses: pnpm/action-setup@v6.0.9
         with:
           version: 11.1.2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install project dependencies
@@ -148,7 +148,7 @@ jobs:
         uses: pnpm/action-setup@v6.0.9
         with:
           version: 11.1.2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       # A late run of an older release would write older code over newer code.
@@ -237,7 +237,7 @@ jobs:
         uses: pnpm/action-setup@v6.0.9
         with:
           version: 11.1.2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install project dependencies

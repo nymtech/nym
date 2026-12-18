@@ -21,6 +21,7 @@ use tokio::sync::mpsc::error::TrySendError;
 use tracing::{debug, warn};
 
 use super::pipeline::LpOutboundPipeline;
+use crate::client::lp::constants::MESSAGES_PER_OUTBOUND_TICK;
 use crate::client::lp::data::input::{LpOutboundMessage, LpOutboundMessageReceiver, LpSendTo};
 use crate::client::lp::data::shared::SharedLpDataState;
 use crate::client::lp::message::LpMessage;
@@ -91,9 +92,8 @@ impl ClientOutbound {
             }
         }
 
-        // 2. take every waiting message before wrapping any, so a sender refilling the channel
-        // meanwhile waits for the next tick: with the channel's bound of one, this tick wraps about
-        // one message
+        // 2. take what is waiting before wrapping any: at most as many messages as the channel
+        // holds, one, so a sender refilling it meanwhile waits for the next tick
         let messages = self.collect_waiting(now);
 
         // 3. wrap each, or run the pipeline once with none, so held replies whose SURBs have since
@@ -104,13 +104,16 @@ impl ClientOutbound {
         self.release_due_packets(now);
     }
 
-    /// Every waiting message, as the pipeline takes it.
+    /// At most [`MESSAGES_PER_OUTBOUND_TICK`] waiting messages, as the pipeline takes them.
     fn collect_waiting(&mut self, now: Instant) -> Vec<PipelineInput<LpOutboundOptions>> {
         let mut messages = Vec::new();
 
-        // drained either way: holding messages back for a gateway we cannot reach would fill the
-        // channel and stall every sender behind it, silently
-        while let Ok(message) = self.input_rx.try_recv() {
+        for _ in 0..MESSAGES_PER_OUTBOUND_TICK {
+            let Ok(message) = self.input_rx.try_recv() else {
+                break;
+            };
+            // taken either way: holding messages back for a gateway we cannot reach would fill the
+            // channel and stall every sender behind it, silently
             let Some(address) = self.gateway_address(message.gateway) else {
                 continue;
             };

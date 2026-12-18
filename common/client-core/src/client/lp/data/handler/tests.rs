@@ -17,7 +17,9 @@ use nym_sphinx::params::SphinxKeyRotation;
 
 use super::outbound::ClientOutbound;
 use super::test_network::{KEY_ROTATION, TestNetwork};
-use crate::client::lp::constants::{REPLY_SURB_EPOCH_OVERLAP, REPLY_SURB_ORDER_QUEUE_BOUND};
+use crate::client::lp::constants::{
+    MESSAGES_PER_OUTBOUND_TICK, REPLY_SURB_EPOCH_OVERLAP, REPLY_SURB_ORDER_QUEUE_BOUND,
+};
 use crate::client::lp::data::input::LpOutboundMessage;
 use crate::client::lp::reply_surbs::supply::BatchOrder;
 use crate::client::lp::reply_surbs::test_helpers::{
@@ -35,7 +37,12 @@ struct TestClient {
 impl TestClient {
     /// The handler as the client builds it.
     fn new(network: &TestNetwork) -> Self {
-        let (input_tx, input_rx) = tokio::sync::mpsc::channel(8);
+        Self::with_input_depth(network, MESSAGES_PER_OUTBOUND_TICK)
+    }
+
+    /// The handler behind an input channel that holds `input_depth` messages.
+    fn with_input_depth(network: &TestNetwork, input_depth: usize) -> Self {
+        let (input_tx, input_rx) = tokio::sync::mpsc::channel(input_depth);
         let (output_tx, output_rx) = tokio::sync::mpsc::channel(256);
         let (order_tx, order_rx) = crossbeam_channel::bounded(REPLY_SURB_ORDER_QUEUE_BOUND);
 
@@ -140,6 +147,32 @@ async fn the_client_replies_on_its_tick_and_sends_a_held_reply_on_a_later_idle_o
     client.send(LpOutboundMessage::to_sender_tag(tag(1), b"second".to_vec()));
     client.tick(next);
     assert_eq!(1, client.released(&mut network, next).len());
+}
+
+/// A tick takes no more messages than the client's input channel holds, however many wait: behind
+/// a deeper channel, as if senders had refilled it while the tick took from it, the next message
+/// waits for the next tick.
+#[tokio::test]
+async fn a_tick_takes_no_more_messages_than_the_input_channel_holds() {
+    let mut network = TestNetwork::new();
+    let start = Instant::now();
+    let mut client = TestClient::with_input_depth(&network, 2 * MESSAGES_PER_OUTBOUND_TICK);
+
+    for _ in 0..2 * MESSAGES_PER_OUTBOUND_TICK {
+        client.send_in_conversation(&network, b"hello bob");
+    }
+
+    client.tick(start);
+    assert_eq!(
+        MESSAGES_PER_OUTBOUND_TICK,
+        client.released(&mut network, start).len()
+    );
+
+    client.tick(start);
+    assert_eq!(
+        MESSAGES_PER_OUTBOUND_TICK,
+        client.released(&mut network, start).len()
+    );
 }
 
 /// Alice's batches take every step her data takes: they leave through the same release, as forward

@@ -30,6 +30,11 @@ pub(crate) const REPLY_SURB_EPOCH_OVERLAP: Duration = Duration::from_secs(10 * 6
 /// How often the data plane ticks its pipelines.
 pub(crate) const PIPELINE_TICKING_DURATION: Duration = Duration::from_millis(1);
 
+/// How many messages the application's input channel holds, and the most one outbound tick takes
+/// from it: a tick wraps what it takes before it releases anything, so this bounds how long one
+/// tick holds the handler's loop.
+pub(crate) const MESSAGES_PER_OUTBOUND_TICK: usize = 1;
+
 /// Capacity of the channels between the data plane's stages.
 pub(crate) const PACKET_BUFFER_SIZE: usize = 100;
 

@@ -9,7 +9,7 @@
 
 use crate::client::base_client::BaseClientBuilder;
 use crate::client::base_client::storage::MixnetClientStorage;
-use crate::client::lp::constants::MAX_LP_MESSAGE_SIZE;
+use crate::client::lp::constants::{MAX_LP_MESSAGE_SIZE, MESSAGES_PER_OUTBOUND_TICK};
 use crate::client::lp::control::LpClientControlSetup;
 use crate::client::lp::data::LpDataSetup;
 use crate::client::lp::data::input::{
@@ -357,9 +357,9 @@ where
             gateway,
         );
 
-        // a bound of one: the outbound tick takes what is queued before it wraps any, so this bounds
-        // what one tick wraps to about one message
-        let (input_sender, input_receiver) = mpsc::channel(1);
+        // the outbound tick takes at most as many messages as this channel holds, one, so a sender
+        // refilling it waits for the next tick
+        let (input_sender, input_receiver) = mpsc::channel(MESSAGES_PER_OUTBOUND_TICK);
         let (output_sender, output_receiver) = mpsc::channel(10_000);
 
         Self::build_lp_tasks(

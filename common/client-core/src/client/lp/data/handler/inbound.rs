@@ -86,8 +86,7 @@ impl ClientInbound {
     /// Hand arriving packets to a worker, which takes them the whole way.
     fn dispatch_arrived(&mut self, now: Instant) {
         while let Ok(packet) = self.input_rx.try_recv() {
-            self.pool
-                .dispatch_normal_priority(TimedData::new(now, packet));
+            self.pool.dispatch(TimedData::new(now, packet));
         }
     }
 }

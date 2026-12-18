@@ -24,7 +24,6 @@ pub mod inbound;
 pub mod messages;
 pub mod outbound;
 pub mod pipeline;
-mod priority_channel;
 mod worker_pool;
 
 #[cfg(test)]

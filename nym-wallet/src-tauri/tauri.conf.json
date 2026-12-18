@@ -80,7 +80,7 @@
         "title": "Nym Wallet",
         "width": 1268,
         "height": 768,
-        "minWidth": 1024,
+        "minWidth": 760,
         "minHeight": 640,
         "resizable": true,
         "useHttpsScheme": true,

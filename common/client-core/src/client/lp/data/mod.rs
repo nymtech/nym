@@ -4,7 +4,9 @@
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use crate::client::lp::constants::{PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP};
+use crate::client::lp::constants::{
+    PACKET_BUFFER_SIZE, REPLY_SURB_BYTE_CAP, REPLY_SURB_ORDER_QUEUE_BOUND,
+};
 use crate::client::lp::data::handler::LpDataHandler;
 use crate::client::lp::data::handler::inbound::ClientInbound;
 use crate::client::lp::data::handler::outbound::ClientOutbound;
@@ -27,7 +29,7 @@ use nym_lp::transport::LpDatagramChannel;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_gateway_client::LpGatewayDataClient;
 use nym_sphinx::addressing::clients::Recipient;
-use nym_task::{ShutdownDropGuard, ShutdownTracker};
+use nym_task::ShutdownTracker;
 use tokio::net::UdpSocket;
 use tracing::info;
 
@@ -46,10 +48,6 @@ where
     handler: LpDataHandler,
 
     surb_batch_builder: SurbBatchBuilder<OsRng>,
-
-    /// Stops the builder when dropped; the handler's task holds it, so the builder never outlives
-    /// the tick that orders its batches, even when the client is dropped without a shutdown.
-    builder_guard: ShutdownDropGuard,
 
     /// Shutdown coordination
     shutdown: ShutdownTracker,
@@ -100,9 +98,10 @@ where
         let shared_state =
             SharedLpDataState::new(gateway_sessions.clone(), reply_surb_controller.clone());
 
-        // the batches the outbound tick orders are built on a thread of their own, which stops on a
-        // shutdown or once the handler's task is gone
-        let builder_shutdown = shutdown.clone_shutdown_token().child_token();
+        // the batches the outbound tick orders are built on a thread of their own. The outbound
+        // handler holds the only sending end of their queue, so the builder stops once the
+        // handler's task is gone, on a shutdown or with a runtime dropped without one
+        let (order_tx, order_rx) = crossbeam_channel::bounded(REPLY_SURB_ORDER_QUEUE_BOUND);
         let surb_batch_builder = SurbBatchBuilder::new(
             os_rng(),
             config.debug,
@@ -110,7 +109,7 @@ where
             gateway_sessions.clone(),
             self_address,
             reply_surb_controller.clone(),
-            builder_shutdown.clone(),
+            order_rx,
         );
 
         // the inbound workers get a clone of theirs each; the outbound tick runs its one itself
@@ -150,6 +149,7 @@ where
             outbound_pipeline,
             outbound_input_rx,
             outbound_output_tx,
+            order_tx,
             shared_state,
             self_address.gateway(),
         );
@@ -160,7 +160,6 @@ where
             listener,
             handler,
             surb_batch_builder,
-            builder_guard: builder_shutdown.drop_guard(),
             shutdown,
         })
     }
@@ -178,16 +177,8 @@ where
             .spawn_blocking(move || surb_batch_builder.run());
 
         // the handler ticks both directions: inbound decrypts, unwraps and reassembles for the
-        // client to read, outbound wraps what the client sends. Its task holds the builder's guard,
-        // so a runtime dropped without a shutdown, which drops the task, stops the builder too
-        // rather than waiting for its thread for good
-        let builder_guard = self.builder_guard;
-        self.shutdown.try_spawn_named(
-            async move {
-                let _builder_guard = builder_guard;
-                self.handler.run().await
-            },
-            "LP::LpDataHandler",
-        );
+        // client to read, outbound wraps what the client sends
+        self.shutdown
+            .try_spawn_named(async move { self.handler.run().await }, "LP::LpDataHandler");
     }
 }

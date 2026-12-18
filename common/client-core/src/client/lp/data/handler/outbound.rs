@@ -18,12 +18,13 @@ use nym_lp_data::PipelineInput;
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_data::packet::EncryptedLpPacket;
 use tokio::sync::mpsc::error::TrySendError;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use super::pipeline::LpOutboundPipeline;
 use crate::client::lp::data::input::{LpOutboundMessage, LpOutboundMessageReceiver, LpSendTo};
 use crate::client::lp::data::shared::SharedLpDataState;
 use crate::client::lp::message::LpMessage;
+use crate::client::lp::reply_surbs::supply::BatchOrder;
 use crate::client::lp::stages::payload_framing::LpOutboundOptions;
 use nym_sphinx::addressing::nodes::NodeIdentity;
 
@@ -52,6 +53,10 @@ pub(crate) struct ClientOutbound {
 
     /// Where released packets go to be written to the socket.
     output_tx: tokio::sync::mpsc::Sender<(EncryptedLpPacket, SocketAddr)>,
+
+    /// Where the batches the reply SURB controller orders go to the builder. The only sending end:
+    /// once this handler is gone the queue closes, which is what stops the builder.
+    order_tx: crossbeam_channel::Sender<BatchOrder>,
 }
 
 impl ClientOutbound {
@@ -59,6 +64,7 @@ impl ClientOutbound {
         pipeline: LpOutboundPipeline<OsRng>,
         input_rx: LpOutboundMessageReceiver,
         output_tx: tokio::sync::mpsc::Sender<(EncryptedLpPacket, SocketAddr)>,
+        order_tx: crossbeam_channel::Sender<BatchOrder>,
         shared_state: SharedLpDataState,
         main_gateway: NodeIdentity,
     ) -> Self {
@@ -69,6 +75,7 @@ impl ClientOutbound {
             main_gateway,
             packet_buffer: Vec::new(),
             output_tx,
+            order_tx,
         }
     }
 
@@ -76,8 +83,13 @@ impl ClientOutbound {
     /// batches, take what is waiting, wrap it, release what is due.
     pub(crate) fn tick(&mut self, now: Instant) {
         // 1. the reply SURB controller's one call per tick: both sides follow the epoch, and the
-        // batches the supply orders are queued for the builder
-        self.shared_state.reply_surb_controller().tick(now);
+        // batches the supply orders are queued for the builder; one dropped on a full queue stays
+        // in its conversation's count until a later status or a silence push repairs it
+        for order in self.shared_state.reply_surb_controller().tick(now) {
+            if self.order_tx.try_send(order).is_err() {
+                debug!("dropping a reply SURB batch order: the builder's queue is full");
+            }
+        }
 
         // 2. take every waiting message before wrapping any, so a sender refilling the channel
         // meanwhile waits for the next tick: with the channel's bound of one, this tick wraps about

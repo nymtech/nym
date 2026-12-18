@@ -9,6 +9,7 @@ use super::holding_queue::{HoldingQueue, ReplyWithSurb};
 use super::recovery::{ReplySurbRecoveryStore, TakenRecovery};
 use super::store::{ReplySurbStore, ReplySurbStoreConfig};
 use super::supply::{BatchOrder, ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
+use crate::client::lp::constants::REPLY_SURB_ORDER_QUEUE_BOUND;
 use crate::client::topology_control::LpTopologyAccessor;
 use crossbeam_channel::{Receiver, Sender};
 use nym_mixnet_contract_common::EpochId;
@@ -18,18 +19,11 @@ use nym_sphinx::{SURBIdentifier, SurbReplyRecovery};
 use nym_topology::NymTopologyError;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tracing::debug;
 
-/// Batch orders waiting for the builder: a ramp from the opener (41) or a lying Bob's window (44)
-/// fits.
-const ORDER_QUEUE_BOUND: usize = 64;
-
 /// Built batches waiting for the payload framing stage, as many as the orders' queue holds.
-const FINISHED_BATCH_QUEUE_BOUND: usize = 64;
-
-/// The longest the builder waits for an order before it looks at its shutdown token again.
-const ORDER_WAIT_LIMIT: Duration = Duration::from_millis(500);
+const FINISHED_BATCH_QUEUE_BOUND: usize = REPLY_SURB_ORDER_QUEUE_BOUND;
 
 /// A batch the builder has built, ready to leave for its conversation's recipient.
 pub struct FinishedBatch {
@@ -41,7 +35,7 @@ pub struct FinishedBatch {
     pub gateway_address: SocketAddr,
 }
 
-/// Bob's store, Alice's supply and recovery material, and the queues between the outbound tick,
+/// Bob's store, Alice's supply and recovery material, and the queue of finished batches between
 /// the builder and the payload framing stage. The one reader of the epoch; a provider's supply
 /// stays empty.
 #[derive(Clone)]
@@ -60,7 +54,6 @@ impl ReplySurbController {
         let epoch = topology_accessor
             .current_epoch_id()
             .ok_or(NymTopologyError::EmptyNetworkTopology)?;
-        let (order_tx, order_rx) = crossbeam_channel::bounded(ORDER_QUEUE_BOUND);
         let (finished_batch_tx, finished_batch_rx) =
             crossbeam_channel::bounded(FINISHED_BATCH_QUEUE_BOUND);
 
@@ -72,8 +65,6 @@ impl ReplySurbController {
                     supply: ReplySurbSupply::new(supply_config, epoch, now),
                     recovery_store: ReplySurbRecoveryStore::default(),
                 }),
-                order_tx,
-                order_rx,
                 finished_batch_tx,
                 finished_batch_rx,
             }),
@@ -81,8 +72,9 @@ impl ReplySurbController {
     }
 
     /// The outbound tick's one call, made first in the tick: tells both sides the epoch the view
-    /// shows, which an empty view leaves as they know it, and does Alice's upkeep.
-    pub fn tick(&self, now: Instant) {
+    /// shows, which an empty view leaves as they know it, and does Alice's upkeep. Returns the
+    /// batches her supply orders now, for the builder; a provider's supply orders none.
+    pub fn tick(&self, now: Instant) -> Vec<BatchOrder> {
         let epoch = self.inner.topology_accessor.current_epoch_id();
 
         // 1. tell the store the epoch; a newer one drops the piles no longer used
@@ -90,11 +82,8 @@ impl ReplySurbController {
             self.lock_store().update_known_epoch(epoch, now);
         }
 
-        // 2. Alice's upkeep under her one lock, then queue the batches it orders for the builder
-        let mut issuer = self.lock_issuer();
-        for order in issuer.tick(epoch, now) {
-            self.place_order(order);
-        }
+        // 2. Alice's upkeep under her one lock, which returns the batches it orders
+        self.lock_issuer().tick(epoch, now)
     }
 
     /// Takes a SURB for `packet` to `tag`, or holds the packet in `queue` until one arrives.
@@ -140,11 +129,6 @@ impl ReplySurbController {
         self.lock_issuer().recovery_store.take(identifier)
     }
 
-    /// The next batch order, or `None` after waiting [`ORDER_WAIT_LIMIT`] for one.
-    pub fn wait_for_order(&self) -> Option<BatchOrder> {
-        self.inner.order_rx.recv_timeout(ORDER_WAIT_LIMIT).ok()
-    }
-
     /// Enters the recovery material of a built batch's SURBs, then queues the batch for the
     /// payload framing stage: entries before the batch, so no reply arrives ahead of its entry.
     pub fn hand_back_batch(&self, finished: FinishedBatch, recoveries: Vec<SurbReplyRecovery>) {
@@ -159,14 +143,6 @@ impl ReplySurbController {
         // status or a silence push repairs it
         if self.inner.finished_batch_tx.try_send(finished).is_err() {
             debug!("dropping a built reply SURB batch: the queue to the pipeline is full");
-        }
-    }
-
-    /// Queues `order` for the builder; one dropped here stays in its conversation's count until a
-    /// later status or a silence push repairs it.
-    fn place_order(&self, order: BatchOrder) {
-        if self.inner.order_tx.try_send(order).is_err() {
-            debug!("dropping a reply SURB batch order: the builder's queue is full");
         }
     }
 
@@ -192,10 +168,6 @@ struct ControllerInner {
     store: Mutex<ReplySurbStore>,
 
     issuer: Mutex<ReplySurbIssuer>,
-
-    order_tx: Sender<BatchOrder>,
-
-    order_rx: Receiver<BatchOrder>,
 
     finished_batch_tx: Sender<FinishedBatch>,
 
@@ -252,17 +224,18 @@ mod tests {
     }
 
     #[test]
-    fn a_ticks_orders_reach_the_builder() {
+    fn a_tick_returns_the_orders_of_the_supply() {
         let now = Instant::now();
         let controller = controller(topology_showing(KNOWN_EPOCH), now);
 
         controller.record_data_sent(recipient(1), now);
-        controller.tick(now);
+        let ordered: Vec<_> = controller
+            .tick(now)
+            .into_iter()
+            .map(|order| order.batch_number)
+            .collect();
 
         let opener_batches = (OPENER / BATCH_SIZE) as u32;
-        let ordered: Vec<_> = (0..opener_batches)
-            .map(|_| controller.wait_for_order().unwrap().batch_number)
-            .collect();
         assert_eq!((0..opener_batches).collect::<Vec<_>>(), ordered);
     }
 

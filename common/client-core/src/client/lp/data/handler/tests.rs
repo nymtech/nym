@@ -4,8 +4,8 @@
 //! The client's outbound handler on the handler's [`TestNetwork`], driven tick by tick with
 //! explicit instants.
 //!
-//! Its builder is stepped by the test rather than run on its thread: a tick places the orders, the
-//! test builds them, and the next tick lets the batches in.
+//! Its builder is stepped by the test rather than run on its thread: a tick queues the orders, the
+//! test takes them off the queue and builds them, and the next tick lets the batches in.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -17,8 +17,9 @@ use nym_sphinx::params::SphinxKeyRotation;
 
 use super::outbound::ClientOutbound;
 use super::test_network::{KEY_ROTATION, TestNetwork};
-use crate::client::lp::constants::REPLY_SURB_EPOCH_OVERLAP;
+use crate::client::lp::constants::{REPLY_SURB_EPOCH_OVERLAP, REPLY_SURB_ORDER_QUEUE_BOUND};
 use crate::client::lp::data::input::LpOutboundMessage;
+use crate::client::lp::reply_surbs::supply::BatchOrder;
 use crate::client::lp::reply_surbs::test_helpers::{
     BATCH_SIZE, KNOWN_EPOCH, OPENER, TOP_UP_MAX_DELAY, TOP_UP_SIZE, supply_without_pushes, tag,
 };
@@ -28,6 +29,7 @@ struct TestClient {
     outbound: ClientOutbound,
     input_tx: tokio::sync::mpsc::Sender<LpOutboundMessage>,
     output_rx: tokio::sync::mpsc::Receiver<(EncryptedLpPacket, SocketAddr)>,
+    order_rx: crossbeam_channel::Receiver<BatchOrder>,
 }
 
 impl TestClient {
@@ -35,17 +37,20 @@ impl TestClient {
     fn new(network: &TestNetwork) -> Self {
         let (input_tx, input_rx) = tokio::sync::mpsc::channel(8);
         let (output_tx, output_rx) = tokio::sync::mpsc::channel(256);
+        let (order_tx, order_rx) = crossbeam_channel::bounded(REPLY_SURB_ORDER_QUEUE_BOUND);
 
         TestClient {
             outbound: ClientOutbound::new(
                 network.outbound(),
                 input_rx,
                 output_tx,
+                order_tx,
                 network.shared_state.clone(),
                 network.recipient.gateway(),
             ),
             input_tx,
             output_rx,
+            order_rx,
         }
     }
 
@@ -65,11 +70,23 @@ impl TestClient {
         self.outbound.tick(now);
     }
 
-    /// Tick at `now`, have the builder build the `orders` that tick placed, and tick at `now`
+    /// Have the builder build the next `orders` orders the handler has queued for it.
+    fn build_orders(&self, network: &TestNetwork, orders: usize) {
+        let queued = (0..orders)
+            .map(|_| {
+                self.order_rx
+                    .try_recv()
+                    .expect("fewer orders were queued than expected")
+            })
+            .collect();
+        network.build_orders(queued);
+    }
+
+    /// Tick at `now`, have the builder build the `orders` that tick queued, and tick at `now`
     /// again, which lets the batches in.
     fn tick_and_build(&mut self, network: &TestNetwork, now: Instant, orders: usize) {
         self.tick(now);
-        network.build_orders(orders);
+        self.build_orders(network, orders);
         self.tick(now);
     }
 
@@ -274,7 +291,7 @@ async fn a_finished_batch_leaves_ahead_of_the_data_of_the_tick_that_takes_it() {
     client.tick(start);
     assert_eq!(1, client.released(&mut network, start).len());
     client.tick(start);
-    network.build_orders(OPENER / BATCH_SIZE);
+    client.build_orders(&network, OPENER / BATCH_SIZE);
 
     // her next data is taken on the tick that lets the batches in
     client.send_in_conversation(&network, b"more");

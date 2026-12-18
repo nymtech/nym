@@ -4,11 +4,11 @@
 //! Building the reply SURB batches Alice's supply orders, on a thread of its own, so the outbound
 //! tick never waits for one.
 
+use crossbeam_channel::Receiver;
 use nym_client_core_config_types::DebugConfig;
 use nym_sphinx::SurbReplyRecovery;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::preparer::lp::LpPacketPreparer;
-use nym_task::ShutdownToken;
 use rand::{CryptoRng, Rng};
 use tracing::{info, warn};
 
@@ -35,10 +35,12 @@ pub struct SurbBatchBuilder<R> {
     /// through.
     self_address: Recipient,
 
-    /// Where the orders come from and the finished batches go.
+    /// Where the finished batches go.
     controller: ReplySurbController,
 
-    shutdown_token: ShutdownToken,
+    /// The batches the outbound tick orders. The queue closes once the client's outbound handler,
+    /// which holds its only sending end, is gone.
+    orders: Receiver<BatchOrder>,
 }
 
 impl<R> SurbBatchBuilder<R>
@@ -52,7 +54,7 @@ where
         sessions: LpGatewaySessions,
         self_address: Recipient,
         controller: ReplySurbController,
-        shutdown_token: ShutdownToken,
+        orders: Receiver<BatchOrder>,
     ) -> Self {
         SurbBatchBuilder {
             preparer: LpPacketPreparer::new(
@@ -64,7 +66,7 @@ where
             sessions,
             self_address,
             controller,
-            shutdown_token,
+            orders,
         }
     }
 
@@ -120,14 +122,12 @@ where
         Some((batch, recoveries))
     }
 
-    /// Builds what is ordered until the shutdown token is cancelled.
+    /// Builds what is ordered until the order queue closes.
     pub fn run(mut self) {
         info!("LP reply SURB batch builder: starting");
 
-        while !self.shutdown_token.is_cancelled() {
-            if let Some(order) = self.controller.wait_for_order() {
-                self.build(order);
-            }
+        while let Ok(order) = self.orders.recv() {
+            self.build(order);
         }
 
         info!("LP reply SURB batch builder: shutdown complete");

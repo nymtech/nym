@@ -37,7 +37,6 @@ use nym_sphinx::addressing::nodes::NymNodeRoutingAddress;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::preparer::lp::{LpPacketPreparer, PreparedLpReplySurb};
 use nym_sphinx::{NodeAddressBytes, ProcessedPacketData, SphinxPacket, SurbReplyRecovery};
-use nym_task::ShutdownToken;
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NodeId, NymTopologyMetadata, SupportedRoles};
 use time::OffsetDateTime;
@@ -272,7 +271,8 @@ impl TestNetwork {
         LpInboundPipeline::new(self.shared_state.clone(), self.recipient_keys.clone())
     }
 
-    /// The client's batch builder: it builds its SURBs for itself, the recipient.
+    /// The client's batch builder: it builds its SURBs for itself, the recipient. The tests step it
+    /// order by order, so nothing arrives on its queue.
     pub(super) fn builder(&self) -> SurbBatchBuilder<OsRng> {
         SurbBatchBuilder::new(
             os_rng(),
@@ -281,20 +281,14 @@ impl TestNetwork {
             self.shared_state.sessions().clone(),
             self.recipient,
             self.shared_state.reply_surb_controller().clone(),
-            ShutdownToken::default(),
+            crossbeam_channel::never(),
         )
     }
 
-    /// The next `orders` orders the controller has placed, built as the builder's thread builds
-    /// them.
-    pub(super) fn build_orders(&self, orders: usize) {
+    /// `orders` built as the builder's thread builds them.
+    pub(super) fn build_orders(&self, orders: Vec<BatchOrder>) {
         let mut builder = self.builder();
-        for _ in 0..orders {
-            let order = self
-                .shared_state
-                .reply_surb_controller()
-                .wait_for_order()
-                .expect("fewer orders were placed than expected");
+        for order in orders {
             builder.build(order);
         }
     }
@@ -347,10 +341,7 @@ impl TestNetwork {
     /// recovery material, let into the pipeline by its next run, and filed into Bob's store by the
     /// client's inbound.
     pub(super) fn send_batches(&mut self, orders: Vec<BatchOrder>, now: Instant) {
-        let mut builder = self.builder();
-        for order in orders {
-            builder.build(order);
-        }
+        self.build_orders(orders);
 
         let packets = self.outbound().process(None, now).unwrap();
         assert!(

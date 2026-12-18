@@ -338,10 +338,11 @@ fn a_reply_and_a_batch_are_each_the_size_of_a_data_packet() {
         .process(full_chunk(LpDestination::SenderTag(tag(1))), now)
         .unwrap();
 
-    // a batch the builder finished, let in by a run with no input
+    // a batch the builder finished, the first the tick orders, let in by a run with no input
     controller.record_data_sent(network.recipient, now);
-    controller.tick(now);
-    network.build_orders(1);
+    let mut orders = controller.tick(now);
+    orders.truncate(1);
+    network.build_orders(orders);
     let batch = outbound.process(None, now).unwrap();
 
     let sizes: Vec<_> = [data, reply, batch]
@@ -396,8 +397,9 @@ fn alices_data_comes_with_her_tag_and_her_batch_feeds_the_replies_to_it() {
     // her conversation starts, and the first batch of its opener is built before her data is
     // wrapped, so both leave together
     let alices_tag = controller.record_data_sent(network.recipient, now);
-    controller.tick(now);
-    network.build_orders(1);
+    let mut orders = controller.tick(now);
+    orders.truncate(1);
+    network.build_orders(orders);
     let received = network.deliver(
         LpMessage::Conversation {
             sender_tag: alices_tag,
@@ -466,8 +468,9 @@ fn a_reply_that_is_not_plain_data_is_dropped() {
 
     // two of her batches: one Bob holds for her tag, the other's SURBs used by hand
     let alices_tag = controller.record_data_sent(network.recipient, now);
-    controller.tick(now);
-    network.build_orders(2);
+    let mut orders = controller.tick(now);
+    orders.truncate(2);
+    network.build_orders(orders);
     let mut finished = controller.take_finished_batches();
     controller.file_batch(alices_tag, finished.remove(0).batch, now);
     let mut by_hand = finished.remove(0).batch;

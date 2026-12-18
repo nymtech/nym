@@ -54,7 +54,6 @@ use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NymNodeRoutingAddress;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_sphinx::{ProcessedPacketData, SphinxPacket};
-use nym_task::ShutdownToken;
 use nym_test_utils::helpers::deterministic_rng;
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NodeId, NymTopologyMetadata, SupportedRoles};
@@ -201,6 +200,7 @@ impl TestNetwork {
         });
 
         TestAlice {
+            // stepped order by order by her `send_batches`, so nothing arrives on its queue
             builder: SurbBatchBuilder::new(
                 os_rng(),
                 debug_config,
@@ -208,7 +208,7 @@ impl TestNetwork {
                 sessions.clone(),
                 self.alice_address,
                 controller.clone(),
-                ShutdownToken::default(),
+                crossbeam_channel::never(),
             ),
             outbound: LpOutboundPipeline::new(
                 os_rng(),
@@ -399,15 +399,13 @@ impl TestAlice {
         provider: &mut TestProvider,
         now: Instant,
     ) -> usize {
-        // 1. her tick's call to her controller, which orders what her supply issues
-        self.controller.tick(now);
-
-        // 2. every order placed, built as her builder's thread builds them
-        while let Some(order) = self.controller.wait_for_order() {
+        // 1. her tick's call to her controller, which orders what her supply issues, each order
+        // built as her builder's thread builds them
+        for order in self.controller.tick(now) {
             self.builder.build(order);
         }
 
-        // 3. the finished batches, let in by a run with nothing of her own to send
+        // 2. the finished batches, let in by a run with nothing of her own to send
         let framed = self.outbound.frame_payload(None, now);
         let frames = self.encrypt(framed);
         let sent = frames.len();

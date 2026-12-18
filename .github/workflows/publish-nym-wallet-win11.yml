@@ -30,7 +30,7 @@ jobs:
       SIGN_WINDOWS: ${{ github.event_name == 'release' || inputs.sign }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

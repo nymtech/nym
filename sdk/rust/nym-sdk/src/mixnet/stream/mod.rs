@@ -71,7 +71,8 @@ pub(crate) const PING_SURBS: u32 = 2;
 /// delivering later messages; `AsyncRead` fails the stream for good.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum StreamFailure {
-    /// The reorder buffer overflowed and skipped past missing messages.
+    /// The stream skipped past missing messages: the reorder buffer
+    /// overflowed, or a gap outlasted the gap timeout.
     DataLoss,
     /// The peer stopped answering keepalive pings.
     PeerUnresponsive,

@@ -23,7 +23,6 @@ use std::time::Instant;
 
 use nym_sphinx::chunking::reconstruction::MessageReconstructor;
 use nym_sphinx::{IDENTIFIER_LENGTH, ProcessedPacketData, SURBIdentifier, SphinxPacket};
-use tracing::trace;
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::message::{LpMessage, LpReceivedMessage};
@@ -78,8 +77,8 @@ pub fn recover_forward_frame(
 /// with the sender tag it carried, and a batch of reply SURBs filed through `controller` against
 /// the time it arrived. Reply data is refused: only a SURB carries it.
 ///
-/// `Ok(None)` is the ordinary outcome for a frame that legitimately yields nothing to hand on: cover
-/// traffic, a fragment that is not the last of its message, or a batch.
+/// `Ok(None)` is the ordinary outcome for a frame that legitimately yields nothing to hand on: a
+/// fragment that is not the last of its message, or a batch.
 pub fn process_forward_frame(
     reconstructor: &Mutex<MessageReconstructor>,
     controller: &ReplySurbController,
@@ -110,18 +109,11 @@ pub fn process_forward_frame(
 
 /// Take a chunk to the message it completes, if any, whichever way the chunk came.
 ///
-/// `Ok(None)` for cover traffic and for a fragment that is not the last of its message.
+/// `Ok(None)` for a fragment that is not the last of its message.
 pub(crate) fn reassemble_message(
     reconstructor: &Mutex<MessageReconstructor>,
     chunk: &[u8],
 ) -> Result<Option<LpMessage>, LpDataHandlerError> {
-    // nothing sends cover traffic on LP yet; this is the stage that would have to notice when
-    // something does
-    if nym_sphinx::cover::is_cover(chunk) {
-        trace!("LP inbound: dropping a cover message");
-        return Ok(None);
-    }
-
     let Some(message) = chunking::reassemble(reconstructor, chunk)? else {
         return Ok(None);
     };

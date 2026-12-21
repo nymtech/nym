@@ -14,7 +14,7 @@ use nym_sphinx::anonymous_replies::LpReplySurb;
 use nym_sphinx::anonymous_replies::requests::{AnonymousSenderTag, SENDER_TAG_SIZE};
 use std::net::SocketAddr;
 
-pub mod byte_size;
+pub mod builder;
 pub mod configs;
 pub mod controller;
 pub mod holding_queue;

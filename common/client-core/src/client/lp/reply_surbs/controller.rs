@@ -3,8 +3,7 @@
 
 //! Both sides' reply SURB state behind one handle, on a client and on a provider alike.
 
-use super::byte_size::ByteSize;
-use super::holding_queue::{HoldingQueue, ReplyWithSurb};
+use super::holding_queue::{HoldingQueue, ReplyPacket, ReplyWithSurb};
 use super::recovery::{ReplySurbRecoveryStore, TakenRecovery};
 use super::store::{ReplySurbStore, ReplySurbStoreConfig};
 use super::supply::{ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
@@ -90,23 +89,19 @@ impl ReplySurbController {
     }
 
     /// Takes a SURB for `packet` to `tag`, or holds the packet in `queue` until one arrives.
-    pub fn take_or_hold<P: ByteSize>(
+    pub fn take_or_hold(
         &self,
-        queue: &mut HoldingQueue<P>,
+        queue: &mut HoldingQueue,
         tag: AnonymousSenderTag,
-        packet: P,
+        packet: ReplyPacket,
         now: Instant,
-    ) -> Option<ReplyWithSurb<P>> {
+    ) -> Option<ReplyWithSurb> {
         queue.take_or_hold(&mut self.lock_store(), tag, packet, now)
     }
 
     /// The packets held in `queue` that SURBs have since arrived for; those held too long are
     /// dropped.
-    pub fn release_held<P: ByteSize>(
-        &self,
-        queue: &mut HoldingQueue<P>,
-        now: Instant,
-    ) -> Vec<ReplyWithSurb<P>> {
+    pub fn release_held(&self, queue: &mut HoldingQueue, now: Instant) -> Vec<ReplyWithSurb> {
         queue.release(&mut self.lock_store(), now)
     }
 

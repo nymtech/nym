@@ -28,8 +28,8 @@ use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundPi
 use nym_client_core::client::lp::data::shared::{
     LpGatewaySession, LpGatewaySessions, SharedLpDataState,
 };
-use nym_client_core::client::lp::data::surb_batch_builder::SurbBatchBuilder;
 use nym_client_core::client::lp::message::{LpMessage, LpReceivedMessage};
+use nym_client_core::client::lp::reply_surbs::builder::SurbBatchBuilder;
 use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
 use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
 use nym_client_core::client::lp::reply_surbs::ReadyBatch;

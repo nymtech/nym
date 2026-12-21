@@ -75,7 +75,7 @@ pub struct LpPayloadFramer {
     controller: ReplySurbController,
 
     /// Packets to sender tags waiting for a SURB.
-    held_replies: HoldingQueue<PipelinePayload<LpOutboundOptions>>,
+    held_replies: HoldingQueue,
 
     /// The tick the stage was last called on.
     last_tick: Option<Instant>,
@@ -153,9 +153,7 @@ impl LpPayloadFramer {
 
     /// A packet to a sender tag with the SURB taken for it, framed as reply data with the status
     /// of that take.
-    fn frame_reply(
-        reply: ReplyWithSurb<PipelinePayload<LpOutboundOptions>>,
-    ) -> PipelinePayload<LpFramedOptions> {
+    fn frame_reply(reply: ReplyWithSurb) -> PipelinePayload<LpFramedOptions> {
         let destination = LpFramedDestination::ReplySurb {
             surb: Box::new(reply.taken.surb),
             key_rotation_id: reply.taken.key_rotation_id,

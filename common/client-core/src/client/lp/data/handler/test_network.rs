@@ -44,9 +44,9 @@ use time::OffsetDateTime;
 use super::messages::ClientMessage;
 use super::pipeline::{LpInboundPipeline, LpOutboundPipeline};
 use crate::client::lp::data::shared::{LpGatewaySession, LpGatewaySessions, SharedLpDataState};
-use crate::client::lp::data::surb_batch_builder::SurbBatchBuilder;
 use crate::client::lp::message::{LpMessage, LpReceivedMessage};
 use crate::client::lp::payload_frame::PayloadFrame;
+use crate::client::lp::reply_surbs::builder::SurbBatchBuilder;
 use crate::client::lp::reply_surbs::test_helpers::{
     BATCH_SIZE, KNOWN_EPOCH, OPENER, controller, holding_queue_config,
 };

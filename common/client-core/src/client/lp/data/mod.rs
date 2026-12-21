@@ -12,9 +12,9 @@ use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPi
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
-use crate::client::lp::data::surb_batch_builder::SurbBatchBuilder;
 use crate::client::lp::message::LpReceivedMessage;
 use crate::client::lp::reply_surbs::SurbBatch;
+use crate::client::lp::reply_surbs::builder::SurbBatchBuilder;
 use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
 use crate::client::lp::reply_surbs::controller::ReplySurbController;
 use crate::client::topology_control::LpTopologyAccessor;
@@ -35,7 +35,6 @@ pub mod handler;
 pub mod input;
 mod listener;
 pub mod shared;
-pub mod surb_batch_builder;
 
 pub struct LpDataSetup<D = UdpSocket>
 where
@@ -111,7 +110,7 @@ where
             ready_batch_tx,
         );
 
-        // the inbound workers get a clone of theirs each; the outbound tick runs its one itself
+        // the outbound tick runs its one itself
         let outbound_pipeline = LpOutboundPipeline::new(
             os_rng(),
             config.debug,
@@ -120,6 +119,7 @@ where
             reply_surb_controller,
             reply_surb_configs.holding_queue,
         );
+        // the inbound workers get a clone of theirs each
         let inbound_pipeline = LpInboundPipeline::new(shared_state.clone(), encryption_keys);
 
         let (inbound_input_tx, inbound_input_rx) = mpsc::sync_channel(PACKET_BUFFER_SIZE);

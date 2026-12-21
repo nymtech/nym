@@ -105,7 +105,6 @@ impl SimNymClient {
             Instant::now(),
         )?;
 
-        let rng = env.rng();
         let wrapper = LpOutboundPipeline::new(
             env.rng(),
             env.debug_config(),
@@ -118,7 +117,7 @@ impl SimNymClient {
 
         let processing_client = SimNymProcessingClient {
             directory: directory.clone(),
-            rng,
+            rng: env.rng(),
             wrapper,
             unwrapper: LpInboundPipeline::new(shared_state, Arc::new(sphinx_keys)),
             reply_surb_controller,

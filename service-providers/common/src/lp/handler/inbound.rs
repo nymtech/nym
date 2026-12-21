@@ -93,8 +93,8 @@ impl SpInboundWorker {
                 }
             };
 
-            // `None` is ordinary: cover traffic, a fragment that did not complete its message, or a
-            // batch of reply SURBs, which the pipeline filed
+            // `None` is ordinary: a fragment that did not complete its message, or a batch of reply
+            // SURBs, which the pipeline filed
             let Some(received) = unwrapped else {
                 continue;
             };

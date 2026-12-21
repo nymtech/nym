@@ -5,8 +5,7 @@
 //! no sphinx: a SURB is a stand-in that carries only its identifier. The sender's buffer of ready
 //! batches is kept full, so that no rule ever finds it short.
 
-use super::byte_size::ByteSize;
-use super::holding_queue::{HoldingQueue, HoldingQueueConfig, ReplyWithSurb};
+use super::holding_queue::{HoldingQueue, HoldingQueueConfig, ReplyPacket, ReplyWithSurb};
 use super::recovery::ReplySurbRecoveryStore;
 use super::store::ReplySurbStore;
 use super::supply::{IssuedBatch, ReplySurbSupply};
@@ -15,6 +14,8 @@ use super::test_helpers::{
 };
 use super::{ReadyBatch, ReplySurbStatus, SurbBatch};
 use crate::client::lp::constants::PIPELINE_TICKING_DURATION;
+use crate::client::lp::stages::payload_framing::{LpDestination, LpOutboundOptions};
+use nym_lp_data::PipelinePayload;
 use nym_lp_data::packet::frame::LpFrameHeader;
 use nym_lp_data::packet::{FRAMES_PER_SPHINX_PACKET, MAX_FRAME_PAYLOAD_SIZE};
 use nym_mixnet_contract_common::EpochId;
@@ -25,6 +26,7 @@ use nym_sphinx::{HEADER_SIZE, PAYLOAD_OVERHEAD_SIZE, SURBIdentifier};
 use nym_test_utils::helpers::{DeterministicRng, u64_seeded_rng};
 use rand::RngExt;
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -266,7 +268,7 @@ impl Sender {
 struct Receiver {
     store: ReplySurbStore,
 
-    holding_queue: HoldingQueue<ReplyPacket>,
+    holding_queue: HoldingQueue,
 
     /// The epoch the receiver's topology shows.
     epoch: EpochId,
@@ -337,14 +339,14 @@ impl Receiver {
 
     /// Takes a SURB for every packet written since the last tick, or holds it, each message's
     /// chunks in order.
-    fn hand_over_written(&mut self, now: Instant) -> Vec<ReplyWithSurb<ReplyPacket>> {
+    fn hand_over_written(&mut self, now: Instant) -> Vec<ReplyWithSurb> {
         let mut replies = Vec::new();
         for message in std::mem::take(&mut self.written) {
             for _ in 0..message.packets {
                 replies.extend(self.holding_queue.take_or_hold(
                     &mut self.store,
                     message.tag,
-                    ReplyPacket,
+                    reply_packet(message.tag, now),
                     now,
                 ));
             }
@@ -435,13 +437,14 @@ struct WrittenMessage {
     packets: usize,
 }
 
-/// One chunk of a reply message the receiver's application has written.
-struct ReplyPacket;
-
-impl ByteSize for ReplyPacket {
-    fn byte_size(&self) -> usize {
-        REPLY_CHUNK_SIZE
-    }
+/// One chunk of a reply message the receiver's application has written to `tag`, of a reply chunk's
+/// size.
+fn reply_packet(tag: AnonymousSenderTag, now: Instant) -> ReplyPacket {
+    let options = LpOutboundOptions {
+        destination: LpDestination::SenderTag(tag),
+    };
+    let dst = SocketAddr::from(([127, 0, 0, 1], 1));
+    PipelinePayload::new(now, vec![0; REPLY_CHUNK_SIZE], options, dst)
 }
 
 /// The identifier a stand-in SURB carries.

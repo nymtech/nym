@@ -23,6 +23,7 @@
 # mode: exit-gateway                                # entry-gateway/exit-gateway/mixnode
 # wireguard_enabled: true                           # true/false
 hostname: ""                                        # keep this fallback, keep it and setup hostname per node in inventory/all
+# nym_node_id: default-nym-node                     # set per node in inventory/all when the node runs with another --id
 
 ## OPTIONAL - uncomment & define
 

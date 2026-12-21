@@ -38,6 +38,7 @@
   command:
     cmd: >
       {{ nym_install_dir }}/nym-node run
+      --id {{ nym_node_id }}
       --mode {{ mode }}
       --public-ips {{ public_ip }}{{ (',' ~ public_ipv6_canonical | default(public_ipv6)) if (public_ipv6 | default('') | length > 0) else '' }}
       --http-bind-address {{ http_bind_address }}
@@ -95,4 +96,4 @@
 - name: Update nym description
   template:
     src: description.toml.j2
-    dest: /root/.nym/nym-nodes/default-nym-node/data/description.toml
+    dest: "/root/.nym/nym-nodes/{{ nym_node_id }}/data/description.toml"

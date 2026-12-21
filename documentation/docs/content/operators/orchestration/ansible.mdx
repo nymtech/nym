@@ -176,6 +176,7 @@ node1 ansible_host=<PUBLIC_IP> ansible_user=<USER> hostname=<HOSTNAME> location=
     - `mode`
     - `wireguard_enabled`
     - `accept_operator_terms` - **Make sure to read [Nym Operators Terms & Conditions](/operators/nodes/nym-node/setup#terms--conditions) first!**
+- `nym_node_id`, per node: default `default-nym-node`, the id `nym-node` uses without `--id`. Set it in `inventory/all` for a node that was set up with another `--id`. The playbook stops on a host that holds another node's data, or whose `nym-node` service runs with another id, instead of creating a second node with a new identity.
 - Optional values for the certificates, per node or in `group_vars/all.yml`:
     - `public_ipv6`: the node's public IPv6 address. The node announces it, and the IP address certificate covers it. Set it only when `tcp/80` is reachable on that address.
     - `announce_wss`: default `false`. Set it to `true` only when you run your own WSS proxy in place of the `nginx` role. The `nym` role then passes `--announce-wss-port` when it initialises the node, whatever certificate the node has. With the default, only the `nginx` role announces the WSS port, after the coverage check.

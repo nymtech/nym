@@ -1,0 +1,43 @@
+---
+# The node's id. nym_node_id defaults to default-nym-node, the id nym-node uses when it is
+# started without --id. A node set up by hand with --id <ID> keeps its keys in
+# /root/.nym/nym-nodes/<ID>. These checks stop the play before it would initialise a
+# second node with a new identity, or point the service at one, and name the variable to set.
+
+- name: List the nym-node ids on this host
+  find:
+    paths: /root/.nym/nym-nodes
+    file_type: directory
+    recurse: false
+  register: nym_node_dirs
+  check_mode: false
+  tags: [always]
+
+- name: Read the id the nym-node service runs with
+  shell: >-
+    { systemctl show -p ExecStart --value nym-node 2>/dev/null
+    | grep -oE -- '--id[ =][^ ;]+' | sed -E 's/^--id[ =]//';
+    systemctl show -p Environment --value nym-node 2>/dev/null
+    | tr ' ' '\n' | sed -n 's/^NYMNODE_ID=//p'; } | head -n1
+  args:
+    executable: /bin/bash
+  register: nym_service_id
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [always]
+
+- name: Stop when this host runs another node than nym_node_id
+  assert:
+    that:
+      - nym_node_existing_ids | length == 0 or nym_node_id in nym_node_existing_ids
+      - nym_service_id.stdout | default('') in ['', nym_node_id]
+    fail_msg: >-
+      {{ inventory_hostname }} holds nym-node data for {{ nym_node_existing_ids | join(', ') | default('none', true) }}{{
+      (' and its nym-node service runs with --id ' ~ nym_service_id.stdout) if (nym_service_id.stdout | default('') | length > 0) else '' }},
+      but nym_node_id is {{ nym_node_id }}. Set nym_node_id for this host in inventory/all to the id the
+      node runs with, so the playbook keeps the node's identity.
+    quiet: true
+  vars:
+    nym_node_existing_ids: "{{ nym_node_dirs.files | default([]) | map(attribute='path') | map('basename') | list }}"
+  tags: [always]

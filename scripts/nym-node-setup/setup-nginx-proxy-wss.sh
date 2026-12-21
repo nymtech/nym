@@ -154,6 +154,25 @@ HOST_KEY="/etc/letsencrypt/live/${NODE_HOSTNAME}/privkey.pem"
 
 NYM_NODE="${NYM_NODE:-$HOME/nym-binaries/nym-node}"
 
+# the id of the node on this host: NYM_NODE_ID (or nym-node's own NYMNODE_ID) if set, else
+# the id of the nym-node service (--id, or NYMNODE_ID in its environment; default-nym-node
+# when it has neither), else the only node folder under ~/.nym/nym-nodes, else default-nym-node
+resolve_nym_node_id() {
+  local home_dir="${1:-${HOME:-/root}}" exec_start id="" dirs=()
+  if [[ -n "${NYM_NODE_ID:-${NYMNODE_ID:-}}" ]]; then echo "${NYM_NODE_ID:-${NYMNODE_ID}}"; return; fi
+  exec_start="$(systemctl show -p ExecStart --value nym-node 2>/dev/null || true)"
+  if [[ "${exec_start}" == *nym-node* ]]; then
+    id="$(sed -nE 's/.*--id[ =]([^ ;]+).*/\1/p' <<<"${exec_start}" | head -n1)"
+    [[ -n "${id}" ]] || id="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' | sed -n 's/^NYMNODE_ID=//p' | head -n1)"
+    echo "${id:-default-nym-node}"
+    return
+  fi
+  mapfile -t dirs < <(find "${home_dir}/.nym/nym-nodes" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null)
+  if [[ ${#dirs[@]} -eq 1 ]]; then echo "${dirs[0]}"; else echo default-nym-node; fi
+}
+NYM_NODE_ID="$(resolve_nym_node_id)"
+echo "nym-node id: ${NYM_NODE_ID}"
+
 echo
 echo "* * * Starting nginx configuration (landing page, reverse proxy, WSS) * * *"
 
@@ -621,7 +640,7 @@ fi
 # address. As in the role, this holds whenever the certificate exists (also when it covers
 # none of the current addresses), and not on a mixnode, which announces no WSS. The node
 # config counts too: it can hold an address from an earlier run that this run does not have
-NYM_CONFIG="${HOME}/.nym/nym-nodes/default-nym-node/config/config.toml"
+NYM_CONFIG="${HOME}/.nym/nym-nodes/${NYM_NODE_ID}/config/config.toml"
 CONFIG_IPS=()
 CONFIG_WSS_PORT=0
 if [[ -s "${NYM_CONFIG}" ]]; then
@@ -678,7 +697,7 @@ if [[ -s "${IP_CERT}" && "${MODE:-}" != "mixnode" && ${#UNCOVERED_IPS[@]} -gt 0 
   # addresses, and the running node must stop announcing the others
   if [[ ${#COVERED_IPS[@]} -gt 0 && "${CONFIG_WSS_PORT}" -gt 0 && -x "${NYM_NODE}" ]]; then
     echo "Writing the covered addresses ${COVERED_IPS[*]} back to the node config" >&2
-    "${NYM_NODE}" run ${MODE:+--mode "${MODE}"} -w --init-only --public-ips "$(IFS=,; echo "${COVERED_IPS[*]}")"
+    "${NYM_NODE}" run --id "${NYM_NODE_ID}" ${MODE:+--mode "${MODE}"} -w --init-only --public-ips "$(IFS=,; echo "${COVERED_IPS[*]}")"
     if systemctl is-active --quiet nym-node 2>/dev/null \
       && ! running_announcement_matches "${CONFIG_WSS_PORT}" "${COVERED_IPS[@]}"; then
       echo "Restarting nym-node so that it announces only ${COVERED_IPS[*]}" >&2
@@ -692,7 +711,7 @@ fi
 ###############################################################################
 if [[ ${#COVERED_IPS[@]} -gt 0 && "${COVERAGE_RC}" -eq 0 && "${MODE:-}" != "mixnode" && -x "${NYM_NODE}" ]]; then
   echo "Announcing ${IP_ADDRESSES[*]} and --announce-wss-port 9001"
-  "${NYM_NODE}" run ${MODE:+--mode "${MODE}"} -w --init-only \
+  "${NYM_NODE}" run --id "${NYM_NODE_ID}" ${MODE:+--mode "${MODE}"} -w --init-only \
     --public-ips "$(IFS=,; echo "${IP_ADDRESSES[*]}")" --announce-wss-port 9001
   if systemctl is-active --quiet nym-node 2>/dev/null && ! running_announcement_matches 9001 "${IP_ADDRESSES[@]}"; then
     systemctl restart nym-node

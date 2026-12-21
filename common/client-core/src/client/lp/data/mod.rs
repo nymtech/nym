@@ -1,6 +1,7 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
@@ -12,7 +13,6 @@ use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPi
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
-use crate::client::lp::message::LpReceivedMessage;
 use crate::client::lp::reply_surbs::SurbBatch;
 use crate::client::lp::reply_surbs::builder::SurbBatchBuilder;
 use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
@@ -68,7 +68,7 @@ where
         encryption_keys: Arc<x25519::KeyPair>,
         gateway_sessions: LpGatewaySessions,
         topology_accessor: LpTopologyAccessor,
-        received_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
+        received_tx: tokio::sync::mpsc::Sender<ReconstructedMessage>,
         outbound_input_rx: LpOutboundMessageReceiver,
         self_address: Recipient,
         shutdown: ShutdownTracker,

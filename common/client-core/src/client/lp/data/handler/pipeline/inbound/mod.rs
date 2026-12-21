@@ -9,10 +9,11 @@
 use crate::client::lp::data::handler::error::LpDataHandlerError;
 use crate::client::lp::data::handler::messages::ClientMessage;
 use crate::client::lp::data::shared::SharedLpDataState;
-use crate::client::lp::message::{LpMessage, LpReceivedMessage};
+use crate::client::lp::message::LpMessage;
 use crate::client::lp::payload_frame::PayloadFrame;
 use crate::client::lp::stages::forward_frame::{self, SurbIdentifierExt};
 use nym_crypto::asymmetric::x25519;
+use nym_sphinx::receiver::ReconstructedMessage;
 
 use nym_lp_data::clients::traits::ClientUnwrappingPipeline;
 use nym_lp_data::common::traits::{FramingUnwrap, TransportUnwrap, WireUnwrappingPipeline};
@@ -73,7 +74,7 @@ impl LpInboundPipeline {
     fn process_sphinx(
         &self,
         packet: TimedPayload,
-    ) -> Result<Option<LpReceivedMessage>, LpDataHandlerError> {
+    ) -> Result<Option<ReconstructedMessage>, LpDataHandlerError> {
         let processed = SphinxPacket::from_bytes(&packet.data)?
             .process(self.encryption_keys.private_key().as_ref())?;
 
@@ -106,7 +107,7 @@ impl LpInboundPipeline {
         identifier: SURBIdentifier,
         payload: Payload,
         arrived_at: Instant,
-    ) -> Result<Option<LpReceivedMessage>, LpDataHandlerError> {
+    ) -> Result<Option<ReconstructedMessage>, LpDataHandlerError> {
         let taken = self
             .shared_state
             .reply_surb_controller()
@@ -131,8 +132,8 @@ impl LpInboundPipeline {
 
         match forward_frame::reassemble_message(&self.reconstructor, &data)? {
             None => Ok(None),
-            Some(LpMessage::Plain(data)) => Ok(Some(LpReceivedMessage {
-                data,
+            Some(LpMessage::Plain(data)) => Ok(Some(ReconstructedMessage {
+                message: data,
                 sender_tag: None,
             })),
             // anything else would let Bob pose as another sender through the SURBs we gave him
@@ -194,7 +195,7 @@ impl FramingUnwrap<ClientMessage> for LpInboundPipeline {
 
 impl WireUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPipeline {}
 
-impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage, LpReceivedMessage>
+impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage, ReconstructedMessage>
     for LpInboundPipeline
 {
     /// Hand the frame to whatever handles its kind.
@@ -205,7 +206,7 @@ impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage, LpReceivedMessag
         &mut self,
         payload: TimedPayload,
         kind: ClientMessage,
-    ) -> Option<LpReceivedMessage> {
+    ) -> Option<ReconstructedMessage> {
         let processed = match kind {
             // the metadata only carries key rotation info, which is irrelevant to clients
             ClientMessage::Sphinx(_metadata) => self.process_sphinx(payload),

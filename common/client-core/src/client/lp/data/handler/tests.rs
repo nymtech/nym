@@ -185,7 +185,7 @@ async fn a_conversations_batches_leave_as_its_data_does() {
 
     let received = network.receive(frames, start);
     assert_eq!(1, received.len(), "a batch was handed on");
-    assert_eq!(b"hello bob".to_vec(), received[0].data);
+    assert_eq!(b"hello bob".to_vec(), received[0].message);
 }
 
 /// A reply on one of the client's own SURBs is framed with the key rotation its batch named,
@@ -223,7 +223,7 @@ async fn a_reply_is_recovered_once_and_handed_on_with_no_sender() {
 
     let received = network.receive(reply.clone(), replied);
     assert_eq!(1, received.len(), "the reply was not handed on");
-    assert_eq!(b"hello alice".to_vec(), received[0].data);
+    assert_eq!(b"hello alice".to_vec(), received[0].message);
     assert_eq!(None, received[0].sender_tag);
 
     assert!(

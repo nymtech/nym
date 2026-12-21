@@ -205,6 +205,6 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
         Ok(self
             .unwrapper
             .unwrap(input, timestamp)?
-            .map(|message| message.data))
+            .map(|message| message.message))
     }
 }

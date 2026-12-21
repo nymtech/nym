@@ -11,6 +11,7 @@
 //! The client plays both Alice, who builds the SURBs, and Bob, who replies with them, so a reply
 //! comes back to keys the test holds.
 
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -44,7 +45,7 @@ use time::OffsetDateTime;
 use super::messages::ClientMessage;
 use super::pipeline::{LpInboundPipeline, LpOutboundPipeline};
 use crate::client::lp::data::shared::{LpGatewaySession, LpGatewaySessions, SharedLpDataState};
-use crate::client::lp::message::{LpMessage, LpReceivedMessage};
+use crate::client::lp::message::LpMessage;
 use crate::client::lp::payload_frame::PayloadFrame;
 use crate::client::lp::reply_surbs::builder::SurbBatchBuilder;
 use crate::client::lp::reply_surbs::test_helpers::{
@@ -387,7 +388,11 @@ impl TestNetwork {
     }
 
     /// A message from Alice the whole way to this network's client: what its inbound hands on.
-    pub(super) fn deliver(&mut self, message: LpMessage, now: Instant) -> Vec<LpReceivedMessage> {
+    pub(super) fn deliver(
+        &mut self,
+        message: LpMessage,
+        now: Instant,
+    ) -> Vec<ReconstructedMessage> {
         let to_client = LpOutboundOptions {
             destination: LpDestination::Recipient(Box::new(self.recipient)),
         };
@@ -411,14 +416,14 @@ impl TestNetwork {
         &mut self,
         packets: Vec<AddressedTimedData<EncryptedLpPacket>>,
         now: Instant,
-    ) -> Vec<LpReceivedMessage> {
+    ) -> Vec<ReconstructedMessage> {
         let frames = self.forwarded(packets, now);
         self.receive(frames, now)
     }
 
     /// Frames the gateway forwards, carried by the mixes to this network's client: what its inbound
     /// hands on.
-    pub(super) fn receive(&self, frames: Vec<LpFrame>, now: Instant) -> Vec<LpReceivedMessage> {
+    pub(super) fn receive(&self, frames: Vec<LpFrame>, now: Instant) -> Vec<ReconstructedMessage> {
         let mut inbound = self.inbound();
         frames
             .into_iter()

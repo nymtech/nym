@@ -102,7 +102,7 @@ fn a_message_survives_the_whole_client_path() {
         }
     }
 
-    assert_eq!(Some(original), recovered.map(|message| message.data));
+    assert_eq!(Some(original), recovered.map(|message| message.message));
 }
 
 /// A full reply frame built on a SURB crosses the mixes and the egress gateway to the client that
@@ -407,7 +407,7 @@ fn alices_data_comes_with_her_tag_and_her_batch_feeds_the_replies_to_it() {
         now,
     );
     assert_eq!(1, received.len(), "a batch was handed on");
-    assert_eq!(b"hello bob".to_vec(), received[0].data);
+    assert_eq!(b"hello bob".to_vec(), received[0].message);
     assert_eq!(Some(alices_tag), received[0].sender_tag);
 
     let later = now + Duration::from_millis(1);
@@ -417,7 +417,7 @@ fn alices_data_comes_with_her_tag_and_her_batch_feeds_the_replies_to_it() {
     // recovered through the entry made for the SURB that carried it as its batch was issued
     let received = network.receive(frames, later);
     assert_eq!(1, received.len(), "the reply was not handed on");
-    assert_eq!(b"hello alice".to_vec(), received[0].data);
+    assert_eq!(b"hello alice".to_vec(), received[0].message);
     assert_eq!(None, received[0].sender_tag);
 }
 

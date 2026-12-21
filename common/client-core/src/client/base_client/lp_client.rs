@@ -16,7 +16,6 @@ use crate::client::lp::data::input::{
     LpOutboundMessage, LpOutboundMessageReceiver, LpOutboundMessageSender,
 };
 use crate::client::lp::data::shared::LpGatewaySessions;
-use crate::client::lp::message::LpReceivedMessage;
 use crate::client::topology_control::{
     LpTopologyAccessor, LpTopologyProvider, LpTopologyRefresher, NymApiLpTopologyProvider,
     TopologyRefresherConfig,
@@ -30,6 +29,7 @@ use nym_crypto::asymmetric::{ed25519, x25519};
 use nym_crypto::rng::os_rng;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::addressing::nodes::NodeIdentity;
+use nym_sphinx::receiver::ReconstructedMessage;
 use nym_task::ShutdownTracker;
 use nym_validator_client::{UserAgent, nyxd::contract_traits::DkgQueryClient};
 use rand::seq::IteratorRandom;
@@ -86,7 +86,7 @@ pub struct LpBaseClient {
     ///
     /// Kept private so it lives exactly as long as the client: nothing can drop it while the
     /// client still runs.
-    output_receiver: ReceiverStream<LpReceivedMessage>,
+    output_receiver: ReceiverStream<ReconstructedMessage>,
 
     /// Nothing on the LP path spends bandwidth yet; this keeps the controller reachable for
     /// whatever will.
@@ -114,7 +114,7 @@ impl LpBaseClient {
 ///
 /// Ends once the client has shut down and everything received before that has been read.
 impl Stream for LpBaseClient {
-    type Item = LpReceivedMessage;
+    type Item = ReconstructedMessage;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         Pin::new(&mut self.output_receiver).poll_next(cx)
@@ -257,7 +257,7 @@ where
         encryption_keys: Arc<x25519::KeyPair>,
         topology_accessor: LpTopologyAccessor,
         input_receiver: LpOutboundMessageReceiver,
-        received_tx: mpsc::Sender<LpReceivedMessage>,
+        received_tx: mpsc::Sender<ReconstructedMessage>,
         shutdown_tracker: &ShutdownTracker,
     ) -> Result<(), ClientCoreError> {
         let sessions = LpGatewaySessions::default();

@@ -9,6 +9,7 @@
 //! the recovery material of the SURBs this client sent, which the batch builder enters and inbound
 //! takes); retiring either is deleting its file and its field.
 
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -21,10 +22,9 @@ use tracing::{debug, trace, warn};
 use super::pipeline::LpInboundPipeline;
 use super::worker_pool::{Worker, WorkerPool};
 use crate::client::lp::LpDataHandlerError;
-use crate::client::lp::message::LpReceivedMessage;
 
 /// A message, when the packet completed one.
-type InboundOutput = Result<Option<LpReceivedMessage>, LpDataHandlerError>;
+type InboundOutput = Result<Option<ReconstructedMessage>, LpDataHandlerError>;
 
 /// Takes arriving packets to finished messages and delivers them.
 pub(crate) struct ClientInbound {
@@ -35,14 +35,14 @@ pub(crate) struct ClientInbound {
     pool: WorkerPool<TimedData<EncryptedLpPacket>, InboundOutput>,
 
     /// Where finished messages go to the application, each with the sender tag it carried, if any.
-    output_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
+    output_tx: tokio::sync::mpsc::Sender<ReconstructedMessage>,
 }
 
 impl ClientInbound {
     pub(crate) fn new(
         pipeline: LpInboundPipeline,
         input_rx: mpsc::Receiver<EncryptedLpPacket>,
-        output_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
+        output_tx: tokio::sync::mpsc::Sender<ReconstructedMessage>,
         worker_count: usize,
         shutdown_tracker: &ShutdownTracker,
     ) -> Self {

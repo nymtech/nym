@@ -99,7 +99,7 @@ impl SpInboundWorker {
                 continue;
             };
 
-            if self.to_provider.blocking_send(received.into()).is_err() {
+            if self.to_provider.blocking_send(received).is_err() {
                 debug!("LP provider inbound: the provider stopped listening");
                 return;
             }

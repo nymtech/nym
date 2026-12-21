@@ -91,17 +91,24 @@ EXIT_POLICY_LOCATION="https://nymtech.net/.wellknown/network-requester/exit-poli
 TUNNEL_INTERFACE="${TUNNEL_INTERFACE:-nymtun0}"
 WG_INTERFACE="${WG_INTERFACE:-nymwg}"
 
-# Function to detect and validate uplink interface
+# prints the word after "dev" in the first line that has one
+dev_after_dev_word() {
+  awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i+1); exit }}'
+}
+
+# detect_uplink_interface 4|6: the interface that carries traffic to the internet.
+# Asks the kernel with `ip route get` first: the default route line has no fixed field
+# for the interface (nexthop objects, multipath, "default dev X metric N"), and with
+# nexthop_compat_mode=0 it has no "dev" at all. Falls back to the default routes, and
+# prints nothing unless the interface exists.
 detect_uplink_interface() {
-  local cmd="$1"
-  local dev
-
-  dev="$(eval "$cmd" 2>/dev/null | awk '{print $5}' | head -n1 || true)"
-
-  if [[ -n "$dev" && "$dev" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+  local family="$1" probe dev=""
+  if [[ "$family" == 6 ]]; then probe="2001:4860:4860::8888"; else probe="8.8.8.8"; fi
+  dev="$(ip -"$family" route get "$probe" 2>/dev/null | dev_after_dev_word || true)"
+  [[ -n "$dev" ]] || dev="$(ip -"$family" -o route show default 2>/dev/null | dev_after_dev_word || true)"
+  [[ -n "$dev" ]] || dev="$(ip -"$family" -o route show default table all 2>/dev/null | dev_after_dev_word || true)"
+  if [[ "$dev" =~ ^[a-zA-Z0-9._-]+$ ]] && ip link show dev "$dev" >/dev/null 2>&1; then
     echo "$dev"
-  else
-    echo ""
   fi
 }
 
@@ -116,10 +123,7 @@ NETWORK_DEVICE_V4="${NETWORK_DEVICE_V4:-${NETWORK_DEVICE:-}}"
 NETWORK_DEVICE_V6="${NETWORK_DEVICE_V6:-${NETWORK_DEVICE:-}}"
 
 if [[ -z "$NETWORK_DEVICE_V4" ]]; then
-  NETWORK_DEVICE_V4="$(detect_uplink_interface "ip -o route show default")"
-fi
-if [[ -z "$NETWORK_DEVICE_V4" ]]; then
-  NETWORK_DEVICE_V4="$(detect_uplink_interface "ip -o route show default table all")"
+  NETWORK_DEVICE_V4="$(detect_uplink_interface 4)"
 fi
 if [[ -z "$NETWORK_DEVICE_V4" ]]; then
   error "cannot determine ipv4 uplink interface. set NETWORK_DEVICE_V4 or NETWORK_DEVICE"
@@ -127,10 +131,7 @@ if [[ -z "$NETWORK_DEVICE_V4" ]]; then
 fi
 
 if [[ -z "$NETWORK_DEVICE_V6" ]]; then
-  NETWORK_DEVICE_V6="$(detect_uplink_interface "ip -6 -o route show default")"
-fi
-if [[ -z "$NETWORK_DEVICE_V6" ]]; then
-  NETWORK_DEVICE_V6="$(detect_uplink_interface "ip -6 -o route show default table all")"
+  NETWORK_DEVICE_V6="$(detect_uplink_interface 6)"
 fi
 
 has_ipv6_uplink() {
@@ -140,6 +141,8 @@ has_ipv6_uplink() {
 info "detected ipv4 uplink: $NETWORK_DEVICE_V4"
 if has_ipv6_uplink; then
   info "detected ipv6 uplink: $NETWORK_DEVICE_V6"
+elif ip -6 addr show scope global 2>/dev/null | grep -q inet6; then
+  warn "this host has a global ipv6 address, but no ipv6 uplink interface was found. clients get no ipv6 until you rerun with NETWORK_DEVICE_V6=<interface>"
 else
   warn "could not determine ipv6 uplink interface. continuing with ipv4-only setup; ipv6-specific setup will be skipped and ipv6 tests may fail"
 fi
@@ -381,8 +384,49 @@ remove_duplicate_rules() {
   ok "duplicate rule scan completed for $interface"
 }
 
+# Older NTM versions took the uplink from a fixed field of `ip route show default`. On
+# nexthop, multipath and "default dev X metric N" routes that field holds a metric, a
+# gateway address or a word like "static", and NTM wrote NAT and FORWARD rules for that
+# name. This removes those rules and nothing else: an -i/-o value that is not an
+# existing interface and looks like a number, an IPv4 address or a route keyword.
+is_bogus_uplink_name() {
+  local name="$1"
+  ip link show dev "$name" >/dev/null 2>&1 && return 1
+  [[ "$name" =~ ^[0-9]+$ || "$name" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && return 0
+  case "$name" in
+    static|kernel|boot|dhcp|ra|redirect|proto|metric|via|nhid|pref|medium|high|low|onlink|expires|src|scope|link|table) return 0 ;;
+  esac
+  return 1
+}
+
+remove_rules_on_bogus_uplink() {
+  local tool table chain rule bogus i
+  local -a parts
+  for tool in iptables ip6tables; do
+    for table in nat filter; do
+      if [[ "$table" == nat ]]; then chain=POSTROUTING; else chain=FORWARD; fi
+      while read -r rule; do
+        [[ -n "$rule" ]] || continue
+        read -r -a parts <<<"$rule"
+        bogus=0
+        for ((i = 0; i < ${#parts[@]} - 1; i++)); do
+          if [[ "${parts[i]}" == "-i" || "${parts[i]}" == "-o" ]] && is_bogus_uplink_name "${parts[i+1]}"; then
+            bogus=1
+          fi
+        done
+        [[ "$bogus" -eq 1 ]] || continue
+        parts[0]="-D"
+        if "$tool" -t "$table" "${parts[@]}" 2>/dev/null; then
+          warn "removed $tool rule on a non-existent uplink: $rule"
+        fi
+      done < <("$tool" -t "$table" -S "$chain" 2>/dev/null | grep -E -- '-(i|o) ' || true)
+    done
+  done
+}
+
 apply_iptables_rules() {
   local interface=$1
+  remove_rules_on_bogus_uplink
   info "applying iptables rules for $interface using ipv4 uplink $NETWORK_DEVICE_V4${NETWORK_DEVICE_V6:+ and ipv6 uplink $NETWORK_DEVICE_V6}"
   sleep 1
 
@@ -1117,6 +1161,7 @@ create_nym_chain() {
 
 
 setup_nat_rules() {
+  remove_rules_on_bogus_uplink
   info "setting up nat and forwarding rules for $WG_INTERFACE via ipv4 uplink $NETWORK_DEVICE_V4${NETWORK_DEVICE_V6:+ and ipv6 uplink $NETWORK_DEVICE_V6}"
 
   if ! iptables -t nat -C POSTROUTING -o "$NETWORK_DEVICE_V4" -j MASQUERADE 2>/dev/null; then

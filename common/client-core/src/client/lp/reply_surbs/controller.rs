@@ -8,6 +8,7 @@ use super::recovery::{ReplySurbRecoveryStore, TakenRecovery};
 use super::store::{ReplySurbStore, ReplySurbStoreConfig};
 use super::supply::{ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
 use super::{ReadyBatch, SurbBatch};
+use crate::client::lp::constants::REPLY_SURB_UPKEEP_INTERVAL;
 use crate::client::topology_control::LpTopologyAccessor;
 use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::SURBIdentifier;
@@ -18,6 +19,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tokio::sync::mpsc;
+use tokio::time::{MissedTickBehavior, interval};
 
 /// A batch issued to a conversation, its recovery material entered, ready to leave for the
 /// conversation's recipient.
@@ -67,8 +69,19 @@ impl ReplySurbController {
         Ok((controller, ready_batch_tx))
     }
 
-    /// The outbound tick's one call, made first in the tick: tells both sides the epoch the view
-    /// shows, which an empty view leaves as they know it, and does Alice's upkeep.
+    /// Does the upkeep every [`REPLY_SURB_UPKEEP_INTERVAL`], for as long as the task running it
+    /// lives; that task's handle keeps the buffer of ready batches open like any other.
+    pub async fn run_upkeep(self) {
+        let mut upkeep_interval = interval(REPLY_SURB_UPKEEP_INTERVAL);
+        upkeep_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            let now: Instant = upkeep_interval.tick().await.into();
+            self.tick(now);
+        }
+    }
+
+    /// The upkeep: tells both sides the epoch the view shows, which an empty view leaves as they
+    /// know it, and does Alice's.
     pub fn tick(&self, now: Instant) {
         let epoch = self.inner.topology_accessor.current_epoch_id();
 

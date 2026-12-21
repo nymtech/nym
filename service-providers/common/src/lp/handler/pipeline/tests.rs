@@ -164,12 +164,7 @@ impl TestNetwork {
 
         TestProvider {
             inbound: pipelines.inbound,
-            outbound: SpOutbound::new(
-                pipelines.outbound,
-                pipelines.reply_surb_controller,
-                from_provider,
-                to_node,
-            ),
+            outbound: SpOutbound::new(pipelines.outbound, from_provider, to_node),
             replies,
             frames,
         }

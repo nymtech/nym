@@ -46,6 +46,9 @@ where
 
     surb_batch_builder: SurbBatchBuilder<OsRng>,
 
+    /// The handle the controller's upkeep runs on, off the pipeline tick.
+    reply_surb_controller: ReplySurbController,
+
     /// Shutdown coordination
     shutdown: ShutdownTracker,
 }
@@ -98,8 +101,8 @@ where
 
         // the buffer is kept full on a thread of its own. The builder holds the buffer's sending
         // end and no handle to the controller, so it stops once the controller is gone: with the
-        // handler's task and the inbound workers, on a shutdown or with a runtime dropped without
-        // one
+        // handler's task, the inbound workers and the upkeep task, on a shutdown or with a runtime
+        // dropped without one
         let surb_batch_builder = SurbBatchBuilder::new(
             os_rng(),
             config.debug,
@@ -116,7 +119,7 @@ where
             config.debug,
             topology_accessor,
             gateway_sessions,
-            reply_surb_controller,
+            reply_surb_controller.clone(),
             reply_surb_configs.holding_queue,
         );
         // the inbound workers get a clone of theirs each
@@ -158,6 +161,7 @@ where
             listener,
             handler,
             surb_batch_builder,
+            reply_surb_controller,
             shutdown,
         })
     }
@@ -174,6 +178,13 @@ where
         let surb_batch_builder = self.surb_batch_builder;
         self.shutdown
             .spawn_blocking(move || surb_batch_builder.run());
+
+        // the reply SURB controller follows the epoch on its own interval, which is far coarser
+        // than the pipeline tick
+        self.shutdown.try_spawn_named_with_shutdown(
+            self.reply_surb_controller.run_upkeep(),
+            "LP::ReplySurbUpkeep",
+        );
 
         // the handler ticks both directions: inbound decrypts, unwraps and reassembles for the
         // client to read, outbound wraps what the client sends

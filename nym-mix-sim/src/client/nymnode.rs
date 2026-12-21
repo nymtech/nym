@@ -152,7 +152,8 @@ pub struct SimNymProcessingClient {
     wrapper: LpOutboundPipeline<StdRng>,
     unwrapper: LpInboundPipeline,
 
-    /// Called on each `process`, as a client's outbound tick calls it. No builder fills its buffer
+    /// Its upkeep runs on each `process`, on the simulation's clock rather than on a task of its
+    /// own as in a client. No builder fills its buffer
     /// of ready batches: this client only sends plain messages, so its supply never issues any.
     reply_surb_controller: ReplySurbController,
 }

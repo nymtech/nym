@@ -37,8 +37,8 @@ pub(crate) struct ClientOutbound {
     /// and encrypted, and where a reply's chunk waits for a SURB.
     pipeline: LpOutboundPipeline<OsRng>,
 
-    /// What both directions share; this side reads the sessions, makes the reply SURB controller's
-    /// call per tick and has it give a conversation's data its sender tag.
+    /// What both directions share; this side reads the sessions and has the reply SURB controller
+    /// give a conversation's data its sender tag.
     shared_state: SharedLpDataState,
 
     /// The gateway a message leaves through when it names none: the one this client's address
@@ -73,21 +73,17 @@ impl ClientOutbound {
         }
     }
 
-    /// One turn of this direction: have the reply SURB controller follow the epoch, take what is
-    /// waiting, wrap it, release what is due.
+    /// One turn of this direction: take what is waiting, wrap it, release what is due.
     pub(crate) fn tick(&mut self, now: Instant) {
-        // 1. the reply SURB controller's one call per tick: both sides follow the epoch
-        self.shared_state.reply_surb_controller().tick(now);
-
-        // 2. take what is waiting before wrapping any: at most as many messages as the channel
+        // 1. take what is waiting before wrapping any: at most as many messages as the channel
         // holds, one, so a sender refilling it meanwhile waits for the next tick
         let messages = self.collect_waiting(now);
 
-        // 3. wrap each, or run the pipeline once with none, so held replies whose SURBs have since
+        // 2. wrap each, or run the pipeline once with none, so held replies whose SURBs have since
         // arrived, and batches that are due, still go out
         self.wrap_messages(messages, now);
 
-        // 4. send every buffered packet whose time has come
+        // 3. send every buffered packet whose time has come
         self.release_due_packets(now);
     }
 

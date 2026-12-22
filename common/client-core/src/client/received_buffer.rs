@@ -553,7 +553,6 @@ pub(crate) struct ReceivedMessagesBufferController<R: MessageReceiver> {
     request_receiver: RequestReceiver<R>,
 }
 
-#[allow(clippy::too_many_arguments)]
 impl<R: MessageReceiver + Clone + Send + 'static> ReceivedMessagesBufferController<R> {
     pub(crate) fn new(
         local_encryption_keypair: Arc<x25519::KeyPair>,

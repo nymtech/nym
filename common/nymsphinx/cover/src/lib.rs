@@ -153,6 +153,10 @@ fn dummy_pub_keys() -> (ed25519::PublicKey, x25519::PublicKey) {
     )
 }
 
+// r[impl NYM-REQ-00600]
+// r[impl NYM-REQ-00602]
+// r[impl NYM-REQ-00604]
+// r[impl NYM-REQ-00611]
 #[allow(clippy::too_many_arguments)]
 pub fn generate_cover_packet<R>(
     rng: &mut R,
@@ -314,6 +318,7 @@ where
 /// Helper function used to determine if given message represents a cover message.
 // It kinda seems like there must exist "prefix" or "starts_with" method for bytes
 // or something, but I couldn't find anything
+// r[impl NYM-REQ-00605]
 pub fn is_cover(data: &[u8]) -> bool {
     if data.len() < COVER_MESSAGE_PAYLOAD.len() {
         return false;
@@ -338,11 +343,13 @@ mod tests {
         dummy_pub_keys();
     }
 
+    // r[verify NYM-REQ-00605]
     #[test]
     fn is_cover_works_for_identical_input() {
         assert!(is_cover(COVER_MESSAGE_PAYLOAD))
     }
 
+    // r[verify NYM-REQ-00605]
     #[test]
     fn is_cover_works_for_longer_input() {
         let input: Vec<_> = COVER_MESSAGE_PAYLOAD
@@ -353,6 +360,7 @@ mod tests {
         assert!(is_cover(&input))
     }
 
+    // r[verify NYM-REQ-00605]
     #[test]
     fn is_cover_returns_false_for_unrelated_input() {
         // make sure the length checks out
@@ -360,6 +368,7 @@ mod tests {
         assert!(!is_cover(&input))
     }
 
+    // r[verify NYM-REQ-00605]
     #[test]
     fn is_cover_returns_false_for_part_of_correct_input() {
         let input: Vec<_> = COVER_MESSAGE_PAYLOAD
@@ -371,6 +380,7 @@ mod tests {
         assert!(!is_cover(&input))
     }
 
+    // r[verify NYM-REQ-00605]
     #[test]
     fn is_cover_returns_false_for_empty_input() {
         let empty = Vec::new();

@@ -16,6 +16,8 @@ use nym_network_monitor_orchestrator_requests::models::NodeEpochAggregates;
 use nym_network_monitor_orchestrator_requests::routes;
 use nym_validator_client::client::NodeId;
 
+// r[impl NYM-REQ-00248]
+// r[impl NYM-REQ-00232]
 /// Every node's figures for one mixnet epoch, one record per node.
 ///
 /// Not paginated: the population is around a thousand nodes and each record is small. A node with

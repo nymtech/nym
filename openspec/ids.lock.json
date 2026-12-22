@@ -1,4 +1,4 @@
 {
   "_comment": "High-water mark for NYM-REQ requirement ids. Managed by openspec/scripts/check_ids.py assign. Never lower it: a retired number is never reused.",
-  "REQ": 599
+  "REQ": 621
 }

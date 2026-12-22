@@ -163,6 +163,7 @@ mod tests {
         }
     }
 
+    // r[verify NYM-REQ-00406]
     #[test]
     fn serialised_length_is_always_16_bytes() {
         let content = TestPacketContent::new(0);

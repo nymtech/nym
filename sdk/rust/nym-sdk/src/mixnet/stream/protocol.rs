@@ -78,6 +78,8 @@ pub fn encode_stream_message(
     buf.to_vec()
 }
 
+// r[impl NYM-REQ-00519]
+// r[impl NYM-REQ-00526]
 /// Decode a stream message from LP frame bytes.
 ///
 /// Returns `None` if the buffer is too short, the frame kind is not `Stream`,
@@ -132,6 +134,8 @@ mod tests {
         assert!(decode_stream_message(&buf).is_none());
     }
 
+    // r[verify NYM-REQ-00519]
+    // r[verify NYM-REQ-00526]
     #[test]
     fn bad_msg_type() {
         let id = StreamId::random();
@@ -151,6 +155,8 @@ mod tests {
         assert!(frame.data.is_empty());
     }
 
+    // r[verify NYM-REQ-00519]
+    // r[verify NYM-REQ-00526]
     #[test]
     fn header_wire_format() {
         let id = StreamId::from_u64(0x0011223344556677);

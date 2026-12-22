@@ -44,6 +44,7 @@ impl KnownAgents {
         Some(*agent)
     }
 
+    // r[impl NYM-REQ-00429]
     /// How many agents have requested work within `window`.
     ///
     /// Counted rather than derived from the cache size: the cache is seeded from every agent ever
@@ -382,6 +383,7 @@ mod tests {
     // fleet has to be counted from recent activity. An agent that restarted on a new address leaves
     // its old entry behind, and that entry must stop being counted rather than inflating the fleet
     // with every restart.
+    // r[verify NYM-REQ-00429]
     #[tokio::test]
     async fn only_agents_that_requested_work_within_the_window_are_counted() {
         let agents = KnownAgents::default();
@@ -410,6 +412,7 @@ mod tests {
 
     // a restart restores every agent ever authorised, so counting them before they ask for work
     // would inflate the fleet for a whole window and then read as a loss
+    // r[verify NYM-REQ-00429]
     #[tokio::test]
     async fn restored_agents_are_not_counted_until_they_request_work() {
         let agent = addresses(1789);
@@ -444,6 +447,7 @@ mod tests {
         assert!(agents.resolve_requesting_agent(other_v6).await.is_none());
     }
 
+    // r[verify NYM-REQ-00399]
     #[tokio::test]
     async fn changed_details_require_a_re_announcement() {
         for changed in [

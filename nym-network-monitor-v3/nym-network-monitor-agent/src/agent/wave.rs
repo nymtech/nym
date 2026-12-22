@@ -189,6 +189,7 @@ impl MixnetWave {
         })
     }
 
+    // r[impl NYM-REQ-00419]
     /// Probes every target at once, handing each report to `report` the moment that target finishes.
     ///
     /// Reporting per target rather than at the end of the wave is what releases each target's

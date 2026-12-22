@@ -394,6 +394,7 @@ impl PrometheusMetric {
         self.get_str("help").unwrap()
     }
 
+    // r[impl NYM-REQ-00431]
     /// The dimension this family is broken down by, or nothing for a plain series. Every family
     /// here carries at most one label, so the children of one are a list rather than a product.
     fn labels(&self) -> &'static [&'static str] {
@@ -737,6 +738,7 @@ mod tests {
         }
     }
 
+    // r[verify NYM-REQ-00431]
     #[test]
     fn every_family_declares_its_children() {
         // the two are written as separate matches, so a family that gained a label but no label
@@ -784,6 +786,7 @@ mod tests {
         }
     }
 
+    // r[verify NYM-REQ-00431]
     #[test]
     fn every_kind_is_covered_by_the_kind_families() {
         // a kind added without a child here would be silently absent from the exposition until it

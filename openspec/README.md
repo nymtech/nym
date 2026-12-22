@@ -36,8 +36,8 @@ Changes go through an OpenSpec change, as usual. The ids add one step after the 
 
 | Task | In the change | After `openspec archive` |
 |---|---|---|
-| Add a requirement | An `ADDED` block with no number: `### Requirement: <title>` | Run `python3 openspec/scripts/check_ids.py assign` and commit the spec and `ids.lock.json` |
-| Reword a requirement | A `MODIFIED` block with the numbered title as the main spec has it | Nothing |
+| Add a requirement | An `ADDED` block with no number: `### Requirement: <title>` | Run `python3 openspec/scripts/check_ids.py assign` and commit the spec and `ids.lock.json`. In a traced spec, also add the `r[...]` line and the markers |
+| Reword a requirement | A `MODIFIED` block with the numbered title as the main spec has it. In a traced spec, keep the `r[...]` line and raise its version | In a traced spec, check and update the markers |
 | Remove a requirement | A `REMOVED` block with the numbered title | Nothing. The number is retired |
 | Split a requirement | A `MODIFIED` block for the part that keeps the subject, and `ADDED` blocks with no number for the rest. Move each scenario to the block whose claim it tests | Run `assign` |
 
@@ -59,8 +59,10 @@ Each requirement states one claim: one condition and the behaviour it requires. 
 
 The `ci-codex-snippets` workflow runs `check_ids.py check` on each pull request that changes `openspec/specs/`, `ids.lock.json` or the script.
 
+A traced spec has an `r[...]` line below each requirement heading, which links the requirement to its code and tests. [`documentation/TRACEY.md`](../documentation/TRACEY.md) gives the rules, and the `ci-spec-trace` workflow checks them.
+
 ## In codex
 
 The codex push (`documentation/docs/lib/snippets/push.mts`) copies `specs/` to `openspec/nym/specs/` in codex, and writes one record for each requirement to `records/nym/openspec.jsonl`. The record id is `nym/openspec/<number>`, for example `nym/openspec/NYM-REQ-00042`. codex builds the records again from the specs and fails when they differ. The push refuses a spec with a requirement that has no number.
 
-Links from a requirement to the threat model, and from code to a requirement, are authored edges in `documentation/docs/.nym-codex/edges.json`. They name the requirement by its record id.
+Links from a requirement to the threat model, and from code to a requirement, are authored edges in `documentation/docs/.nym-codex/edges.json`. In a traced spec, markers in the code replace the edges from code. Edges name the requirement by its record id.

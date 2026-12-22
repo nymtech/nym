@@ -75,6 +75,9 @@ impl From<WindowAggregate> for KindAggregate {
     }
 }
 
+// r[impl NYM-REQ-00239]
+// r[impl NYM-REQ-00244]
+// r[impl NYM-REQ-00243]
 /// Each node's aggregate over one kind's runs, keyed by node id. A node without a run has no entry,
 /// so it can never be read as one measured at zero.
 ///
@@ -92,6 +95,7 @@ pub(crate) fn aggregate_runs(runs: Vec<CompletedTestRun>) -> BTreeMap<i64, Windo
         .collect()
 }
 
+// r[impl NYM-REQ-00245]
 /// One node's aggregates for one epoch as they are reported: both liveness kinds combined into a
 /// single liveness figure, and both stress kinds into a single stress figure.
 ///
@@ -222,6 +226,8 @@ mod tests {
 
     // pooling the 53 packets would give 50/53, so a node that failed a short run would read as
     // almost perfect
+    // r[verify NYM-REQ-00239]
+    // r[verify NYM-REQ-00243]
     #[test]
     fn each_run_weighs_the_same_regardless_of_how_many_packets_it_sent() {
         let aggregates = aggregate_runs(vec![run(1, 50, 50), run(1, 3, 0)]);
@@ -235,6 +241,7 @@ mod tests {
         );
     }
 
+    // r[verify NYM-REQ-00239]
     #[test]
     fn runs_are_aggregated_per_node() {
         let aggregates = aggregate_runs(vec![run(1, 10, 10), run(2, 10, 0)]);
@@ -245,6 +252,7 @@ mod tests {
     }
 
     // excluding it would let a node that fails every probe read the same as one never probed
+    // r[verify NYM-REQ-00244]
     #[test]
     fn a_run_that_failed_pulls_the_aggregate_down() {
         let failed = CompletedTestRun {
@@ -268,6 +276,7 @@ mod tests {
     }
 
     // the mean over all four runs, not the mean of the two kinds' means (0.5)
+    // r[verify NYM-REQ-00245]
     #[test]
     fn liveness_combines_both_kinds_by_sample_count() {
         let reported = ReportedAggregates::from_rows(&[
@@ -286,6 +295,7 @@ mod tests {
     }
 
     // the mean over all four runs, not the mean of the two kinds' means (0.5)
+    // r[verify NYM-REQ-00245]
     #[test]
     fn stress_combines_both_kinds_by_sample_count() {
         let reported = ReportedAggregates::from_rows(&[
@@ -304,6 +314,7 @@ mod tests {
     }
 
     // absent rather than zero, so "not measured" never reads as "measured badly"
+    // r[verify NYM-REQ-00243]
     #[test]
     fn a_kind_with_no_row_is_absent() {
         let reported = ReportedAggregates::from_rows(&[row(TestKind::MixnodeStress, 0.5, 3)]);

@@ -44,6 +44,8 @@ impl<C: MixnetQueryClient + Sync> ConfigScoreMaterialiser<C> {
         }
     }
 
+    // r[impl NYM-REQ-00229]
+    // r[impl NYM-REQ-00228]
     /// Materialises config score for the epoch in progress in `interval`.
     ///
     /// Unlike the probe aggregates, config score is a snapshot of current node state with no window to
@@ -98,6 +100,7 @@ impl<C: MixnetQueryClient + Sync> ConfigScoreMaterialiser<C> {
     }
 }
 
+// r[impl NYM-REQ-00227]
 /// Turns the described nodes and their cached chain standing into config-score rows for
 /// `mixnet_epoch`, which began at `epoch_start`, returning the rows plus how many nodes were
 /// deferred. Split out from the chain and storage I/O so the scoring rules - the capability
@@ -242,6 +245,7 @@ mod tests {
 
     // a reported version is free text, so one that does not parse is a known state with a known
     // answer rather than a gap
+    // r[verify NYM-REQ-00225]
     #[test]
     fn a_version_that_does_not_parse_scores_a_hard_zero() {
         let unparseable = ConfigScoreCandidate {
@@ -255,6 +259,7 @@ mod tests {
         assert_eq!(scores[0].versions_behind, None);
     }
 
+    // r[verify NYM-REQ-00229]
     #[test]
     fn a_node_whose_standing_is_not_cached_is_deferred() {
         let (scores, deferred) = compute(1_000_000, vec![uncached(1), candidate(2, 1_000_000)]);
@@ -264,6 +269,7 @@ mod tests {
         assert_eq!(scored, vec![2]);
     }
 
+    // r[verify NYM-REQ-00227]
     #[test]
     fn the_minimum_balance_is_applied_at_score_time() {
         // the same cached balance counts as sufficient or not depending only on the threshold in

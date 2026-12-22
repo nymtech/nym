@@ -423,6 +423,7 @@ mod aggregate_shaping {
 
     // the epoch's rows are grouped by node rather than smeared together, and within a node both
     // liveness kinds become its one liveness figure
+    // r[verify NYM-REQ-00248]
     #[test]
     fn each_node_becomes_one_record_built_from_its_own_rows() {
         let rows = vec![
@@ -463,6 +464,8 @@ mod aggregate_shaping {
     // either figure alone makes a node a record: a described node measured by nothing this window
     // keeps its config score, a node with aggregates but no config score (the norm for a backfilled
     // epoch) keeps its aggregates, and whatever a node lacks is absent rather than a zero
+    // r[verify NYM-REQ-00248]
+    // r[verify NYM-REQ-00232]
     #[test]
     fn a_node_with_either_figure_is_a_record_with_the_other_absent() {
         let config_scores = vec![config_row(1, 0.9), config_row(3, 0.4)];

@@ -3096,6 +3096,7 @@ mod tests {
             assert_eq!(description_count(&db).await, 3);
         }
 
+        // r[verify NYM-REQ-00397]
         #[tokio::test]
         async fn a_later_description_replaces_the_previous_one_whole() {
             let db = setup().await;
@@ -3190,6 +3191,7 @@ mod tests {
         // An unbonded node is one a successful contract read no longer lists, so its bond carries an
         // older refresh time than this one's. It must stop being assigned, which losing its
         // description does, while its bond stays for the read surface.
+        // r[verify NYM-REQ-00397]
         #[tokio::test]
         async fn a_node_missing_from_a_refresh_loses_its_description_but_keeps_its_bond() {
             let db = setup().await;
@@ -3252,6 +3254,7 @@ mod tests {
 
         // the config score is computed from these as stored, so an input swapped or left out of the
         // replacing write would score the node on something it never reported
+        // r[verify NYM-REQ-00228]
         #[tokio::test]
         async fn a_later_description_replaces_the_config_score_inputs() {
             let db = setup().await;
@@ -3341,6 +3344,7 @@ mod tests {
             }
         }
 
+        // r[verify NYM-REQ-00423]
         #[tokio::test]
         async fn records_the_kinds_work_state() {
             let db = setup().await;
@@ -3502,6 +3506,7 @@ mod tests {
         // each row is judged by its OWN deadline. node 2 is the case a cutoff derived from one
         // global timeout got wrong: dispatched longest ago, but under a lease that is still running,
         // so reaping it would hand its node to a second agent while the first was still working
+        // r[verify NYM-REQ-00403]
         #[tokio::test]
         async fn removes_only_rows_whose_lease_has_run_out() {
             let db = setup().await;
@@ -3610,6 +3615,7 @@ mod tests {
     mod evict_old_testruns {
         use super::*;
 
+        // r[verify NYM-REQ-00403]
         #[tokio::test]
         async fn evicts_runs_older_than_cutoff() {
             let db = setup().await;
@@ -3659,6 +3665,7 @@ mod tests {
 
         // every kind keeps its results in a table of its own, so the sweep has to reach each of
         // them: a table it missed would grow without bound
+        // r[verify NYM-REQ-00403]
         #[tokio::test]
         async fn evicts_from_every_kinds_table() {
             let db = setup().await;
@@ -3766,6 +3773,7 @@ mod tests {
 
         // each kind probes one role and takes only the nodes reporting it: a gateway request skips
         // a mixnode, a mixnode request skips a gateway, and a dual-role node is a candidate for both
+        // r[verify NYM-REQ-00422]
         #[tokio::test]
         async fn each_kind_takes_only_the_nodes_reporting_its_role() {
             let now = datetime!(2025-06-01 12:00:00 UTC);
@@ -3850,6 +3858,7 @@ mod tests {
             assert!(state.last_tested_at.is_none());
         }
 
+        // r[verify NYM-REQ-00398]
         #[tokio::test]
         async fn prefers_never_tested_node_over_stale_one() {
             let db = setup().await;
@@ -3979,6 +3988,7 @@ mod tests {
             assert_eq!(wave[0].node.node_id, 1);
         }
 
+        // r[verify NYM-REQ-00398]
         #[tokio::test]
         async fn skips_node_tested_too_recently() {
             let db = setup().await;
@@ -4019,6 +4029,7 @@ mod tests {
 
         // a run recorded under a different kind must not gate this one: staleness is per kind,
         // which is what keeps a dual-role node eligible for both liveness probes
+        // r[verify NYM-REQ-00398]
         #[tokio::test]
         async fn another_kinds_recent_run_does_not_gate_this_one() {
             let db = setup().await;
@@ -4656,6 +4667,7 @@ mod tests {
 
         // an epoch's window ends where the next epoch's windows start from, so a run stored exactly
         // on a bound has to belong to the window starting there and not to the one ending there
+        // r[verify NYM-REQ-00239]
         #[tokio::test]
         async fn includes_its_lower_bound_and_excludes_its_upper() {
             let db = setup().await;
@@ -4704,6 +4716,7 @@ mod tests {
 
         // a second pass over the same window sees the results that have arrived since, so it
         // computes a different mean over more samples. what was served must not follow it
+        // r[verify NYM-REQ-00241]
         #[tokio::test]
         async fn re_materialising_an_epoch_neither_duplicates_nor_alters_it() {
             let db = setup().await;
@@ -4731,6 +4744,7 @@ mod tests {
 
         // the per-node read backs an endpoint keyed by node, so a missing filter would serve one
         // operator another's numbers
+        // r[verify NYM-REQ-00245]
         #[tokio::test]
         async fn a_node_reads_back_every_kind_that_measured_it_and_nothing_else() {
             let db = setup().await;
@@ -4764,6 +4778,7 @@ mod tests {
             );
         }
 
+        // r[verify NYM-REQ-00249]
         #[tokio::test]
         async fn evicts_only_epochs_that_began_before_the_cutoff() {
             let db = setup().await;
@@ -4815,6 +4830,7 @@ mod tests {
 
         // the sweep queries exactly the described nodes with nothing current cached: an undescribed
         // node has no address to look up, and one cached until later is left alone
+        // r[verify NYM-REQ-00227]
         #[tokio::test]
         async fn only_described_nodes_without_a_current_standing_await_refresh() {
             let db = setup().await;
@@ -4944,6 +4960,7 @@ mod tests {
         }
 
         // a later pass recomputes from inputs that have changed since; what was served must stand
+        // r[verify NYM-REQ-00229]
         #[tokio::test]
         async fn re_materialising_an_epoch_neither_duplicates_nor_alters_it() {
             let db = setup().await;
@@ -4974,6 +4991,7 @@ mod tests {
 
         // the decomposition is what attributes a low score, so it has to survive the round trip, and
         // the point read must not serve another node's or another epoch's row
+        // r[verify NYM-REQ-00230]
         #[tokio::test]
         async fn a_node_reads_back_its_own_decomposition() {
             let db = setup().await;
@@ -5005,6 +5023,7 @@ mod tests {
             );
         }
 
+        // r[verify NYM-REQ-00231]
         #[tokio::test]
         async fn evicts_only_epochs_that_began_before_the_cutoff() {
             let db = setup().await;

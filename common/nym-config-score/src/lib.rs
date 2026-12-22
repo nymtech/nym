@@ -45,6 +45,7 @@ pub struct ConfigScoreBreakdown {
     pub is_feegrant_grantee: bool,
 }
 
+// r[impl NYM-REQ-00224]
 /// Computes config scores against a fixed policy and version history, bound once per pass.
 pub struct ConfigScoreCalculator {
     minimum_balance: Coin,
@@ -68,6 +69,7 @@ impl ConfigScoreCalculator {
         }
     }
 
+    // r[impl NYM-REQ-00226]
     /// Whether the balance meets the configured minimum, in the same denom.
     fn has_sufficient_tokens(&self, balance: Option<&Coin>) -> bool {
         let Some(balance) = balance else {
@@ -80,6 +82,8 @@ impl ConfigScoreCalculator {
         balance.amount >= self.minimum_balance.amount
     }
 
+    // r[impl NYM-REQ-00226]
+    // r[impl NYM-REQ-00225]
     /// Computes the config score for a single node.
     pub fn score(&self, node: &NodeConfigInputs) -> ConfigScoreBreakdown {
         let has_sufficient_tokens = self.has_sufficient_tokens(node.balance.as_ref());
@@ -183,6 +187,7 @@ mod tests {
         )
     }
 
+    // r[verify NYM-REQ-00225]
     #[test]
     fn latest_compliant_transacting_node_scores_one() {
         let calc = calculator();
@@ -198,6 +203,7 @@ mod tests {
         assert_eq!(outcome.score, 1.0);
     }
 
+    // r[verify NYM-REQ-00225]
     #[test]
     fn unaccepted_terms_zero_the_score() {
         let calc = calculator();
@@ -212,6 +218,7 @@ mod tests {
         assert_eq!(outcome.score, 0.0);
     }
 
+    // r[verify NYM-REQ-00225]
     #[test]
     fn missing_version_scores_zero_and_reports_no_distance() {
         let calc = calculator();
@@ -226,6 +233,7 @@ mod tests {
         assert_eq!(outcome.versions_behind, None);
     }
 
+    // r[verify NYM-REQ-00225]
     #[test]
     fn being_behind_reduces_the_score() {
         let calc = calculator();
@@ -244,6 +252,7 @@ mod tests {
         assert!((outcome.score - 0.7994).abs() < 1e-3);
     }
 
+    // r[verify NYM-REQ-00225]
     #[test]
     fn inability_to_transact_applies_the_soft_penalty() {
         let calc = calculator();
@@ -259,6 +268,7 @@ mod tests {
         assert!((outcome.score - 0.8).abs() < 1e-9);
     }
 
+    // r[verify NYM-REQ-00226]
     #[test]
     fn a_feegrant_avoids_the_penalty_despite_low_balance() {
         let calc = calculator();
@@ -273,6 +283,7 @@ mod tests {
         assert_eq!(outcome.score, 1.0);
     }
 
+    // r[verify NYM-REQ-00226]
     #[test]
     fn sufficient_balance_avoids_the_penalty() {
         let calc = calculator();
@@ -287,6 +298,7 @@ mod tests {
         assert_eq!(outcome.score, 1.0);
     }
 
+    // r[verify NYM-REQ-00226]
     #[test]
     fn has_sufficient_tokens_rules() {
         let calc = calculator();

@@ -1,0 +1,80 @@
+name: ci-spec-trace
+
+# Checks the links from the traced OpenSpec requirements to the code and the tests (documentation/TRACEY.md).
+#
+# There is no path filter. A workflow that a path filter skips sends no status, so a required
+# check on it stays pending and the PR cannot merge.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-spec-trace-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TRACEY_VERSION: v1.4.0
+  TRACEY_SHA256: 41d1360015f670b5d985b296aa7e727e3dcdb7ca04fc7834eb35d969a82ca9e5
+
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # The merge commit and its parents: the last step compares with the base branch.
+          fetch-depth: 2
+
+      - name: Install Tracey
+        run: |
+          name=tracey-x86_64-unknown-linux-gnu
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name.tar.xz" \
+            "https://github.com/bearcove/tracey/releases/download/$TRACEY_VERSION/$name.tar.xz"
+          echo "$TRACEY_SHA256  $RUNNER_TEMP/$name.tar.xz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 755 "$RUNNER_TEMP/$name/tracey" "$RUNNER_TEMP/bin/tracey"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Canary
+        # Plants an unknown id, a requirement with no marker and one with no r[id] line, and expects the
+        # checks to name them. It runs first, because the Tracey daemon does not see a new file at once.
+        # `tracey kill` then stops the daemon, so the next step reads the clean tree.
+        run: |
+          spec=openspec/specs/mix-node-delay/spec.md
+          printf '%s\n' '' '### Requirement: NYM-REQ-99998 — Canary gap' '' 'r[NYM-REQ-99998]' 'A requirement with no marker.' '' \
+            '### Requirement: NYM-REQ-99999 — Canary with no id line' '' 'A requirement with no r[id] line.' >> "$spec"
+          printf '%s\n' '// r[impl NYM-REQ-99997]' 'pub fn canary() {}' > common/nymsphinx/src/canary.rs
+          if tracey query validate --deny warnings > "$RUNNER_TEMP/canary.log" 2>&1; then echo "canary: validate passed"; exit 1; fi
+          if tools/internal/spec-trace-gaps.sh >> "$RUNNER_TEMP/canary.log" 2>&1; then echo "canary: the gaps script passed"; exit 1; fi
+          for id in NYM-REQ-99997 NYM-REQ-99998 NYM-REQ-99999; do
+            grep -q "$id" "$RUNNER_TEMP/canary.log" || { cat "$RUNNER_TEMP/canary.log"; echo "canary: $id not reported"; exit 1; }
+          done
+          rm common/nymsphinx/src/canary.rs
+          git checkout -- "$spec"
+          tracey kill
+
+      - name: Links
+        # A marker with an unknown id or an old version fails. If two specs define the same id, Tracey 1.4.0
+        # prints CONFIG ERROR and exits 0, so the grep fails the step.
+        run: |
+          set -o pipefail
+          tracey query validate --deny warnings 2>&1 | tee "$RUNNER_TEMP/validate.log"
+          if grep -q 'CONFIG ERROR' "$RUNNER_TEMP/validate.log"; then exit 1; fi
+
+      - name: Gaps
+        run: |
+          set -o pipefail
+          tools/internal/spec-trace-gaps.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Changed requirements
+        # A changed requirement needs a new version suffix, which makes its markers stale until someone checks them.
+        # Tracey compares the staged files with HEAD, so the reset stages the whole PR. Keep this step last.
+        run: |
+          git reset --soft HEAD^1
+          tracey pre-commit

@@ -285,6 +285,7 @@ pub(crate) struct Args {
 }
 
 impl Args {
+    // r[impl NYM-REQ-00415]
     /// Converts the parsed CLI arguments into a [`Config`].
     ///
     /// Returns an error if `mixnet_contract_address` is not a valid bech32 account address.
@@ -478,6 +479,21 @@ mod tests {
         parse_config(overrides).liveness
     }
 
+    // r[verify NYM-REQ-00240]
+    #[test]
+    fn each_kind_pair_shares_one_window_with_its_documented_default() {
+        use crate::storage::models::TestKind;
+
+        let windows = parse_config(&[]).aggregation_windows;
+        let liveness = Duration::from_secs(6 * 60 * 60);
+        let stress = Duration::from_secs(24 * 60 * 60);
+        assert_eq!(windows.for_kind(TestKind::MixnodeLiveness), liveness);
+        assert_eq!(windows.for_kind(TestKind::GatewayLiveness), liveness);
+        assert_eq!(windows.for_kind(TestKind::MixnodeStress), stress);
+        assert_eq!(windows.for_kind(TestKind::GatewayStress), stress);
+    }
+
+    // r[verify NYM-REQ-00415]
     #[test]
     fn liveness_knobs_carry_their_documented_defaults() {
         let liveness = parse(&[]);
@@ -528,6 +544,7 @@ mod tests {
     // a lease still held past its deadline keeps its node out of every assignment, so a release
     // cadence longer than the lease it is meant to catch is a configuration that quietly loses
     // capacity rather than one that fails
+    // r[verify NYM-REQ-00415]
     #[test]
     fn a_lease_release_interval_longer_than_the_shortest_lease_is_rejected() {
         // the shipped liveness lease is 1 minute
@@ -558,6 +575,7 @@ mod tests {
     // so the relationship is checked rather than left to surface as quietly wrong aggregates. the
     // boundary is equality: a margin of exactly zero leaves no room for the run at the window's far
     // edge to survive until materialisation reads it
+    // r[verify NYM-REQ-00247]
     #[test]
     fn testrun_retention_not_exceeding_the_longest_window_is_rejected() {
         // below the 24h stress window

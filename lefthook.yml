@@ -64,3 +64,11 @@ pre-commit:
     cargo-toml-order:
       glob: "**/Cargo.toml"
       run: python3 tools/internal/check_cargo_toml_field_order.py {staged_files}
+    spec-trace:
+      # Prints what ci-spec-trace would report, and never fails the commit.
+      glob: "*.{rs,md}"
+      run: |
+        command -v tracey >/dev/null 2>&1 || exit 0
+        tracey query validate --deny warnings || true
+        tools/internal/spec-trace-gaps.sh || true
+        tracey pre-commit || true

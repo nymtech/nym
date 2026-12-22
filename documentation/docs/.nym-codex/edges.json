@@ -1,1 +1,16 @@
-[]
+[
+  {"from": "nym/openspec/NYM-REQ-00600", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00601", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00602", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00604", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00609", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00610", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00611", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00612", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00615", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00616", "to": "nym/threat-model/property/P1", "rel": "realises"},
+  {"from": "nym/openspec/NYM-REQ-00616", "to": "nym/threat-model/vector/V1", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00617", "to": "nym/threat-model/property/P1", "rel": "realises"},
+  {"from": "nym/openspec/NYM-REQ-00618", "to": "nym/threat-model/vector/V2", "rel": "mitigates"},
+  {"from": "nym/openspec/NYM-REQ-00620", "to": "nym/threat-model/vector/V2", "rel": "mitigates"}
+]

@@ -67,6 +67,7 @@ pub(crate) struct NetworkMonitorOrchestrator {
 }
 
 impl NetworkMonitorOrchestrator {
+    // r[impl NYM-REQ-00396]
     /// Initialises the orchestrator: connects to the database, builds the validator client,
     /// and verifies that the orchestrator is authorised on both the chain and the nym-api, and in
     /// the performance contract when submission is enabled.
@@ -274,6 +275,7 @@ impl NetworkMonitorOrchestrator {
         Ok(())
     }
 
+    // r[impl NYM-REQ-00424]
     /// Starts all orchestrator background tasks (HTTP server, node refresher, etc.)
     /// and blocks until a shutdown signal is received.
     pub(crate) async fn run(&mut self) -> anyhow::Result<()> {

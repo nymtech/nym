@@ -149,6 +149,7 @@ pub(crate) fn build_test_sphinx_packet(
     Ok(packet)
 }
 
+// r[impl NYM-REQ-00408]
 /// Builds a [`TestPacketHeader`] that can be reused to send many packets with different
 /// payloads but the same routing header.
 ///
@@ -236,6 +237,8 @@ mod tests {
     use nym_test_utils::helpers::deterministic_rng;
     use std::net::SocketAddr;
 
+    // r[verify NYM-REQ-00408]
+    // r[verify NYM-REQ-00406]
     #[test]
     fn creating_test_sphinx_packets() {
         let mut rng = deterministic_rng();

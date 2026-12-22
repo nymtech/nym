@@ -111,6 +111,7 @@ impl GatewayWave {
         })
     }
 
+    // r[impl NYM-REQ-00419]
     /// Probes every target at once, handing each report to `report` the moment that target finishes.
     ///
     /// One target's outcome never aborts the wave, and a probe that fails critically is left

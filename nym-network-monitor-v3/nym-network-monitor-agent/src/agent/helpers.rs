@@ -24,6 +24,7 @@ pub(crate) fn load_noise_key<P: AsRef<Path>>(path: P) -> anyhow::Result<Arc<x255
     Ok(Arc::new(noise_key.into()))
 }
 
+// r[impl NYM-REQ-00420]
 /// Derives the agent's ed25519 client identity from its x25519 noise private key, so that a gateway
 /// client session needs no key material beyond the noise key the agent already holds.
 ///
@@ -56,6 +57,7 @@ mod tests {
     // non-deterministic, but the label or the KDF changing silently WOULD invalidate every identity
     // already announced on chain and stop gateways granting monitor sessions. pinning the output
     // makes such a change fail here instead of in the field
+    // r[verify NYM-REQ-00420]
     #[test]
     fn the_derived_client_identity_matches_its_known_answer() {
         let noise_key: x25519::KeyPair = x25519::PrivateKey::from_secret([42u8; 32]).into();

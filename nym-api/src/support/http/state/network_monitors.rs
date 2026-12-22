@@ -181,6 +181,7 @@ mod tests {
         assert_eq!(submissions.stress_submitted(other_orchestrator).await, None);
     }
 
+    // r[verify NYM-REQ-00421]
     /// The failure this scoping exists to prevent: one orchestrator signs both streams, so with a
     /// shared mark the stream that posted second would look replayed forever. An out-of-order
     /// liveness timestamp must neither be gated by the stress mark nor move it.

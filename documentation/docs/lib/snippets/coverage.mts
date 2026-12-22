@@ -1,9 +1,12 @@
 // Coverage report: for each requirement record, the
 // threat-model entities it links to and the records that realise it. A consumer
-// that judges a statement needs to see where the graph is empty.
+// that judges a statement needs to see where the graph is empty. The code of a
+// requirement with an `r[<id>]` line comes from Tracey (documentation/TRACEY.md).
 //
 //   node lib/snippets/coverage.mts [--list]
 
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openRepo } from './repo.mts';
@@ -15,7 +18,7 @@ export interface CoverageLine {
   spec: string;
   /** The threat-model ids the requirement links to. */
   threatModel: string[];
-  /** The ids of the records that realise it. */
+  /** The ids of the records that realise it, and the `file:line` of each `impl` marker. */
   realisedBy: string[];
 }
 
@@ -32,10 +35,23 @@ export function coverage({ requirement, prose, code, model }: Records): Coverage
   }));
 }
 
+interface Rule { id: { base: string }; coverage: { implRefs: { file: string; line: number }[] }[] }
+
+/** The `file:line` of each `impl` marker, by requirement number. */
+function tracedCode(root: string, specs: Set<string>): Map<string, string[]> {
+  const ids = [...specs].flatMap((s) => [...fs.readFileSync(path.join(root, 'openspec', 'specs', s, 'spec.md'), 'utf-8').matchAll(/^r\[(.+)\]$/gm)].map((m) => m[1]));
+  if (!ids.length) return new Map();
+  const rules = JSON.parse(execFileSync('tracey', ['query', '--json', 'rule', ...ids], { cwd: root, encoding: 'utf-8' })) as Rule[];
+  return new Map(rules.map((r) => [r.id.base, r.coverage.flatMap((c) => c.implRefs.map((x) => `${x.file}:${x.line}`))]));
+}
+
 async function main(argv: string[]): Promise<void> {
-  const built = await buildAll(openRepo());
+  const repo = openRepo();
+  const built = await buildAll(repo);
   if (built.errors.length) throw new Error(`the records have errors; run records.mts:\n${built.errors.join('\n')}`);
   const lines = coverage(built);
+  const traced = tracedCode(repo.root, new Set(lines.map((l) => l.spec)));
+  for (const l of lines) l.realisedBy.push(...(traced.get(path.basename(l.id)) ?? []));
   const linked = lines.filter((l) => l.threatModel.length).length;
   const realised = lines.filter((l) => l.realisedBy.length).length;
   const chains = lines.filter((l) => l.threatModel.length && l.realisedBy.length).length;

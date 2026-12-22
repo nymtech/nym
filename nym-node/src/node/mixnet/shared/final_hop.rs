@@ -47,6 +47,7 @@ impl SharedFinalHopData {
         }
     }
 
+    // r[impl NYM-REQ-00603]
     /// If a valid, non-null destination, push a final-hop payload into the recipient's live session,
     /// falling back to their on-disk inbox - except for a network monitor's packet, which is dropped
     /// instead of persisted.
@@ -163,7 +164,7 @@ impl SharedFinalHopData {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use nym_gateway::node::SharedKeyGatewayStorage;
     use nym_gateway_requests::SharedSymmetricKey;
@@ -189,7 +190,7 @@ mod tests {
 
     /// Final hop data over an in-memory store whose active-clients store is empty, so every push
     /// fails and the fallback decision is the thing under test.
-    async fn no_live_sessions() -> SharedFinalHopData {
+    pub(crate) async fn no_live_sessions() -> SharedFinalHopData {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:")
             .await
             .expect("failed to create in-memory SQLite pool");
@@ -212,9 +213,9 @@ mod tests {
             .collect()
     }
 
-    // The pair below differs ONLY in the monitor flag: same storage, same registered recipient,
+    // The three below differ ONLY in the packet kind: same storage, same registered recipient,
     // same call. That is what makes them evidence for the drop rather than for the registration
-    // gate, and what makes removing the monitor branch fail the first of them.
+    // gate, and what makes removing a drop branch fail its test.
 
     #[tokio::test]
     async fn monitor_packet_with_no_session_is_dropped_without_touching_the_store() {
@@ -223,6 +224,20 @@ mod tests {
 
         let result = final_hop
             .deliver_final_hop(recipient(), b"probe".to_vec(), FinalHopKind::NetworkMonitor)
+            .await;
+
+        assert!(matches!(result, FinalHopResult::DroppedNoSession));
+        assert!(inbox_of(&final_hop).await.is_empty());
+    }
+
+    // r[verify NYM-REQ-00603]
+    #[tokio::test]
+    async fn drop_cover_packet_is_dropped_without_touching_the_store() {
+        let final_hop = no_live_sessions().await;
+        register_recipient(&final_hop).await;
+
+        let result = final_hop
+            .deliver_final_hop(recipient(), b"cover".to_vec(), FinalHopKind::CoverDrop)
             .await;
 
         assert!(matches!(result, FinalHopResult::DroppedNoSession));

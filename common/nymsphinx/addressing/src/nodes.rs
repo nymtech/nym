@@ -25,6 +25,11 @@ pub const NODE_IDENTITY_SIZE: usize = ed25519::PUBLIC_KEY_LENGTH;
 /// so the cap is the IPv6 socket variant (1 + 2 + 16 = 19 bytes).
 pub const MAX_NODE_ADDRESS_UNPADDED_LEN: usize = 19;
 
+/// NULL address that is not routable, signaling the packet should be dropped
+pub const DESTINATION_TO_DROP_PACKETS_BYTES: [u8; 32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
 #[derive(Debug, Error)]
 pub enum NymNodeRoutingAddressError {
     #[error("Attempted to deserialize NymNodeRoutingAddress without providing any bytes")]

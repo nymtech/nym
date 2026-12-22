@@ -28,7 +28,7 @@ use nym_sphinx::Node as SphinxNode;
 use nym_sphinx::acknowledgements::identifier::recover_identifier;
 use nym_sphinx::acknowledgements::surb_ack::SurbAck;
 use nym_sphinx::addressing::clients::Recipient;
-use nym_sphinx::cover::generate_loop_packet_on_route;
+use nym_sphinx::cover::generate_packet_on_route;
 use nym_sphinx::forwarding::packet::MixPacket;
 use nym_sphinx::params::SphinxKeyRotation;
 use nym_sphinx::receiver::{MessageReceiver, SphinxMessageReceiver};
@@ -193,7 +193,7 @@ impl RouteSession {
             traffic.average_ack_delay,
             &ack_route.sphinx_route,
         )?;
-        let packet = generate_loop_packet_on_route(
+        let packet = generate_packet_on_route(
             &mut rand::rng(),
             &packet_route.sphinx_route,
             surb_ack,

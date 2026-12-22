@@ -12,7 +12,7 @@ use futures::{Future, Stream, StreamExt};
 use nym_sphinx::acknowledgements::AckKey;
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::chunking::fragment::FragmentIdentifier;
-use nym_sphinx::cover::generate_loop_cover_packet;
+use nym_sphinx::cover::{CoverType, generate_cover_packet};
 use nym_sphinx::forwarding::packet::MixPacket;
 use nym_sphinx::params::PacketSize;
 use nym_sphinx::preparer::PreparedFragment;
@@ -231,7 +231,7 @@ where
             StreamMessage::Cover => {
                 let cover_traffic_packet_size = self.loop_cover_message_size();
                 trace!(
-                    "the next loop cover message will be put in a {cover_traffic_packet_size} packet"
+                    "the next cover message will be put in a {cover_traffic_packet_size} packet"
                 );
 
                 // the ack is sent back to ourselves (and then ignored)
@@ -242,7 +242,7 @@ where
                     Ok(topology) => topology,
                     Err(err) => {
                         warn!(
-                            "We're not going to send any loop cover message this time, as the current topology seem to be invalid - {err}"
+                            "We're not going to send any cover message this time, as the current topology seem to be invalid - {err}"
                         );
                         return;
                     }
@@ -251,7 +251,7 @@ where
                 // SAFETY: our topology must be valid at this point
                 #[allow(clippy::expect_used)]
                 (
-                    generate_loop_cover_packet(
+                    generate_cover_packet(
                         &mut self.rng,
                         &topology,
                         &self.config.ack_key,
@@ -260,10 +260,9 @@ where
                         self.config.traffic.average_packet_delay,
                         cover_traffic_packet_size,
                         self.config.traffic.packet_type,
+                        CoverType::Drop,
                     )
-                    .expect(
-                        "Somehow failed to generate a loop cover message with a valid topology",
-                    ),
+                    .expect("Somehow failed to generate a cover message with a valid topology"),
                     None,
                     cover_traffic_packet_size.size(),
                 )

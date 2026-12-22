@@ -41,6 +41,83 @@ This page displays a full list of all the changes during our release cycle from 
 
 <VarInfo />
 
+## NTM Uplink Detection & Node ID Fixes [#ntm-uplink-and-node-id-fixes]
+
+<Callout type="warning" emoji="⚠️">
+**Exit gateways: check that NAT sits on your uplink interface.** NTM read the uplink from a fixed field of `ip route show default`. When the default route uses a nexthop object, a multipath route or `default dev <INTERFACE> metric <N>`, NTM skipped the IPv6 NAT or wrote NAT for a name that isn't an interface: a number, an IP address or `static`. Clients then got no IPv6 egress (`can_route_ip_external_v6: false`), or no egress at all, while the node itself kept working. Run NTM again from `develop`: it now finds the right interface and removes the wrong rules. Step 1 [below](#steps-to-fix-uplink-and-node-id) shows how to check.
+
+**Nodes set up with their own `--id`:** our scripts and Ansible wrongly assumed the id `default-nym-node`. On such a node, `setup-nginx-proxy-wss.sh` could create a second node instead of announcing WSS on yours, and an Ansible deploy could start the service as a new node. Both now use the id your node runs with. With Ansible, set `nym_node_id`, see step 2.
+</Callout>
+
+The work was done in [\#PR_NUMBER](https://github.com/nymtech/nym/pull/PR_NUMBER).
+
+**Changes**
+
+- [Network Tunnel Manager](/operators/nodes/nym-node/configuration#routing-configuration):
+  - Finds the uplink with `ip route get` and takes the word after `dev`, so nexthop objects (also with `nexthop_compat_mode=0`), multipath routes and `default dev` routes work. It only accepts an interface that exists. `NETWORK_DEVICE`, `NETWORK_DEVICE_V4` and `NETWORK_DEVICE_V6` still override it
+  - Removes the NAT and `FORWARD` rules that older versions wrote for a wrong name. Your other rules stay
+  - Warns clearly when the host has a global IPv6 address but no IPv6 uplink was found
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [`quic_bridge_deployment.sh`](/operators/nodes/nym-node/configuration#run-the-script) use the id of your node: `NYM_NODE_ID` if set, else the `--id` of the `nym-node` service, else the only node in `~/.nym/nym-nodes`, else `default-nym-node`
+- [Ansible](/operators/orchestration/ansible#create-the-node-inventory): new variable `nym_node_id`, default `default-nym-node`. The playbook stops on a host that holds another node's data, or whose `nym-node` service runs with another id, instead of creating a second node
+
+### Steps to Fix Uplink and Node ID [#steps-to-fix-uplink-and-node-id]
+
+<AccordionTemplate name="1. Exit gateways: check NAT on the uplink">
+
+<div>
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex="0">
+<MyTab>
+
+- See which interface your traffic leaves through: it's the word after `dev`
+```sh
+ip route get 8.8.8.8
+ip -6 route get 2001:4860:4860::8888
+```
+- `MASQUERADE` must be on that interface:
+```sh
+iptables -t nat -S POSTROUTING
+ip6tables -t nat -S POSTROUTING
+```
+- If it's missing, or sits on a number, an IP address or `static`, download NTM again and run it. It writes the right rules and removes the wrong ones:
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh
+chmod +x network-tunnel-manager.sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+- If NTM still picks the wrong interface, set it: `NETWORK_DEVICE=<INTERFACE> ./network-tunnel-manager.sh complete_networking_configuration`, and `NETWORK_DEVICE_V6=<INTERFACE>` when IPv6 leaves through another interface.
+
+</MyTab>
+<MyTab>
+
+- [Update the playbook](/operators/orchestration/ansible#update-the-playbook) first.
+- In `playbooks`, check where `MASQUERADE` sits on every node:
+```sh
+ansible all -b -m shell -a "ip route get 8.8.8.8 | grep -o 'dev [^ ]*'; ip6tables -t nat -S POSTROUTING | grep MASQUERADE; iptables -t nat -S POSTROUTING | grep MASQUERADE"
+```
+- Run NTM again on the exit gateways where it's missing or on a wrong name:
+```sh
+ansible-playbook deploy.yml --tags tunnel -l <INVENTORY_HOST>
+```
+
+</MyTab>
+</Tabs>
+</div>
+
+</AccordionTemplate>
+<br />
+<AccordionTemplate name="2. Nodes with their own id: check it">
+
+- See which id your node runs with. No `--id` means `default-nym-node`:
+```sh
+systemctl cat nym-node | grep ExecStart
+ls /root/.nym/nym-nodes/
+```
+- Scripts: nothing to do, they now find the id themselves. To pick one, set `NYM_NODE_ID=<ID>` when you run them.
+- Ansible: for a node with its own id, add `nym_node_id=<ID>` to its line in `inventory/all`. Without it, the playbook stops on that host and says which id it found.
+- A `default-nym-node` folder next to your node's own folder may have been created by an older `setup-nginx-proxy-wss.sh`. It never ran.
+
+</AccordionTemplate>
+
 ## Gateway TLS Upgrade: Trusted Certificates Without a Domain [#gateway-tls-upgrade]
 
 <Callout>

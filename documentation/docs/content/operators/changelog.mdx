@@ -43,6 +43,10 @@ This page displays a full list of all the changes during our release cycle from 
 
 ## NTM Uplink Detection & Node ID Fixes [#ntm-uplink-and-node-id-fixes]
 
+<Callout>
+**There is a new [forum conversation](https://forum.nym.com/t/operators-survey-ntm-no-p2p-option/2918) about allowing alternative exit policy without p2p ports. Please check it out.
+</Callout>
+
 <Callout type="warning" emoji="⚠️">
 **Exit gateways: check that NAT sits on your uplink interface.** NTM read the uplink from a fixed field of `ip route show default`. When the default route uses a nexthop object, a multipath route or `default dev <INTERFACE> metric <N>`, NTM skipped the IPv6 NAT or wrote NAT for a name that isn't an interface: a number, an IP address or `static`. Clients then got no IPv6 egress (`can_route_ip_external_v6: false`), or no egress at all, while the node itself kept working. Run NTM again from `develop`: it now finds the right interface and removes the wrong rules. Step 1 [below](#steps-to-fix-uplink-and-node-id) shows how to check.
 

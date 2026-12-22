@@ -142,7 +142,6 @@ impl RealMessagesController<OsRng> {
         lane_queue_lengths: LaneQueueLengths,
         client_connection_rx: ConnectionCommandReceiver,
         stats_tx: ClientStatsSender,
-        counter_receiver: mpsc::Receiver<u8>,
         shutdown_token: ShutdownToken,
     ) -> Self {
         let rng = os_rng();
@@ -204,7 +203,6 @@ impl RealMessagesController<OsRng> {
             lane_queue_lengths,
             client_connection_rx,
             stats_tx,
-            counter_receiver,
             shutdown_token.clone(),
         );
 

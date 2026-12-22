@@ -7,7 +7,6 @@ use crate::client::real_messages_control::acknowledgement_control::SentPacketNot
 use crate::client::topology_control::TopologyAccessor;
 use crate::client::transmission_buffer::TransmissionBuffer;
 use crate::config;
-use futures::channel::mpsc;
 use futures::task::{Context, Poll};
 use futures::{Future, Stream, StreamExt};
 use nym_sphinx::acknowledgements::AckKey;
@@ -120,9 +119,6 @@ where
     /// Channel used for sending metrics events (specifically `PacketStatistics` events) to the metrics tracker.
     stats_tx: ClientStatsSender,
 
-    /// Counter for drop cover traffic used to even out the received packet excess
-    counter_receiver: mpsc::Receiver<u8>,
-
     shutdown_token: ShutdownToken,
 }
 
@@ -162,7 +158,7 @@ pub(crate) type BatchRealMessageSender =
 type BatchRealMessageReceiver = tokio::sync::mpsc::Receiver<(Vec<RealMessage>, TransmissionLane)>;
 
 pub(crate) enum StreamMessage {
-    Cover { drop: bool },
+    Cover,
     Real(Box<RealMessage>),
 }
 
@@ -183,7 +179,6 @@ where
         lane_queue_lengths: LaneQueueLengths,
         client_connection_rx: ConnectionCommandReceiver,
         stats_tx: ClientStatsSender,
-        counter_receiver: mpsc::Receiver<u8>,
         shutdown_token: ShutdownToken,
     ) -> Self {
         OutQueueControl {
@@ -199,7 +194,6 @@ where
             client_connection_rx,
             lane_queue_lengths,
             stats_tx,
-            counter_receiver,
             shutdown_token,
         }
     }
@@ -234,7 +228,7 @@ where
         trace!("created new message");
 
         let (next_message, fragment_id, packet_size) = match next_message {
-            StreamMessage::Cover { drop } => {
+            StreamMessage::Cover => {
                 let cover_traffic_packet_size = self.loop_cover_message_size();
                 trace!(
                     "the next cover message will be put in a {cover_traffic_packet_size} packet"
@@ -254,11 +248,6 @@ where
                     }
                 };
 
-                let cover_type = if drop {
-                    CoverType::Drop
-                } else {
-                    CoverType::Loop
-                };
                 // SAFETY: our topology must be valid at this point
                 #[allow(clippy::expect_used)]
                 (
@@ -271,7 +260,7 @@ where
                         self.config.traffic.average_packet_delay,
                         cover_traffic_packet_size,
                         self.config.traffic.packet_type,
-                        cover_type,
+                        CoverType::Drop,
                     )
                     .expect("Somehow failed to generate a cover message with a valid topology"),
                     None,
@@ -464,7 +453,6 @@ where
             // in `Vec`, this ensures that on average we will fetch messages faster than we can
             // send, which is a condition for being able to multiplex packets from multiple
             // data streams.
-            let drop = matches!(self.counter_receiver.try_next(), Ok(Some(_)));
             match Pin::new(&mut self.real_receiver).poll_recv(cx) {
                 // in the case our real message channel stream was closed, we should also indicate we are closed
                 // (and whoever is using the stream should panic)
@@ -486,7 +474,7 @@ where
                         Poll::Ready(Some(StreamMessage::Real(Box::new(real_next))))
                     } else {
                         // otherwise construct a dummy one
-                        Poll::Ready(Some(StreamMessage::Cover { drop }))
+                        Poll::Ready(Some(StreamMessage::Cover))
                     }
                 }
             }

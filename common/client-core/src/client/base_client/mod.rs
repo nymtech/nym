@@ -436,7 +436,6 @@ where
         lane_queue_lengths: LaneQueueLengths,
         client_connection_rx: ConnectionCommandReceiver,
         stats_tx: ClientStatsSender,
-        counter_receiver: mpsc::Receiver<u8>,
         shutdown_tracker: &ShutdownTracker,
     ) {
         tracing::info!("Starting real traffic stream...");
@@ -454,7 +453,6 @@ where
             lane_queue_lengths,
             client_connection_rx,
             stats_tx,
-            counter_receiver,
             shutdown_tracker.clone_shutdown_token(),
         );
 
@@ -524,7 +522,6 @@ where
         reply_key_storage: SentReplyKeys,
         reply_controller_sender: ReplyControllerSender,
         metrics_reporter: ClientStatsSender,
-        counter_sender: mpsc::Sender<u8>,
         shutdown_tracker: &ShutdownTracker,
     ) {
         tracing::info!("Starting received messages buffer controller...");
@@ -535,7 +532,6 @@ where
             reply_key_storage,
             reply_controller_sender,
             metrics_reporter,
-            counter_sender,
             shutdown_tracker.clone_shutdown_token(),
         );
         let (mut msg_receiver, mut req_receiver) = controller.into_tasks();
@@ -1009,9 +1005,6 @@ where
         // channels responsible for controlling real messages
         let (input_sender, input_receiver) = tokio::sync::mpsc::channel::<InputMessage>(1);
 
-        // drop cover traffic counter channel
-        let (counter_sender, counter_receiver) = mpsc::channel::<u8>(10000);
-
         // channels responsible for event management
         let (event_sender, event_receiver) = mpsc::unbounded();
 
@@ -1117,7 +1110,6 @@ where
             reply_storage.key_storage(),
             reply_controller_sender.clone(),
             stats_reporter.clone(),
-            counter_sender,
             &shutdown_tracker.clone(),
         );
 
@@ -1159,7 +1151,6 @@ where
             shared_lane_queue_lengths.clone(),
             client_connection_rx,
             stats_reporter.clone(),
-            counter_receiver,
             &shutdown_tracker.clone(),
         );
 

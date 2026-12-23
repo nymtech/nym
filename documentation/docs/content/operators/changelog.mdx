@@ -44,7 +44,7 @@ This page displays a full list of all the changes during our release cycle from 
 ## NTM Uplink Detection & Node ID Fixes [#ntm-uplink-and-node-id-fixes]
 
 <Callout>
-**There is a new [forum conversation](https://forum.nym.com/t/operators-survey-ntm-no-p2p-option/2918) about allowing alternative exit policy without p2p ports. Please check it out.
+**There is a new [forum conversation](https://forum.nym.com/t/operators-survey-ntm-no-p2p-option/2918) about allowing alternative exit policy without p2p ports.** Please check it out.
 </Callout>
 
 <Callout type="warning" emoji="⚠️">
@@ -53,7 +53,7 @@ This page displays a full list of all the changes during our release cycle from 
 **Nodes set up with their own `--id`:** our scripts and Ansible wrongly assumed the id `default-nym-node`. On such a node, `setup-nginx-proxy-wss.sh` could create a second node instead of announcing WSS on yours, and an Ansible deploy could start the service as a new node. Both now use the id your node runs with. With Ansible, set `nym_node_id`, see step 2.
 </Callout>
 
-The work was done in [\#PR_NUMBER](https://github.com/nymtech/nym/pull/PR_NUMBER).
+The work was done in [\#7546](https://github.com/nymtech/nym/pull/7546).
 
 **Changes**
 
@@ -111,9 +111,9 @@ ansible-playbook deploy.yml --tags tunnel -l <INVENTORY_HOST>
 <br />
 <AccordionTemplate name="2. Nodes with their own id: check it">
 
-- See which id your node runs with. No `--id` means `default-nym-node`:
+- See which id your node runs with: `--id` in `ExecStart`, or `NYMNODE_ID` in `Environment`. With neither, it's `default-nym-node`:
 ```sh
-systemctl cat nym-node | grep ExecStart
+systemctl show -p ExecStart -p Environment nym-node
 ls /root/.nym/nym-nodes/
 ```
 - Scripts: nothing to do, they now find the id themselves. To pick one, set `NYM_NODE_ID=<ID>` when you run them.

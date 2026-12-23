@@ -2,13 +2,17 @@ import React, { useContext } from 'react';
 import { AppBar as MuiAppBar, Box, IconButton, Stack, Toolbar } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { useNavigate } from 'react-router-dom';
-import { Logout, SettingsOutlined as SettingsIcon } from '@mui/icons-material';
+import { Logout, Menu as MenuIcon, SettingsOutlined as SettingsIcon } from '@mui/icons-material';
 import { CONTENT_RAIL_MAX_WIDTH_WIDE } from '../layouts/contentRail';
 import { AppContext } from '../context/main';
 import { NetworkSelector } from './NetworkSelector';
 import { MultiAccounts } from './Accounts';
 
-export const AppBar = () => {
+export interface AppBarProps {
+  onOpenNav?: () => void;
+}
+
+export const AppBar = ({ onOpenNav }: AppBarProps) => {
   const { logOut } = useContext(AppContext);
   const navigate = useNavigate();
 
@@ -37,12 +41,27 @@ export const AppBar = () => {
             maxWidth: CONTENT_RAIL_MAX_WIDTH_WIDE,
             mx: 'auto',
             display: 'flex',
-            justifyContent: 'flex-end',
+            justifyContent: { xs: onOpenNav ? 'space-between' : 'flex-end', md: 'flex-end' },
             alignItems: 'center',
+            gap: 1.5,
             borderBottom: (theme) => `1px solid ${alpha(theme.palette.divider, 0.55)}`,
             pb: 1.25,
           }}
         >
+          {onOpenNav && (
+            <IconButton
+              size="small"
+              onClick={onOpenNav}
+              aria-label="Open navigation menu"
+              data-testid="appbar-nav-menu-button"
+              sx={{
+                display: { xs: 'inline-flex', md: 'none' },
+                color: 'text.primary',
+              }}
+            >
+              <MenuIcon fontSize="small" />
+            </IconButton>
+          )}
           <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap" sx={{ py: 0.5, rowGap: 1 }}>
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
               <MultiAccounts />

@@ -8,7 +8,10 @@ use nym_lp_data::{
     AddressedTimedData, PipelinePayload, TimedData, TimedPayload,
     common::traits::{Framing, FramingUnwrap, Transport, TransportUnwrap},
     nymnodes::traits::NymNodeProcessingPipeline,
-    packet::{EncryptedLpPacket, LpFrame, frame::LpFrameHeader},
+    packet::{
+        EncryptedLpPacket, LpFrame,
+        frame::{LpFrameHeader, LpFrameKind},
+    },
 };
 use nym_sphinx_addressing::nodes::NymNodeRoutingAddress;
 use rand::Rng;
@@ -85,6 +88,13 @@ impl<R: Rng> NymNodeProcessingPipeline<LpFrame, NymNodeRoutingAddress> for NymNo
             NymNodeMessage::ForwardSphinx(metadata) => {
                 processing::sphinx::process_forward(&self.gateway_state, payload, metadata)
             }
+            NymNodeMessage::Ping(version) => {
+                processing::ping::process(&self.state, payload, version, source)
+            }
+            // a pong is only ever sent; see `NymNodeMessage`'s header conversion
+            NymNodeMessage::Pong(_) => Err(LpDataHandlerError::UnexpectedLpPayload {
+                typ: LpFrameKind::Control,
+            }),
         };
 
         self.state.update_processing_metrics(&processing_result);
@@ -272,6 +282,7 @@ mod tests {
     use crate::node::key_rotation::active_keys::ActiveSphinxKeys;
     use crate::node::key_rotation::key::SphinxPrivateKey;
     use crate::node::lp::active_sessions::{ActiveLpSessions, LpPeer};
+    use crate::node::lp::data::handler::LOCAL_SOURCE;
     use crate::node::lp::data::handler::messages::MixMessage;
     use crate::node::lp::data::handler::pipeline::NymNodeDataPipeline;
     use crate::node::lp::data::handler::pipeline::wire::LpTransport;
@@ -285,7 +296,10 @@ mod tests {
     use crate::node::routing_filter::network_filter::NetworkRoutingFilter;
     use crate::node::shared_network::CachedFullTopology;
     use nym_lp_data::nymnodes::traits::NymNodeProcessingPipeline;
-    use nym_lp_data::packet::frame::SphinxFrameAttributes;
+    use nym_lp_data::packet::frame::{
+        ControlFrameAttributes, ControlMessageType, LpFrameKind, PingContent, SphinxFrameAttributes,
+    };
+    use nym_sphinx_addressing::clients::ClientAddress;
 
     // ==================== Test Helpers ====================
 
@@ -1096,6 +1110,143 @@ mod tests {
                 .get(&next_hop.ip())
                 .map(|v| *v),
             Some(1)
+        );
+    }
+
+    // ==================== Ping ====================
+
+    /// A control frame as a client's pipeline frames it: ping content, padded to fill the frame.
+    fn control_frame(
+        pipeline: &NymNodeDataPipeline<DeterministicRng>,
+        attributes: ControlFrameAttributes,
+        content: PingContent,
+    ) -> LpFrame {
+        let content = content.encode(pipeline.frame_size() - LpFrameHeader::SIZE);
+
+        LpFrame::new_with_attributes(LpFrameKind::Control, attributes, content)
+    }
+
+    fn ping_frame(
+        pipeline: &NymNodeDataPipeline<DeterministicRng>,
+        sender: ClientAddress,
+        seq: u64,
+    ) -> LpFrame {
+        control_frame(
+            pipeline,
+            ControlFrameAttributes::ping(),
+            PingContent::new(seq, sender),
+        )
+    }
+
+    fn client(n: u8) -> ClientAddress {
+        ClientAddress::from_bytes([n; ClientAddress::LEN])
+    }
+
+    #[test]
+    fn a_ping_from_where_its_sender_is_seen_is_echoed_back() {
+        let (mut pipeline, state) = mock_pipeline();
+        state.clients.refresh(client(3), TEST_SOURCE);
+
+        let ping = ping_frame(&pipeline, client(3), 42);
+        let arrival = Instant::now();
+        let outputs = pipeline.process(TimedData::new(arrival, ping.clone()), arrival, TEST_SOURCE);
+
+        assert_eq!(
+            1,
+            outputs.len(),
+            "a ping is answered with exactly one frame"
+        );
+        let pong = &outputs[0];
+
+        assert_eq!(NymNodeRoutingAddress::Client(client(3)), pong.dst);
+        assert_eq!(arrival, pong.data.timestamp, "a pong is not delayed");
+        assert_eq!(LpFrameKind::Control, pong.data.data.kind());
+        assert_eq!(
+            ControlFrameAttributes::new(ControlMessageType::Pong, PingContent::CURRENT_VERSION),
+            ControlFrameAttributes::from(pong.data.data.header.frame_attributes)
+        );
+        assert_eq!(ping.content, pong.data.data.content);
+        assert_eq!(
+            1,
+            state
+                .metrics
+                .mixnet
+                .lp
+                .messages_processed_for(PacketKind::LpPing)
+        );
+    }
+
+    /// Each client sits behind its own address and port, so naming another is caught.
+    #[test]
+    fn a_ping_naming_another_client_is_dropped() {
+        let (mut pipeline, state) = mock_pipeline();
+        state.clients.refresh(client(3), TEST_SOURCE);
+        state.clients.refresh(
+            client(4),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 41265),
+        );
+
+        let ping = ping_frame(&pipeline, client(4), 1);
+        let arrival = Instant::now();
+
+        assert!(
+            pipeline
+                .process(TimedData::new(arrival, ping), arrival, TEST_SOURCE)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_ping_of_an_unknown_version_is_dropped() {
+        let (mut pipeline, state) = mock_pipeline();
+        state.clients.refresh(client(3), TEST_SOURCE);
+
+        let ping = control_frame(
+            &pipeline,
+            ControlFrameAttributes::new(ControlMessageType::Ping, PingContent::CURRENT_VERSION + 1),
+            PingContent::new(1, client(3)),
+        );
+        let arrival = Instant::now();
+
+        assert!(
+            pipeline
+                .process(TimedData::new(arrival, ping), arrival, TEST_SOURCE)
+                .is_empty()
+        );
+    }
+
+    /// A node pings nobody, so whatever a pong claims to answer, it answers nothing here.
+    #[test]
+    fn a_pong_sent_to_a_node_is_dropped() {
+        let (mut pipeline, state) = mock_pipeline();
+        state.clients.refresh(client(3), TEST_SOURCE);
+
+        let pong = control_frame(
+            &pipeline,
+            ControlFrameAttributes::new(ControlMessageType::Pong, PingContent::CURRENT_VERSION),
+            PingContent::new(1, client(3)),
+        );
+        let arrival = Instant::now();
+
+        assert!(
+            pipeline
+                .process(TimedData::new(arrival, pong), arrival, TEST_SOURCE)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_ping_handed_over_in_process_is_dropped() {
+        let (mut pipeline, state) = mock_pipeline();
+        state.clients.refresh(client(3), TEST_SOURCE);
+
+        let ping = ping_frame(&pipeline, client(3), 1);
+        let arrival = Instant::now();
+
+        assert!(
+            pipeline
+                .process(TimedData::new(arrival, ping), arrival, LOCAL_SOURCE)
+                .is_empty()
         );
     }
 }

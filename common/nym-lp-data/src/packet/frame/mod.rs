@@ -6,8 +6,12 @@ use bytes::{BufMut, Bytes, BytesMut};
 use num_enum::{FromPrimitive, IntoPrimitive};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+pub use control::*;
+pub use keepalive::*;
 pub use sphinx::*;
 
+pub mod control;
+pub mod keepalive;
 pub mod sphinx;
 
 /// Represent kind of application data being sent in Transport mode
@@ -21,6 +25,7 @@ pub enum LpFrameKind {
     FragmentedData = 4,
     SphinxPacket = 5,        // Sphinx Packet to process, delay and forward
     ForwardSphinxPacket = 6, // Sphinx Packet to immediately forward
+    Control = 7, // Session-level message between a client and its gateway, see `ControlFrameAttributes`
 
     #[num_enum(catch_all)]
     Unknown(u16),

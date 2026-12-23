@@ -372,6 +372,9 @@ pub enum PacketKind {
     Sphinx(u16),
     LpSphinx,
     LpOutfox,
+
+    /// A client's liveness probe, and the answer to it.
+    LpPing,
 }
 
 impl Display for PacketKind {
@@ -384,6 +387,7 @@ impl Display for PacketKind {
             }
             PacketKind::LpSphinx => "lp_sphinx".fmt(f),
             PacketKind::LpOutfox => "lp_outfox".fmt(f),
+            PacketKind::LpPing => "lp_ping".fmt(f),
         }
     }
 }

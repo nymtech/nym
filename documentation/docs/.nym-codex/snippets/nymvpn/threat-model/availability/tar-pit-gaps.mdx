@@ -1,0 +1,4 @@
+### Tar-pit gaps [#tar-pit-gaps]
+
+- **No runtime response.** The performance filters act when the client chooses a gateway or builds a route, not while a connection runs. A gateway that is fast at connect time and throttles afterwards is not detected and the client does not reselect automatically. Switching gateway or transport is a manual action by the user.
+- **Mixnet latency masks it.** Mixnet mode adds latency by design (cover traffic and per-hop delay), and its throughput is lower than dVPN mode. This makes a tar pit on the mixnet path hard to distinguish from normal operation.

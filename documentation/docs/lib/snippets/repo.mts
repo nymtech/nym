@@ -25,6 +25,11 @@ export interface SiteConfig {
    * accordion). They may import shared snippets with their own text around them.
    */
   whole?: string[];
+  /**
+   * docs: the snippet folders that a page's component reads from disk, by page
+   * (under `pages`). Each snippet in a folder counts as in use on that page.
+   */
+  reads?: Record<string, string[]>;
   /** docs: the components a snippet may use, by name, with the module of each. */
   components?: Record<string, string>;
   /** Whether the site renders a diagram citation. */
@@ -217,6 +222,15 @@ export function pageLinks(repo: Repo, site: string): Map<string, PageLink> {
       if (map.has(id)) continue;
       const file = snippetFile(repo, id, '.mdx');
       map.set(id, { page: routeOf(rel), anchor: file && fs.existsSync(file) ? snippetAnchor(file) : null });
+    }
+  }
+  // A snippet that a page's component reads has no heading on that page.
+  for (const [rel, dirs] of Object.entries(siteConfig(repo, site).reads ?? {})) {
+    for (const dir of dirs) {
+      for (const file of pageFiles(path.join(repo.snippets, dir))) {
+        const id = `${repo.repo}/${dir}/${file.replace(/\.mdx$/, '')}`;
+        if (!map.has(id)) map.set(id, { page: routeOf(rel), anchor: null });
+      }
     }
   }
   return map;

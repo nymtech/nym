@@ -57,7 +57,7 @@ function modelRecord(id: string): ModelRecord {
 export function Snippet({ id, view }: { id: string; view?: View | "reference" | "matrix" }) {
   if (!id.startsWith(REPO)) throw new Error(`<Snippet id="${id}">: not a snippet of this repository`);
   if (id.includes("#")) throw new Error(`<Snippet id="${id}">: code citations are not rendered on the docs site yet`);
-  const kind = id.match(/\/threat-model\/(\w+)$/)?.[1];
+  const kind = id.match(/^nym\/threat-model\/(\w+)$/)?.[1];
   if (kind !== undefined && Object.hasOwn(COLLECTIONS, kind)) {
     const collection = COLLECTIONS[kind as keyof typeof COLLECTIONS];
     if (view !== collection.view) throw new Error(`<Snippet id="${id}">: a kind citation needs view="${collection.view}"`);
@@ -66,7 +66,7 @@ export function Snippet({ id, view }: { id: string; view?: View | "reference" | 
     if (!data.length) throw new Error(`<Snippet id="${id}">: no record of this kind`);
     return collection.render(data);
   }
-  const model = id.includes("/threat-model/");
+  const model = id.startsWith(`${REPO}threat-model/`);
   if (model && view === undefined) throw new Error(`<Snippet id="${id}">: a threat-model citation needs view="${Object.keys(VIEWS).join('" | "')}"`);
   if (view !== undefined) {
     if (!model) throw new Error(`<Snippet id="${id}" view="${view}">: only a threat-model scenario or variant has a view`);

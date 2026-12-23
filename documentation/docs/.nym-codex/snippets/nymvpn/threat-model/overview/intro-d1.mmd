@@ -1,0 +1,36 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+  client["Client"]
+  entry["Entry gateway"]
+  subgraph layer1["Mix layer 1 (mixnet mode)"]
+    a_l1_1["mix"]
+    a_l1_2["mix"]
+    a_l1_3["mix"]
+    a_l1_4["mix"]
+  end
+  subgraph layer2["Mix layer 2 (mixnet mode)"]
+    a_l2_1["mix"]
+    a_l2_2["mix"]
+    a_l2_3["mix"]
+    a_l2_4["mix"]
+  end
+  subgraph layer3["Mix layer 3 (mixnet mode)"]
+    a_l3_1["mix"]
+    a_l3_2["mix"]
+    a_l3_3["mix"]
+    a_l3_4["mix"]
+  end
+  exit["Exit gateway"]
+  dest["Destination"]
+  client <-->|"dVPN mode: WireGuard"| entry
+  entry <-->|"dVPN mode: direct"| exit
+  client <-->|"mixnet mode: Sphinx"| entry
+  entry <--> a_l1_2
+  a_l1_2 <--> a_l2_2
+  a_l2_2 <--> a_l3_2
+  a_l3_2 <--> exit
+  exit <--> dest

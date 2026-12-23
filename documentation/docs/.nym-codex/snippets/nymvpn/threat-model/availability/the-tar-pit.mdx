@@ -1,0 +1,6 @@
+## The tar pit [#the-tar-pit]
+
+A tar-pit adversary lets the connection establish and then throttles it: it rate-limits, drops packets, or injects latency until the service is too slow to use. This is harder to attribute than outright blocking. A blocked connection is obvious; a slow one looks like a poor network, so a censor that prefers deniability degrades rather than blocks. There are two flavours.
+
+- **On-path throttling.** An ISP or firewall that recognises traffic to the Nym network (by gateway IP, by port, or by the WireGuard signature) rate-limits it without dropping it.
+- **A malicious node.** A gateway or mix node that accepts the connection and then serves it slowly, or drops a fraction of packets, degrades the client without ever refusing it.

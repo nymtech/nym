@@ -1,7 +1,8 @@
 ### NymVPN [#nymvpn]
 
-[NymVPN](https://nym.com) is a subscription-based application that provides access to both modes:
-- **dVPN mode** routes traffic through 2 hops using WireGuard with enhanced layer encryption. Fast enough for browsing and streaming, with strong privacy against typical adversaries.
-- **Mixnet mode** routes traffic through 5 hops with packet mixing, timing delays, and cover traffic. Every packet is the same size. For routing, each hop knows only the previous hop and the next hop. The exit gateway can read traffic that is not end-to-end encrypted, such as plain HTTP. With the default settings, a constant stream of cover packets hides when you send real data. Designed for privacy against adversaries capable of observing the entire network.
+[NymVPN](/nymvpn) is the Nym app that gives access to both modes:
 
-Both modes use the same underlying infrastructure.
+- **[dVPN mode](/network/dvpn-mode)** routes traffic through 2 hops with WireGuard. It is close to the speed of an ordinary VPN, and splits trust between two independent operators.
+- **[Mixnet mode](/network/mixnet-mode)** routes traffic through 5 hops with packet mixing, timing delays and cover traffic. It is designed to resist adversaries who can watch the entire network.
+
+Both modes use the same infrastructure.

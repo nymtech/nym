@@ -1,18 +1,18 @@
 ## Tunnel Configuration [#tunnel-configuration]
 
-Print current tunnel configuration:
+Print the tunnel configuration:
 
 ```sh
 nym-vpnc tunnel get
 ```
 
-Enable two-hop mode (WireGuard): traffic jumps directly from entry gateway to exit gateway:
+Use dVPN mode (2 hops, WireGuard). The flag is `--two-hop`. Traffic goes from the entry gateway directly to the exit gateway:
 
 ```sh
 nym-vpnc tunnel set --two-hop on
 ```
 
-Enable Mixnet (5-hop): disable two-hop to route traffic through the full mixnet for maximum privacy:
+Use mixnet mode (5 hops). Turn `--two-hop` off to route traffic through the full mixnet:
 
 ```sh
 nym-vpnc tunnel set --two-hop off
@@ -24,10 +24,16 @@ Enable or disable IPv6:
 nym-vpnc tunnel set --ipv6 on
 ```
 
-Enable censorship circumvention transports (currently QUIC):
+Set the [bridge mode](/network/dvpn-mode/censorship-resistance#bridges) for dVPN mode: `off` (the default) never uses a bridge, `auto` uses a bridge when a plain WireGuard attempt fails, and `on` always uses a bridge:
 
 ```sh
-nym-vpnc tunnel set --circumvention-transports on
+nym-vpnc tunnel set --bridge-mode auto
+```
+
+Pin the bridge transport to `quic`, `tls` or `ssh`, or set `auto` to let the client choose. TLS and SSH work only when the discovery data that the client downloads turns them on:
+
+```sh
+nym-vpnc tunnel set --transport-preference quic
 ```
 
 <Callout type="info">

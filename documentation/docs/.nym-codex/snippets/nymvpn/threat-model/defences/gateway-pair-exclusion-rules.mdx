@@ -1,0 +1,11 @@
+## Gateway-pair exclusion rules [#gateway-pair-exclusion-rules]
+
+When the client picks an entry and exit pair, the pair must satisfy all three:
+
+1. Entry and exit **must not belong to the same family** (not run by the same operator).
+2. Entry and exit **must not share any co-location attribute** (subnet, ASN, or hosting provider).
+3. Entry and exit **must not both be run by anonymous operators**.
+
+Rules 1 and 2 close the two ways one entity can hold both ends: common operation and common infrastructure. Rule 3 follows from the [sock puppet](/nymvpn/threat-analysis/limitations#sock-puppets) limitation: since anonymous operators can mint identities at near-zero cost, two of them cannot be assumed independent. One anonymous end is acceptable **only** if the other end is verified-identified or verified-pseudonymous.
+
+Rules 1 and 2 apply to **both** modes ([dVPN](/network/dvpn-mode) and [mixnet](/network/mixnet-mode)) and to **all** defaults and automated selection, including country-only selection where the client picks the individual gateways. Rule 3 is not enforced: see [Implementation status](/nymvpn/threat-analysis/defences#implementation-status).

@@ -1,0 +1,15 @@
+### Mix nodes (Mixnet mode) [#mix-nodes-mixnet-mode]
+
+An entity that runs **three or more mix nodes** in the [active set](/operators/tokenomics/mixnet-rewards#rewarded-set-selection) may, by chance, hold at least one node in **every** layer. When a packet happens to take a route through one of its nodes in each layer, that entity can follow **that packet** across all three hops and link its entry hop to its exit hop.
+
+<Snippet id="nym/nymvpn/threat-model/adversaries/mix-nodes-mixnet-mode-d1" />
+
+This traces the **individual packet**, not the connection. Each packet is routed independently, and its contents stay onion-encrypted, so a traced packet reveals only that one packet's path through the mixnet, not what it carries. Over a connection's many packets, some take such a route, so the adversary can confirm that traffic flows between that entry and exit gateway. Turning that into full metadata still needs the entry and exit gateways: if the same adversary also runs them, the connection's metadata is compromised.
+
+Selection onto the active set depends on stake saturation and performance, so a well-resourced operator can raise its chances.
+
+An adversary can also raise its active-set presence **more cheaply** by attacking the measurement rather than paying for real performance. In the **creeping death** attack, colluding nodes degrade the network monitor's performance scores for honest nodes, so the adversary's own nodes are selected more often than honest performance would earn. That lowers the cost of holding one node per layer, and, combined with adversarial gateways, the cost of full route compromise. It is an active attack on a Nym network component, not on the client, and its remedy is network-side.
+
+<Callout type="info">
+**Stake saturation** is the maximum effective NYM stake counted for a mix node's rewards. Past that point, extra stake earns nothing, which pushes stake to spread across many nodes rather than concentrate on a few. See the [Nym staking overview](https://nym.com/blog/staking-in-nym-introducing-mainnet-mixmining).
+</Callout>

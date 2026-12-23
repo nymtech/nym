@@ -16,6 +16,7 @@
         "playground"
       ],
       "whole": [
+        "network/infrastructure/system-map.mdx",
         "operators/changelog.mdx",
         "operators/community-counsel/legal.mdx",
         "operators/community-counsel/templates.mdx",
@@ -31,6 +32,12 @@
         "operators/troubleshooting/nodes.mdx",
         "operators/troubleshooting/vps-isp.mdx"
       ],
+      "reads": {
+        "network/infrastructure/system-map.mdx": [
+          "network/infrastructure/system-map/blocks",
+          "network/infrastructure/system-map/groups"
+        ]
+      },
       "components": {
         "Callout": "nextra/components",
         "Steps": "nextra/components",

@@ -1,5 +1,5 @@
 ## The problem: protocol fingerprinting [#the-problem-protocol-fingerprinting]
 
-Deep Packet Inspection (DPI) systems deployed by ISPs and governments can identify VPN protocols by their handshake patterns, packet sizes, and timing characteristics. Standard WireGuard, for instance, has a recognisable handshake initiation pattern that DPI rules can match against. Once identified, connections can be throttled or blocked entirely.
+Deep Packet Inspection (DPI) systems at ISPs and national borders identify VPN protocols by their handshake patterns, packet sizes and timing. Standard WireGuard has a recognisable handshake initiation, and DPI rules can match it. When a DPI system identifies a VPN connection, the censor can slow it down or block it.
 
-This is not a theoretical concern: countries including China, Russia, Iran, and others actively deploy DPI to restrict VPN usage.
+China, Russia, Iran and other countries use DPI to restrict VPN use.

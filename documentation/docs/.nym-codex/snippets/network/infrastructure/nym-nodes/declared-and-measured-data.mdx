@@ -1,0 +1,16 @@
+## Declared and measured data [#declared-and-measured-data]
+
+An operator adds a node to the network by bonding it. To bond a node, the operator deposits NYM tokens and declares the node's properties, such as its location. Operators bring their own hardware, so the network cannot inspect it. The network records what each operator declares, and monitoring measures what it can: it checks each node's configuration, confirms basic functions such as registration and traffic routing, and geolocates the node from its IP address. The [System Map](/network/infrastructure/system-map) shows who runs the monitoring and where it stores the results.
+
+Some facts about a node stay uncertain:
+
+| Fact | Source | Why it is uncertain |
+| --- | --- | --- |
+| Location | The operator's declaration, checked against an IP geolocation database | The database gives an estimate, and it can be wrong |
+| Hardware | The operator's own report | The operator owns the hardware, and the network cannot check it |
+| Performance | Monitoring | It changes with the machine, the host's rate limits and the other traffic on the node. A node does not prove its capacity before it carries traffic. |
+| Family | The operator's declaration | An operator can split its nodes across families, or declare none |
+
+The [Nyx blockchain](/network/infrastructure/nyx) records the bonds, delegations and rewards of each node, with its declared data. Cryptography confirms some facts, such as which account controls a node, but not facts about the physical world. Bonds, delegations and rewards give operators a reason to run reliable nodes and to build a reputation over time.
+
+You get the most privacy when independent operators run the nodes on your path, so that no single operator sees both ends. The declared [families](/operators/nodes/nym-node/families) and the measured data help you judge which nodes are independent.

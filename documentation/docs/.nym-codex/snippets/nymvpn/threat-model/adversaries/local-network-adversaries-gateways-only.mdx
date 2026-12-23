@@ -1,0 +1,7 @@
+## Local network adversaries (gateways only) [#local-network-adversaries-gateways-only]
+
+A local network adversary watches the traffic of gateways placed inside one hosting provider, subnet, or ASN: it reads everything they send and receive. If the entry and exit of a dVPN-mode connection are **co-located** in such a domain, the adversary correlates the two flows and confirms both ends of the connection, even though the two gateways are run by different operators.
+
+<Snippet id="nym/nymvpn/threat-model/adversaries/local-network-adversaries-gateways-only-d1" />
+
+Mix nodes do not have this weakness. A mix node processes independent, randomly delayed packets, each on its own route, so watching all of one node's inputs and outputs yields little. Co-location is therefore a **gateway** concern, not a mix-node concern.

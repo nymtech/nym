@@ -1,0 +1,15 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+  client["Client"]
+  entry["Entry gateway"]
+  exit["Exit gateway"]
+  dest["Destination"]
+  client <-->|"WireGuard"| entry
+  entry <--> exit
+  exit <--> dest
+  classDef adversary fill:#f8d0d0,stroke:#b00020
+  class entry,exit adversary

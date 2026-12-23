@@ -1,0 +1,10 @@
+### Payment does not have to reveal use [#payment-does-not-have-to-reveal-use]
+
+NymVPN access uses zk-nyms: zero-knowledge credentials that give entry to the network without tying a payment to a session. This breaks the link between payment and use that a centralised VPN keeps. The [zk-nym overview](/network/cryptography/zk-nym/zk-nym-overview) describes how the signing authorities issue the credentials and how gateways check them.
+
+You can pay with a subscription, or bring your own NYM tokens (BYON). With BYON, you supply a mnemonic for a Nyx account that holds NYM. You get a zk-nym ticketbook, then spend tickets with gateways:
+
+
+<Snippet id="nym/nymvpn/index/payment-does-not-have-to-reveal-use-d1" />
+
+If you bring your own tokens, note that the Nyx chain does not hide transfers between accounts. The account that holds your tokens still shows how the tokens arrived, for example from an exchange. Weigh this against the privacy that you gain when you break the link between payment and use.

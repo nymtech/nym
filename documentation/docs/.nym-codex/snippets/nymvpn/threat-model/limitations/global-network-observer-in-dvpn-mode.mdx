@@ -1,0 +1,9 @@
+## Global network observer in dVPN mode [#global-network-observer-in-dvpn-mode]
+
+A global network observer (L3G) that sees all internet links can correlate the input and output flows of the entry and exit [gateways](/network/infrastructure/nym-nodes#node-modes) and trace a **[dVPN-mode](/network/dvpn-mode)** connection. This is not specific to NymVPN: it applies to Tor and to any connection-based (rather than packet-based) privacy system. The node-family and co-location rules do not defend against it.
+
+<Snippet id="nym/nymvpn/threat-model/limitations/global-network-observer-in-dvpn-mode-d1" />
+
+The defence against L3G is **[mixnet mode](/network/mixnet-mode)**. Mix nodes are built for exactly this observer: many output packets can correspond to any input, so packets cannot be traced through the mixnet. A user who must resist a global observer should use mixnet mode.
+
+See [end-to-end correlation](/nymvpn/threat-analysis/traffic-analysis#end-to-end-correlation-passive) for the method in each mode.

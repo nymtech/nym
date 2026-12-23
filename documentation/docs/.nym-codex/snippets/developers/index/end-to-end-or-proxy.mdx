@@ -2,7 +2,7 @@
 
 The runtime axis is about where your code runs: a native process has raw sockets and a filesystem, so it runs the full Rust client; a browser or WebView has neither (only WebSockets and `fetch`, under mixed-content rules), so it runs a WASM client inside a Web Worker. Node.js 22 or later has sockets, but the mix-* packages reuse the same WASM client there, on the calling thread, with the WebSocket and `fetch` that Node.js supplies. The approach axis is about who runs Nym at the other end.
 
-**End-to-end**: both sides run a Nym client. Traffic stays Sphinx-encrypted the whole way, so there is no Exit Gateway, no clearnet hop, and no third-party server that learns your IP ([threat-model assessment](/network/threat-model/configurations/end-to-end)). Use it for peer-to-peer setups or anywhere you control both endpoints.
+**End-to-end**: both sides run a Nym client. Traffic stays Sphinx-encrypted the whole way, so there is no Exit Gateway, no clearnet hop, and no third-party server that learns your IP ([threat-model assessment](/threat-model/configurations/end-to-end)). Use it for peer-to-peer setups or anywhere you control both endpoints.
 
 <Snippet id="nym/threat-model/scenario/end-to-end" view="diagram" />
 

@@ -1,0 +1,9 @@
+---
+title: "Defences: Independence Rules"
+---
+
+The security goal is one sentence:
+
+> For every client communication, at least one hop in the route must be operated by an entity independent of all other hops in the route.
+
+Independence is defined against **observable and declared** properties. The system cannot detect hidden common ownership or undisclosed coordination, so it enforces independence over what it can see: [node family](/nymvpn/threat-analysis/definitions#node-family-operator-family), [co-location](/nymvpn/threat-analysis/definitions#node-co-location), and [operator identity level](/nymvpn/threat-analysis/definitions#operator-identity-levels). Two rule sets follow, one for [gateways](/network/infrastructure/nym-nodes#node-modes) and one for [mixnet](/network/mixnet-mode) layers.

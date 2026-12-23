@@ -27,4 +27,4 @@ Tell the user that the Nym docs MCP server is not connected. Then give them the 
 claude mcp add --transport http nym-docs https://nym.com/docs/api/mcp
 ```
 
-Setup for other clients: https://nym.com/docs/use-with-ai/mcp#connecting-your-agent
+Setup for other clients: https://nym.com/docs/about/use-with-ai/mcp#connecting-your-agent

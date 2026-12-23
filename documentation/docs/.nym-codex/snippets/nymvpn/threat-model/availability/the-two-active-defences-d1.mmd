@@ -1,0 +1,16 @@
+---
+config:
+  theme: neo-dark
+  layout: elk
+---
+flowchart LR
+  client["Client"]
+  censor["Censor (ISP / national firewall)"]
+  entry["Entry gateway"]
+  net["Nym network"]
+  client ---|"Plain WireGuard handshake: blocked"| censor
+  client -->|"AmneziaWG junk packets or bridge transport: harder to match"| censor
+  censor --> entry
+  entry --> net
+  classDef adversary fill:#f8d0d0,stroke:#b00020
+  class censor adversary

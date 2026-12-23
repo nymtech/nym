@@ -302,12 +302,13 @@ input:focus-visible {
 
 /* ── Landing page ── */
 
-.landing-heading {
+html.dark .landing-heading {
   color: #FFFFFF;
 }
 
-.landing-card:hover {
-  background-color: rgba(255, 255, 255, 0.03) !important;
+.landing-cell:hover .landing-card,
+.landing-cell:focus-visible .landing-card {
+  background-color: rgba(255, 255, 255, 0.03);
 }
 
 /* ── Invert diagrams in dark mode ── */
@@ -428,48 +429,225 @@ html:not(.dark) h2 {
 
 /* Light mode landing page */
 html:not(.dark) .landing-heading {
-  color: #1a1a1a !important;
+  color: #1a1a1a;
 }
 
-html:not(.dark) .landing-card:hover {
-  background-color: rgba(0, 0, 0, 0.02) !important;
+html:not(.dark) .landing-cell:hover .landing-card,
+html:not(.dark) .landing-cell:focus-visible .landing-card {
+  background-color: rgba(0, 0, 0, 0.02);
 }
 
-html:not(.dark) .landing-card {
-  border-color: var(--border-light) !important;
+/* Landing page. The layout fills the window under the navbar, edge to edge.
+   A narrow or short window goes back to normal scrolling (see the media query). */
+article:has(.landing) {
+  padding: 0 !important;
 }
 
-/* ── Landing page mobile responsiveness ── */
+/* Nextra adds an empty spacer after the page content when there is no timestamp. */
+article:has(.landing) > .x\:mt-16 {
+  display: none;
+}
+
+.landing {
+  display: flex;
+  height: calc(100dvh - var(--nextra-navbar-height));
+}
+
+/* The banner sits above the navbar until it is dismissed (Nextra then adds x:hidden). */
+html:has(.nextra-banner:not([class$="hidden"])) .landing {
+  height: calc(100dvh - var(--nextra-navbar-height) - var(--nextra-banner-height, 0px));
+}
+
+.landing-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.landing-cell:focus-visible,
+.landing-lib:focus-visible {
+  outline: 2px solid var(--colorPrimary);
+  outline-offset: -2px;
+}
+
+.landing-grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+}
+
+.landing-cell {
+  display: flex;
+  min-height: 0;
+  text-decoration: none !important;
+}
+
+.landing-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 1.5rem;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  transition: background-color 0.15s;
+}
+
+.landing-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  color: var(--textMuted);
+}
+
+.landing h2.landing-heading {
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.landing .landing-card-desc {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  color: var(--textMuted);
+}
+
+/* The art fills the card below the text. The canvas sets its own size in whole
+   device pixels, so it is placed absolutely and does not size the box. */
+.landing-art {
+  position: relative;
+  flex: 1;
+  min-height: 3rem;
+  margin-top: 1rem;
+}
+
+.landing-art canvas {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  image-rendering: pixelated;
+}
+
+.landing-group-label,
+.landing-lib-name,
+.landing-lib-runtime,
+.landing-footer-links {
+  font-family: var(--font-mono);
+}
+
+.landing-group-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--textMuted);
+}
+
+.landing-lib {
+  display: block;
+  padding: 0.45rem 0.6rem;
+  text-decoration: none !important;
+}
+
+.landing-lib:hover,
+.landing-lib:focus-visible {
+  background-color: rgba(127, 127, 127, 0.08);
+}
+
+.landing-lib-name {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.landing-lib-runtime {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--textMuted);
+}
+
+.landing-footer-links {
+  display: flex;
+  gap: 1.5rem;
+  font-size: 0.8rem;
+}
+
+.landing-footer-links a {
+  color: var(--textMuted);
+  text-decoration: none;
+}
+
+/* The library column on the right. */
+.landing-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  flex-shrink: 0;
+  width: 17rem;
+  padding: 1.25rem 0.9rem;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.landing-side h2.landing-heading {
+  padding: 0 0.6rem;
+}
+
+.landing-side .landing-group-label {
+  padding: 0 0.6rem 0.3rem;
+}
+
+.landing-side .landing-footer-links {
+  margin: auto 0 0;
+  padding: 0 0.6rem;
+}
+
+/* Narrow or short windows: normal page flow and scrolling. */
+@media (max-width: 960px), (max-height: 700px) {
+  .landing {
+    flex-direction: column;
+    height: auto;
+  }
+
+  .landing-grid {
+    grid-template-rows: none;
+  }
+
+  .landing-cell {
+    aspect-ratio: 1 / 1;
+  }
+
+  .landing-side {
+    width: auto;
+  }
+}
+
+@media (max-width: 960px) {
+  .landing-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
 
 @media (max-width: 640px) {
   .landing-grid {
-    grid-template-columns: 1fr !important;
-    overflow: hidden;
+    grid-template-columns: 1fr;
   }
 
-  /* In single-column mode every card gets a bottom border except the last */
-  .landing-grid .landing-card {
-    border-right: none !important;
-    border-bottom: 1px solid var(--border) !important;
-    overflow: hidden;
+  .landing-cell {
+    aspect-ratio: auto;
   }
 
-  .landing-grid > a:last-child .landing-card {
-    border-bottom: none !important;
-  }
-
-  /* Contain pre animations so they don't blow out the viewport */
-  .landing-grid pre,
-  .landing-sdk-grid pre {
-    font-size: 0.6rem !important;
-    overflow: hidden !important;
-  }
-
-  .landing-sdk-grid {
-    grid-template-columns: 1fr !important;
+  .landing-art {
+    flex: none;
+    height: 7rem;
   }
 }
-
 
 /* Bold operators/nodes sidebar folder. nodes/index.mdx is the folder's index page
    (asIndexPage), so Nextra 4 renders the folder as a link with the basePath. The active

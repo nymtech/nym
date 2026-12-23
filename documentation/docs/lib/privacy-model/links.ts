@@ -4,7 +4,7 @@
 
 import type { ActorId } from "./types";
 
-const ACTORS_PAGE = "/network/threat-model/actors";
+const ACTORS_PAGE = "/threat-model/actors";
 
 /** Link to a specific actor (L1/L2/L3L/L3G) on the actors page. */
 export function actorHref(actor: ActorId): string {

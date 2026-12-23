@@ -8,7 +8,7 @@ import { configNavMeta, EXAMPLE_NAV } from "./nav";
 // registry) without updating the matching _meta.js, these assertions fail.
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const THREAT_MODEL = join(HERE, "../../content/network/threat-model");
+const THREAT_MODEL = join(HERE, "../../content/threat-model");
 
 // Nextra 4 `_meta` files are ESM (`export default { ... }`), so they are
 // imported rather than JSON-parsed. pathToFileURL keeps the absolute path

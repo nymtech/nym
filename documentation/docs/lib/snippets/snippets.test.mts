@@ -497,6 +497,12 @@ describe('excerpt comment', () => {
     expect(text).toContain('`src/lib.rs#B` (new citation)');
     expect(text).toContain('Pages: `docs: a.mdx`');
   });
+
+  it('names the pages of a snippet that an authored edge links to a code item', async () => {
+    const { pagesShowing } = await load();
+    const code = { ...rec('nym/src/lib.rs#CAP', 'x'), refs: [{ id: `${D}/one`, rel: 'relates-to' as const }] };
+    expect(pagesShowing(openRepo(repoWith(base)), [], [code])(code.id)).toEqual(['codex: area/page.mdx']);
+  });
 });
 
 describe('page descriptions from a section list', () => {

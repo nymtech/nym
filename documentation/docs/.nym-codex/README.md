@@ -93,6 +93,15 @@ node lib/snippets/text-outputs.mts --compare /tmp/before /tmp/after
 
 The threat-model owner reviews each link to the threat model. The branch `max/mixnet-core-specs` holds proposed links for the core mixnet specs, which wait for that review.
 
+## Link a number in prose to its constant
+
+No check reads prose, so a number that a snippet copies from the code can become false. Link the constant to the snippet:
+
+1. Add `{ "from": "nym/<path>#<symbol>", "to": "<snippet id>", "rel": "relates-to" }` to `edges.json`.
+2. Run `node lib/snippets/records.mts`.
+
+If a pull request renames or removes the symbol, `ci-codex-snippets` fails. If it changes the value, the PR comment shows the diff and names the pages to correct.
+
 ## Checks
 
 | Command | What it checks |

@@ -8,4 +8,5 @@
 **Accepting (inbound):**
 1. `listener.accept()` waits for an `Open` message from a remote peer
 2. A `MixnetStream` is created with the opener's `sender_tag` for anonymous replies
-3. The stream is ready for bidirectional I/O
+3. The listener sends an `OpenAck` to the opener. The opener can wait for it with `wait_established(timeout)`. A timeout does not prove that the peer is gone, because the `OpenAck` can be lost
+4. The stream is ready for bidirectional I/O

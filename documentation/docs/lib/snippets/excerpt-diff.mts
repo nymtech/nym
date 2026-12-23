@@ -37,14 +37,15 @@ function unified(a: string, b: string, label: string): string {
   return out;
 }
 
-/** The pages of each site that show a code id: pages that import a prose snippet citing it. */
-function pagesShowing(repo: Repo, prose: Snippet[]): Showing {
+/** The pages of each site that show a code id: pages that import a prose snippet citing it, or one that an authored edge links it to. */
+export function pagesShowing(repo: Repo, prose: Snippet[], code: Snippet[]): Showing {
   const citers = new Map<string, Set<string>>(); // code id -> prose ids
   for (const p of prose) for (const r of p.refs) if (r.rel === 'cites' && r.id.includes('#')) {
     const set = citers.get(r.id) ?? new Set<string>();
     set.add(p.id);
     citers.set(r.id, set);
   }
+  for (const c of code) for (const r of c.refs) citers.set(c.id, (citers.get(c.id) ?? new Set<string>()).add(r.id));
   const pagesOf = new Map<string, Set<string>>(); // prose id -> page paths
   for (const [site, conf] of Object.entries(repo.manifest.sites ?? {})) {
     const dir = path.join(repo.root, conf.pages);
@@ -86,7 +87,7 @@ export function excerptComment({ base, head, showing }: { base: Snippet[]; head:
     ].join('\n'));
   }
   if (!sections.length) return '';
-  return [MARKER, '## Code excerpts that this PR changes', '', `${sections.length} cited code items change. Each one shows on the pages listed with it.`, '', sections.join('\n\n')].join('\n');
+  return [MARKER, '## Code excerpts that this PR changes', '', `${sections.length} code items that the docs cite or describe change. Check the text of the pages listed with each one.`, '', sections.join('\n\n')].join('\n');
 }
 
 function fenced(lang: string, text: string): string[] {
@@ -108,10 +109,10 @@ function main(argv: string[]): void {
   const repo = openRepo(root ? path.resolve(root) : undefined);
   const base = readJsonl(path.join(baseDir, 'code.jsonl'));
   const head = readJsonl(path.join(headDir, 'code.jsonl'));
-  const headShowing = pagesShowing(repo, readJsonl(path.join(headDir, 'prose.jsonl')));
+  const headShowing = pagesShowing(repo, readJsonl(path.join(headDir, 'prose.jsonl')), head);
   // The pages of a citation the PR removes are in the base tree.
   const baseShowing: Showing = baseRoot && fs.existsSync(path.join(baseRoot, CODEX_DIR, 'manifest.json'))
-    ? pagesShowing(openRepo(path.resolve(baseRoot)), readJsonl(path.join(baseDir, 'prose.jsonl')))
+    ? pagesShowing(openRepo(path.resolve(baseRoot)), readJsonl(path.join(baseDir, 'prose.jsonl')), base)
     : () => [];
   const showing: Showing = (id) => [...new Set([...headShowing(id), ...baseShowing(id)])].sort();
   process.stdout.write(excerptComment({ base, head, showing }));

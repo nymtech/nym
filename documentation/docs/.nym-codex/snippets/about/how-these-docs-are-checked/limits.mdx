@@ -4,4 +4,4 @@ The checks confirm that a fact matches its source, and that a link reaches its t
 
 A check that follows a link or a name does not read the meaning of the code. The code can change its behaviour and keep its names. Only a test of the behaviour finds that change.
 
-A number that an author types into prose has no check. Where a named value exists, a snippet reads the number from that value.
+No check reads a number that an author types into prose. Where a named value exists, a snippet reads the number from that value. An author can also link a constant in the code to the snippet that states its value. If a pull request renames or removes that constant, CI fails. If it changes the value, a bot comment names the page, and a person corrects the text. Only a few constants have this link today.

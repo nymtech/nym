@@ -27,7 +27,8 @@ use nym_lp_data::clients::traits::{ClientUnwrappingPipeline, ClientWrappingPipel
 use nym_lp_data::fragmentation::fragment::Fragment as LpFragment;
 use nym_lp_data::fragmentation::reconstruction::MessageReconstructor as LpFrameReconstructor;
 use nym_lp_data::packet::frame::{
-    ForwardSphinxFrameAttributes, LpFrameKind, PingFrameAttributes, SphinxFrameAttributes,
+    ControlFrameAttributes, ControlMessageType, ForwardSphinxFrameAttributes, LpFrameKind,
+    PingContent, SphinxFrameAttributes,
 };
 use nym_lp_data::packet::{
     EncryptedLpPacket, FRAMES_PER_SPHINX_PACKET, LpFrame, MAX_UDP_PAYLOAD_SIZE,
@@ -376,13 +377,18 @@ fn a_ping_fills_one_whole_packet_and_carries_our_address() {
     );
 
     let frame = network.gateway_unwrap(packets).remove(0);
-    assert_eq!(LpFrameKind::Ping, frame.kind());
-    let attributes = PingFrameAttributes::from(frame.header.frame_attributes);
-    assert_eq!(PingFrameAttributes::new(9), attributes);
-    assert_eq!(Ok(address), attributes.sender(&frame.content));
+    assert_eq!(LpFrameKind::Control, frame.kind());
+    let attributes = ControlFrameAttributes::from(frame.header.frame_attributes);
+    assert_eq!(ControlFrameAttributes::ping(), attributes);
+    assert_eq!(
+        Ok(PingContent::new(9, address)),
+        PingContent::decode(attributes.version, &frame.content)
+    );
     assert!(
-        frame.content[ClientAddress::LEN..].iter().all(|b| *b == 0),
-        "the padding after our address is not zeros"
+        frame.content[8 + ClientAddress::LEN..]
+            .iter()
+            .all(|b| *b == 0),
+        "the padding after the ping content is not zeros"
     );
 }
 
@@ -422,8 +428,11 @@ fn a_pong_is_heard_but_delivers_nothing() {
     // after the session was registered, which is when it was last heard from
     let before = Instant::now();
 
-    let pong =
-        LpFrame::new_with_attributes(LpFrameKind::Pong, PingFrameAttributes::new(9), vec![0; 64]);
+    let pong = LpFrame::new_with_attributes(
+        LpFrameKind::Control,
+        ControlFrameAttributes::new(ControlMessageType::Pong, PingContent::CURRENT_VERSION),
+        PingContent::new(9, ClientAddress::from_bytes([5; ClientAddress::LEN])).encode(64),
+    );
     let packet = prepare_send_packet(pong, &mut network.gateway_session).unwrap();
 
     assert_eq!(None, inbound.unwrap(packet, Instant::now()).unwrap());

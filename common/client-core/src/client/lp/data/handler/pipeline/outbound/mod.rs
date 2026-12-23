@@ -27,7 +27,7 @@ use nym_lp_data::clients::helpers::{NoOpObfuscation, NoOpReliability};
 use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
 use nym_lp_data::common::traits::{Framing, Transport, WireWrappingPipeline};
 use nym_lp_data::fragmentation::fragment::fragment_lp_message;
-use nym_lp_data::packet::frame::{LpFrameHeader, PingFrameAttributes};
+use nym_lp_data::packet::frame::{LpFrameHeader, PingContent};
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame, MAX_UDP_PAYLOAD_SIZE};
 use nym_lp_data::{AddressedTimedData, PipelinePayload, TimedData};
 use nym_sphinx::addressing::clients::{ClientAddress, Recipient};
@@ -148,12 +148,12 @@ where
                 })
                 .collect(),
 
-            LpOutboundKind::Ping { sender, .. } => {
+            LpOutboundKind::Ping { seq, sender } => {
                 let frame_payload_size = <Self as WireWrappingPipeline<
                     EncryptedLpPacket,
                     LpOutboundKind,
                 >>::frame_payload_size(self);
-                let content = PingFrameAttributes::content(sender, frame_payload_size);
+                let content = PingContent::new(seq, sender).encode(frame_payload_size);
 
                 vec![PipelinePayload::new(
                     timestamp,

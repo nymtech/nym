@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use nym_lp_data::packet::frame::{
-    LpFrameHeader, LpFrameKind, PingFrameAttributes, SphinxFrameAttributes,
+    ControlFrameAttributes, ControlMessageType, LpFrameHeader, LpFrameKind, SphinxFrameAttributes,
 };
 use nym_sphinx::forwarding::packet::MixPacketFormattingError;
 
@@ -13,8 +13,8 @@ use crate::client::lp::data::handler::error::LpDataHandlerError;
 pub enum ClientMessage {
     Sphinx(SphinxFrameAttributes),
 
-    /// A gateway answering one of our pings.
-    Pong(PingFrameAttributes),
+    /// A gateway answering one of our pings. Holds the layout version of its content.
+    Pong(u8),
 }
 
 impl ClientMessage {
@@ -25,7 +25,13 @@ impl ClientMessage {
                     .map_err(MixPacketFormattingError::InvalidKeyRotation)?;
                 Ok(ClientMessage::Sphinx(attributes))
             }
-            LpFrameKind::Pong => Ok(ClientMessage::Pong(header.frame_attributes.into())),
+            LpFrameKind::Control => {
+                let attributes = ControlFrameAttributes::from(header.frame_attributes);
+                match attributes.msg_type {
+                    ControlMessageType::Pong => Ok(ClientMessage::Pong(attributes.version)),
+                    typ => Err(LpDataHandlerError::UnsupportedControlMessage { typ }),
+                }
+            }
             _ => Err(LpDataHandlerError::UnsupportedLpFrameKind { typ: header.kind }),
         }
     }

@@ -16,7 +16,7 @@ use nym_lp_data::clients::traits::ClientUnwrappingPipeline;
 use nym_lp_data::common::traits::{FramingUnwrap, TransportUnwrap, WireUnwrappingPipeline};
 use nym_lp_data::fragmentation::fragment::Fragment as LpFragment;
 use nym_lp_data::fragmentation::reconstruction::MessageReconstructor as LpFrameReconstructor;
-use nym_lp_data::packet::frame::LpFrameKind;
+use nym_lp_data::packet::frame::{LpFrameKind, PingContent};
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame};
 use nym_lp_data::{TimedData, TimedPayload};
 use nym_sphinx::chunking::reconstruction::MessageReconstructor;
@@ -130,8 +130,11 @@ impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPip
 
             // it has done its job by decrypting at all, which already counted as hearing from the
             // gateway; there is nothing in it to deliver
-            ClientMessage::Pong(attributes) => {
-                trace!("LP inbound: pong {} from our gateway", attributes.seq);
+            ClientMessage::Pong(version) => {
+                match PingContent::decode(version, &payload.data) {
+                    Ok(pong) => trace!("LP inbound: pong {} from our gateway", pong.seq),
+                    Err(err) => warn!("LP inbound: unreadable pong: {err}"),
+                }
                 return None;
             }
         };

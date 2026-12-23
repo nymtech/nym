@@ -17,7 +17,7 @@ use nym_lp_data::PipelinePayload;
 use nym_lp_data::clients::traits::RoutingSecurity;
 use nym_lp_data::packet::FRAMES_PER_SPHINX_PACKET;
 use nym_lp_data::packet::LpFrame;
-use nym_lp_data::packet::frame::{LpFrameHeader, LpFrameKind, PingFrameAttributes};
+use nym_lp_data::packet::frame::{ControlFrameAttributes, LpFrameHeader, LpFrameKind};
 use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::preparer::FragmentPreparer;
 use rand::{CryptoRng, Rng};
@@ -46,10 +46,11 @@ where
     ) -> PipelinePayload<LpOutboundKind> {
         match input.options {
             LpOutboundKind::Sphinx(options) => self.wrap_in_sphinx(input, options.recipient),
-            LpOutboundKind::Ping { seq, .. } => {
+            // the content was laid out when it was chunked
+            LpOutboundKind::Ping { .. } => {
                 let frame = LpFrame::new_with_attributes(
-                    LpFrameKind::Ping,
-                    PingFrameAttributes::new(seq),
+                    LpFrameKind::Control,
+                    ControlFrameAttributes::ping(),
                     input.data.data,
                 );
                 PipelinePayload::new(

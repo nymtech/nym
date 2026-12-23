@@ -319,6 +319,21 @@ EOF
     && [[ "$(kv "$state" config_wss)" == 0 && "$(kv "$state" config_ips)" == "$ipv4,$unreachable_ipv6" && -z "$new_calls" && "$(field "$info" file 4)" == "$ipv4" ]]; } && echo 0 || echo 1)" \
     "rc=$rc sans=$(field "$info" file 4) $state stub_calls=[$(one_line "$new_calls")]"
 
+  # 5g. a node with its own id next to an old default-nym-node folder: the script announces
+  # WSS on the node's own config, by --config-file, and leaves the other folder as it is
+  g reset_phase2 >> "$out/5-reset.log" 2>&1
+  g stub_install /tmp/nym-node-stub.py "$ipv4,$ipv6" custom >> "$out/5-reset.log" 2>&1
+  local default_before default_after
+  default_before="$(g stub_config_sum default-nym-node)"
+  rc="$(script 5g-script-custom-id "$ipv6")"
+  state="$(g stub_state custom)"
+  new_calls="$(g stub_calls 0)"
+  default_after="$(g stub_config_sum default-nym-node)"
+  check 5g-script-custom-id "$({ [ "$rc" == 0 ] && [[ "$(kv "$state" config_ips)" == "$ipv4,$ipv6" && "$(kv "$state" config_wss)" == 9001 && "$(kv "$state" api_wss)" == 9001 ]] \
+    && [[ -n "$default_before" && "$default_after" == "$default_before" ]] \
+    && [[ -n "$new_calls" && "$new_calls" != *"--id "* ]] && ! grep -qv -e "--config-file /root/.nym/nym-nodes/custom/config/config.toml " <<<"$new_calls"; } && echo 0 || echo 1)" \
+    "rc=$rc $state default_config=$([[ "$default_after" == "$default_before" ]] && echo unchanged || echo CHANGED) stub_calls=[$(one_line "$new_calls")]"
+
   record versions INFO "$(one_line "$(cat "$out/versions.txt")") lego=$lego_version"
 }
 

@@ -24,6 +24,7 @@ chmod +x quic_bridge_deployment.sh
 ```sh
 NONINTERACTIVE=1 NODE_CFG=/root/.nym/nym-nodes/default-nym-node/config/config.toml ./quic_bridge_deployment.sh
 ```
+- Without `NODE_CFG`, the script uses the node that the `nym-node` service runs (its `--id`, or `default-nym-node`). Set `NYM_NODE_ID=<ID>` to pick another.
 - To keep QUIC only (no TLS/SSH entry transports), add `--no-tls-ssh`. To skip `443`/`2222`, add `--no-extra-ports`.
 - Bridge on its own IP (opt-in): add `--bridge-ip=<PUBLIC_IP>` with the second IP of your server.
 

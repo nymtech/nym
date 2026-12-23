@@ -5,7 +5,7 @@
 
 - name: Get bonding details
   tags: bonding
-  command: "/root/nym-binaries/nym-node bonding-information"
+  command: "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}"
   register: bondinfo
   changed_when: false
 
@@ -21,6 +21,8 @@
     argv:
       - /root/nym-binaries/nym-node
       - sign
+      - --id
+      - "{{ nym_node_id | default('default-nym-node') }}"
       - --contract-msg
       - "{{ contract_msg }}"
       - --output

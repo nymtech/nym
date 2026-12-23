@@ -109,6 +109,7 @@ It uses `VMTEST_DIR`, `PEBBLE_VERSION`, `QEMU_FIRMWARE_DIR` and `KEEP_VM` as `ru
 | `5d-script-waits` | Holds the lock for 25 s, deletes the certificate, runs the script | Exit code 0; the script prints `Waiting for the lego lock /run/lock/lego.lock`; the certificate is written after the lock is released; nginx serves it |
 | `5e-script-partial` | Runs the script with `PUBLIC_IPV6=fec0::dead:beef` | Exit code 1 with `does not cover`; the same write-back and restart conditions as `4-partial` |
 | `5f-script-partial-fresh` | Resets the VM, installs a stub config with `10.0.2.15,fec0::dead:beef` and no WSS port, runs the script with `PUBLIC_IPV6=fec0::dead:beef` | Exit code 1 with `did not announce WSS`; the IPv4-only retry gave a certificate for `10.0.2.15`; no stub call; WSS port still 0 |
+| `5g-script-custom-id` | Resets the VM, installs a stub node with the id `custom` whose unit runs with `--id custom`, next to an old `default-nym-node` config, and runs the setup script | Exit code 0; the config of `custom` holds both addresses and WSS port 9001, and the node API announces 9001; the `default-nym-node` config has the same SHA-256 as before; every stub call passes `--config-file` for `custom` and none passes `--id` |
 
 ### Not tested
 

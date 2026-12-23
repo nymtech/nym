@@ -3,12 +3,12 @@
 
 //! Both sides' reply SURB state behind one handle, on a client and on a provider alike.
 
-use super::byte_size::ByteSize;
-use super::holding_queue::{HoldingQueue, ReplyWithSurb};
+use super::holding_queue::{HoldingQueue, ReplyPacket, ReplyWithSurb};
 use super::recovery::{ReplySurbRecoveryStore, TakenRecovery};
 use super::store::{ReplySurbStore, ReplySurbStoreConfig};
 use super::supply::{ReplySurbSupply, ReplySurbSupplyConfig, SharedConversation};
 use super::{ReadyBatch, SurbBatch};
+use crate::client::lp::constants::REPLY_SURB_UPKEEP_INTERVAL;
 use crate::client::topology_control::LpTopologyAccessor;
 use nym_mixnet_contract_common::EpochId;
 use nym_sphinx::SURBIdentifier;
@@ -19,6 +19,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tokio::sync::mpsc;
+use tokio::time::{MissedTickBehavior, interval};
 
 /// A batch issued to a conversation, its recovery material entered, ready to leave for the
 /// conversation's recipient.
@@ -68,8 +69,19 @@ impl ReplySurbController {
         Ok((controller, ready_batch_tx))
     }
 
-    /// The outbound tick's one call, made first in the tick: tells both sides the epoch the view
-    /// shows, which an empty view leaves as they know it, and does Alice's upkeep.
+    /// Does the upkeep every [`REPLY_SURB_UPKEEP_INTERVAL`], for as long as the task running it
+    /// lives; that task's handle keeps the buffer of ready batches open like any other.
+    pub async fn run_upkeep(self) {
+        let mut upkeep_interval = interval(REPLY_SURB_UPKEEP_INTERVAL);
+        upkeep_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            let now: Instant = upkeep_interval.tick().await.into();
+            self.tick(now);
+        }
+    }
+
+    /// The upkeep: tells both sides the epoch the view shows, which an empty view leaves as they
+    /// know it, and does Alice's.
     pub fn tick(&self, now: Instant) {
         let epoch = self.inner.topology_accessor.current_epoch_id();
 
@@ -90,23 +102,19 @@ impl ReplySurbController {
     }
 
     /// Takes a SURB for `packet` to `tag`, or holds the packet in `queue` until one arrives.
-    pub fn take_or_hold<P: ByteSize>(
+    pub fn take_or_hold(
         &self,
-        queue: &mut HoldingQueue<P>,
+        queue: &mut HoldingQueue,
         tag: AnonymousSenderTag,
-        packet: P,
+        packet: ReplyPacket,
         now: Instant,
-    ) -> Option<ReplyWithSurb<P>> {
+    ) -> Option<ReplyWithSurb> {
         queue.take_or_hold(&mut self.lock_store(), tag, packet, now)
     }
 
     /// The packets held in `queue` that SURBs have since arrived for; those held too long are
     /// dropped.
-    pub fn release_held<P: ByteSize>(
-        &self,
-        queue: &mut HoldingQueue<P>,
-        now: Instant,
-    ) -> Vec<ReplyWithSurb<P>> {
+    pub fn release_held(&self, queue: &mut HoldingQueue, now: Instant) -> Vec<ReplyWithSurb> {
         queue.release(&mut self.lock_store(), now)
     }
 

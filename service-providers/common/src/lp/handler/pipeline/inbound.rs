@@ -14,9 +14,9 @@
 //! packet, and [`process_forward_frame`](forward_frame::process_forward_frame) holds them until the
 //! last one lands.
 
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::sync::{Arc, Mutex};
 
-use nym_client_core::client::lp::message::LpReceivedMessage;
 use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
 use nym_client_core::client::lp::stages::forward_frame;
 use nym_crypto::asymmetric::x25519;
@@ -60,14 +60,14 @@ impl SpInboundPipeline {
 /// No transport to strip and no frames to reassemble: the gateway handed the packet over a channel.
 impl NoOpWireUnwrapper for SpInboundPipeline {}
 
-impl ClientUnwrappingPipeline<Vec<u8>, (), LpReceivedMessage> for SpInboundPipeline {
+impl ClientUnwrappingPipeline<Vec<u8>, (), ReconstructedMessage> for SpInboundPipeline {
     /// A completed request with the sender tag it carried, or `None` while one is still missing
     /// fragments or when a batch of reply SURBs was filed.
     ///
     /// What comes out here goes straight to the provider, with none of the
     /// client's delivery machinery in between.
     // TODO : add cover traffic and reliability handling
-    fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<LpReceivedMessage> {
+    fn process_unwrapped(&mut self, payload: TimedPayload, _: ()) -> Option<ReconstructedMessage> {
         forward_frame::recover_forward_frame(&self.encryption_keys, &payload.data)
             .and_then(|frame| {
                 forward_frame::process_forward_frame(

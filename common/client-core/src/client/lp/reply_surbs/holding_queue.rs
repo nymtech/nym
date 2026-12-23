@@ -1,8 +1,9 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use super::byte_size::ByteSize;
 use super::store::{ReplySurbStore, TakenReplySurb};
+use crate::client::lp::stages::payload_framing::LpOutboundOptions;
+use nym_lp_data::PipelinePayload;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -25,43 +26,38 @@ impl HoldingQueueConfig {
     pub const DEFAULT_HOLD_LIMIT: Duration = Duration::from_secs(60);
 }
 
+/// A reply packet: one chunk for a sender tag, as the payload framing stage holds it.
+pub type ReplyPacket = PipelinePayload<LpOutboundOptions>;
+
 /// A reply packet with the SURB it is sent with.
-pub struct ReplyWithSurb<P> {
-    pub packet: P,
+pub struct ReplyWithSurb {
+    pub packet: ReplyPacket,
     pub taken: TakenReplySurb,
 }
 
 /// A reply packet waiting for a SURB.
-struct WaitingPacket<P> {
-    packet: P,
+struct WaitingPacket {
+    packet: ReplyPacket,
     held_since: Instant,
 }
 
 /// One tag's reply packets waiting for SURBs, oldest first.
-struct TagQueue<P> {
-    packets: VecDeque<WaitingPacket<P>>,
+#[derive(Default)]
+struct TagQueue {
+    packets: VecDeque<WaitingPacket>,
 
     /// Bytes of the packets waiting.
     bytes: usize,
 }
 
-impl<P> Default for TagQueue<P> {
-    fn default() -> Self {
-        TagQueue {
-            packets: VecDeque::new(),
-            bytes: 0,
-        }
-    }
-}
-
-impl<P: ByteSize> TagQueue<P> {
+impl TagQueue {
     fn is_full(&self, queue_bound: usize) -> bool {
         self.packets.len() >= queue_bound
     }
 
     /// Queues `packet` last.
-    fn hold(&mut self, packet: P, now: Instant) {
-        self.bytes += packet.byte_size();
+    fn hold(&mut self, packet: ReplyPacket, now: Instant) {
+        self.bytes += packet.data.data.len();
         self.packets.push_back(WaitingPacket {
             packet,
             held_since: now,
@@ -84,7 +80,7 @@ impl<P: ByteSize> TagQueue<P> {
         let Some(held) = self.packets.pop_front() else {
             return 0;
         };
-        let dropped = held.packet.byte_size();
+        let dropped = held.packet.data.data.len();
         self.bytes -= dropped;
         dropped
     }
@@ -95,7 +91,7 @@ impl<P: ByteSize> TagQueue<P> {
         store: &mut ReplySurbStore,
         tag: AnonymousSenderTag,
         now: Instant,
-    ) -> Vec<ReplyWithSurb<P>> {
+    ) -> Vec<ReplyWithSurb> {
         let mut released = Vec::new();
         while let Some(held) = self.packets.pop_front() {
             let Some(taken) = store.take_surb(tag, self.packets.len(), now) else {
@@ -109,24 +105,24 @@ impl<P: ByteSize> TagQueue<P> {
         }
         self.bytes -= released
             .iter()
-            .map(|reply| reply.packet.byte_size())
+            .map(|reply| reply.packet.data.data.len())
             .sum::<usize>();
         released
     }
 }
 
 /// Reply packets waiting for SURBs, per sender tag, each tag's in the order they were held.
-pub struct HoldingQueue<P> {
+pub struct HoldingQueue {
     config: HoldingQueueConfig,
 
     /// Only the tags with packets waiting.
-    tags: HashMap<AnonymousSenderTag, TagQueue<P>>,
+    tags: HashMap<AnonymousSenderTag, TagQueue>,
 
     /// Bytes of the packets waiting over every tag.
     held_bytes: usize,
 }
 
-impl<P: ByteSize> HoldingQueue<P> {
+impl HoldingQueue {
     pub fn new(config: HoldingQueueConfig) -> Self {
         HoldingQueue {
             config,
@@ -141,9 +137,9 @@ impl<P: ByteSize> HoldingQueue<P> {
         &mut self,
         store: &mut ReplySurbStore,
         tag: AnonymousSenderTag,
-        packet: P,
+        packet: ReplyPacket,
         now: Instant,
-    ) -> Option<ReplyWithSurb<P>> {
+    ) -> Option<ReplyWithSurb> {
         if !self.tags.contains_key(&tag)
             && let Some(taken) = store.take_surb(tag, 0, now)
         {
@@ -156,7 +152,7 @@ impl<P: ByteSize> HoldingQueue<P> {
 
     /// Sends the waiting packets that SURBs have since arrived for, each tag's in order, and drops
     /// those held for the hold limit.
-    pub fn release(&mut self, store: &mut ReplySurbStore, now: Instant) -> Vec<ReplyWithSurb<P>> {
+    pub fn release(&mut self, store: &mut ReplySurbStore, now: Instant) -> Vec<ReplyWithSurb> {
         let mut released = Vec::new();
         for (tag, queue) in &mut self.tags {
             queue.drop_expired(self.config.hold_limit, now);
@@ -169,13 +165,13 @@ impl<P: ByteSize> HoldingQueue<P> {
 
     /// Queues `packet` behind those waiting for `tag`, dropping it if the tag's queue is full,
     /// then keeps the queues under their byte cap.
-    fn hold(&mut self, tag: AnonymousSenderTag, packet: P, now: Instant) {
+    fn hold(&mut self, tag: AnonymousSenderTag, packet: ReplyPacket, now: Instant) {
         let queue = self.tags.entry(tag).or_default();
         if queue.is_full(self.config.queue_bound) {
             debug!("dropping a reply packet: its sender tag's holding queue is full");
             return;
         }
-        self.held_bytes += packet.byte_size();
+        self.held_bytes += packet.data.data.len();
         queue.hold(packet, now);
 
         self.drop_over_byte_cap();
@@ -203,12 +199,8 @@ mod tests {
     use crate::client::lp::reply_surbs::test_helpers::{
         HOLD_LIMIT, KNOWN_EPOCH, QUEUE_BOUND, batch, store, tag,
     };
-
-    impl ByteSize for u32 {
-        fn byte_size(&self) -> usize {
-            size_of::<u32>()
-        }
-    }
+    use crate::client::lp::stages::payload_framing::LpDestination;
+    use std::net::SocketAddr;
 
     #[test]
     fn a_packet_goes_at_once_when_a_surb_is_held() {
@@ -217,8 +209,10 @@ mod tests {
         let mut queue = queue(usize::MAX);
         store.file_batch(tag(1), batch(KNOWN_EPOCH, 1, 1), now);
 
-        let sent = queue.take_or_hold(&mut store, tag(1), 7, now).unwrap();
-        assert_eq!(7, sent.packet);
+        let sent = queue
+            .take_or_hold(&mut store, tag(1), packet(7), now)
+            .unwrap();
+        assert_eq!(7, id(&sent.packet));
         assert!(queue.tags.is_empty());
     }
 
@@ -227,10 +221,10 @@ mod tests {
         let now = Instant::now();
         let mut store = store(now);
         let mut queue = queue(usize::MAX);
-        for packet in 1..=3 {
+        for n in 1..=3 {
             assert!(
                 queue
-                    .take_or_hold(&mut store, tag(1), packet, now)
+                    .take_or_hold(&mut store, tag(1), packet(n), now)
                     .is_none()
             );
         }
@@ -245,10 +239,14 @@ mod tests {
         let now = Instant::now();
         let mut store = store(now);
         let mut queue = queue(usize::MAX);
-        queue.take_or_hold(&mut store, tag(1), 1, now);
+        queue.take_or_hold(&mut store, tag(1), packet(1), now);
         store.file_batch(tag(1), batch(KNOWN_EPOCH, 1, 6), now);
 
-        assert!(queue.take_or_hold(&mut store, tag(1), 2, now).is_none());
+        assert!(
+            queue
+                .take_or_hold(&mut store, tag(1), packet(2), now)
+                .is_none()
+        );
         assert_eq!(vec![1, 2], packets(&queue.release(&mut store, now)));
     }
 
@@ -257,8 +255,8 @@ mod tests {
         let now = Instant::now();
         let mut store = store(now);
         let mut queue = queue(usize::MAX);
-        for packet in 1..=3 {
-            queue.take_or_hold(&mut store, tag(1), packet, now);
+        for n in 1..=3 {
+            queue.take_or_hold(&mut store, tag(1), packet(n), now);
         }
 
         store.file_batch(tag(1), batch(KNOWN_EPOCH, 1, 2), now);
@@ -271,8 +269,8 @@ mod tests {
         let now = Instant::now();
         let mut store = store(now);
         let mut queue = queue(usize::MAX);
-        for packet in 1..=41 {
-            queue.take_or_hold(&mut store, tag(1), packet, now);
+        for n in 1..=41 {
+            queue.take_or_hold(&mut store, tag(1), packet(n), now);
         }
 
         // the first packet leaves with 10 SURBs left and 40 packets still waiting
@@ -288,13 +286,17 @@ mod tests {
         let now = Instant::now();
         let mut store = store(now);
         let mut queue = queue(usize::MAX);
-        for packet in 0..QUEUE_BOUND as u32 + 1 {
-            queue.take_or_hold(&mut store, tag(1), packet, now);
+        for n in 0..QUEUE_BOUND as u32 + 1 {
+            queue.take_or_hold(&mut store, tag(1), packet(n), now);
         }
         assert_eq!(QUEUE_BOUND, queue.tags[&tag(1)].packets.len());
 
         store.file_batch(tag(2), batch(KNOWN_EPOCH, 1, 1), now);
-        assert!(queue.take_or_hold(&mut store, tag(2), 7, now).is_some());
+        assert!(
+            queue
+                .take_or_hold(&mut store, tag(2), packet(7), now)
+                .is_some()
+        );
     }
 
     #[test]
@@ -302,8 +304,13 @@ mod tests {
         let start = Instant::now();
         let mut store = store(start);
         let mut queue = queue(usize::MAX);
-        queue.take_or_hold(&mut store, tag(1), 1, start);
-        queue.take_or_hold(&mut store, tag(1), 2, start + Duration::from_secs(1));
+        queue.take_or_hold(&mut store, tag(1), packet(1), start);
+        queue.take_or_hold(
+            &mut store,
+            tag(1),
+            packet(2),
+            start + Duration::from_secs(1),
+        );
 
         assert!(queue.release(&mut store, start + HOLD_LIMIT).is_empty());
         assert_eq!(size_of::<u32>(), queue.held_bytes);
@@ -320,15 +327,15 @@ mod tests {
         let now = Instant::now();
         let mut store = store(now);
         let mut queue = queue(10 * size_of::<u32>());
-        for packet in 1..=6 {
-            queue.take_or_hold(&mut store, tag(1), packet, now);
+        for n in 1..=6 {
+            queue.take_or_hold(&mut store, tag(1), packet(n), now);
         }
-        for packet in 11..=14 {
-            queue.take_or_hold(&mut store, tag(2), packet, now);
+        for n in 11..=14 {
+            queue.take_or_hold(&mut store, tag(2), packet(n), now);
         }
         assert_eq!(10 * size_of::<u32>(), queue.held_bytes);
 
-        queue.take_or_hold(&mut store, tag(2), 15, now);
+        queue.take_or_hold(&mut store, tag(2), packet(15), now);
         assert_eq!(10 * size_of::<u32>(), queue.held_bytes);
         assert_eq!(5, queue.tags[&tag(1)].packets.len());
         assert_eq!(5, queue.tags[&tag(2)].packets.len());
@@ -341,7 +348,7 @@ mod tests {
         assert_eq!(5 * size_of::<u32>(), queue.held_bytes);
     }
 
-    fn queue(byte_cap: usize) -> HoldingQueue<u32> {
+    fn queue(byte_cap: usize) -> HoldingQueue {
         HoldingQueue::new(HoldingQueueConfig {
             queue_bound: QUEUE_BOUND,
             hold_limit: HOLD_LIMIT,
@@ -349,7 +356,21 @@ mod tests {
         })
     }
 
-    fn packets(released: &[ReplyWithSurb<u32>]) -> Vec<u32> {
-        released.iter().map(|reply| reply.packet).collect()
+    fn packets(released: &[ReplyWithSurb]) -> Vec<u32> {
+        released.iter().map(|reply| id(&reply.packet)).collect()
+    }
+
+    /// A packet whose four bytes are `id`, so that packets can be told apart and their bytes counted;
+    /// the queue never reads its destination.
+    fn packet(id: u32) -> ReplyPacket {
+        let options = LpOutboundOptions {
+            destination: LpDestination::SenderTag(tag(1)),
+        };
+        let dst = SocketAddr::from(([127, 0, 0, 1], 1));
+        PipelinePayload::new(Instant::now(), id.to_be_bytes().to_vec(), options, dst)
+    }
+
+    fn id(packet: &ReplyPacket) -> u32 {
+        u32::from_be_bytes(packet.data.data[..].try_into().unwrap())
     }
 }

@@ -21,13 +21,16 @@ use super::test_network::{KEY_ROTATION, TestNetwork};
 use crate::client::lp::constants::{MESSAGES_PER_OUTBOUND_TICK, REPLY_SURB_EPOCH_OVERLAP};
 use crate::client::lp::data::input::LpOutboundMessage;
 use crate::client::lp::data::shared::LpGatewaySessions;
+use crate::client::lp::reply_surbs::controller::ReplySurbController;
 use crate::client::lp::reply_surbs::test_helpers::{
     BATCH_SIZE, KNOWN_EPOCH, OPENER, TOP_UP_MAX_DELAY, TOP_UP_SIZE, tag,
 };
 
-/// The client's outbound handler, with the far ends of its channels.
+/// The client's outbound handler, with the far ends of its channels and the controller its upkeep
+/// task runs on.
 struct TestClient {
     outbound: ClientOutbound,
+    controller: ReplySurbController,
     input_tx: tokio::sync::mpsc::Sender<LpOutboundMessage>,
     output_rx: tokio::sync::mpsc::Receiver<(EncryptedLpPacket, SocketAddr)>,
 }
@@ -51,6 +54,7 @@ impl TestClient {
                 network.shared_state.clone(),
                 network.recipient.gateway(),
             ),
+            controller: network.shared_state.reply_surb_controller().clone(),
             input_tx,
             output_rx,
         }
@@ -70,6 +74,11 @@ impl TestClient {
 
     fn tick(&mut self, now: Instant) {
         self.outbound.tick(now);
+    }
+
+    /// The controller's upkeep, as its task runs it at `now`.
+    fn upkeep(&self, now: Instant) {
+        self.controller.tick(now);
     }
 
     /// What was released since this was last asked, as the gateway forwards it.
@@ -176,7 +185,7 @@ async fn a_conversations_batches_leave_as_its_data_does() {
 
     let received = network.receive(frames, start);
     assert_eq!(1, received.len(), "a batch was handed on");
-    assert_eq!(b"hello bob".to_vec(), received[0].data);
+    assert_eq!(b"hello bob".to_vec(), received[0].message);
 }
 
 /// A reply on one of the client's own SURBs is framed with the key rotation its batch named,
@@ -214,7 +223,7 @@ async fn a_reply_is_recovered_once_and_handed_on_with_no_sender() {
 
     let received = network.receive(reply.clone(), replied);
     assert_eq!(1, received.len(), "the reply was not handed on");
-    assert_eq!(b"hello alice".to_vec(), received[0].data);
+    assert_eq!(b"hello alice".to_vec(), received[0].message);
     assert_eq!(None, received[0].sender_tag);
 
     assert!(
@@ -223,21 +232,22 @@ async fn a_reply_is_recovered_once_and_handed_on_with_no_sender() {
     );
 }
 
-/// A new epoch shown to the tick restarts the conversation's level at the top-up size, which
+/// A new epoch seen by the upkeep restarts the conversation's level at the top-up size, which
 /// issues what the opener left short of it once batches of the new epoch are ready, and schedules
 /// the top-up, which goes out once its delay has passed.
 #[tokio::test]
-async fn a_new_epoch_shown_to_the_tick_restarts_the_level_and_brings_the_top_up() {
+async fn a_new_epoch_seen_by_the_upkeep_restarts_the_level_and_brings_the_top_up() {
     let mut network = TestNetwork::new();
     let start = Instant::now();
     let mut client = TestClient::new(&network);
     client.start_conversation(&mut network, start);
 
-    // a batch built before the change is still ready when the tick sees the new epoch: it is
-    // discarded and nothing is issued
+    // a batch built before the change is still ready when the upkeep sees the new epoch: it is
+    // discarded on the next tick and nothing is issued
     network.build_ready_batches(1);
     let epoch_change = start + Duration::from_secs(1);
     network.show_epoch(KNOWN_EPOCH + 1);
+    client.upkeep(epoch_change);
     client.tick(epoch_change);
     assert!(client.released(&mut network, epoch_change).is_empty());
 
@@ -258,25 +268,25 @@ async fn a_new_epoch_shown_to_the_tick_restarts_the_level_and_brings_the_top_up(
     );
 }
 
-/// The tick drops the recovery entries of an epoch once its replies can no longer arrive, its
+/// The upkeep drops the recovery entries of an epoch once its replies can no longer arrive, its
 /// overlap and a minute after the next epoch was shown: a reply made within the overlap is
-/// recovered before that tick, and one still in transit after it is dropped.
+/// recovered before that upkeep, and one still in transit after it is dropped.
 #[tokio::test]
-async fn a_reply_whose_recovery_entry_expired_on_a_tick_is_dropped() {
+async fn a_reply_whose_recovery_entry_expired_on_an_upkeep_is_dropped() {
     let mut network = TestNetwork::new();
     let start = Instant::now();
     let mut bob = network.outbound();
 
-    // Alice's opener reaches Bob before the handler runs; no batch is ready after it, so the
-    // handler's ticks only follow the epoch
+    // Alice's opener reaches Bob before the handler runs; no batch is ready after it, so only the
+    // upkeep has anything to do
     let alices_tag = network.send_opener(start);
 
-    let mut client = TestClient::new(&network);
-    client.tick(start);
+    let client = TestClient::new(&network);
+    client.upkeep(start);
 
     let epoch_change = start + Duration::from_secs(1);
     network.show_epoch(KNOWN_EPOCH + 1);
-    client.tick(epoch_change);
+    client.upkeep(epoch_change);
 
     // Bob still replies on the old epoch's SURBs within the overlap
     let in_overlap = epoch_change + Duration::from_secs(5 * 60);
@@ -285,10 +295,10 @@ async fn a_reply_whose_recovery_entry_expired_on_a_tick_is_dropped() {
 
     let expired = epoch_change + REPLY_SURB_EPOCH_OVERLAP + Duration::from_secs(60);
     let just_before = expired - Duration::from_secs(1);
-    client.tick(just_before);
+    client.upkeep(just_before);
     assert_eq!(1, network.receive(on_time, just_before).len());
 
-    client.tick(expired);
+    client.upkeep(expired);
     assert!(
         network.receive(late, expired).is_empty(),
         "a reply was recovered after its SURB's entry expired"

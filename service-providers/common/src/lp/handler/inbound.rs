@@ -5,7 +5,7 @@
 //!
 //! Everything the provider's inbound direction owns. Its counterpart is [`outbound`](super::outbound),
 //! and what the two share is the reply SURB controller: this direction files the batches that
-//! arrive, the other takes a SURB for each reply and makes the controller's call per tick.
+//! arrive, the other takes a SURB for each reply.
 //!
 //! Unlike its counterpart there is no tick here, because nothing on the way in is scheduled: a
 //! packet is peeled when it arrives and either completes a message or does not. A tick would be
@@ -93,13 +93,13 @@ impl SpInboundWorker {
                 }
             };
 
-            // `None` is ordinary: cover traffic, a fragment that did not complete its message, or a
-            // batch of reply SURBs, which the pipeline filed
+            // `None` is ordinary: a fragment that did not complete its message, or a batch of reply
+            // SURBs, which the pipeline filed
             let Some(received) = unwrapped else {
                 continue;
             };
 
-            if self.to_provider.blocking_send(received.into()).is_err() {
+            if self.to_provider.blocking_send(received).is_err() {
                 debug!("LP provider inbound: the provider stopped listening");
                 return;
             }

@@ -24,6 +24,7 @@ pub mod inbound;
 pub mod messages;
 pub mod outbound;
 pub mod pipeline;
+mod processing;
 mod worker_pool;
 
 #[cfg(test)]

@@ -18,15 +18,15 @@
 //! kinds of the frames the link carries: a frame straight from a gateway can never be taken for a
 //! payload's.
 
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::sync::Mutex;
 use std::time::Instant;
 
 use nym_sphinx::chunking::reconstruction::MessageReconstructor;
 use nym_sphinx::{IDENTIFIER_LENGTH, ProcessedPacketData, SURBIdentifier, SphinxPacket};
-use tracing::trace;
 
 use crate::client::lp::data::handler::error::LpDataHandlerError;
-use crate::client::lp::message::{LpMessage, LpReceivedMessage};
+use crate::client::lp::message::LpMessage;
 use crate::client::lp::payload_frame::PayloadFrame;
 use crate::client::lp::reply_surbs::controller::ReplySurbController;
 use crate::client::lp::stages::chunking;
@@ -78,23 +78,23 @@ pub fn recover_forward_frame(
 /// with the sender tag it carried, and a batch of reply SURBs filed through `controller` against
 /// the time it arrived. Reply data is refused: only a SURB carries it.
 ///
-/// `Ok(None)` is the ordinary outcome for a frame that legitimately yields nothing to hand on: cover
-/// traffic, a fragment that is not the last of its message, or a batch.
+/// `Ok(None)` is the ordinary outcome for a frame that legitimately yields nothing to hand on: a
+/// fragment that is not the last of its message, or a batch.
 pub fn process_forward_frame(
     reconstructor: &Mutex<MessageReconstructor>,
     controller: &ReplySurbController,
     frame: PayloadFrame,
     arrived_at: Instant,
-) -> Result<Option<LpReceivedMessage>, LpDataHandlerError> {
+) -> Result<Option<ReconstructedMessage>, LpDataHandlerError> {
     match frame {
         PayloadFrame::Data(chunk) => match reassemble_message(reconstructor, &chunk)? {
             None => Ok(None),
-            Some(LpMessage::Plain(data)) => Ok(Some(LpReceivedMessage {
-                data,
+            Some(LpMessage::Plain(data)) => Ok(Some(ReconstructedMessage {
+                message: data,
                 sender_tag: None,
             })),
-            Some(LpMessage::Conversation { sender_tag, data }) => Ok(Some(LpReceivedMessage {
-                data,
+            Some(LpMessage::Conversation { sender_tag, data }) => Ok(Some(ReconstructedMessage {
+                message: data,
                 sender_tag: Some(sender_tag),
             })),
         },
@@ -110,18 +110,11 @@ pub fn process_forward_frame(
 
 /// Take a chunk to the message it completes, if any, whichever way the chunk came.
 ///
-/// `Ok(None)` for cover traffic and for a fragment that is not the last of its message.
+/// `Ok(None)` for a fragment that is not the last of its message.
 pub(crate) fn reassemble_message(
     reconstructor: &Mutex<MessageReconstructor>,
     chunk: &[u8],
 ) -> Result<Option<LpMessage>, LpDataHandlerError> {
-    // nothing sends cover traffic on LP yet; this is the stage that would have to notice when
-    // something does
-    if nym_sphinx::cover::is_cover(chunk) {
-        trace!("LP inbound: dropping a cover message");
-        return Ok(None);
-    }
-
     let Some(message) = chunking::reassemble(reconstructor, chunk)? else {
         return Ok(None);
     };
@@ -153,7 +146,7 @@ mod tests {
         let frame = recover_forward_frame(encryption_keys, &payload.data)?;
         let (controller, _) = controller(topology_showing(KNOWN_EPOCH), payload.timestamp);
         let received = process_forward_frame(reconstructor, &controller, frame, payload.timestamp)?;
-        Ok(received.map(|message| message.data))
+        Ok(received.map(|message| message.message))
     }
 
     /// A client, and the keys its pipeline peels packets with.

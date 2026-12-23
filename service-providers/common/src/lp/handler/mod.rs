@@ -8,6 +8,7 @@
 //! direction per file. The difference is that the two directions here run independently rather than
 //! off a shared tick: only [`outbound`] has anything to schedule. See each for why.
 
+use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
 use nym_sphinx::receiver::ReconstructedMessage;
 use nym_task::ShutdownTracker;
 use rand::{CryptoRng, Rng};
@@ -43,6 +44,9 @@ pub struct ProviderLink {
 pub struct SpLpDataSetup<R> {
     inbound: SpInbound,
     outbound: SpOutbound<R>,
+
+    /// The handle the reply SURB controller's upkeep runs on, off the outbound tick.
+    reply_surb_controller: ReplySurbController,
 }
 
 impl<R> SpLpDataSetup<R>
@@ -65,12 +69,8 @@ where
 
         let setup = SpLpDataSetup {
             inbound: SpInbound::new(pipelines.inbound, from_node, to_provider, inbound_workers),
-            outbound: SpOutbound::new(
-                pipelines.outbound,
-                pipelines.reply_surb_controller,
-                from_provider,
-                to_node,
-            ),
+            outbound: SpOutbound::new(pipelines.outbound, from_provider, to_node),
+            reply_surb_controller: pipelines.reply_surb_controller,
         };
 
         let provider = ProviderLink {
@@ -93,6 +93,13 @@ where
         let outbound = self.outbound;
         let shutdown = shutdown_tracker.clone_shutdown_token();
         shutdown_tracker.spawn_blocking(move || outbound.run(shutdown));
+
+        // the store follows the epoch the node's view shows, so it files the batches built in it
+        // and drops the piles past their time, on an interval far coarser than the outbound tick
+        shutdown_tracker.try_spawn_named_with_shutdown(
+            self.reply_surb_controller.run_upkeep(),
+            "LP::SpReplySurbUpkeep",
+        );
 
         info!("started the LP data plane for the {provider}");
     }

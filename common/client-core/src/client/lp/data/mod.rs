@@ -1,6 +1,7 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
@@ -12,9 +13,8 @@ use crate::client::lp::data::handler::pipeline::{LpInboundPipeline, LpOutboundPi
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
 use crate::client::lp::data::listener::LpDataListener;
 use crate::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
-use crate::client::lp::data::surb_batch_builder::SurbBatchBuilder;
-use crate::client::lp::message::LpReceivedMessage;
 use crate::client::lp::reply_surbs::SurbBatch;
+use crate::client::lp::reply_surbs::builder::SurbBatchBuilder;
 use crate::client::lp::reply_surbs::configs::ReplySurbConfigs;
 use crate::client::lp::reply_surbs::controller::ReplySurbController;
 use crate::client::topology_control::LpTopologyAccessor;
@@ -35,7 +35,6 @@ pub mod handler;
 pub mod input;
 mod listener;
 pub mod shared;
-pub mod surb_batch_builder;
 
 pub struct LpDataSetup<D = UdpSocket>
 where
@@ -46,6 +45,9 @@ where
     handler: LpDataHandler,
 
     surb_batch_builder: SurbBatchBuilder<OsRng>,
+
+    /// The handle the controller's upkeep runs on, off the pipeline tick.
+    reply_surb_controller: ReplySurbController,
 
     /// Shutdown coordination
     shutdown: ShutdownTracker,
@@ -66,7 +68,7 @@ where
         encryption_keys: Arc<x25519::KeyPair>,
         gateway_sessions: LpGatewaySessions,
         topology_accessor: LpTopologyAccessor,
-        received_tx: tokio::sync::mpsc::Sender<LpReceivedMessage>,
+        received_tx: tokio::sync::mpsc::Sender<ReconstructedMessage>,
         outbound_input_rx: LpOutboundMessageReceiver,
         self_address: Recipient,
         shutdown: ShutdownTracker,
@@ -99,8 +101,8 @@ where
 
         // the buffer is kept full on a thread of its own. The builder holds the buffer's sending
         // end and no handle to the controller, so it stops once the controller is gone: with the
-        // handler's task and the inbound workers, on a shutdown or with a runtime dropped without
-        // one
+        // handler's task, the inbound workers and the upkeep task, on a shutdown or with a runtime
+        // dropped without one
         let surb_batch_builder = SurbBatchBuilder::new(
             os_rng(),
             config.debug,
@@ -111,15 +113,16 @@ where
             ready_batch_tx,
         );
 
-        // the inbound workers get a clone of theirs each; the outbound tick runs its one itself
+        // the outbound tick runs its one itself
         let outbound_pipeline = LpOutboundPipeline::new(
             os_rng(),
             config.debug,
             topology_accessor,
             gateway_sessions,
-            reply_surb_controller,
+            reply_surb_controller.clone(),
             reply_surb_configs.holding_queue,
         );
+        // the inbound workers get a clone of theirs each
         let inbound_pipeline = LpInboundPipeline::new(shared_state.clone(), encryption_keys);
 
         let (inbound_input_tx, inbound_input_rx) = mpsc::sync_channel(PACKET_BUFFER_SIZE);
@@ -158,6 +161,7 @@ where
             listener,
             handler,
             surb_batch_builder,
+            reply_surb_controller,
             shutdown,
         })
     }
@@ -174,6 +178,13 @@ where
         let surb_batch_builder = self.surb_batch_builder;
         self.shutdown
             .spawn_blocking(move || surb_batch_builder.run());
+
+        // the reply SURB controller follows the epoch on its own interval, which is far coarser
+        // than the pipeline tick
+        self.shutdown.try_spawn_named_with_shutdown(
+            self.reply_surb_controller.run_upkeep(),
+            "LP::ReplySurbUpkeep",
+        );
 
         // the handler ticks both directions: inbound decrypts, unwraps and reassembles for the
         // client to read, outbound wraps what the client sends

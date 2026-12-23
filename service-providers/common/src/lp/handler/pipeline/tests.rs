@@ -19,6 +19,7 @@
 //! controller's buffer, her outbound pipeline issues the ones that are due, and her inbound reads
 //! the replies and applies their statuses, all over that one controller.
 
+use nym_sphinx::receiver::ReconstructedMessage;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -28,8 +29,8 @@ use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundPi
 use nym_client_core::client::lp::data::shared::{
     LpGatewaySession, LpGatewaySessions, SharedLpDataState,
 };
-use nym_client_core::client::lp::data::surb_batch_builder::SurbBatchBuilder;
-use nym_client_core::client::lp::message::{LpMessage, LpReceivedMessage};
+use nym_client_core::client::lp::message::LpMessage;
+use nym_client_core::client::lp::reply_surbs::builder::SurbBatchBuilder;
 use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
 use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
 use nym_client_core::client::lp::reply_surbs::ReadyBatch;
@@ -164,12 +165,7 @@ impl TestNetwork {
 
         TestProvider {
             inbound: pipelines.inbound,
-            outbound: SpOutbound::new(
-                pipelines.outbound,
-                pipelines.reply_surb_controller,
-                from_provider,
-                to_node,
-            ),
+            outbound: SpOutbound::new(pipelines.outbound, from_provider, to_node),
             replies,
             frames,
         }
@@ -236,7 +232,7 @@ impl TestNetwork {
         provider: &mut TestProvider,
         frames: Vec<LpFrame>,
         now: Instant,
-    ) -> Option<LpReceivedMessage> {
+    ) -> Option<ReconstructedMessage> {
         let mut delivered = None;
         for frame in frames {
             let packet = self.forward(frame, &self.provider_address);
@@ -406,7 +402,7 @@ impl TestAlice {
         provider: &mut TestProvider,
         message: LpMessage,
         now: Instant,
-    ) -> Option<LpReceivedMessage> {
+    ) -> Option<ReconstructedMessage> {
         let frames = self.frames(network, message, now);
         network.deliver(provider, frames, now)
     }
@@ -456,7 +452,7 @@ impl TestAlice {
                     }),
                 )
             })
-            .map(|message| message.data)
+            .map(|message| message.message)
             .collect()
     }
 }
@@ -476,7 +472,7 @@ fn a_small_request_reaches_the_provider() {
         LpMessage::Plain(request.clone()),
         now,
     );
-    assert_eq!(Some(request), received.map(|message| message.data));
+    assert_eq!(Some(request), received.map(|message| message.message));
 }
 
 /// One that does not fit, so it is split into several packets and has to be put back together.
@@ -497,7 +493,7 @@ fn a_fragmented_request_is_reassembled() {
         LpMessage::Plain(request.clone()),
         now,
     );
-    assert_eq!(Some(request), received.map(|message| message.data));
+    assert_eq!(Some(request), received.map(|message| message.message));
 }
 
 /// Alice's request reaches the provider with her sender tag, and the provider's answer to that tag

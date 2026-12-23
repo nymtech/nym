@@ -23,6 +23,10 @@ pub const REPLY_SURB_BYTE_CAP: usize = 64 * 1024 * 1024;
 /// topology refresh plus nym-api's lag. Both ends of a conversation must use the same value.
 pub(crate) const REPLY_SURB_EPOCH_OVERLAP: Duration = Duration::from_secs(10 * 60);
 
+/// How often the reply SURB controller does its upkeep: following the epoch, which changes hourly
+/// and is seen minutes late anyway, and dropping recovery material past the overlap.
+pub(crate) const REPLY_SURB_UPKEEP_INTERVAL: Duration = Duration::from_secs(10);
+
 /// How often the data plane ticks its pipelines.
 pub(crate) const PIPELINE_TICKING_DURATION: Duration = Duration::from_millis(1);
 

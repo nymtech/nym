@@ -105,7 +105,6 @@ impl SimNymClient {
             Instant::now(),
         )?;
 
-        let rng = env.rng();
         let wrapper = LpOutboundPipeline::new(
             env.rng(),
             env.debug_config(),
@@ -118,7 +117,7 @@ impl SimNymClient {
 
         let processing_client = SimNymProcessingClient {
             directory: directory.clone(),
-            rng,
+            rng: env.rng(),
             wrapper,
             unwrapper: LpInboundPipeline::new(shared_state, Arc::new(sphinx_keys)),
             reply_surb_controller,
@@ -153,7 +152,8 @@ pub struct SimNymProcessingClient {
     wrapper: LpOutboundPipeline<StdRng>,
     unwrapper: LpInboundPipeline,
 
-    /// Called on each `process`, as a client's outbound tick calls it. No builder fills its buffer
+    /// Its upkeep runs on each `process`, on the simulation's clock rather than on a task of its
+    /// own as in a client. No builder fills its buffer
     /// of ready batches: this client only sends plain messages, so its supply never issues any.
     reply_surb_controller: ReplySurbController,
 }
@@ -205,6 +205,6 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
         Ok(self
             .unwrapper
             .unwrap(input, timestamp)?
-            .map(|message| message.data))
+            .map(|message| message.message))
     }
 }

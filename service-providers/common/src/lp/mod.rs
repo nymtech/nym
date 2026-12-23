@@ -79,8 +79,8 @@ pub fn start_lp_data_plane(
 }
 
 /// A provider's two pipelines, and the reply SURB controller they share: the inbound one files the
-/// batches that arrive through it, the outbound one takes a SURB for each reply, and the outbound
-/// direction makes its call per tick.
+/// batches that arrive through it, the outbound one takes a SURB for each reply, and an upkeep task
+/// of its own has it follow the epoch.
 pub struct SpPipelines<R> {
     pub inbound: SpInboundPipeline,
     pub outbound: SpOutboundPipeline<R>,

@@ -103,6 +103,7 @@ fn establish_client_sessions(
                 gateway: node.identity,
                 session: pair.initiator,
                 data_address: node.socket_address,
+                last_heard: std::time::Instant::now(),
             });
             node.shared_state
                 .sessions

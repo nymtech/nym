@@ -3,8 +3,8 @@
 
 //! What a client hands the LP path to send.
 
-use crate::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
-use nym_sphinx::addressing::clients::Recipient;
+use crate::client::lp::data::handler::pipeline::{LpOutboundKind, LpOutboundOptions};
+use nym_sphinx::addressing::clients::{ClientAddress, Recipient};
 use nym_sphinx::addressing::nodes::NodeIdentity;
 use tokio::sync::mpsc;
 
@@ -19,7 +19,7 @@ pub(crate) type LpOutboundMessageReceiver = mpsc::Receiver<LpOutboundMessage>;
 pub struct LpOutboundMessage {
     pub(crate) data: Vec<u8>,
 
-    pub(crate) options: LpOutboundOptions,
+    pub(crate) options: LpOutboundKind,
 
     /// The gateway the message leaves through; `None` for this client's main gateway.
     pub(crate) gateway: Option<NodeIdentity>,
@@ -30,8 +30,20 @@ impl LpOutboundMessage {
     pub fn new(data: Vec<u8>, options: LpOutboundOptions) -> Self {
         LpOutboundMessage {
             data,
-            options,
+            options: LpOutboundKind::Sphinx(options),
             gateway: None,
+        }
+    }
+
+    /// A ping to `gateway`, carrying the address it knows this client by.
+    pub(crate) fn ping(gateway: NodeIdentity, seq: u64, client_address: ClientAddress) -> Self {
+        LpOutboundMessage {
+            data: Vec::new(),
+            options: LpOutboundKind::Ping {
+                seq,
+                sender: client_address,
+            },
+            gateway: Some(gateway),
         }
     }
 

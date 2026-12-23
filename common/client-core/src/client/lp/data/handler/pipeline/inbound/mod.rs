@@ -22,7 +22,7 @@ use nym_lp_data::{TimedData, TimedPayload};
 use nym_sphinx::chunking::reconstruction::MessageReconstructor;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tracing::warn;
+use tracing::{trace, warn};
 
 /// Takes a packet off the wire and hands back the message bytes it was carrying.
 ///
@@ -126,6 +126,13 @@ impl ClientUnwrappingPipeline<EncryptedLpPacket, ClientMessage> for LpInboundPip
             ClientMessage::Sphinx(_metadata) => {
                 // the metadata only carries key rotation info, which is irrelevant to clients
                 processing::sphinx::process(&self.encryption_keys, &self.reconstructor, payload)
+            }
+
+            // it has done its job by decrypting at all, which already counted as hearing from the
+            // gateway; there is nothing in it to deliver
+            ClientMessage::Pong(attributes) => {
+                trace!("LP inbound: pong {} from our gateway", attributes.seq);
+                return None;
             }
         };
 

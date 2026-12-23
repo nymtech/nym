@@ -18,7 +18,7 @@ use nym_task::ShutdownTracker;
 use tokio::sync::mpsc::error::TrySendError;
 use tracing::warn;
 
-use super::pipeline::{LpOutboundOptions, LpOutboundPipeline};
+use super::pipeline::{LpOutboundKind, LpOutboundPipeline};
 use super::worker_pool::{Worker, WorkerPool};
 use crate::client::lp::LpDataHandlerError;
 use crate::client::lp::data::input::LpOutboundMessageReceiver;
@@ -34,7 +34,7 @@ pub(crate) struct ClientOutbound {
     input_rx: LpOutboundMessageReceiver,
 
     /// Where a message is chunked, sphinx-wrapped, framed and encrypted.
-    pool: WorkerPool<PipelinePayload<LpOutboundOptions>, OutboundOutput>,
+    pool: WorkerPool<PipelinePayload<LpOutboundKind>, OutboundOutput>,
 
     /// The sessions this client holds
     shared_state: SharedLpDataState,
@@ -108,8 +108,9 @@ impl ClientOutbound {
             let gateway = message.gateway.unwrap_or(self.main_gateway);
 
             // resolved to where the gateway answers - from here down the pipeline deals only in
-            // addresses. Dropped rather than queued or dialled for: nothing here asks for a
-            // session, so a message with no session to travel on has nothing to wait for
+            // addresses. Dropped rather than queued: re-establishing a session is the control
+            // plane's session keeper's job, and holding messages for however long that takes is
+            // nobody's
             let Some(address) = self.shared_state.sessions().data_address(gateway) else {
                 warn!("LP outbound: no session with gateway {gateway}, dropping a message");
                 continue;
@@ -157,7 +158,7 @@ impl ClientOutbound {
 
 /// One message, the whole way: chunk, sphinx-wrap, frame, encrypt.
 impl Worker for LpOutboundPipeline<OsRng> {
-    type I = PipelinePayload<LpOutboundOptions>;
+    type I = PipelinePayload<LpOutboundKind>;
     type O = OutboundOutput;
 
     fn handle(&mut self, job: Self::I) -> Self::O {

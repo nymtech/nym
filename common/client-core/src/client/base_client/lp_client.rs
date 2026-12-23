@@ -255,6 +255,7 @@ where
         identity_keys: Arc<ed25519::KeyPair>,
         encryption_keys: Arc<x25519::KeyPair>,
         topology_accessor: LpTopologyAccessor,
+        input_sender: LpOutboundMessageSender,
         input_receiver: LpOutboundMessageReceiver,
         received_tx: mpsc::Sender<Vec<u8>>,
         shutdown_tracker: &ShutdownTracker,
@@ -271,9 +272,8 @@ where
             shutdown_tracker.clone_shutdown_token(),
         )?;
 
-        // the home gateway, established before anything can try to send over it. Awaited rather
-        // than hinted because this is the one dial nothing else would raise: the data plane drops
-        // what it cannot address rather than asking for a session.
+        // the home gateway, established before anything can try to send over it. Awaited so that
+        // the client knows on the way up.
         let gateway = self_address.gateway();
         match control.dialer().ensure_session(gateway).await {
             Ok(address) => {
@@ -284,7 +284,7 @@ where
             ),
         }
 
-        LpDataSetup::<UdpSocket>::new(
+        let data = LpDataSetup::<UdpSocket>::new(
             config,
             encryption_keys,
             sessions,
@@ -294,8 +294,14 @@ where
             gateway,
             shutdown_tracker.clone(),
         )
-        .await?
-        .start_tasks();
+        .await?;
+
+        // pings the home gateway, and drops its session if the gateway goes silent
+        control
+            .start_keepalive(input_sender, shutdown_tracker)
+            .maintain(gateway);
+
+        data.start_tasks();
 
         Ok(())
     }
@@ -365,6 +371,7 @@ where
             identity_keys,
             encryption_keys,
             topology_accessor,
+            input_sender.clone(),
             input_receiver,
             output_sender,
             &shutdown_tracker,

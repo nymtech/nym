@@ -39,7 +39,7 @@ interface Rule { id: { base: string }; coverage: { implRefs: { file: string; lin
 
 /** The `file:line` of each `impl` marker, by requirement number. */
 function tracedCode(root: string, specs: Set<string>): Map<string, string[]> {
-  const ids = [...specs].flatMap((s) => [...fs.readFileSync(path.join(root, 'openspec', 'specs', s, 'spec.md'), 'utf-8').matchAll(/^r\[(.+)\]$/gm)].map((m) => m[1]));
+  const ids = [...specs].flatMap((s) => [...fs.readFileSync(path.join(root, 'openspec', 'specs', s, 'spec.md'), 'utf-8').matchAll(/^r\[(.+)\]$/gm)].flatMap((m) => m[1] ?? []));
   if (!ids.length) return new Map();
   const rules = JSON.parse(execFileSync('tracey', ['query', '--json', 'rule', ...ids], { cwd: root, encoding: 'utf-8' })) as Rule[];
   return new Map(rules.map((r) => [r.id.base, r.coverage.flatMap((c) => c.implRefs.map((x) => `${x.file}:${x.line}`))]));

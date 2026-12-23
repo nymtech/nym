@@ -27,10 +27,10 @@ use nym_lp_data::clients::helpers::{NoOpObfuscation, NoOpReliability};
 use nym_lp_data::clients::traits::{Chunking, ClientWrappingPipeline};
 use nym_lp_data::common::traits::{Framing, Transport, WireWrappingPipeline};
 use nym_lp_data::fragmentation::fragment::fragment_lp_message;
-use nym_lp_data::packet::frame::LpFrameHeader;
+use nym_lp_data::packet::frame::{LpFrameHeader, PingContent};
 use nym_lp_data::packet::{EncryptedLpPacket, LpFrame, MAX_UDP_PAYLOAD_SIZE};
 use nym_lp_data::{AddressedTimedData, PipelinePayload, TimedData};
-use nym_sphinx::addressing::clients::Recipient;
+use nym_sphinx::addressing::clients::{ClientAddress, Recipient};
 use nym_sphinx::message::NymMessage;
 use rand::{CryptoRng, Rng, RngExt};
 use std::time::Instant;
@@ -45,6 +45,22 @@ mod routing_security;
 pub struct LpOutboundOptions {
     /// Who the message is for. Every fragment is routed to them separately.
     pub recipient: Recipient,
+}
+
+/// What this pipeline is asked to send, which decides what each stage does with it.
+// unboxed: every chunk carries a copy, and boxing the common variant to shrink a rare one would
+// allocate per chunk
+#[expect(clippy::large_enum_variant)]
+#[derive(Clone, Copy, Debug)]
+pub enum LpOutboundKind {
+    /// Bytes for a recipient, carried over the mixnet.
+    Sphinx(LpOutboundOptions),
+
+    /// A liveness probe for the gateway it is addressed to, which answers it.
+    ///
+    /// The payload is ignored: the content is written from `sender` in the current ping layout,
+    /// padded to fill one frame, and routed nowhere.
+    Ping { seq: u64, sender: ClientAddress },
 }
 
 /// Wraps outbound messages for the LP path.
@@ -103,7 +119,7 @@ impl Clone for LpOutboundPipeline<OsRng> {
     }
 }
 
-impl<R> Chunking<LpOutboundOptions> for LpOutboundPipeline<R>
+impl<R> Chunking<LpOutboundKind> for LpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
@@ -113,20 +129,40 @@ where
     /// `encrypt` then builds a packet around. Not
     /// [`pad_and_split_message`](nym_sphinx::preparer::FragmentPreparer::pad_and_split_message),
     /// which takes a [`PacketSize`](nym_sphinx::params::PacketSize) rather than a byte count.
+    ///
+    /// A ping is not split but padded, to fill one frame on its own: it is then as large on the
+    /// wire as a full data frame.
     fn chunked(
         &mut self,
-        input: PipelinePayload<LpOutboundOptions>,
+        input: PipelinePayload<LpOutboundKind>,
         chunk_size: usize,
         timestamp: Instant,
-    ) -> Vec<PipelinePayload<LpOutboundOptions>> {
-        NymMessage::new_plain(input.data.data)
-            .pad_to_full_packet_lengths(chunk_size)
-            .split_into_fragments(&mut self.rng, chunk_size)
-            .into_iter()
-            .map(|fragment| {
-                PipelinePayload::new(timestamp, fragment.into_bytes(), input.options, input.dst)
-            })
-            .collect()
+    ) -> Vec<PipelinePayload<LpOutboundKind>> {
+        match input.options {
+            LpOutboundKind::Sphinx(_) => NymMessage::new_plain(input.data.data)
+                .pad_to_full_packet_lengths(chunk_size)
+                .split_into_fragments(&mut self.rng, chunk_size)
+                .into_iter()
+                .map(|fragment| {
+                    PipelinePayload::new(timestamp, fragment.into_bytes(), input.options, input.dst)
+                })
+                .collect(),
+
+            LpOutboundKind::Ping { seq, sender } => {
+                let frame_payload_size = <Self as WireWrappingPipeline<
+                    EncryptedLpPacket,
+                    LpOutboundKind,
+                >>::frame_payload_size(self);
+                let content = PingContent::new(seq, sender).encode(frame_payload_size);
+
+                vec![PipelinePayload::new(
+                    timestamp,
+                    content,
+                    input.options,
+                    input.dst,
+                )]
+            }
+        }
     }
 }
 
@@ -134,7 +170,7 @@ where
 impl<R> NoOpReliability for LpOutboundPipeline<R> {}
 impl<R> NoOpObfuscation for LpOutboundPipeline<R> {}
 
-impl<R> Framing<LpOutboundOptions> for LpOutboundPipeline<R>
+impl<R> Framing<LpOutboundKind> for LpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
@@ -143,7 +179,7 @@ where
 
     fn to_frame(
         &mut self,
-        payload: PipelinePayload<LpOutboundOptions>,
+        payload: PipelinePayload<LpOutboundKind>,
         frame_size: usize,
     ) -> Vec<AddressedTimedData<Self::Frame>> {
         // a chunk the routing stage could not do anything with; it already said why
@@ -157,6 +193,17 @@ where
             return Vec::new();
         };
 
+        let timestamp = payload.data.timestamp;
+
+        // a ping fills exactly one frame and goes as it is
+        if frame.content.len() <= frame_size {
+            return vec![AddressedTimedData::new_addressed(
+                timestamp,
+                frame,
+                payload.dst,
+            )];
+        }
+
         // a sphinx packet is larger than one frame, so it goes out as several - see `nb_frames`
         let Ok(fragments) = fragment_lp_message(&mut self.rng, frame, frame_size)
             .inspect_err(|err| warn!("LP outbound: could not fragment a frame: {err}"))
@@ -167,11 +214,7 @@ where
         fragments
             .into_iter()
             .map(|fragment| {
-                AddressedTimedData::new_addressed(
-                    payload.data.timestamp,
-                    fragment.into_lp_frame(),
-                    payload.dst,
-                )
+                AddressedTimedData::new_addressed(timestamp, fragment.into_lp_frame(), payload.dst)
             })
             .collect()
     }
@@ -198,7 +241,7 @@ impl<R> Transport<EncryptedLpPacket> for LpOutboundPipeline<R> {
     }
 }
 
-impl<R> WireWrappingPipeline<EncryptedLpPacket, LpOutboundOptions> for LpOutboundPipeline<R>
+impl<R> WireWrappingPipeline<EncryptedLpPacket, LpOutboundKind> for LpOutboundPipeline<R>
 where
     R: CryptoRng + Rng,
 {
@@ -207,7 +250,7 @@ where
     }
 }
 
-impl<R> ClientWrappingPipeline<EncryptedLpPacket, LpOutboundOptions> for LpOutboundPipeline<R> where
+impl<R> ClientWrappingPipeline<EncryptedLpPacket, LpOutboundKind> for LpOutboundPipeline<R> where
     R: CryptoRng + Rng
 {
 }

@@ -87,6 +87,11 @@ const DEFAULT_LP_DIAL_BACKOFF_MAX: Duration = Duration::from_secs(60);
 const DEFAULT_LP_MAX_CONCURRENT_HANDSHAKES: NonZeroUsize =
     NonZero::new(50).expect("0 in a non zero type");
 
+// under the shortest common UDP mapping timeouts, so a NAT in the way keeps the gateway reachable
+const DEFAULT_LP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+// three unanswered pings
+const DEFAULT_LP_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(45);
+
 // stats reporting related
 
 /// Time interval between reporting statistics to the given provider if it exists
@@ -808,6 +813,17 @@ pub struct LewesProtocol {
     /// A handshake is post-quantum and not cheap; this is what stops a client that suddenly wants
     /// many gateways from starting all of them at the same moment.
     pub max_concurrent_handshakes: NonZeroUsize,
+
+    /// How often a gateway is pinged.
+    ///
+    /// The pings are regular: traffic from the gateway does not put the next one off.
+    #[serde(with = "humantime_serde")]
+    pub keepalive_interval: Duration,
+
+    /// How long a gateway may go unheard from before its session is given up and established
+    /// afresh.
+    #[serde(with = "humantime_serde")]
+    pub keepalive_timeout: Duration,
 }
 
 impl Default for LewesProtocol {
@@ -819,6 +835,8 @@ impl Default for LewesProtocol {
             dial_backoff_initial: DEFAULT_LP_DIAL_BACKOFF_INITIAL,
             dial_backoff_max: DEFAULT_LP_DIAL_BACKOFF_MAX,
             max_concurrent_handshakes: DEFAULT_LP_MAX_CONCURRENT_HANDSHAKES,
+            keepalive_interval: DEFAULT_LP_KEEPALIVE_INTERVAL,
+            keepalive_timeout: DEFAULT_LP_KEEPALIVE_TIMEOUT,
         }
     }
 }

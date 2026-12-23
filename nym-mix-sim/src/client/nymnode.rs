@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Instant};
 
 use nym_client_core::client::lp::data::handler::pipeline::inbound::LpInboundPipeline;
 use nym_client_core::client::lp::data::handler::pipeline::outbound::{
-    LpOutboundOptions, LpOutboundPipeline,
+    LpOutboundKind, LpOutboundOptions, LpOutboundPipeline,
 };
 use nym_client_core::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
 use nym_client_core::client::topology_control::LpTopologyAccessor;
@@ -153,7 +153,7 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
 
                 Some(PipelineInput::new(
                     payload,
-                    LpOutboundOptions { recipient },
+                    LpOutboundKind::Sphinx(LpOutboundOptions { recipient }),
                     entry.addr,
                 ))
             }

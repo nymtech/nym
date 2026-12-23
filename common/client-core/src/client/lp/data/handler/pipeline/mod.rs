@@ -20,4 +20,4 @@ pub mod outbound;
 mod tests;
 
 pub(crate) use inbound::LpInboundPipeline;
-pub(crate) use outbound::{LpOutboundOptions, LpOutboundPipeline};
+pub(crate) use outbound::{LpOutboundKind, LpOutboundOptions, LpOutboundPipeline};

@@ -29,6 +29,7 @@
 
 use std::marker::PhantomData;
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,33 @@ use crate::client::lp::data::shared::{LpGatewaySession, LpGatewaySessions};
 use crate::client::topology_control::LpTopologyAccessor;
 use crate::config::LewesProtocol;
 use crate::error::ClientCoreError;
+
+/// How the dialer paces its dials, and where it makes them from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LpDialerConfig {
+    /// How long to wait before dialling a gateway again after one failed attempt.
+    backoff_initial: Duration,
+
+    /// The ceiling on that wait.
+    backoff_max: Duration,
+
+    /// How many handshakes may be in flight at once, across every gateway.
+    max_concurrent_handshakes: NonZeroUsize,
+
+    /// Where this client's control connections are made from.
+    control_socket_addr: SocketAddr,
+}
+
+impl From<&LewesProtocol> for LpDialerConfig {
+    fn from(value: &LewesProtocol) -> Self {
+        LpDialerConfig {
+            backoff_initial: value.dial_backoff_initial,
+            backoff_max: value.dial_backoff_max,
+            max_concurrent_handshakes: value.max_concurrent_handshakes,
+            control_socket_addr: value.control_socket_addr,
+        }
+    }
+}
 
 /// What a dial produced: the address the gateway takes data on, or why it could not.
 type DialResult = Result<SocketAddr, LpControlError>;
@@ -107,11 +135,7 @@ pub struct LpGatewayDialer<S = TcpStream> {
     /// Caps handshakes in flight across all gateways.
     permits: Arc<Semaphore>,
 
-    backoff_initial: Duration,
-    backoff_max: Duration,
-
-    /// Where this client's control connections are made from.
-    control_socket_addr: SocketAddr,
+    config: LpDialerConfig,
 
     shutdown: ShutdownToken,
 
@@ -132,9 +156,7 @@ impl<S> Clone for LpGatewayDialer<S> {
             encryption_key: self.encryption_key,
             dials: self.dials.clone(),
             permits: self.permits.clone(),
-            backoff_initial: self.backoff_initial,
-            backoff_max: self.backoff_max,
-            control_socket_addr: self.control_socket_addr,
+            config: self.config,
             shutdown: self.shutdown.clone(),
             _channel: PhantomData,
         }
@@ -150,7 +172,7 @@ where
         sessions: LpGatewaySessions,
         identity_keys: Arc<ed25519::KeyPair>,
         encryption_key: x25519::PublicKey,
-        config: &LewesProtocol,
+        config: LpDialerConfig,
         shutdown: ShutdownToken,
     ) -> Result<Self, LpControlError> {
         Ok(Self {
@@ -164,9 +186,7 @@ where
             encryption_key,
             dials: Arc::new(DashMap::new()),
             permits: Arc::new(Semaphore::new(config.max_concurrent_handshakes.get())),
-            backoff_initial: config.dial_backoff_initial,
-            backoff_max: config.dial_backoff_max,
-            control_socket_addr: config.control_socket_addr,
+            config,
             shutdown,
             _channel: PhantomData,
         })
@@ -305,10 +325,9 @@ where
                     // the count otherwise, and the wait runs *before* the attempt that could
                     // produce one - so a single bad spell would keep imposing its final interval
                     // on every later attempt.
-                    if entry
-                        .retry_at
-                        .is_some_and(|at| now.saturating_duration_since(at) > self.backoff_max)
-                    {
+                    if entry.retry_at.is_some_and(|at| {
+                        now.saturating_duration_since(at) > self.config.backoff_max
+                    }) {
                         entry.consecutive_failures = 0;
                     }
 
@@ -316,8 +335,8 @@ where
                     entry.retry_at = Some(
                         now + backoff_delay(
                             entry.consecutive_failures,
-                            self.backoff_initial,
-                            self.backoff_max,
+                            self.config.backoff_initial,
+                            self.config.backoff_max,
                             &mut rand::rng(),
                         ),
                     );
@@ -370,7 +389,7 @@ where
             details.ciphersuite,
             details.protocol_version,
             LpGatewayClientConfig {
-                source_addr: self.control_socket_addr,
+                source_addr: self.config.control_socket_addr,
                 ..Default::default()
             },
         );
@@ -394,6 +413,8 @@ where
             gateway,
             session,
             data_address: details.data_address,
+            // registration was itself the gateway answering
+            last_heard: Instant::now(),
         });
 
         info!("LP session with gateway {gateway} is registered and ready");
@@ -490,7 +511,7 @@ mod tests {
             LpGatewaySessions::default(),
             Arc::new(ed25519::KeyPair::new(&mut rand::rng())),
             *x25519::KeyPair::new(&mut rand::rng()).public_key(),
-            &LewesProtocol::default(),
+            (&LewesProtocol::default()).into(),
             ShutdownToken::new(),
         )
         .unwrap();
@@ -558,6 +579,7 @@ mod tests {
             gateway: gateways[0],
             session: SessionsMock::mock_seeded_post_handshake(1, KEM::MlKem768).initiator,
             data_address,
+            last_heard: Instant::now(),
         });
 
         // resolved without dialing, and carrying the address the session already sends to

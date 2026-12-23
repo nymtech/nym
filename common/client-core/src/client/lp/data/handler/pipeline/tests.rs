@@ -27,19 +27,22 @@ use nym_lp_data::clients::traits::{ClientUnwrappingPipeline, ClientWrappingPipel
 use nym_lp_data::fragmentation::fragment::Fragment as LpFragment;
 use nym_lp_data::fragmentation::reconstruction::MessageReconstructor as LpFrameReconstructor;
 use nym_lp_data::packet::frame::{
-    ForwardSphinxFrameAttributes, LpFrameKind, SphinxFrameAttributes,
+    ControlFrameAttributes, ControlMessageType, ForwardSphinxFrameAttributes, LpFrameKind,
+    PingContent, SphinxFrameAttributes,
 };
-use nym_lp_data::packet::{EncryptedLpPacket, LpFrame};
+use nym_lp_data::packet::{
+    EncryptedLpPacket, FRAMES_PER_SPHINX_PACKET, LpFrame, MAX_UDP_PAYLOAD_SIZE,
+};
 use nym_lp_data::{AddressedTimedData, PipelineInput, TimedPayload};
-use nym_lp_gateway_client::extract_forwarded_response;
-use nym_sphinx::addressing::clients::Recipient;
-use nym_sphinx::addressing::nodes::NymNodeRoutingAddress;
+use nym_lp_gateway_client::{extract_forwarded_response, prepare_send_packet};
+use nym_sphinx::addressing::clients::{ClientAddress, Recipient};
+use nym_sphinx::addressing::nodes::{NodeIdentity, NymNodeRoutingAddress};
 use nym_sphinx::{NodeAddressBytes, ProcessedPacketData, SphinxPacket};
 use nym_topology::lp::{LpRoutingNode, LpTopology};
 use nym_topology::{CachedEpochRewardedSet, NodeId, NymTopologyMetadata, SupportedRoles};
 use time::OffsetDateTime;
 
-use super::{LpInboundPipeline, LpOutboundOptions, LpOutboundPipeline};
+use super::{LpInboundPipeline, LpOutboundKind, LpOutboundOptions, LpOutboundPipeline};
 use crate::client::lp::data::handler::messages::ClientMessage;
 use crate::client::lp::data::shared::{LpGatewaySession, LpGatewaySessions, SharedLpDataState};
 use crate::client::topology_control::LpTopologyAccessor;
@@ -101,6 +104,7 @@ struct TestNetwork {
     mix_addresses: HashMap<NodeId, String>,
 
     /// Where this client's packets go, and the gateway's half of the session they arrive on.
+    gateway: NodeIdentity,
     gateway_address: SocketAddr,
     gateway_session: LpTransportSession,
 
@@ -155,11 +159,13 @@ impl TestNetwork {
         let sessions = SessionsMock::mock_seeded_post_handshake(42, KEM::default());
         let gateway_address: SocketAddr = "10.0.0.42:51264".parse().unwrap();
 
+        let gateway = egress.routing.identity_key;
         let gateway_sessions = LpGatewaySessions::default();
         gateway_sessions.insert(LpGatewaySession {
-            gateway: egress.routing.identity_key,
+            gateway,
             session: sessions.initiator,
             data_address: gateway_address,
+            last_heard: Instant::now(),
         });
 
         TestNetwork {
@@ -173,6 +179,7 @@ impl TestNetwork {
                 .chain(std::iter::once(egress))
                 .map(|node| (node.sphinx_address(), node.sphinx_keys))
                 .collect(),
+            gateway,
             gateway_address,
             gateway_session: sessions.responder,
             recipient,
@@ -288,9 +295,9 @@ fn a_message_survives_the_whole_client_path() {
         .process(
             Some(PipelineInput::new(
                 original.clone(),
-                LpOutboundOptions {
+                LpOutboundKind::Sphinx(LpOutboundOptions {
                     recipient: network.recipient,
-                },
+                }),
                 network.gateway_address,
             )),
             now,
@@ -340,4 +347,104 @@ fn a_message_survives_the_whole_client_path() {
     }
 
     assert_eq!(Some(original), recovered);
+}
+
+#[test]
+fn a_ping_fills_one_whole_packet_and_carries_our_address() {
+    let mut network = TestNetwork::new();
+    let mut outbound = network.outbound();
+
+    let address = ClientAddress::from_bytes([5; ClientAddress::LEN]);
+    let packets = outbound
+        .process(
+            Some(PipelineInput::new(
+                Vec::new(),
+                LpOutboundKind::Ping {
+                    seq: 9,
+                    sender: address,
+                },
+                network.gateway_address,
+            )),
+            Instant::now(),
+        )
+        .unwrap();
+
+    assert_eq!(1, packets.len(), "a ping went out as more than one packet");
+    assert_eq!(
+        MAX_UDP_PAYLOAD_SIZE,
+        packets[0].data.data.encoded_length(),
+        "a ping is not as large as a full data packet"
+    );
+
+    let frame = network.gateway_unwrap(packets).remove(0);
+    assert_eq!(LpFrameKind::Control, frame.kind());
+    let attributes = ControlFrameAttributes::from(frame.header.frame_attributes);
+    assert_eq!(ControlFrameAttributes::ping(), attributes);
+    assert_eq!(
+        Ok(PingContent::new(9, address)),
+        PingContent::decode(attributes.version, &frame.content)
+    );
+    assert!(
+        frame.content[8 + ClientAddress::LEN..]
+            .iter()
+            .all(|b| *b == 0),
+        "the padding after the ping content is not zeros"
+    );
+}
+
+/// A sphinx packet is always larger than one frame, so it leaves split, its first fragment filling a
+/// whole datagram just as a ping does.
+#[test]
+fn sphinx_packets_still_leave_fragmented() {
+    let network = TestNetwork::new();
+    let mut outbound = network.outbound();
+
+    let packets = outbound
+        .process(
+            Some(PipelineInput::new(
+                vec![1; 100],
+                LpOutboundKind::Sphinx(LpOutboundOptions {
+                    recipient: network.recipient,
+                }),
+                network.gateway_address,
+            )),
+            Instant::now(),
+        )
+        .unwrap();
+
+    assert_eq!(FRAMES_PER_SPHINX_PACKET, packets.len());
+    assert_eq!(
+        MAX_UDP_PAYLOAD_SIZE,
+        packets[0].data.data.encoded_length(),
+        "the first fragment of a sphinx packet does not fill its datagram"
+    );
+}
+
+#[test]
+fn a_pong_is_heard_but_delivers_nothing() {
+    let mut network = TestNetwork::new();
+    let mut inbound = network.inbound();
+
+    // after the session was registered, which is when it was last heard from
+    let before = Instant::now();
+
+    let pong = LpFrame::new_with_attributes(
+        LpFrameKind::Control,
+        ControlFrameAttributes::new(ControlMessageType::Pong, PingContent::CURRENT_VERSION),
+        PingContent::new(9, ClientAddress::from_bytes([5; ClientAddress::LEN])).encode(64),
+    );
+    let packet = prepare_send_packet(pong, &mut network.gateway_session).unwrap();
+
+    assert_eq!(None, inbound.unwrap(packet, Instant::now()).unwrap());
+
+    let heard = network
+        .shared_state
+        .sessions()
+        .liveness(network.gateway)
+        .unwrap()
+        .last_heard;
+    assert!(
+        heard >= before,
+        "the pong did not count as hearing from the gateway"
+    );
 }

@@ -106,7 +106,7 @@ REQUIRED_CMDS=(curl jq dpkg systemctl ss awk ip openssl)
 
 # Runtime state
 MODE=""                 # fresh | upgrade
-NODE_CFG="${NODE_CFG:-}"
+NODE_CFG="${NODE_CFG:-${NYMNODE_CONFIG:-}}"
 BAK=""                  # /etc/nym backup dir (upgrade only)
 BIN_BAK=""              # /usr/bin binary backup dir (upgrade only)
 QUIC_BEFORE=""

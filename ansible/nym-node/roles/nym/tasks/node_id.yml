@@ -4,6 +4,13 @@
 # /root/.nym/nym-nodes/<ID>. These checks stop the play before it would initialise a
 # second node with a new identity, or point the service at one, and name the variable to set.
 
+- name: Check the nym_node_id format
+  assert:
+    that: nym_node_id is match('^[A-Za-z0-9._-]+$')
+    fail_msg: "nym_node_id '{{ nym_node_id }}' may only hold letters, digits, '.', '_' and '-'."
+    quiet: true
+  tags: [always]
+
 - name: List the nym-node ids on this host
   find:
     paths: /root/.nym/nym-nodes
@@ -27,17 +34,30 @@
   check_mode: false
   tags: [always]
 
+- name: Check whether the nym-node service exists
+  command: systemctl show -p LoadState --value nym-node
+  register: nym_service_load
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [always]
+
 - name: Stop when this host runs another node than nym_node_id
   assert:
     that:
       - nym_node_existing_ids | length == 0 or nym_node_id in nym_node_existing_ids
-      - nym_service_id.stdout | default('') in ['', nym_node_id]
+      - nym_service_running_id in ['', nym_node_id]
     fail_msg: >-
       {{ inventory_hostname }} holds nym-node data for {{ nym_node_existing_ids | join(', ') | default('none', true) }}{{
-      (' and its nym-node service runs with --id ' ~ nym_service_id.stdout) if (nym_service_id.stdout | default('') | length > 0) else '' }},
+      (' and its nym-node service runs as ' ~ nym_service_running_id) if (nym_service_running_id | length > 0) else '' }},
       but nym_node_id is {{ nym_node_id }}. Set nym_node_id for this host in inventory/all to the id the
       node runs with, so the playbook keeps the node's identity.
     quiet: true
   vars:
     nym_node_existing_ids: "{{ nym_node_dirs.files | default([]) | map(attribute='path') | map('basename') | list }}"
+    # the id the existing service runs with: its --id or NYMNODE_ID, default-nym-node when it
+    # has neither, empty when there is no service yet
+    nym_service_running_id: >-
+      {{ (nym_service_id.stdout | default('') | trim)
+         or ('default-nym-node' if (nym_service_load.stdout | default('') | trim) == 'loaded' else '') }}
   tags: [always]

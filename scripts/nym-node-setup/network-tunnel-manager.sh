@@ -387,8 +387,9 @@ remove_duplicate_rules() {
 # Older NTM versions took the uplink from a fixed field of `ip route show default`. On
 # nexthop, multipath and "default dev X metric N" routes that field holds a metric, a
 # gateway address or a word like "static", and NTM wrote NAT and FORWARD rules for that
-# name. This removes those rules and nothing else: an -i/-o value that is not an
-# existing interface and looks like a number, an IPv4 address or a route keyword.
+# name. This removes those rules and nothing else: rules of exactly the shape NTM writes,
+# whose uplink is not an existing interface and looks like a number, an IPv4 address or a
+# route keyword.
 is_bogus_uplink_name() {
   local name="$1"
   ip link show dev "$name" >/dev/null 2>&1 && return 1
@@ -399,8 +400,22 @@ is_bogus_uplink_name() {
   return 1
 }
 
+# true when the rule is exactly one that NTM writes for uplink $2: the MASQUERADE rule
+# or one of its FORWARD rules between the uplink and nymtun0/nymwg. Rules of any other
+# shape, negated matches included, are never touched.
+is_legacy_uplink_rule() {
+  local rule="$1" uplink="$2" tun
+  [[ "$rule" == "-A POSTROUTING -o $uplink -j MASQUERADE" ]] && return 0
+  for tun in "$TUNNEL_INTERFACE" "$WG_INTERFACE"; do
+    [[ "$rule" == "-A FORWARD -i $tun -o $uplink -j ACCEPT" ]] && return 0
+    [[ "$rule" == "-A FORWARD -i $tun -o $uplink -j $NYM_CHAIN" ]] && return 0
+    [[ "$rule" == "-A FORWARD -i $uplink -o $tun -m state --state RELATED,ESTABLISHED -j ACCEPT" ]] && return 0
+  done
+  return 1
+}
+
 remove_rules_on_bogus_uplink() {
-  local tool table chain rule bogus i
+  local tool table chain rule legacy i
   local -a parts
   for tool in iptables ip6tables; do
     for table in nat filter; do
@@ -408,13 +423,14 @@ remove_rules_on_bogus_uplink() {
       while read -r rule; do
         [[ -n "$rule" ]] || continue
         read -r -a parts <<<"$rule"
-        bogus=0
+        legacy=0
         for ((i = 0; i < ${#parts[@]} - 1; i++)); do
-          if [[ "${parts[i]}" == "-i" || "${parts[i]}" == "-o" ]] && is_bogus_uplink_name "${parts[i+1]}"; then
-            bogus=1
+          if [[ "${parts[i]}" == "-i" || "${parts[i]}" == "-o" ]] && is_bogus_uplink_name "${parts[i+1]}" \
+            && is_legacy_uplink_rule "$rule" "${parts[i+1]}"; then
+            legacy=1
           fi
         done
-        [[ "$bogus" -eq 1 ]] || continue
+        [[ "$legacy" -eq 1 ]] || continue
         parts[0]="-D"
         if "$tool" -t "$table" "${parts[@]}" 2>/dev/null; then
           warn "removed $tool rule on a non-existent uplink: $rule"

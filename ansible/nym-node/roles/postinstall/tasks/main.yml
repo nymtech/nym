@@ -37,6 +37,8 @@
     argv:
       - /root/nym-binaries/nym-node
       - sign
+      - --id
+      - "{{ nym_node_id | default('default-nym-node') }}"
       - --contract-msg
       - "{{ contract_msg_input.user_input }}"
       - --output

@@ -7,26 +7,23 @@ use nym_lp_data::clients::{traits::ClientWrappingPipeline, types::Pipeline};
 
 use crate::common::{
     KekwObfuscation, MockChunking, MockLpFraming, MockLpTransport, MockReliability,
-    MockSphinxSecurity,
+    MockSphinxSecurity, PassThroughPayloadFraming,
 };
 
 mod common;
 
 #[test]
 fn empty_input_yields_empty_output() {
-    let packet_size = 64;
-    let security_layer_nb_frames = 2;
+    const PACKET_SIZE: usize = 64;
 
-    let mut mock_pipeline = Pipeline {
+    let mut mock_pipeline = Pipeline::<PACKET_SIZE, _, _, _, _, _, _, _> {
         chunking: MockChunking,
         reliability: MockReliability,
-        security: MockSphinxSecurity {
-            nb_frames: security_layer_nb_frames,
-        },
+        payload_framing: PassThroughPayloadFraming,
+        security: MockSphinxSecurity,
         obfuscation: KekwObfuscation,
         framing: MockLpFraming,
         transport: MockLpTransport,
-        packet_size,
     };
 
     let output = mock_pipeline.process(None, Instant::now()).unwrap();

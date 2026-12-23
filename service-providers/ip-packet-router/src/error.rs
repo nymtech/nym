@@ -16,6 +16,9 @@ pub enum IpPacketRouterError {
     #[error("client-core error: {0}")]
     ClientCoreError(#[from] ClientCoreError),
 
+    #[error("could not start the LP data plane: {0}")]
+    LpDataPlane(#[from] nym_service_providers_common::lp::LpDataPlaneError),
+
     #[cfg(target_os = "linux")]
     #[error("tun device error: {0}")]
     TunDeviceError(#[from] nym_tun::tun_device::TunDeviceError),

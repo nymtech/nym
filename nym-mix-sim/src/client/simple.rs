@@ -27,7 +27,7 @@ use std::{net::SocketAddr, sync::Arc, time::Instant};
 use nym_lp_data::{
     AddressedTimedData, AddressedTimedPayload, PipelineInput, TimedData, TimedPayload,
     clients::{
-        helpers::{NoOpObfuscation, NoOpReliability, NoOpRoutingSecurity},
+        helpers::{NoOpObfuscation, NoOpPayloadFraming, NoOpReliability, NoOpRoutingSecurity},
         traits::{Chunking, ClientUnwrappingPipeline, ClientWrappingPipeline},
     },
     common::traits::{
@@ -147,6 +147,7 @@ impl Chunking<()> for SimpleClientWrappingPipeline {
 }
 
 impl NoOpReliability for SimpleClientWrappingPipeline {}
+impl NoOpPayloadFraming for SimpleClientWrappingPipeline {}
 impl NoOpObfuscation for SimpleClientWrappingPipeline {}
 impl NoOpRoutingSecurity for SimpleClientWrappingPipeline {}
 
@@ -178,9 +179,7 @@ impl Transport<SimplePacket> for SimpleClientWrappingPipeline {
 
 // Delegation to SimpleWireWrapper
 impl WireWrappingPipeline<SimplePacket, ()> for SimpleClientWrappingPipeline {
-    fn packet_size(&self) -> usize {
-        <SimpleWireWrapper as WireWrappingPipeline<_, _>>::packet_size(&self.0)
-    }
+    const PACKET_SIZE: usize = <SimpleWireWrapper as WireWrappingPipeline<_, _>>::PACKET_SIZE;
 }
 
 impl ClientWrappingPipeline<SimplePacket, ()> for SimpleClientWrappingPipeline {}

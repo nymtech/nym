@@ -14,7 +14,7 @@ It contains no concrete cryptography, session handling or network I/O. `Encrypte
 | Module | Purpose |
 |--------|---------|
 | [`common`](src/common)               | Wire-layer traits ([`Framing`], [`FramingUnwrap`], [`Transport`], [`TransportUnwrap`]) and their composed supertraits ([`WireWrappingPipeline`], [`WireUnwrappingPipeline`]) shared by clients and nodes, plus the [`NoOpWireWrapper`] / [`NoOpWireUnwrapper`] marker traits for a pass-through wire layer |
-| [`clients`](src/clients)             | Client-side stage traits ([`Chunking`], [`Reliability`], [`Obfuscation`], [`RoutingSecurity`]), the supertraits [`ClientWrappingPipeline`] / [`ClientUnwrappingPipeline`], the dyn-compatible [`DynClientWrappingPipeline`], a `Pipeline` composition struct, no-op marker traits, and the tick-driven [`ClientWrappingPipelineDriver`] |
+| [`clients`](src/clients)             | Client-side stage traits ([`Chunking`], [`Reliability`], [`PayloadFraming`], [`Obfuscation`], [`RoutingSecurity`]), the supertraits [`ClientWrappingPipeline`] / [`ClientUnwrappingPipeline`], the dyn-compatible [`DynClientWrappingPipeline`], a `Pipeline` composition struct, no-op marker traits, and the tick-driven [`ClientWrappingPipelineDriver`] |
 | [`nymnodes`](src/nymnodes)           | Node processing trait [`NymNodeProcessingPipeline`]: reassemble a frame, mix it, re-frame the results |
 | [`packet`](src/packet)               | LP wire types: [`LpPacket`] / [`EncryptedLpPacket`], [`LpHeader`] (`OuterHeader` + `InnerHeader`), [`LpFrame`] and its kinds and attributes, MTU-derived size constants, and [`version`] negotiation |
 | [`fragmentation`](src/fragmentation) | Splitting an `LpFrame` into `FragmentedData` frames ([`fragment_lp_message`]) and reassembling them ([`MessageReconstructor`]) |
@@ -29,6 +29,7 @@ It contains no concrete cryptography, session handling or network I/O. `Encrypte
 [`NoOpWireUnwrapper`]: src/common/helpers.rs
 [`Chunking`]: src/clients/traits.rs
 [`Reliability`]: src/clients/traits.rs
+[`PayloadFraming`]: src/clients/traits.rs
 [`Obfuscation`]: src/clients/traits.rs
 [`RoutingSecurity`]: src/clients/traits.rs
 [`ClientWrappingPipeline`]: src/clients/traits.rs
@@ -59,24 +60,26 @@ AddressedTimedPayload         ──  alias for AddressedTimedData<Vec<u8>>
 PipelineInput<Opts>           ──  Vec<u8>, Opts and a SocketAddr, untimed: what a client wrapping pipeline is fed
 ```
 
-`NdId` names the destination and defaults to `SocketAddr`. `Opts` is opaque per-message metadata that the pipeline threads through untouched; each implementation decides what it means. `PipelineData::into_addressed` drops the options once a stage no longer needs them, and `AddressedTimedData::with_options` adds them back.
+`NdId` names the destination and defaults to `SocketAddr`. `Opts` is opaque per-message metadata that the pipeline threads through untouched up to payload framing, which hands on options of its own; each implementation decides what they mean. `PipelineData::into_addressed` drops the options once a stage no longer needs them, and `AddressedTimedData::with_options` adds them back.
 
 The timestamp is when the packet is scheduled to go out, not when it was created: stages such as obfuscation may push it into the future, and the caller holds the packet until then.
 
 ## Client wrapping pipeline
 
-The outbound client pipeline has six stages, each its own trait:
+The outbound client pipeline has seven stages, each its own trait:
 
 ```text
-     PipelineInput<Opts>       ──▶  Chunking  ──▶  Reliability  ──▶  Obfuscation
-                                                                          │
-                                                                          ▼
-       Vec<AddressedTimedData<Pkt>>  ◀──  Transport  ◀──  Framing  ◀──  RoutingSecurity
+  PipelineInput<Opts>  ──▶  Chunking  ──▶  Reliability  ──▶  PayloadFraming  ──▶  Obfuscation
+                                                                                       │
+                                                                                       ▼
+               Vec<AddressedTimedData<Pkt>>  ◀──  Transport  ◀──  Framing  ◀──  RoutingSecurity
 ```
 
 [`ClientWrappingPipeline`] ties them together. Its provided `process()` runs every stage on every call; a pipeline that does not want a stage plugs in a no-op implementation (see [Helpers](#helpers)) whose overhead is zero. `process()` returns an error only when `Transport` fails, for example because there is no session for the destination.
 
-The chunk size is derived rather than configured: `frame_size() * nb_frames()` minus the routing-security and reliability overheads, where `frame_size()` is `packet_size()` minus the transport and framing overheads.
+A payload's options change type at `PayloadFraming`, which hands on its own `FramedOpts`; obfuscation and routing security take those. Routing security uses them up, so the wire stages of a client pipeline are the ones for `()` options.
+
+The sizes are derived rather than configured, from constants of the pipeline's type (`WireWrappingPipeline::PACKET_SIZE`, `RoutingSecurity::NB_FRAMES` and each stage's `OVERHEAD_SIZE`), so they can be asked of the type before a pipeline is built. `framed_payload_size()`, the size of a payload once framed, which routing security builds every packet around, is `frame_payload_size() * NB_FRAMES` minus the routing-security overhead, where `frame_payload_size()` is `PACKET_SIZE` minus the transport and framing overheads. `payload_content_size()`, the room for what payload framing is handed, is that minus the payload-framing overhead. `chunk_size()` is that minus the reliability overhead.
 
 [`DynClientWrappingPipeline`] is a dyn-compatible mirror of `ClientWrappingPipeline` with the transport error boxed. Every `ClientWrappingPipeline` gets it through a blanket impl.
 
@@ -86,8 +89,9 @@ The chunk size is derived rather than configured: `frame_size() * nb_frames()` m
 
 - [`Chunking`] runs only when there is input.
 - [`Reliability::reliable_encode`] is called once per chunk. With no chunks it is called once with `None`, so timer-driven retransmissions can still fire.
+- [`PayloadFraming::frame_payload`] follows the same pattern, so a payload it held can leave on an idle tick.
 - [`Obfuscation::obfuscate`] follows the same pattern, so cover traffic can be emitted on idle ticks.
-- [`RoutingSecurity`] and the wire layer run on whatever obfuscation emitted, cover traffic included.
+- [`RoutingSecurity::encrypt`] is called once per payload obfuscation emitted, and not at all when obfuscation emitted none. A payload it cannot encrypt comes to nothing; the wire layer runs on whatever it returns.
 
 This is what lets a pipeline do Poisson cover traffic and SURB-ACK retransmission without the caller knowing whether anything is in flight.
 
@@ -112,7 +116,7 @@ The transport layer is deliberately outside this trait. `mix()` can schedule its
 
 ## LP packets
 
-An LP packet is an `OuterHeader` (receiver index + counter, sent in the clear) followed by ciphertext covering the `InnerHeader` (protocol version) and one `LpFrame`. A frame is a 16-byte `LpFrameHeader` (kind + 14 bytes of kind-specific attributes) and its content. Frame kinds include `Opaque`, `Registration`, `Forward`, `SphinxStream`, `FragmentedData`, `SphinxPacket` and `ForwardSphinxPacket`.
+An LP packet is an `OuterHeader` (receiver index + counter, sent in the clear) followed by ciphertext covering the `InnerHeader` (protocol version) and one `LpFrame`. A frame is a 16-byte `LpFrameHeader` (kind + 14 bytes of kind-specific attributes) and its content. Frame kinds include `Opaque`, `Registration`, `Forward`, `SphinxStream`, `FragmentedData`, `SphinxPacket` and `ForwardSphinxPacket`, and the kinds of the frame a sphinx payload carries: `PayloadData`, `PayloadReplyData` and `PayloadSurbBatch`.
 
 Size budgets all derive from `PATH_MTU` (1500 by default) in [`packet/mod.rs`](src/packet/mod.rs):
 
@@ -134,16 +138,19 @@ Size a frame against `EncryptedLpPacket::OVERHEAD`, not `LpHeader::SIZE`: encryp
 
 ## Helpers
 
-- **Client-stage no-op marker traits** ([`NoOpReliability`], [`NoOpRoutingSecurity`], [`NoOpObfuscation`] in [`clients/helpers.rs`](src/clients/helpers.rs)): implement one to get a pass-through stage with zero overhead.
-- **Wire-layer no-op marker traits** ([`NoOpWireWrapper`], [`NoOpWireUnwrapper`] in [`common/helpers.rs`](src/common/helpers.rs)): collapse framing and transport (or their inverses) to a pass-through with `Infallible` errors, for packet types that are already self-contained on the wire. `NoOpWireWrapper` requires `Pkt: From<Vec<u8>>` and has a `PACKET_SIZE` of 1500 that implementors can override; `NoOpWireUnwrapper` requires `Pkt: Into<Vec<u8>>` and `Mk: Default`.
-- **`Pipeline` composition struct** ([`clients/types.rs`](src/clients/types.rs)): holds one component per stage plus a `packet_size`, and implements every stage trait and `ClientWrappingPipeline` by delegating to them, so a pipeline can be assembled from independent stage implementations.
+- **Client-stage no-op marker traits** ([`NoOpReliability`], [`NoOpPayloadFraming`], [`NoOpRoutingSecurity`], [`NoOpObfuscation`] in [`clients/helpers.rs`](src/clients/helpers.rs)): implement one to get a pass-through stage with zero overhead. `NoOpPayloadFraming` hands on the options it is given, and `NoOpRoutingSecurity` drops them.
+- **Wire-layer no-op marker traits** ([`NoOpWireWrapper`], [`NoOpWireUnwrapper`] in [`common/helpers.rs`](src/common/helpers.rs)): collapse framing and transport (or their inverses) to a pass-through with `Infallible` errors, for packet types that are already self-contained on the wire. `NoOpWireWrapper` requires `Pkt: From<Vec<u8>>` and has a `PACKET_SIZE` of 1500 that implementors can override, which becomes the pipeline's `WireWrappingPipeline::PACKET_SIZE`; `NoOpWireUnwrapper` requires `Pkt: Into<Vec<u8>>` and `Mk: Default`.
+- **`Pipeline` composition struct** ([`clients/types.rs`](src/clients/types.rs)): holds one component per stage, takes its packet size as a const generic (`Pipeline<PACKET_SIZE, ..>`), and implements every stage trait and `ClientWrappingPipeline` by delegating to them, so a pipeline can be assembled from independent stage implementations.
 - **[`ClientWrappingPipelineDriver`]**: wraps a `DynClientWrappingPipeline` behind `tick(now) -> Vec<(Pkt, SocketAddr)>`, returning the packets whose timestamp is due. Application payloads go in through `input_sender()`, a zero-capacity (rendezvous) channel. A new payload is read only when no packets are buffered, so input does not queue up behind packets that are already waiting. Transport errors are logged, not returned.
 
 [`NoOpReliability`]: src/clients/helpers.rs
+[`NoOpPayloadFraming`]: src/clients/helpers.rs
 [`NoOpRoutingSecurity`]: src/clients/helpers.rs
 [`NoOpObfuscation`]: src/clients/helpers.rs
 [`Reliability::reliable_encode`]: src/clients/traits.rs
+[`PayloadFraming::frame_payload`]: src/clients/traits.rs
 [`Obfuscation::obfuscate`]: src/clients/traits.rs
+[`RoutingSecurity::encrypt`]: src/clients/traits.rs
 [`WireUnwrappingPipeline::wire_unwrap`]: src/common/traits.rs
 
 ## Implementations
@@ -156,4 +163,4 @@ Production pipelines:
 
 [`nym-mix-sim`](../../nym-mix-sim) is a self-contained simulator with two pipeline families on these traits: a pass-through `Simple*` family and a Sphinx family with Poisson cover traffic and SURB ACKs. It is the easiest place to read a complete implementation of each stage.
 
-The integration test under [`tests/integration`](tests/integration) assembles a small pipeline from mock stages (`MockChunking`, `MockReliability`, `KekwObfuscation`, `MockSphinxSecurity`, `MockLpFraming`, `MockLpTransport`) through the `Pipeline` struct, producing this crate's `LpPacket`s.
+The integration test under [`tests/integration`](tests/integration) assembles a small pipeline from mock stages (`MockChunking`, `MockReliability`, `PassThroughPayloadFraming`, `KekwObfuscation`, `MockSphinxSecurity`, `MockLpFraming`, `MockLpTransport`) through the `Pipeline` struct, producing this crate's `LpPacket`s.

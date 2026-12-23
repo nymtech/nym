@@ -45,6 +45,9 @@ serde_json = { workspace = true }
 [dev-dependencies]
 # to stamp a topology with an epoch, for the pipeline round-trip tests
 time = { workspace = true }
-nym-lp = { workspace = true }
+# a mock session for Alice's gateway, which her batch builder sends through
+nym-kkt-ciphersuite = { workspace = true }
+nym-lp = { workspace = true, features = ["mock"] }
+nym-test-utils = { workspace = true }
 
 [lints]

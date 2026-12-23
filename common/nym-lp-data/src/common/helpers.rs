@@ -53,9 +53,7 @@ where
     T: NoOpWireWrapper,
     Pkt: From<Vec<u8>>,
 {
-    fn packet_size(&self) -> usize {
-        T::PACKET_SIZE
-    }
+    const PACKET_SIZE: usize = <T as NoOpWireWrapper>::PACKET_SIZE;
 }
 
 /// Marker trait for a no-op [`WireUnwrappingPipeline`] implementation.

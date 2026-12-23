@@ -9,7 +9,8 @@ use nym_lp_data::packet::{
 };
 
 use nym_lp_data::{
-    AddressedTimedData, PipelinePayload,
+    AddressedTimedData, AddressedTimedPayload, PipelinePayload,
+    clients::helpers::NoOpPayloadFraming,
     clients::traits::{Chunking, Obfuscation, Reliability, RoutingSecurity},
     common::traits::{Framing, Transport},
 };
@@ -58,9 +59,11 @@ impl Reliability<()> for MockReliability {
     }
 }
 
-pub struct MockSphinxSecurity {
-    pub nb_frames: usize,
-}
+pub struct PassThroughPayloadFraming;
+
+impl NoOpPayloadFraming for PassThroughPayloadFraming {}
+
+pub struct MockSphinxSecurity;
 
 impl MockSphinxSecurity {
     const HEADER: &[u8; 8] = b"0SPHINX0";
@@ -68,17 +71,18 @@ impl MockSphinxSecurity {
 
 impl RoutingSecurity<()> for MockSphinxSecurity {
     const OVERHEAD_SIZE: usize = Self::HEADER.len();
+    const NB_FRAMES: usize = 2;
 
-    fn nb_frames(&self) -> usize {
-        self.nb_frames
-    }
-
-    fn encrypt(&mut self, input: BasicPipelinePayload) -> BasicPipelinePayload {
-        input.map_data(|data| {
-            let mut packet = Self::HEADER.to_vec();
-            packet.extend(data);
-            packet
-        })
+    fn encrypt(&mut self, input: BasicPipelinePayload) -> Option<AddressedTimedPayload> {
+        Some(
+            input
+                .map_data(|data| {
+                    let mut packet = Self::HEADER.to_vec();
+                    packet.extend(data);
+                    packet
+                })
+                .into_addressed(),
+        )
     }
 }
 

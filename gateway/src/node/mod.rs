@@ -57,26 +57,25 @@ mod stale_data_cleaner;
 pub mod upgrade_mode;
 pub mod wireguard;
 
-/// Start the one view the LP pipelines of every hosted provider route against.
+/// Start the one LP view every hosted provider reads: where its reply SURB store learns the epoch.
 ///
 /// Out here rather than inside [`GatewayTasksBuilder::new`] so that starting the refresher is
 /// something the node does rather than something a constructor does behind its back - and free
 /// rather than a method, because it has to run before the builder exists to take its accessor.
 ///
-/// Takes a provider rather than an accessor because route selection happens in a synchronous
-/// per-fragment stage: the refresher polls on a timer, and the accessor is what the pipelines read,
-/// wait-free, per fragment.
+/// Takes a provider rather than an accessor because the epoch is read in a synchronous stage, once
+/// a tick: the refresher polls on a timer, and the accessor is what the pipelines read, wait-free.
 ///
 /// One accessor and one refresher for every provider a node hosts, rather than one of each per
 /// provider: sharing a wait-free read costs nothing, and refreshing once costs a great deal less
 /// than refreshing per provider.
 ///
-/// Returns only once the accessor holds a view, so a provider started after this has something to
-/// route against from its first packet.
+/// Returns only once the accessor holds a view that shows an epoch, which a provider started after
+/// this starts its reply SURB store in; with none it fails, as a provider would.
 pub async fn start_lp_topology(
     shutdown_tracker: &ShutdownTracker,
     topology_provider: Box<dyn LpTopologyProvider + Send + Sync>,
-) -> LpTopologyAccessor {
+) -> Result<LpTopologyAccessor, GatewayError> {
     let accessor = LpTopologyAccessor::new();
 
     // the client default rather than any one provider's setting: this view is shared by all of
@@ -90,14 +89,15 @@ pub async fn start_lp_topology(
     );
 
     // `run` skips its first tick, on the understanding that whoever built the refresher has already
-    // seeded the accessor - so this is that seeding, and without it the providers have nothing to
-    // route against for a whole refresh interval. Awaited rather than spawned so that a provider
-    // started next cannot race it; the node's provider reads a cache it already holds, so this
-    // costs a clone rather than a round trip.
+    // seeded the accessor - so this is that seeding, and the epoch it shows is the one the
+    // providers' reply SURB stores start in. Awaited rather than spawned so that a provider started
+    // next cannot race it; the node's provider reads a cache it already holds, so this costs a
+    // clone rather than a round trip.
     refresher.try_refresh().await;
 
-    if let Err(err) = accessor.ensure_is_routable() {
-        warn!("the hosted providers have no routable LP network to send through: {err}");
+    // the node's provider always shows a view with the node itself in it, so this is not expected
+    if accessor.current_epoch_id().is_none() {
+        return Err(GatewayError::NoLpViewEpoch);
     }
 
     shutdown_tracker.try_spawn_named_with_shutdown(
@@ -105,7 +105,7 @@ pub async fn start_lp_topology(
         "LP::ServiceProviderTopologyRefresher",
     );
 
-    accessor
+    Ok(accessor)
 }
 
 #[derive(Debug, Clone)]

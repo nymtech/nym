@@ -4,8 +4,10 @@
 //! The clock the LP data plane runs on.
 //!
 //! The handler owns both directions - [`inbound`] and [`outbound`] - and does nothing but tick them.
-//! Everything else is theirs: their channels, their worker pools, their buffers. Neither knows the
-//! other exists.
+//! Everything else is theirs: their channels, inbound's worker pool, outbound's pipeline, their
+//! buffers. Neither calls the other; what they share is state behind handles: the sessions, and the
+//! reply SURB controller, through which inbound files batches and recovers replies and outbound
+//! takes SURBs and records its conversations.
 
 use std::time::Instant;
 
@@ -22,13 +24,18 @@ pub mod inbound;
 pub mod messages;
 pub mod outbound;
 pub mod pipeline;
-pub mod processing;
 mod worker_pool;
+
+#[cfg(test)]
+mod test_network;
+#[cfg(test)]
+mod tests;
 
 /// Drives the LP data plane, one millisecond at a time.
 ///
-/// Per-packet work is fanned out across worker pools spawned on the shared blocking pool tracked by
-/// the surrounding [`ShutdownTracker`], so this loop only ever moves things between queues.
+/// Inbound fans its packets out to a worker pool on the shared blocking pool tracked by the
+/// surrounding [`ShutdownTracker`]; outbound wraps every message on its tick, in this task, so a
+/// large message holds the loop for a few milliseconds.
 pub(crate) struct LpDataHandler {
     inbound: ClientInbound,
     outbound: ClientOutbound,
@@ -51,7 +58,6 @@ impl LpDataHandler {
     pub(crate) async fn run(&mut self) {
         info!(
             inbound_workers = self.inbound.worker_count(),
-            outbound_workers = self.outbound.worker_count(),
             "LP data handler: starting"
         );
         let mut ticking_interval = interval(PIPELINE_TICKING_DURATION);

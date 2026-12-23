@@ -6835,6 +6835,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "si-scale",
+ "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -8587,6 +8588,7 @@ dependencies = [
  "nym-socks5-requests",
  "nym-sphinx",
  "nym-task",
+ "nym-test-utils",
  "nym-types",
  "publicsuffix",
  "regex",
@@ -9224,12 +9226,14 @@ dependencies = [
  "nym-client-core",
  "nym-credential-storage",
  "nym-crypto",
+ "nym-kkt-ciphersuite",
  "nym-lp",
  "nym-lp-data",
  "nym-pemstore",
  "nym-sphinx",
  "nym-sphinx-anonymous-replies",
  "nym-task",
+ "nym-test-utils",
  "nym-topology",
  "rand 0.10.2",
  "serde",
@@ -9558,6 +9562,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]
@@ -13273,9 +13278,9 @@ dependencies = [
 
 [[package]]
 name = "sphinx-packet"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6983973a69a03392bfef988bfc832e01fcba4e7cba8d8f372117231d356591ca"
+checksum = "642a1314520754645f16c79bf05ef758a43930b3226addca8e2f0f82c215a113"
 dependencies = [
  "aes 0.9.3",
  "arrayref",

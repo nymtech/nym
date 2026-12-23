@@ -17,7 +17,7 @@ use crate::embedded::{ProviderInputReceiver, ProviderOutputSender};
 use crate::lp::constants::PROVIDER_CHANNEL_BUFFER;
 use crate::lp::handler::inbound::SpInbound;
 use crate::lp::handler::outbound::{ServiceProviderReply, SpOutbound};
-use crate::lp::handler::pipeline::{SpInboundPipeline, SpOutboundPipeline};
+use crate::lp::SpPipelines;
 
 pub mod inbound;
 pub mod outbound;
@@ -54,8 +54,7 @@ where
     /// Hands back the seam the provider itself talks to, since nothing else can hold it - and
     /// something must, or the channels close and both directions stop.
     pub fn new(
-        inbound: SpInboundPipeline,
-        outbound: SpOutboundPipeline<R>,
+        pipelines: SpPipelines<R>,
         from_node: ProviderInputReceiver,
         to_node: ProviderOutputSender,
         inbound_workers: usize,
@@ -65,8 +64,13 @@ where
             tokio::sync::mpsc::channel(PROVIDER_CHANNEL_BUFFER);
 
         let setup = SpLpDataSetup {
-            inbound: SpInbound::new(inbound, from_node, to_provider, inbound_workers),
-            outbound: SpOutbound::new(outbound, from_provider, to_node),
+            inbound: SpInbound::new(pipelines.inbound, from_node, to_provider, inbound_workers),
+            outbound: SpOutbound::new(
+                pipelines.outbound,
+                pipelines.reply_surb_controller,
+                from_provider,
+                to_node,
+            ),
         };
 
         let provider = ProviderLink {

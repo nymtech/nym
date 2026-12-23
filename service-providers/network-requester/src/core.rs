@@ -120,13 +120,7 @@ impl ServiceProvider<Socks5Request> for NRServiceProvider {
         log::debug!("on_request {:?}", request);
         if let Some(response) = self.handle_request(sender, request, path).await? {
             // TODO: this (i.e. `reply::MixnetAddress`) should be incorporated into the actual interface
-            //
-            // a response that gets this far is answered by SURB, which LP has none of - so on that
-            // path there is nothing to answer with, and `new_lewes(None)` says so
-            let return_address = match path {
-                RequestPath::Legacy => reply::MixnetAddress::new(None, sender),
-                RequestPath::Lp => reply::MixnetAddress::new_lewes(None),
-            };
+            let return_address = reply::MixnetAddress::new(path, None, sender);
 
             if let Some(return_address) = return_address {
                 let msg = MixnetMessage::new_provider_response(return_address, 0, response);
@@ -290,13 +284,10 @@ impl NRServiceProviderBuilder {
         Ok(start_lp_data_plane(
             lp,
             &self.config.storage_paths.common_paths,
-            self.config.base.debug,
             &self.shutdown,
             "network requester",
         )
-        .inspect_err(|err| {
-            error!("network requester: could not read the keys its LP pipelines peel with: {err}")
-        })?)
+        .inspect_err(|err| error!("network requester: could not start its LP data plane: {err}"))?)
     }
 
     async fn connect_mixnet_client(
@@ -584,12 +575,8 @@ impl NRServiceProvider {
     ) {
         // decided once, here, and carried by every response on this connection: the way back is a
         // property of how the connection opened, not of any one reply
-        let return_address = match path {
-            RequestPath::Legacy => {
-                reply::MixnetAddress::new(connect_req.return_address, sender_tag)
-            }
-            RequestPath::Lp => reply::MixnetAddress::new_lewes(connect_req.return_address),
-        };
+        let return_address =
+            reply::MixnetAddress::new(path, connect_req.return_address, sender_tag);
 
         let Some(return_address) = return_address else {
             log::warn!(

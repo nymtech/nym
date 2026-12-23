@@ -7,21 +7,22 @@
 //!
 //! # Why this one ticks
 //!
-//! Its pipeline has a reliability stage and an obfuscation stage, and both - once they are more
-//! than the no-ops they are today - produce packets on a *schedule* rather than in response to
-//! input: a retransmission is due when its timer says so, and cover traffic is due whether or not
-//! anything was sent. So the pipeline is ticked even when nothing is waiting, which is what gives
-//! those stages the chance to emit, and what comes out waits in a release buffer until its time
-//! rather than going at once.
+//! A reply that finds no reply SURB for its sender tag waits in the pipeline, and leaves on a later
+//! tick once a batch has arrived. The reliability and obfuscation stages, once they are more than
+//! the no-ops they are today, produce packets on a *schedule* too: a retransmission is due when its
+//! timer says so, and cover traffic is due whether or not anything was sent. So the pipeline is
+//! ticked even when nothing is waiting, which is what gives those stages the chance to emit, and
+//! what comes out waits in a release buffer until its time rather than going at once.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Instant;
 
-use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundOptions;
+use nym_client_core::client::lp::message::LpMessage;
+use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
+use nym_client_core::client::lp::stages::payload_framing::{LpDestination, LpOutboundOptions};
 use nym_lp_data::clients::traits::ClientWrappingPipeline;
 use nym_lp_data::packet::LpFrame;
 use nym_lp_data::{AddressedTimedData, PipelineInput};
-use nym_sphinx::addressing::clients::Recipient;
 use nym_sphinx::anonymous_replies::requests::AnonymousSenderTag;
 use nym_task::ShutdownToken;
 use rand::{CryptoRng, Rng};
@@ -45,21 +46,18 @@ const PLACEHOLDER_DESTINATION: SocketAddr =
 /// request it answers came in on.
 pub struct ServiceProviderReply {
     pub data: Vec<u8>,
-    pub to: ReplyTarget,
-}
 
-/// Who a reply goes to.
-pub enum ReplyTarget {
-    /// An address the sender named in its request, routed to like any other recipient.
-    Recipient(Box<Recipient>),
-
-    /// The sender's tag, to be answered through the reply SURBs it attached.
-    SenderTag(AnonymousSenderTag),
+    /// The sender tag the request carried, answered through the reply SURBs held for it.
+    pub to: AnonymousSenderTag,
 }
 
 pub(crate) struct SpOutbound<R> {
-    /// Where a message is chunked, sphinx-wrapped and framed.
+    /// Where a message is chunked, sphinx-wrapped and framed, and where a reply's packet waits for
+    /// a SURB.
     pipeline: SpOutboundPipeline<R>,
+
+    /// The controller both pipelines share, which this side makes its one call per tick.
+    reply_surb_controller: ReplySurbController,
 
     /// What the provider wants sent.
     from_provider: tokio::sync::mpsc::Receiver<ServiceProviderReply>,
@@ -81,11 +79,13 @@ where
 {
     pub(crate) fn new(
         pipeline: SpOutboundPipeline<R>,
+        reply_surb_controller: ReplySurbController,
         from_provider: tokio::sync::mpsc::Receiver<ServiceProviderReply>,
         to_node: ProviderOutputSender,
     ) -> Self {
         SpOutbound {
             pipeline,
+            reply_surb_controller,
             from_provider,
             to_node,
             release_buffer: Vec::new(),
@@ -104,15 +104,22 @@ where
         debug!("LP provider outbound: stopping");
     }
 
-    /// One turn: take what is waiting, wrap it, release what is due.
+    /// One turn: have the reply SURB controller follow the epoch, take what is waiting, wrap it,
+    /// release what is due.
     ///
     /// Returns whether to keep going: not once the provider has gone, since nothing more will come
     /// to wrap.
-    fn tick(&mut self, now: Instant) -> bool {
+    pub(crate) fn tick(&mut self, now: Instant) -> bool {
+        // 1. the reply SURB controller's one call per tick: the store follows the epoch the node's
+        // view shows, so it files the batches built in it and drops the piles past their time
+        self.reply_surb_controller.tick(now);
+
+        // 2. take everything the provider has queued before wrapping any
         let inputs = self.waiting_inputs();
 
-        // ticked even with nothing to wrap: it is how the reliability and obfuscation stages get to
-        // emit on their own schedule rather than only in response to something the provider said
+        // 3. wrap each, or run the pipeline once with none: it is how a reply held for a SURB is
+        // released, and how the reliability and obfuscation stages get to emit on their own
+        // schedule rather than only in response to something the provider said
         if inputs.is_empty() {
             self.wrap(None, now);
         }
@@ -120,10 +127,12 @@ where
             self.wrap(Some(input), now);
         }
 
+        // 4. hand over the frames whose time has come
         if !self.release_due(now) {
             return false;
         }
 
+        // 5. stop once the provider has gone and everything it sent has been taken
         if self.provider_gone() {
             debug!("LP provider outbound: the provider has gone");
             return false;
@@ -140,24 +149,15 @@ where
     fn waiting_inputs(&mut self) -> Vec<PipelineInput<LpOutboundOptions>> {
         std::iter::from_fn(|| self.from_provider.try_recv().ok())
             .take(PROVIDER_CHANNEL_BUFFER)
-            // Temporary filter, while SURBs do not exist, we allow direct reply for testing's sake
-            .filter_map(|reply| match reply.to {
-                ReplyTarget::Recipient(recipient) => Some(PipelineInput::new(
-                    reply.data,
+            // a reply is plain data: whoever reads it knows whose it is by the SURB it came through
+            .map(|reply| {
+                PipelineInput::new(
+                    LpMessage::Plain(reply.data).into_bytes(),
                     LpOutboundOptions {
-                        recipient: *recipient,
+                        destination: LpDestination::SenderTag(reply.to),
                     },
                     PLACEHOLDER_DESTINATION,
-                )),
-                // TODO: answer through the sender's reply SURBs, which this pipeline does not keep
-                // yet - so every reply by tag is dropped until it does
-                ReplyTarget::SenderTag(tag) => {
-                    warn!(
-                        "LP provider outbound: dropping a {} byte reply to {tag}: no reply SURBs on the LP path yet",
-                        reply.data.len()
-                    );
-                    None
-                }
+                )
             })
             .collect()
     }
@@ -190,7 +190,9 @@ where
                 // TODO: no backpressure on this path. A provider that bursts (an NR proxy reading a
                 // fast socket) overruns this channel, then the node's workers and its egress, and
                 // everything past that is dropped. Legacy avoids this with lane queue lengths. Here
-                // be dragons until LP clients exist to tune against
+                // be dragons until LP clients exist to tune against. A dropped reply has already
+                // spent its SURB, so its message never completes; nothing short of backpressure or
+                // reliability, neither of which LP has yet, can prevent that
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                     warn!("LP provider outbound: the node is not keeping up, dropping a frame")
                 }

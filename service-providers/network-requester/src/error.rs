@@ -16,6 +16,9 @@ pub enum NetworkRequesterError {
     #[error("client-core error: {0}")]
     ClientCoreError(#[from] ClientCoreError),
 
+    #[error("could not start the LP data plane: {0}")]
+    LpDataPlane(#[from] nym_service_providers_common::lp::LpDataPlaneError),
+
     #[error("encountered an error while trying to handle a provider request: {source}")]
     ProviderRequestError {
         #[from]

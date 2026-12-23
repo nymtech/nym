@@ -11,11 +11,15 @@
 
 use std::{sync::Arc, time::Instant};
 
+use nym_client_core::client::lp::constants::REPLY_SURB_BYTE_CAP;
 use nym_client_core::client::lp::data::handler::pipeline::inbound::LpInboundPipeline;
-use nym_client_core::client::lp::data::handler::pipeline::outbound::{
-    LpOutboundOptions, LpOutboundPipeline,
-};
+use nym_client_core::client::lp::data::handler::pipeline::outbound::LpOutboundPipeline;
 use nym_client_core::client::lp::data::shared::{LpGatewaySessions, SharedLpDataState};
+use nym_client_core::client::lp::message::LpMessage;
+use nym_client_core::client::lp::reply_surbs::SurbBatch;
+use nym_client_core::client::lp::reply_surbs::configs::ReplySurbConfigs;
+use nym_client_core::client::lp::reply_surbs::controller::ReplySurbController;
+use nym_client_core::client::lp::stages::payload_framing::{LpDestination, LpOutboundOptions};
 use nym_client_core::client::topology_control::LpTopologyAccessor;
 use nym_crypto::asymmetric::x25519;
 use nym_lp::peer::LpLocalPeer;
@@ -60,12 +64,11 @@ impl SimNymClient {
         // the driver fills this in, one session per node - which is what a real client would have
         // got from registering, except that it registers with every node here
         let sessions = LpGatewaySessions::default();
-        let shared_state = SharedLpDataState::new(sessions.clone());
 
         let identity = SimNymClientLpIdentity {
             client_id: topology_client.client_id,
             local_peer,
-            sessions,
+            sessions: sessions.clone(),
             client_address: directory
                 .client(topology_client.client_id)
                 .map(|client| client.client_address)
@@ -78,8 +81,9 @@ impl SimNymClient {
         };
 
         // what a client would refresh from a nym-api, standing still for the whole run
+        let lp_topology = directory.as_lp_topology();
         let topology_accessor = LpTopologyAccessor::new();
-        topology_accessor.manually_change_topology(directory.as_lp_topology());
+        topology_accessor.manually_change_topology(lp_topology);
 
         // the sphinx key this client is the final hop with, as a keypair the pipeline can peel with
         let sphinx_public = x25519::PublicKey::from(&topology_client.sphinx_private_key);
@@ -88,16 +92,36 @@ impl SimNymClient {
             &sphinx_public.to_bytes(),
         )?;
 
+        // built as a client builds them: the reply SURB defaults first, from the room the outbound
+        // pipeline's type reports, then the controller, then the pipelines over it
+        let reply_surb_configs = ReplySurbConfigs::new(
+            SurbBatch::max_surbs(LpOutboundPipeline::<StdRng>::payload_content_size()),
+            REPLY_SURB_BYTE_CAP,
+        );
+        let (reply_surb_controller, _) = ReplySurbController::new(
+            reply_surb_configs.store,
+            reply_surb_configs.supply,
+            topology_accessor.clone(),
+            Instant::now(),
+        )?;
+
+        let rng = env.rng();
+        let wrapper = LpOutboundPipeline::new(
+            env.rng(),
+            env.debug_config(),
+            topology_accessor,
+            sessions.clone(),
+            reply_surb_controller.clone(),
+            reply_surb_configs.holding_queue,
+        );
+        let shared_state = SharedLpDataState::new(sessions, reply_surb_controller.clone());
+
         let processing_client = SimNymProcessingClient {
             directory: directory.clone(),
-            rng: env.rng(),
-            wrapper: LpOutboundPipeline::new(
-                env.rng(),
-                env.debug_config(),
-                topology_accessor,
-                shared_state.clone(),
-            ),
+            rng,
+            wrapper,
             unwrapper: LpInboundPipeline::new(shared_state, Arc::new(sphinx_keys)),
+            reply_surb_controller,
         };
 
         let client = BaseClient::new_base(&topology_client, processing_client, env)?;
@@ -128,6 +152,10 @@ pub struct SimNymProcessingClient {
 
     wrapper: LpOutboundPipeline<StdRng>,
     unwrapper: LpInboundPipeline,
+
+    /// Called on each `process`, as a client's outbound tick calls it. No builder fills its buffer
+    /// of ready batches: this client only sends plain messages, so its supply never issues any.
+    reply_surb_controller: ReplySurbController,
 }
 
 impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
@@ -136,6 +164,8 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
         input: Option<AppMessage>,
         timestamp: Instant,
     ) -> Vec<AddressedTimedData<EncryptedLpPacket>> {
+        self.reply_surb_controller.tick(timestamp);
+
         let input = match input {
             None => None,
             Some(AppMessage { dst, payload }) => {
@@ -152,8 +182,10 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
                 };
 
                 Some(PipelineInput::new(
-                    payload,
-                    LpOutboundOptions { recipient },
+                    LpMessage::Plain(payload).into_bytes(),
+                    LpOutboundOptions {
+                        destination: LpDestination::Recipient(Box::new(recipient)),
+                    },
                     entry.addr,
                 ))
             }
@@ -170,6 +202,9 @@ impl ProcessingClient<EncryptedLpPacket> for SimNymProcessingClient {
         input: EncryptedLpPacket,
         timestamp: Instant,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(self.unwrapper.unwrap(input, timestamp)?)
+        Ok(self
+            .unwrapper
+            .unwrap(input, timestamp)?
+            .map(|message| message.data))
     }
 }

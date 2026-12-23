@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use nym_sdk::mixnet::{AnonymousSenderTag, MixnetClientSender, MixnetMessageSender};
-use nym_service_providers_common::lp::handler::outbound::{ReplyTarget, ServiceProviderReply};
+use nym_service_providers_common::lp::handler::outbound::ServiceProviderReply;
 
 use crate::error::{IpPacketRouterError, Result};
 use crate::util::create_message::create_input_message;
@@ -39,10 +39,7 @@ impl ReplySender {
                 })
             }
             ReplySender::Lp(sender) => sender
-                .send(ServiceProviderReply {
-                    data,
-                    to: ReplyTarget::SenderTag(*to),
-                })
+                .send(ServiceProviderReply { data, to: *to })
                 .await
                 .map_err(|_| IpPacketRouterError::LpDataPlaneClosed),
         }

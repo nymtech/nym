@@ -88,9 +88,8 @@ impl SimpleProcessingNode {
 
 impl NymNodeProcessingPipeline<SimpleFrame> for SimpleProcessingNode {
     fn frame_size(&self) -> usize {
-        <SimpleWireWrapper as WireWrappingPipeline<SimplePacket, ()>>::frame_payload_size(
-            &self.wrapper,
-        ) + <Self as Framing<()>>::OVERHEAD_SIZE
+        <SimpleWireWrapper as WireWrappingPipeline<SimplePacket, ()>>::frame_payload_size()
+            + <Self as Framing<()>>::OVERHEAD_SIZE
     }
 
     type Options = ();
@@ -141,9 +140,7 @@ impl Transport<SimplePacket> for SimpleProcessingNode {
 }
 
 impl WireWrappingPipeline<SimplePacket, ()> for SimpleProcessingNode {
-    fn packet_size(&self) -> usize {
-        <SimpleWireWrapper as WireWrappingPipeline<_, _>>::packet_size(&self.wrapper)
-    }
+    const PACKET_SIZE: usize = <SimpleWireWrapper as WireWrappingPipeline<_, _>>::PACKET_SIZE;
 }
 
 impl FramingUnwrap<()> for SimpleProcessingNode {

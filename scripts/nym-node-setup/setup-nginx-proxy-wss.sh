@@ -402,6 +402,9 @@ else
 </html>
 EOF
 fi
+# the template carries <YOUR_EMAIL_ADDRESS> for its maintainer link
+EMAIL_SED="$(printf '%s' "${EMAIL}" | sed 's/[&|\\]/\\&/g')"
+sed -i "s|<YOUR_EMAIL_ADDRESS>|${EMAIL_SED}|g" "${LANDING_PAGE}"
 for webroot in "${WEBROOTS[@]}"; do
   install -m 0644 "${LANDING_PAGE}" "${webroot}/index.html"
   echo "Landing page at ${webroot}/index.html"

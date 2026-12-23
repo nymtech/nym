@@ -168,7 +168,7 @@ node1 ansible_host=<PUBLIC_IP> ansible_user=<USER> hostname=<HOSTNAME> location=
     - `hostname`: node domain, otherwise fallbacks to `""` for nodes without domain
     - `location`: node server location - **must be an ISO 3166 country**: alpha-2 (`CH`), alpha-3 (`CHE`), numeric (`756`) or the country name (`Switzerland`). A city or region name will make `nym-node` fail to start at the end of the deploy.
 - Mandatory values which can be setup per node or in `group_vars/all` globally:
-    - `ansible_user`
+    - `ansible_user`: `root`, or a user with `sudo`. Add `-K` to `ansible-playbook` and `ansible` commands when `sudo` asks for a password. The playbooks run as root, and so does the `nym-node` service, because its binary and data are in `/root`
     - `email`
     - `website`
     - `moniker`
@@ -361,7 +361,7 @@ This automatic flow is slightly harder to setup in the beginning and it's recomm
   - `identity_key`: node identity key - the easiest way to get it is to navigate to `playbooks/` and run:
 
 ```sh
-ansible all -i inventory/all -a "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}"
+ansible all -i inventory/all -b -a "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}"
 ```
 
 3. Save the csv
@@ -635,7 +635,7 @@ active but producing no output, look for a stale drop-in:
 
 ```sh
 ansible all -i inventory/all -a "ls -la /etc/systemd/system/nym-node.service.d/"
-ansible all -i inventory/all -a "journalctl -u nym-node --since '-2 min' --no-pager -q"
+ansible all -i inventory/all -b -a "journalctl -u nym-node --since '-2 min' --no-pager -q"
 ```
 
 <Callout type="info" emoji="ℹ️">
@@ -776,7 +776,7 @@ You can use ansible to read a `STDOUT` from any command, using this logic:
 ansible all -i inventory/all -a "<COMMAND>"
 
 # for example to get all node ID keys
-ansible all -i inventory/all -a "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}"
+ansible all -i inventory/all -b -a "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}"
 ```
 
 - Note that the command gets also run, be mindful what you executing 

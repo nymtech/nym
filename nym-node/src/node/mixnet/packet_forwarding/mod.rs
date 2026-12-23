@@ -141,7 +141,7 @@ impl<C, F> PacketForwarder<C, F> {
         released
     }
 
-    // r[impl NYM-REQ-00612]
+    // r[impl NYM-REQ-00648]
     fn handle_new_packet(&mut self, mut new_packet: PacketToForward)
     where
         C: SendWithoutResponse,
@@ -357,7 +357,7 @@ mod tests {
         PacketToForward::new(mix_packet(), release, false, PacketTrace::Off)
     }
 
-    // r[verify NYM-REQ-00612]
+    // r[verify NYM-REQ-00648]
     #[tokio::test(start_paused = true)]
     async fn a_packet_is_held_until_its_release_time() {
         let mut forwarder = forwarder();
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(forwarder.mixnet_client.sent.get(), 1);
     }
 
-    // r[verify NYM-REQ-00612]
+    // r[verify NYM-REQ-00648]
     #[tokio::test(start_paused = true)]
     async fn a_packet_whose_release_time_has_passed_is_forwarded_at_once() {
         let mut forwarder = forwarder();
@@ -387,7 +387,7 @@ mod tests {
         assert!(forwarder.delay_queue.is_empty());
     }
 
-    // r[verify NYM-REQ-00613]
+    // r[verify NYM-REQ-00649]
     #[tokio::test]
     async fn a_packet_with_no_release_time_is_forwarded_at_once() {
         let mut forwarder = forwarder();

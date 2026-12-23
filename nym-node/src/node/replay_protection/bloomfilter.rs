@@ -326,7 +326,7 @@ impl ReplayProtectionBloomfiltersInner {
         }
     }
 
-    // r[impl NYM-REQ-00620]
+    // r[impl NYM-REQ-00656]
     fn batch_check_and_set(
         &mut self,
         reply_tags: &HashMap<u32, Vec<&[u8; REPLAY_TAG_SIZE]>>,
@@ -445,7 +445,7 @@ mod tests {
         ReplayProtectionBloomfilters::new(primary, None)
     }
 
-    // r[related NYM-REQ-00620]
+    // r[related NYM-REQ-00656]
     // The batch check treats a tag whose rotation has no filter as not seen, although the comment
     // in batch_check_and_set says that the function marks such a tag as replayed. This test
     // records the current behaviour.

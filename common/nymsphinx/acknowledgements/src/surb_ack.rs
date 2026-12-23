@@ -42,8 +42,8 @@ pub enum SurbAckRecoveryError {
 }
 
 impl SurbAck {
-    // r[impl NYM-REQ-00611]
-    // r[impl NYM-REQ-00621]
+    // r[impl NYM-REQ-00647]
+    // r[impl NYM-REQ-00657]
     #[allow(clippy::too_many_arguments)]
     pub fn construct_legacy<R>(
         rng: &mut R,

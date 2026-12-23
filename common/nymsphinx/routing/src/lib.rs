@@ -12,7 +12,7 @@ pub struct InvalidNumberOfHops {
     requested: u8,
 }
 
-// r[impl NYM-REQ-00609]
+// r[impl NYM-REQ-00645]
 pub fn generate_hop_delays(average_packet_delay: Duration, num_hops: usize) -> Vec<Delay> {
     if average_packet_delay.is_zero() {
         vec![nym_sphinx_types::Delay::new_from_millis(0); num_hops]
@@ -25,7 +25,7 @@ pub fn generate_hop_delays(average_packet_delay: Duration, num_hops: usize) -> V
 mod tests {
     use super::*;
 
-    // r[verify NYM-REQ-00609]
+    // r[verify NYM-REQ-00645]
     #[test]
     fn a_zero_mean_gives_zero_delays() {
         let delays = generate_hop_delays(Duration::ZERO, 4);
@@ -33,7 +33,7 @@ mod tests {
         assert!(delays.iter().all(|delay| delay.to_nanos() == 0));
     }
 
-    // r[verify NYM-REQ-00609]
+    // r[verify NYM-REQ-00645]
     #[test]
     fn delays_are_fresh_samples_with_the_configured_mean() {
         let mean = Duration::from_millis(15);

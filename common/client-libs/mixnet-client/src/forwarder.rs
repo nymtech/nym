@@ -28,7 +28,7 @@ impl MixForwardingSender {
             .map_err(|err| err.into_send_error())
     }
 
-    // r[impl NYM-REQ-00613]
+    // r[impl NYM-REQ-00649]
     pub fn forward_client_packet_without_delay(&self, packet: MixPacket) -> Result<(), SendError> {
         self.forward_packet(PacketToForward::client_packet_without_delay(packet))
     }
@@ -107,7 +107,7 @@ mod tests {
         )
     }
 
-    // r[verify NYM-REQ-00613]
+    // r[verify NYM-REQ-00649]
     #[test]
     fn a_client_packet_is_forwarded_with_no_delay() {
         let (sender, mut receiver) = mix_forwarding_channels();

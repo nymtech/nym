@@ -47,7 +47,7 @@ impl SharedFinalHopData {
         }
     }
 
-    // r[impl NYM-REQ-00603]
+    // r[impl NYM-REQ-00639]
     /// If a valid, non-null destination, push a final-hop payload into the recipient's live session,
     /// falling back to their on-disk inbox - except for a network monitor's packet, which is dropped
     /// instead of persisted.
@@ -230,7 +230,7 @@ pub(crate) mod tests {
         assert!(inbox_of(&final_hop).await.is_empty());
     }
 
-    // r[verify NYM-REQ-00603]
+    // r[verify NYM-REQ-00639]
     #[tokio::test]
     async fn drop_cover_packet_is_dropped_without_touching_the_store() {
         let final_hop = no_live_sessions().await;

@@ -968,7 +968,7 @@ impl Default for MixnetDebug {
             maximum_connection_buffer_size: Self::DEFAULT_MAXIMUM_CONNECTION_BUFFER_SIZE,
             egress_trace_sample_rate: Self::DEFAULT_EGRESS_TRACE_SAMPLE_RATE,
             // TODO: update this in few releases...
-            // r[impl NYM-REQ-00619]
+            // r[impl NYM-REQ-00655]
             use_legacy_packet_encoding: true,
             unsafe_disable_noise: false,
         }
@@ -1275,7 +1275,7 @@ impl Default for Debug {
 mod tests {
     use super::*;
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     fn a_node_emits_the_legacy_frame_header_by_default() {
         assert!(MixnetDebug::default().use_legacy_packet_encoding);

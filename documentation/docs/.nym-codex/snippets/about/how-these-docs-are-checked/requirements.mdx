@@ -1,14 +1,14 @@
 ## Requirements link to code and tests [#requirements]
 
-The Nym repository keeps [specifications](https://github.com/nymtech/nym/tree/develop/openspec/specs) next to the code. Each specification is a list of numbered requirements, for example `NYM-REQ-00604`: with the default configuration, cover packets and real packets use the same format.
+The Nym repository keeps [specifications](https://github.com/nymtech/nym/tree/develop/openspec/specs) next to the code. Each specification is a list of numbered requirements, for example `NYM-REQ-00640`: with the default configuration, cover packets and real packets use the same format.
 
 For seven of these specifications, developers mark the code and the tests with the number of the requirement:
 
 | Place | Text | Meaning |
 |---|---|---|
-| The specification | `r[NYM-REQ-00604]` | This is the requirement |
-| Above a function | `// r[impl NYM-REQ-00604]` | This code keeps the requirement |
-| Above a test | `// r[verify NYM-REQ-00604]` | This test checks the requirement |
+| The specification | `r[NYM-REQ-00640]` | This is the requirement |
+| Above a function | `// r[impl NYM-REQ-00640]` | This code keeps the requirement |
+| Above a test | `// r[verify NYM-REQ-00640]` | This test checks the requirement |
 
 The seven specifications cover the Sphinx packet format, client cover traffic, the delay that a mix node adds, the streams of the Rust SDK, and the Network Monitor. [Tracey](https://github.com/bearcove/tracey) reads the marks and matches them. CI fails a pull request that breaks a link, or that leaves one of these requirements with no code.
 

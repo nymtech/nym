@@ -216,7 +216,7 @@ impl<R, S> AuthenticatedHandler<R, S> {
         self.inner.send_metrics(event)
     }
 
-    // r[impl NYM-REQ-00613]
+    // r[impl NYM-REQ-00649]
     /// Forwards the received mix packet from the client into the mix network.
     ///
     /// # Arguments

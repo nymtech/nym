@@ -69,7 +69,7 @@ impl Decoder for NymCodec {
     type Item = FramedNymPacket;
     type Error = NymCodecError;
 
-    // r[impl NYM-REQ-00619]
+    // r[impl NYM-REQ-00655]
     fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
         if src.is_empty() {
             // can't do anything if we have no bytes, but let's reserve enough for the most
@@ -307,7 +307,7 @@ mod packet_encoding {
         }
     }
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     #[allow(deprecated)]
     fn decoding_will_reject_an_outfox_frame() {
@@ -327,7 +327,7 @@ mod packet_encoding {
         ));
     }
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     fn legacy_encoding_emits_the_three_byte_version_7_header() {
         let packet = FramedNymPacket::new(

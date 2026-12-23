@@ -224,8 +224,8 @@ where
         }
     }
 
-    // r[impl NYM-REQ-00602]
-    // r[impl NYM-REQ-00607]
+    // r[impl NYM-REQ-00638]
+    // r[impl NYM-REQ-00643]
     async fn on_message(&mut self, next_message: StreamMessage) {
         trace!("created new message");
 
@@ -343,13 +343,13 @@ where
             .remove(&TransmissionLane::ConnectionId(connection_id));
     }
 
-    // r[impl NYM-REQ-00607]
+    // r[impl NYM-REQ-00643]
     fn current_average_message_sending_delay(&self) -> Duration {
         self.config.traffic.message_sending_average_delay
             * self.sending_delay_controller.current_multiplier()
     }
 
-    // r[impl NYM-REQ-00607]
+    // r[impl NYM-REQ-00643]
     fn adjust_current_average_message_sending_delay(&mut self) {
         let used_slots = self.mix_tx.max_capacity() - self.mix_tx.capacity();
         tracing::trace!(
@@ -422,7 +422,7 @@ where
         Some(real_next)
     }
 
-    // r[impl NYM-REQ-00602]
+    // r[impl NYM-REQ-00638]
     fn poll_poisson(&mut self, cx: &mut Context<'_>) -> Poll<Option<StreamMessage>> {
         // The average delay could change depending on if backpressure in the downstream channel
         // (mix_tx) was detected.
@@ -534,7 +534,7 @@ where
         }
     }
 
-    // r[impl NYM-REQ-00606]
+    // r[impl NYM-REQ-00642]
     fn poll_next_message(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -585,7 +585,7 @@ where
         // }
     }
 
-    // r[impl NYM-REQ-00608]
+    // r[impl NYM-REQ-00644]
     pub(crate) async fn run(&mut self) {
         debug!("Started OutQueueControl with graceful shutdown support");
 
@@ -720,7 +720,7 @@ mod tests {
         )));
     }
 
-    // r[verify NYM-REQ-00602]
+    // r[verify NYM-REQ-00638]
     #[tokio::test]
     async fn idle_slot_carries_a_cover_packet() {
         let network = TestNetwork::new();
@@ -734,7 +734,7 @@ mod tests {
         ));
     }
 
-    // r[verify NYM-REQ-00602]
+    // r[verify NYM-REQ-00638]
     #[tokio::test]
     async fn queued_real_message_takes_the_slot_instead_of_cover() {
         let network = TestNetwork::new();
@@ -757,8 +757,8 @@ mod tests {
         assert_eq!(real.mix_packet.packet().to_bytes().unwrap(), packet_bytes);
     }
 
-    // r[verify NYM-REQ-00602]
-    // r[verify NYM-REQ-00604]
+    // r[verify NYM-REQ-00638]
+    // r[verify NYM-REQ-00640]
     #[tokio::test]
     async fn cover_slot_sends_a_regular_packet_that_its_gateway_discards() {
         let network = TestNetwork::new();
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(destination.as_bytes(), DESTINATION_TO_DROP_PACKETS_BYTES);
     }
 
-    // r[verify NYM-REQ-00607]
+    // r[verify NYM-REQ-00643]
     #[tokio::test]
     async fn invalid_topology_skips_cover_slots_but_not_real_messages() {
         let network = TestNetwork::new();
@@ -792,7 +792,7 @@ mod tests {
         assert!(queue.mix_rx.try_recv().is_ok());
     }
 
-    // r[verify NYM-REQ-00607]
+    // r[verify NYM-REQ-00643]
     #[tokio::test]
     async fn backpressure_multiplies_the_mean_interval_by_one_to_six() {
         let network = TestNetwork::new();
@@ -819,7 +819,7 @@ mod tests {
         );
     }
 
-    // r[verify NYM-REQ-00607]
+    // r[verify NYM-REQ-00643]
     #[tokio::test]
     async fn a_full_gateway_channel_raises_the_mean_interval() {
         let network = TestNetwork::new();
@@ -838,7 +838,7 @@ mod tests {
         );
     }
 
-    // r[verify NYM-REQ-00606]
+    // r[verify NYM-REQ-00642]
     #[tokio::test]
     async fn with_no_poisson_distribution_real_messages_go_at_once_and_no_cover() {
         let network = TestNetwork::new();
@@ -867,7 +867,7 @@ mod tests {
         assert!(queue.control.next().now_or_never().is_none());
     }
 
-    // r[verify NYM-REQ-00608]
+    // r[verify NYM-REQ-00644]
     #[tokio::test]
     async fn main_stream_stops_when_the_shutdown_token_is_cancelled() {
         let network = TestNetwork::new();

@@ -10,7 +10,7 @@ use std::time;
 
 // TODO: should we put an extra trait bound on this to require `CryptoRng`? Could there be any attacks
 // because of weak rng used?
-// r[impl NYM-REQ-00601]
+// r[impl NYM-REQ-00637]
 pub fn sample_poisson_duration<R: Rng + ?Sized>(
     rng: &mut R,
     average_duration: time::Duration,
@@ -28,7 +28,7 @@ mod tests {
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
 
-    // r[verify NYM-REQ-00601]
+    // r[verify NYM-REQ-00637]
     #[test]
     fn poisson_durations_follow_an_exponential_distribution_with_the_given_mean() {
         let mut rng = ChaCha8Rng::seed_from_u64(42);

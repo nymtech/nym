@@ -241,7 +241,7 @@ fn perform_framed_packet_processing(
     })
 }
 
-// r[impl NYM-REQ-00610]
+// r[impl NYM-REQ-00646]
 fn wrap_processed_sphinx_packet(
     packet: nym_sphinx_types::ProcessedPacket,
     packet_size: PacketSize,
@@ -314,7 +314,7 @@ fn process_final_hop(
     })
 }
 
-// r[impl NYM-REQ-00621]
+// r[impl NYM-REQ-00657]
 fn split_into_ack_and_message(
     data: Vec<u8>,
     packet_size: PacketSize,
@@ -369,7 +369,7 @@ fn split_hop_data_into_ack_and_message(
     Ok((ack_data, message))
 }
 
-// r[impl NYM-REQ-00617]
+// r[impl NYM-REQ-00653]
 fn process_forward_hop(
     packet: NymPacket,
     forward_address: NodeAddressBytes,
@@ -445,7 +445,7 @@ mod tests {
         )
     }
 
-    // r[verify NYM-REQ-00617]
+    // r[verify NYM-REQ-00653]
     #[test]
     fn a_forward_hop_learns_its_next_hop_and_delay_and_drops_a_tampered_header() {
         let delays = [11, 22, 33, 44].map(SphinxDelay::new_from_millis);
@@ -493,7 +493,7 @@ mod tests {
         assert_ne!(forwarded_bytes[..32], received_bytes[..32]);
     }
 
-    // r[verify NYM-REQ-00610]
+    // r[verify NYM-REQ-00646]
     #[test]
     fn each_mix_reads_only_its_own_delay_and_no_link_carries_a_delay_in_clear() {
         let delays = [

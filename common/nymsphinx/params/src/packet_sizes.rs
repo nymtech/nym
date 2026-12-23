@@ -47,7 +47,7 @@ pub enum InvalidPacketSize {
     UnknownPacketSize { received: usize },
 }
 
-// r[impl NYM-REQ-00615]
+// r[impl NYM-REQ-00651]
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -143,7 +143,7 @@ impl Debug for PacketSize {
 impl TryFrom<u8> for PacketSize {
     type Error = InvalidPacketSize;
 
-    // r[impl NYM-REQ-00615]
+    // r[impl NYM-REQ-00651]
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             _ if value == (PacketSize::RegularPacket as u8) => Ok(Self::RegularPacket),
@@ -157,7 +157,7 @@ impl TryFrom<u8> for PacketSize {
 }
 
 impl PacketSize {
-    // r[impl NYM-REQ-00615]
+    // r[impl NYM-REQ-00651]
     pub const fn size(self) -> usize {
         #[allow(unreachable_patterns)]
         match self {
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(iv_size, ACK_IV_SIZE);
     }
 
-    // r[verify NYM-REQ-00615]
+    // r[verify NYM-REQ-00651]
     #[test]
     fn packet_size_totals() {
         assert_eq!(SPHINX_PACKET_OVERHEAD, 365);
@@ -286,14 +286,14 @@ mod tests {
         assert_eq!(PacketSize::default(), PacketSize::RegularPacket);
     }
 
-    // r[verify NYM-REQ-00615]
+    // r[verify NYM-REQ-00651]
     #[test]
     fn outfox_size_tags_are_rejected() {
         assert!(PacketSize::try_from(6u8).is_err());
         assert!(PacketSize::try_from(7u8).is_err());
     }
 
-    // r[verify NYM-REQ-00615]
+    // r[verify NYM-REQ-00651]
     #[test]
     fn each_size_tag_names_its_class() {
         let classes = [

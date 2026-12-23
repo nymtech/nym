@@ -138,7 +138,7 @@ impl MixTrafficController {
         }
     }
 
-    // r[impl NYM-REQ-00608]
+    // r[impl NYM-REQ-00644]
     pub async fn run(&mut self) {
         debug!("Started MixTrafficController with graceful shutdown support");
         loop {
@@ -188,7 +188,7 @@ mod tests {
     use futures::channel::{mpsc, oneshot};
     use nym_mixnet_client::forwarder::mix_forwarding_channels;
 
-    // r[verify NYM-REQ-00608]
+    // r[verify NYM-REQ-00644]
     #[tokio::test]
     async fn twenty_failed_sends_in_a_row_cancel_the_shutdown_token() {
         let network = TestNetwork::new();

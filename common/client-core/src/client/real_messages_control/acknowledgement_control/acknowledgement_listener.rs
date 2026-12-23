@@ -38,7 +38,7 @@ impl AcknowledgementListener {
         }
     }
 
-    // r[impl NYM-REQ-00605]
+    // r[impl NYM-REQ-00641]
     async fn on_ack(&mut self, ack_content: Vec<u8>) {
         trace!("Received an ack");
         self.stats_tx
@@ -109,7 +109,7 @@ mod tests {
     use futures::channel::mpsc;
     use nym_statistics_common::clients::ClientStatsEvents;
 
-    // r[verify NYM-REQ-00605]
+    // r[verify NYM-REQ-00641]
     #[tokio::test]
     async fn ack_of_a_loop_cover_packet_is_ignored() {
         let network = TestNetwork::new();

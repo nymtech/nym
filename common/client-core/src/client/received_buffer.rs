@@ -58,7 +58,7 @@ struct ReceivedMessagesBufferInner<R: MessageReceiver> {
 }
 
 impl<R: MessageReceiver> ReceivedMessagesBufferInner<R> {
-    // r[impl NYM-REQ-00605]
+    // r[impl NYM-REQ-00641]
     fn recover_from_fragment(
         &mut self,
         fragment_data: &[u8],
@@ -618,7 +618,7 @@ mod tests {
         (inner, stats_rx)
     }
 
-    // r[verify NYM-REQ-00605]
+    // r[verify NYM-REQ-00641]
     #[test]
     fn returning_loop_cover_packet_is_decrypted_and_dropped_as_cover() {
         let network = TestNetwork::new();
@@ -635,7 +635,7 @@ mod tests {
         ));
     }
 
-    // r[verify NYM-REQ-00605]
+    // r[verify NYM-REQ-00641]
     #[test]
     fn data_without_the_cover_prefix_is_not_treated_as_cover() {
         let network = TestNetwork::new();

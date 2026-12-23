@@ -3,10 +3,10 @@
 A spec in `openspec/specs/` is a list of requirements, and each one has a number. A comment above the code that keeps a requirement names its number, and so does a comment above the test that checks it. [Tracey](https://github.com/bearcove/tracey) reads the specs and the comments, and matches them.
 
 ```
-openspec/specs/<spec>/spec.md      ### Requirement: NYM-REQ-00604 — Cover packets and real packets ...
-                                   r[NYM-REQ-00604]
-code                               // r[impl NYM-REQ-00604]
-test                               // r[verify NYM-REQ-00604]
+openspec/specs/<spec>/spec.md      ### Requirement: NYM-REQ-00640 — Cover packets and real packets ...
+                                   r[NYM-REQ-00640]
+code                               // r[impl NYM-REQ-00640]
+test                               // r[verify NYM-REQ-00640]
 ```
 
 Tracey reads the links and not the meaning of the code. If the code changes its behaviour under a valid marker, only the test finds the change.
@@ -22,7 +22,7 @@ To trace a spec for the first time, give each of its requirements an `r[...]` li
 
 ## Change a requirement
 
-Change the text and add a version to the `r[...]` line: `r[NYM-REQ-00604+2]`. The heading keeps its number. Each marker without `+2` is now out of date, and `tracey query stale` lists them. Check that code and those tests against the new text, then add `+2` to their markers.
+Change the text and add a version to the `r[...]` line: `r[NYM-REQ-00640+2]`. The heading keeps its number. Each marker without `+2` is now out of date, and `tracey query stale` lists them. Check that code and those tests against the new text, then add `+2` to their markers.
 
 ## What CI checks
 
@@ -42,7 +42,7 @@ Install the version and check the SHA-256 that the workflow names, and put `trac
 
 | Question | Command, from the repository root |
 |---|---|
-| Where are the code and the tests of a requirement? | `tracey query rule NYM-REQ-00604` |
+| Where are the code and the tests of a requirement? | `tracey query rule NYM-REQ-00640` |
 | Is a marker broken or out of date? | `tracey query validate --deny warnings` |
 | Which requirements have no code or no test? | `tools/internal/spec-trace-gaps.sh` |
 | Did I change a requirement without a new version? | `tracey pre-commit`, on staged files |

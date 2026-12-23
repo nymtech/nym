@@ -193,8 +193,8 @@ pub trait FragmentPreparer {
         })
     }
 
-    // r[impl NYM-REQ-00604]
-    // r[impl NYM-REQ-00616]
+    // r[impl NYM-REQ-00640]
+    // r[impl NYM-REQ-00652]
     /// Tries to convert this [`Fragment`] into a [`SphinxPacket`] that can be sent through the Nym mix-network,
     /// such that it contains required SURB-ACK and public component of the ephemeral key used to
     /// derive the shared key.
@@ -499,7 +499,7 @@ where
         self.sender_address = sender_address;
     }
 
-    // r[impl NYM-REQ-00611]
+    // r[impl NYM-REQ-00647]
     pub fn generate_reply_surbs(
         &mut self,
         amount: usize,
@@ -787,7 +787,7 @@ mod tests {
         }
     }
 
-    // r[verify NYM-REQ-00616]
+    // r[verify NYM-REQ-00652]
     #[test]
     fn a_data_packet_visits_one_mix_per_layer_then_the_egress() {
         for (disable_mix_hops, expected_nodes) in
@@ -801,7 +801,7 @@ mod tests {
         }
     }
 
-    // r[verify NYM-REQ-00616]
+    // r[verify NYM-REQ-00652]
     #[test]
     fn with_mix_hops_disabled_the_surb_ack_goes_to_the_egress_only() {
         let mut preparer = preparer(Duration::ZERO, Duration::ZERO, true);
@@ -814,7 +814,7 @@ mod tests {
         assert_eq!(deliver(forward_ack).hops, vec![mix_address(EGRESS)]);
     }
 
-    // r[verify NYM-REQ-00618]
+    // r[verify NYM-REQ-00654]
     #[test]
     fn a_short_message_travels_in_one_full_regular_packet() {
         let mut preparer = preparer(Duration::ZERO, Duration::ZERO, false);
@@ -837,7 +837,7 @@ mod tests {
         assert!(receiver.recover_fragment(fragment_data).unwrap() == fragment);
     }
 
-    // r[verify NYM-REQ-00621]
+    // r[verify NYM-REQ-00657]
     #[test]
     fn the_egress_forwards_a_surb_ack_that_brings_back_the_fragment_id() {
         let ack_key = ack_key();
@@ -862,7 +862,7 @@ mod tests {
         );
     }
 
-    // r[verify NYM-REQ-00611]
+    // r[verify NYM-REQ-00647]
     #[test]
     fn a_surb_ack_takes_its_delays_from_the_ack_delay() {
         for (packet_delay, ack_delay) in [(ONE_HOUR, Duration::ZERO), (Duration::ZERO, ONE_HOUR)] {
@@ -886,7 +886,7 @@ mod tests {
         }
     }
 
-    // r[verify NYM-REQ-00611]
+    // r[verify NYM-REQ-00647]
     #[test]
     fn a_reply_keeps_the_delays_that_the_creator_of_the_surb_drew() {
         let topology = topology();

@@ -223,7 +223,7 @@ fn mixnet_client_storage_paths(
         .with_key_secret(keys_secret))
 }
 
-// r[impl NYM-REQ-00614]
+// r[impl NYM-REQ-00650]
 fn two_hop_debug_config(mixnet_client_config: &MixnetClientConfig) -> DebugConfig {
     let mut debug_config = DebugConfig::default();
 
@@ -363,8 +363,8 @@ mod tests {
         assert_eq!(config.min_gateway_performance, None);
     }
 
-    // r[verify NYM-REQ-00614]
-    // r[verify NYM-REQ-00606]
+    // r[verify NYM-REQ-00650]
+    // r[verify NYM-REQ-00642]
     #[test]
     fn the_two_hop_config_has_no_mix_hops_and_no_cover() {
         let debug_config = two_hop_debug_config(&MixnetClientConfig::default());

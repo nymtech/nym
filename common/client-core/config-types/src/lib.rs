@@ -224,7 +224,7 @@ impl Config {
         Ok(())
     }
 
-    // r[impl NYM-REQ-00614]
+    // r[impl NYM-REQ-00650]
     pub fn set_high_default_traffic_volume(&mut self) {
         self.debug.traffic.average_packet_delay = Duration::from_millis(10);
         // basically don't really send cover messages
@@ -261,7 +261,7 @@ impl Config {
         self
     }
 
-    // r[impl NYM-REQ-00606]
+    // r[impl NYM-REQ-00642]
     pub fn set_no_cover_traffic(&mut self) {
         self.debug.cover_traffic.disable_loop_cover_traffic_stream = true;
         self.debug.traffic.disable_main_poisson_packet_distribution = true;
@@ -290,7 +290,7 @@ impl Config {
         self
     }
 
-    // r[impl NYM-REQ-00614]
+    // r[impl NYM-REQ-00650]
     pub fn set_no_per_hop_delays(&mut self) {
         self.debug.traffic.average_packet_delay = Duration::ZERO;
         self.debug.acknowledgements.average_ack_delay = Duration::ZERO;
@@ -464,8 +464,8 @@ impl Traffic {
 }
 
 impl Default for Traffic {
-    // r[impl NYM-REQ-00609]
-    // r[impl NYM-REQ-00604]
+    // r[impl NYM-REQ-00645]
+    // r[impl NYM-REQ-00640]
     fn default() -> Self {
         Traffic {
             average_packet_delay: DEFAULT_AVERAGE_PACKET_DELAY,
@@ -503,7 +503,7 @@ pub struct CoverTraffic {
 }
 
 impl Default for CoverTraffic {
-    // r[impl NYM-REQ-00601]
+    // r[impl NYM-REQ-00637]
     fn default() -> Self {
         CoverTraffic {
             loop_cover_traffic_average_delay: DEFAULT_LOOP_COVER_STREAM_AVERAGE_DELAY,
@@ -553,7 +553,7 @@ pub struct Acknowledgements {
 }
 
 impl Default for Acknowledgements {
-    // r[impl NYM-REQ-00611]
+    // r[impl NYM-REQ-00647]
     fn default() -> Self {
         Acknowledgements {
             average_ack_delay: DEFAULT_AVERAGE_PACKET_DELAY,
@@ -950,11 +950,11 @@ impl RememberMe {
 mod tests {
     use super::*;
 
-    // r[verify NYM-REQ-00606]
-    // r[verify NYM-REQ-00609]
-    // r[verify NYM-REQ-00601]
-    // r[verify NYM-REQ-00602]
-    // r[verify NYM-REQ-00604]
+    // r[verify NYM-REQ-00642]
+    // r[verify NYM-REQ-00645]
+    // r[verify NYM-REQ-00637]
+    // r[verify NYM-REQ-00638]
+    // r[verify NYM-REQ-00640]
     #[test]
     fn traffic_defaults() {
         let traffic = Traffic::default();
@@ -980,7 +980,7 @@ mod tests {
         );
     }
 
-    // r[verify NYM-REQ-00606]
+    // r[verify NYM-REQ-00642]
     #[test]
     fn no_cover_traffic_turns_both_streams_off() {
         let mut config = Config::new("test", "0.0.0");
@@ -994,7 +994,7 @@ mod tests {
         );
     }
 
-    // r[verify NYM-REQ-00614]
+    // r[verify NYM-REQ-00650]
     #[test]
     fn named_settings_set_the_delays() {
         let mut config = Config::new("test", "0.0.0");
@@ -1019,7 +1019,7 @@ mod tests {
         assert!(config.debug.acknowledgements.average_ack_delay.is_zero());
     }
 
-    // r[verify NYM-REQ-00606]
+    // r[verify NYM-REQ-00642]
     #[test]
     fn keepalive_settings_turn_the_main_stream_off_and_slow_the_loop() {
         for set in [

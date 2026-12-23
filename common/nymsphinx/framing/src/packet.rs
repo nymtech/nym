@@ -144,7 +144,7 @@ impl Header {
         }
     }
 
-    // r[impl NYM-REQ-00619]
+    // r[impl NYM-REQ-00655]
     pub(crate) fn decode(src: &mut BytesMut) -> Result<Option<Self>, NymCodecError> {
         if src.len() < Self::INITIAL_SIZE {
             // can't do anything if we don't have enough bytes - but reserve enough for the next call
@@ -208,7 +208,7 @@ mod header_encoding {
         assert_eq!(decoded, header);
     }
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     fn decoding_will_fail_for_unknown_packet_size() {
         let unknown_packet_size: u8 = 255;
@@ -229,7 +229,7 @@ mod header_encoding {
         assert!(Header::decode(&mut bytes).is_err())
     }
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     fn decoding_will_fail_for_unknown_packet_type() {
         let unknown_packet_type: u8 = 255;
@@ -249,7 +249,7 @@ mod header_encoding {
         assert!(Header::decode(&mut bytes).is_err())
     }
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     fn decoding_will_fail_for_a_version_below_the_initial_one() {
         let mut bytes = BytesMut::from(
@@ -266,7 +266,7 @@ mod header_encoding {
         ));
     }
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     fn decoding_will_fail_for_unknown_key_rotation() {
         let unknown_key_rotation: u8 = 255;
@@ -321,7 +321,7 @@ mod header_encoding {
         }
     }
 
-    // r[verify NYM-REQ-00619]
+    // r[verify NYM-REQ-00655]
     #[test]
     fn header_decoding_will_reject_future_versions() {
         let future_version = PacketVersion::try_from(CURRENT_PACKET_VERSION_NUMBER + 1).unwrap();

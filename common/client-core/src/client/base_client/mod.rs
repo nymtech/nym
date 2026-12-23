@@ -397,7 +397,7 @@ where
 
     // future constantly pumping loop cover traffic at some specified average rate
     // the pumped traffic goes to the MixTrafficController
-    // r[impl NYM-REQ-00608]
+    // r[impl NYM-REQ-00644]
     fn start_cover_traffic_stream(
         debug_config: &DebugConfig,
         ack_key: Arc<AckKey>,
@@ -972,7 +972,7 @@ where
         Ok(client.get_key_rotation_info().await?.into())
     }
 
-    // r[impl NYM-REQ-00606]
+    // r[impl NYM-REQ-00642]
     pub async fn start_base(mut self) -> Result<BaseClient, ClientCoreError> {
         tracing::info!("Starting nym client");
         #[cfg(debug_assertions)]
@@ -1155,7 +1155,7 @@ where
             &shutdown_tracker.clone(),
         );
 
-        // r[impl NYM-REQ-00606]
+        // r[impl NYM-REQ-00642]
         if !self
             .config
             .debug
@@ -1275,7 +1275,7 @@ mod tests {
         assert_eq!(DEFAULT_NYM_API_RETRIES, 3);
     }
 
-    // r[verify NYM-REQ-00608]
+    // r[verify NYM-REQ-00644]
     #[tokio::test]
     async fn loop_cover_stream_stops_when_the_shutdown_token_is_cancelled() {
         let network = TestNetwork::new();

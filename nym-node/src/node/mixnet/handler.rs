@@ -182,7 +182,7 @@ impl ConnectionHandler {
             .is_known(&self.remote_address.ip())
     }
 
-    // r[impl NYM-REQ-00612]
+    // r[impl NYM-REQ-00648]
     /// Determine instant at which packet should get forwarded to the next hop.
     /// By using [`Instant`] rather than explicit [`Duration`], we minimise the effects of
     /// the skew caused by being stuck in the channel queue.
@@ -204,7 +204,7 @@ impl ConnectionHandler {
         Some(now + delay)
     }
 
-    // r[impl NYM-REQ-00612]
+    // r[impl NYM-REQ-00648]
     #[instrument(
         name = "mixnode.forward_packet",
         skip(self, mix_packet, delay, trace),
@@ -275,7 +275,7 @@ impl ConnectionHandler {
         let message = final_hop_data.message;
         let has_ack = final_hop_data.forward_ack.is_some();
 
-        // r[impl NYM-REQ-00603]
+        // r[impl NYM-REQ-00639]
         let packet_type = if network_monitor_packet {
             FinalHopKind::NetworkMonitor
         } else if client == DestinationAddressBytes::from_bytes(DESTINATION_TO_DROP_PACKETS_BYTES) {
@@ -566,7 +566,7 @@ impl ConnectionHandler {
         }
     }
 
-    // r[impl NYM-REQ-00620]
+    // r[impl NYM-REQ-00656]
     async fn handle_post_replay_detection_packets(
         &self,
         now: Instant,
@@ -730,7 +730,7 @@ impl ConnectionHandler {
             .await;
     }
 
-    // r[impl NYM-REQ-00620]
+    // r[impl NYM-REQ-00656]
     #[instrument(skip(self, packet), level = "debug")]
     async fn handle_received_nym_packet(&mut self, packet: FramedNymPacket) {
         let now = Instant::now();
@@ -1096,7 +1096,7 @@ pub(crate) mod tests {
         mixnode_handler_with(ReplayProtectionBloomfilters::new(primary, None)).await
     }
 
-    // r[verify NYM-REQ-00620]
+    // r[verify NYM-REQ-00656]
     #[tokio::test]
     async fn a_node_drops_and_counts_a_replayed_packet() {
         let (mut handler, mut receiver, key) = replay_checking_handler().await;
@@ -1116,7 +1116,7 @@ pub(crate) mod tests {
     }
 
     // r[verify NYM-REQ-00400]
-    // r[verify NYM-REQ-00620]
+    // r[verify NYM-REQ-00656]
     #[tokio::test]
     async fn a_node_forwards_a_replayed_packet_from_an_authorised_network_monitor() {
         let (mut handler, mut receiver, key) = replay_checking_handler().await;
@@ -1136,7 +1136,7 @@ pub(crate) mod tests {
         assert_eq!(ingress.replayed_packets_received(), 0);
     }
 
-    // r[verify NYM-REQ-00620]
+    // r[verify NYM-REQ-00656]
     #[tokio::test]
     async fn a_node_with_replay_protection_disabled_forwards_a_replayed_packet() {
         let (mut handler, mut receiver, key) =
@@ -1153,7 +1153,7 @@ pub(crate) mod tests {
         assert_eq!(ingress.replayed_packets_received(), 0);
     }
 
-    // r[verify NYM-REQ-00612]
+    // r[verify NYM-REQ-00648]
     #[tokio::test]
     async fn a_node_counts_and_cuts_a_received_packet_with_an_excessive_delay() {
         let (mut handler, mut receiver, key) =
@@ -1175,7 +1175,7 @@ pub(crate) mod tests {
         assert_eq!(ingress.excessive_delay_packets(), 1);
     }
 
-    // r[verify NYM-REQ-00612]
+    // r[verify NYM-REQ-00648]
     #[tokio::test]
     async fn a_header_delay_below_the_cap_sets_the_release_time() {
         let (handler, mut receiver) = mixnode_handler().await;
@@ -1194,7 +1194,7 @@ pub(crate) mod tests {
         assert_eq!(forwarded.forward_delay_target, Some(now + header_delay));
     }
 
-    // r[verify NYM-REQ-00612]
+    // r[verify NYM-REQ-00648]
     #[tokio::test]
     async fn a_node_not_in_mixnode_mode_drops_forward_packets() {
         let (mut handler, mut receiver) = mixnode_handler().await;
@@ -1230,7 +1230,7 @@ pub(crate) mod tests {
         assert!(receiver.try_recv().is_err());
     }
 
-    // r[verify NYM-REQ-00613]
+    // r[verify NYM-REQ-00649]
     #[tokio::test]
     async fn the_egress_forwards_a_split_ack_with_no_delay() {
         let (handler, mut receiver) = mixnode_handler().await;
@@ -1243,7 +1243,7 @@ pub(crate) mod tests {
         assert!(forwarded.forward_delay_target.is_none());
     }
 
-    // r[verify NYM-REQ-00603]
+    // r[verify NYM-REQ-00639]
     #[tokio::test]
     async fn a_packet_to_the_drop_address_is_discarded_and_its_ack_forwarded() {
         let (mut handler, mut receiver) = mixnode_handler().await;

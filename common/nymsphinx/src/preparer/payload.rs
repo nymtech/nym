@@ -24,7 +24,7 @@ impl NymPayloadBuilder {
         NymPayloadBuilder { fragment, surb_ack }
     }
 
-    // r[impl NYM-REQ-00618]
+    // r[impl NYM-REQ-00654]
     fn build<C>(
         self,
         packet_encryption_key: &CipherKey<C>,
@@ -65,7 +65,7 @@ impl NymPayloadBuilder {
         self.build::<ReplySurbEncryptionAlgorithm>(packet_encryption_key.inner(), key_digest)
     }
 
-    // r[impl NYM-REQ-00618]
+    // r[impl NYM-REQ-00654]
     pub fn build_regular<R>(
         self,
         rng: &mut R,

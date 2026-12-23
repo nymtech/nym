@@ -220,7 +220,7 @@ impl NymMessage {
         num_fragments
     }
 
-    // r[impl NYM-REQ-00618]
+    // r[impl NYM-REQ-00654]
     /// Pads the message so that after it gets chunked, it will occupy exactly N sphinx packets.
     /// Produces new_message = message || 1 || 0000....
     pub fn pad_to_full_packet_lengths(self, plaintext_per_packet: usize) -> PaddedMessage {
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(reply.serialized_size(), reply.into_bytes().len());
     }
 
-    // r[verify NYM-REQ-00618]
+    // r[verify NYM-REQ-00654]
     #[test]
     fn a_short_message_is_padded_with_one_then_zeros_to_fill_one_packet() {
         let serialized = NymMessage::new_plain(vec![42; 10]).into_bytes();

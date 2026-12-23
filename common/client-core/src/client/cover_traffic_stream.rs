@@ -80,7 +80,7 @@ where
     // Perhaps this should be changed in the future.
     type Item = ();
 
-    // r[impl NYM-REQ-00601]
+    // r[impl NYM-REQ-00637]
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         // it is not yet time to return a message
         if self.next_delay.as_mut().poll(cx).is_pending() {
@@ -158,8 +158,8 @@ impl LoopCoverTrafficStream<OsRng> {
         }
     }
 
-    // r[impl NYM-REQ-00600]
-    // r[impl NYM-REQ-00607]
+    // r[impl NYM-REQ-00636]
+    // r[impl NYM-REQ-00643]
     async fn on_new_message(&mut self) {
         trace!("next cover message!");
 
@@ -431,8 +431,8 @@ pub(crate) mod tests {
         mix_rx.try_recv().unwrap().pop().unwrap()
     }
 
-    // r[verify NYM-REQ-00600]
-    // r[verify NYM-REQ-00604]
+    // r[verify NYM-REQ-00636]
+    // r[verify NYM-REQ-00640]
     #[tokio::test]
     async fn loop_cover_packet_is_a_regular_packet_addressed_to_ourselves() {
         let network = TestNetwork::new();
@@ -452,7 +452,7 @@ pub(crate) mod tests {
         assert!(rest[1..].iter().all(|byte| *byte == 0));
     }
 
-    // r[verify NYM-REQ-00600]
+    // r[verify NYM-REQ-00636]
     #[tokio::test]
     async fn loop_cover_surb_ack_returns_to_ourselves_with_the_cover_fragment_id() {
         let network = TestNetwork::new();
@@ -471,8 +471,8 @@ pub(crate) mod tests {
         );
     }
 
-    // r[verify NYM-REQ-00604]
-    // r[verify NYM-REQ-00611]
+    // r[verify NYM-REQ-00640]
+    // r[verify NYM-REQ-00647]
     #[tokio::test]
     async fn loop_cover_takes_the_packet_delay_and_its_ack_takes_the_ack_delay() {
         let network = TestNetwork::new();
@@ -506,7 +506,7 @@ pub(crate) mod tests {
         assert!(ack_delays.iter().all(Duration::is_zero));
     }
 
-    // r[verify NYM-REQ-00606]
+    // r[verify NYM-REQ-00642]
     #[tokio::test]
     #[should_panic(expected = "explicitly disabled")]
     async fn a_disabled_loop_cover_stream_refuses_to_run() {
@@ -529,7 +529,7 @@ pub(crate) mod tests {
         stream.run().await;
     }
 
-    // r[verify NYM-REQ-00607]
+    // r[verify NYM-REQ-00643]
     #[tokio::test]
     async fn loop_cover_stream_skips_its_packet_when_the_topology_is_invalid() {
         let network = TestNetwork::new();
@@ -540,7 +540,7 @@ pub(crate) mod tests {
         assert!(mix_rx.try_recv().is_err());
     }
 
-    // r[verify NYM-REQ-00607]
+    // r[verify NYM-REQ-00643]
     #[tokio::test]
     async fn loop_cover_stream_drops_its_packet_when_the_gateway_channel_is_full() {
         let network = TestNetwork::new();

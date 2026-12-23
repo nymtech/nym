@@ -168,7 +168,7 @@ node1 ansible_host=<PUBLIC_IP> ansible_user=<USER> hostname=<HOSTNAME> location=
     - `hostname`: node domain, otherwise fallbacks to `""` for nodes without domain
     - `location`: node server location - **must be an ISO 3166 country**: alpha-2 (`CH`), alpha-3 (`CHE`), numeric (`756`) or the country name (`Switzerland`). A city or region name will make `nym-node` fail to start at the end of the deploy.
 - Mandatory values which can be setup per node or in `group_vars/all` globally:
-    - `ansible_user`
+    - `ansible_user`: `root`, or a user with `sudo`. Add `-K` to `ansible-playbook` and `ansible` commands when `sudo` asks for a password. The playbooks run as root, and so does the `nym-node` service, because its binary and data are in `/root`. A node set up by hand to [run as a non-root user](/operators/nodes/nym-node/configuration#running-nym-node-as-a-non-root) isn't supported: the playbook stops on it
     - `email`
     - `website`
     - `moniker`
@@ -176,6 +176,7 @@ node1 ansible_host=<PUBLIC_IP> ansible_user=<USER> hostname=<HOSTNAME> location=
     - `mode`
     - `wireguard_enabled`
     - `accept_operator_terms` - **Make sure to read [Nym Operators Terms & Conditions](/operators/nodes/nym-node/setup#terms--conditions) first!**
+- `nym_node_id`, per node: default `default-nym-node`, the id `nym-node` uses without `--id`. Letters, digits, `.`, `_` and `-` only. Set it in `inventory/all` for a node that was set up with another `--id`. The playbook stops on a host that holds another node's data, or whose `nym-node` service runs with another id, instead of creating a second node with a new identity.
 - Optional values for the certificates, per node or in `group_vars/all.yml`:
     - `public_ipv6`: the node's public IPv6 address. The node announces it, and the IP address certificate covers it. Set it only when `tcp/80` is reachable on that address.
     - `announce_wss`: default `false`. Set it to `true` only when you run your own WSS proxy in place of the `nginx` role. The `nym` role then passes `--announce-wss-port` when it initialises the node, whatever certificate the node has. With the default, only the `nginx` role announces the WSS port, after the coverage check.
@@ -360,7 +361,7 @@ This automatic flow is slightly harder to setup in the beginning and it's recomm
   - `identity_key`: node identity key - the easiest way to get it is to navigate to `playbooks/` and run:
 
 ```sh
-ansible all -i inventory/all -a "/root/nym-binaries/nym-node bonding-information"
+ansible all -i inventory/all -b -a "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}"
 ```
 
 3. Save the csv
@@ -444,7 +445,7 @@ This error means the `identity_key` in your csv is not the key the node actually
 Compare the live key against your csv:
 
 ```sh
-ansible <INVENTORY_HOST> -b -m shell -a "/root/nym-binaries/nym-node bonding-information" -o
+ansible <INVENTORY_HOST> -b -m shell -a "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}" -o
 ```
 
 Update the `identity_key` column with the value the node reports and re-run with `--limit <INVENTORY_HOST>`.
@@ -634,7 +635,7 @@ active but producing no output, look for a stale drop-in:
 
 ```sh
 ansible all -i inventory/all -a "ls -la /etc/systemd/system/nym-node.service.d/"
-ansible all -i inventory/all -a "journalctl -u nym-node --since '-2 min' --no-pager -q"
+ansible all -i inventory/all -b -a "journalctl -u nym-node --since '-2 min' --no-pager -q"
 ```
 
 <Callout type="info" emoji="ℹ️">
@@ -775,7 +776,7 @@ You can use ansible to read a `STDOUT` from any command, using this logic:
 ansible all -i inventory/all -a "<COMMAND>"
 
 # for example to get all node ID keys
-ansible all -i inventory/all -a "/root/nym-binaries/nym-node bonding-information"
+ansible all -i inventory/all -b -a "/root/nym-binaries/nym-node bonding-information --id {{ nym_node_id | default('default-nym-node') }}"
 ```
 
 - Note that the command gets also run, be mindful what you executing 

@@ -29,6 +29,7 @@
       - "{{ item }}"
   environment:
     NONINTERACTIVE: "1"
+    NODE_CFG: "{{ nym_node_config_file | default('/root/.nym/nym-nodes/' ~ (nym_node_id | default('default-nym-node')) ~ '/config/config.toml') }}"
   loop:
     - full_bridge_setup
   tags: quic

@@ -297,21 +297,28 @@ ipv6_address() {
   die "no fec0::/64 address"
 }
 
-# stub_install STUB_FILE IPS: the nym-node stand-in at the path the role and the script use,
-# a config that announces IPS (comma separated) and no WSS port, and a nym-node unit that
-# serves the node API on port 8080
+# stub_install STUB_FILE IPS [ID]: the nym-node stand-in at the path the role and the script
+# use, a config that announces IPS (comma separated) and no WSS port, and a nym-node unit
+# that serves the node API on port 8080. With ID, the node has that id and the unit runs
+# with --id ID, next to an old default-nym-node folder that no service uses
 stub_install() {
+  local id="${3:-}"
   install -D -m 0755 "$1" "$STUB"
   systemctl stop nym-node.service 2>/dev/null || true
   rm -rf /root/.nym /var/log/nym-stub
-  "$STUB" run --mode entry-gateway -w --init-only --public-ips "$2" --hostname "$TEST_HOSTNAME"
+  if [[ -n "$id" ]]; then
+    "$STUB" run --mode entry-gateway -w --init-only --public-ips 192.0.2.99
+    "$STUB" run --id "$id" --mode entry-gateway -w --init-only --public-ips "$2" --hostname "$TEST_HOSTNAME"
+  else
+    "$STUB" run --mode entry-gateway -w --init-only --public-ips "$2" --hostname "$TEST_HOSTNAME"
+  fi
   rm -f /var/log/nym-stub/calls.log
   cat > /etc/systemd/system/nym-node.service <<EOF
 [Unit]
 Description=nym-node test stub
 
 [Service]
-ExecStart=${STUB} run
+ExecStart=${STUB} run${id:+ --id $id}
 Restart=no
 
 [Install]
@@ -327,9 +334,12 @@ EOF
   die "the nym-node stub does not answer on port 8080"
 }
 
-# "config_ips=A,B config_wss=N api_ips=A,B api_wss=N starts=N calls=N"
+# stub_state [ID]: "config_ips=A,B config_wss=N api_ips=A,B api_wss=N starts=N calls=N",
+# with the config of node ID, or of default-nym-node
 stub_state() {
-  python3 -I - "$STUB_CONFIG" <<'EOF'
+  local config="$STUB_CONFIG"
+  [[ -n "${1:-}" ]] && config="/root/.nym/nym-nodes/$1/config/config.toml"
+  python3 -I - "$config" <<'EOF'
 import json, re, sys, urllib.request
 from pathlib import Path
 text = Path(sys.argv[1]).read_text()
@@ -349,6 +359,11 @@ api_ips = ",".join(host["data"]["ip_address"]) if host else "down"
 api_wss = websockets["wss_port"] if websockets else "down"
 print(f"config_ips={','.join(ips)} config_wss={wss} api_ips={api_ips} api_wss={api_wss} starts={lines('starts.log')} calls={lines('calls.log')}")
 EOF
+}
+
+# stub_config_sum ID: the SHA-256 of the config of node ID
+stub_config_sum() {
+  sha256sum "/root/.nym/nym-nodes/$1/config/config.toml" | cut -d" " -f1
 }
 
 # the arguments of each --init-only stub call after the first SKIP calls of any kind

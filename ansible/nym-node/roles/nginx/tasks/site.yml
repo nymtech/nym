@@ -173,7 +173,7 @@
 # -t nginx when public_ipv6 changed in the inventory
 - name: Read the nym-node config
   slurp:
-    src: "{{ nym_node_config_file | default('/root/.nym/nym-nodes/default-nym-node/config/config.toml') }}"
+    src: "{{ nym_node_config_file | default('/root/.nym/nym-nodes/' ~ (nym_node_id | default('default-nym-node')) ~ '/config/config.toml') }}"
   register: nginx_nym_config
   failed_when: false
   when: mode | default('') != 'mixnode'

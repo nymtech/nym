@@ -10,13 +10,26 @@ import { Matrix } from "components/matrix-link";
 // map, banner, navbar (plus the Explorer/Matrix links) and footer. editLink/feedback are
 // disabled to match the old theme.config.tsx. The route group keeps URLs unchanged.
 
+// guides for the changes operators have to deploy, shown in the banner
+const bannerGuides = [
+  { href: "/operators/changelog#steps-to-upgrade-gateway-tls", label: "Post-quantum TLS" },
+  { href: "/operators/changelog#steps-to-upgrade-your-server", label: "OS upgrade" },
+  { href: "/operators/changelog#steps-to-get-an-ip-certificate", label: "IP certificates" },
+  { href: "/operators/nodes/nym-node/configuration#quic-transport-bridge-deployment", label: "Bridges" },
+];
+
 const banner = (
-  <Banner storageKey="nginx2root-cve-2026-11">
+  <Banner storageKey="node-upgrades-2026-12">
     <span>
-      19 November 2026: gateway operators, apply the{" "}
-      <Link href="/operators/changelog#cve-nginx2root-mitigation" style={{ textDecoration: "underline" }}>
-        nginx2root CVE mitigation
-      </Link>
+      Important changes for Nym nodes and their servers. Deploy them with these guides:{" "}
+      {bannerGuides.map((guide, i) => (
+        <span key={guide.href}>
+          {i > 0 && ", "}
+          <Link href={guide.href} style={{ textDecoration: "underline" }}>
+            {guide.label}
+          </Link>
+        </span>
+      ))}
       .
     </span>
   </Banner>

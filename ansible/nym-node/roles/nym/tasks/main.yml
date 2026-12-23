@@ -1,4 +1,8 @@
 ---
+- name: Check the node id
+  import_tasks: node_id.yml
+  tags: [always]
+
 - name: Install Nym binaries
   import_tasks: install.yml
 

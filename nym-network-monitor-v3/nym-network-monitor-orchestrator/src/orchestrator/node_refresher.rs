@@ -57,6 +57,7 @@ impl NodeRefresher {
             shutdown_token,
         }
     }
+    // r[impl NYM-REQ-00228]
     /// Reads one node's description off its own endpoint, failing as a whole if any part of the
     /// reading does.
     async fn get_node_details_inner(&self, bond: NymNodeBond) -> anyhow::Result<NodeDescription> {
@@ -218,6 +219,7 @@ impl NodeRefresher {
         }
     }
 
+    // r[impl NYM-REQ-00397]
     async fn refresh_bonded_nodes(&self) -> anyhow::Result<()> {
         let start = Instant::now();
 

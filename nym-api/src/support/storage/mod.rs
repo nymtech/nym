@@ -995,6 +995,7 @@ mod tests {
         }
     }
 
+    // r[verify NYM-REQ-00421]
     /// Exercises the `20260903120000_liveness_testing` migration as well as the insert, since
     /// `init_in_memory` applies the migrations and the insert is built through `QueryBuilder` and
     /// so is not checked against the schema at compile time.
@@ -1034,6 +1035,7 @@ mod tests {
         );
     }
 
+    // r[verify NYM-REQ-00421]
     /// The regression guard for the amended dedupe key. A wiped orchestrator database restarts its
     /// testrun counter, so ids get reused for measurements that already landed here. If
     /// `testrun_id` were part of the key, the reused id would be a NEW row and the same
@@ -1139,6 +1141,7 @@ mod tests {
             .is_none());
     }
 
+    // r[verify NYM-REQ-00414]
     /// The average is over the window only, and `was_reachable` is `MAX`, i.e. true if ANY sample
     /// reached the node. The decoy is a second node, so a missing `node_id` predicate would blend
     /// the two populations and fail here.

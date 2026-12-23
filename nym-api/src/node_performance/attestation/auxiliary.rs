@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use tendermint::block::Height;
 use time::OffsetDateTime;
 
+// r[impl NYM-REQ-00437]
 /// What the annotations need beside a performance snapshot that the digest does not commit,
 /// read at the snapshot's height and unproven.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

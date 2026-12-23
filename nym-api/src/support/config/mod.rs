@@ -1375,6 +1375,7 @@ mod tests {
         }
     }
 
+    // r[verify NYM-REQ-00437]
     /// The switch needs no other setting, and the flip leaves the scoring section as it is, so a
     /// rollback restores exactly its weights.
     #[test]
@@ -1385,6 +1386,7 @@ mod tests {
         assert!(provider.validate().is_ok());
     }
 
+    // r[verify NYM-REQ-00437]
     #[test]
     fn the_scoring_rules_still_apply_with_the_switch_on() {
         let mut provider = contract_mode();
@@ -1399,6 +1401,7 @@ mod tests {
         assert!(err.contains("gateways unscoreable"), "got: {err}");
     }
 
+    // r[verify NYM-REQ-00437]
     #[test]
     fn a_config_setting_the_removed_knobs_loads() {
         let provider: PerformanceProvider = toml::from_str(

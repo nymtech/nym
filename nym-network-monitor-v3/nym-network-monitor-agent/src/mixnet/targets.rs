@@ -119,6 +119,7 @@ mod tests {
 
     // a node may be multi-homed, or be reached over one family and reply over another, so the return
     // connection has to be attributed to it from ANY address it is known by
+    // r[verify NYM-REQ-00419]
     #[test]
     fn every_address_of_a_target_resolves_to_that_target() {
         let alice = ProbedTarget::new(socket("1.1.1.1:1789"), &[ip("1.1.1.1"), ip("aaaa::1")]);

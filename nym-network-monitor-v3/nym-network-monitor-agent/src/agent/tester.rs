@@ -201,6 +201,7 @@ impl NodeProbe {
         )
     }
 
+    // r[impl NYM-REQ-00406]
     /// Runs the probe against its target and returns the collected results.
     ///
     /// `inbox` is the one this probe's [`build_inbox`](Self::build_inbox) produced, already registered
@@ -537,6 +538,8 @@ impl ProbeRun {
         }
     }
 
+    // r[impl NYM-REQ-00407]
+    // r[impl NYM-REQ-00409]
     /// Sends packets at the profile's rate for its duration.
     /// Dispatches one batch every `batch_interval` seconds; if the egress falls behind,
     /// ticks are delayed rather than bunched up to avoid unintended bursts.

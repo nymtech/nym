@@ -27,6 +27,7 @@ impl PerformanceRetrievalFailure {
     }
 }
 
+// r[impl NYM-REQ-00414]
 pub(crate) struct NodesStressTestingScores {
     inner: HashMap<NodeId, Result<StressTestingScore, PerformanceRetrievalFailure>>,
 }
@@ -65,6 +66,7 @@ impl NodesStressTestingScores {
     }
 }
 
+// r[impl NYM-REQ-00414]
 pub(crate) struct NodesLivenessScores {
     inner: HashMap<NodeId, Result<LivenessScore, PerformanceRetrievalFailure>>,
 }
@@ -127,6 +129,7 @@ mod tests {
 
     // nodes 2 and 3 have reachable samples but only node 1 is eligible, so they must not stand in
     // for it
+    // r[verify NYM-REQ-00414]
     #[test]
     fn stress_availability_counts_only_the_eligible_nodes() {
         let scores = NodesStressTestingScores {

@@ -38,6 +38,7 @@ use tracing::{error, info};
         (status = 500, description = "failed to announce agent to the network monitors contract"),
     )
 )]
+// r[impl NYM-REQ-00399]
 #[tracing::instrument(
     level = "debug",
     skip_all,

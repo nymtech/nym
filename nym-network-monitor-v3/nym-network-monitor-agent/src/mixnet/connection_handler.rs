@@ -263,6 +263,7 @@ mod tests {
     // running at once deliver to their own targets and nowhere else. the packets are decrypted with
     // each target's OWN key on the way out, so a misdelivery fails to decrypt rather than merely
     // landing in a bucket whose count happens to match
+    // r[verify NYM-REQ-00419]
     #[tokio::test]
     async fn concurrent_connections_deliver_to_their_own_targets() {
         let mut alice = ProbedTarget::new(socket("1.1.1.1:1789"), &[ip("1.1.1.1")]);

@@ -149,6 +149,7 @@ fn build_response(
     }
 }
 
+// r[impl NYM-REQ-00436]
 /// Compare each bonded node's nym-api figure with the performance contract's at the current epoch.
 ///
 /// TEMPORARY: this route exists only for the shadow period before rewarding switches to the
@@ -281,6 +282,7 @@ mod tests {
         categorise(nym_api, contract.as_ref(), X)
     }
 
+    // r[verify NYM-REQ-00436]
     #[test]
     fn each_node_lands_in_the_first_matching_category() {
         use ContractDivergenceCategory::*;
@@ -300,6 +302,7 @@ mod tests {
         assert_eq!(category(Some(0.9), Some(at(X, Some("0.8")))), Some(Agree));
     }
 
+    // r[verify NYM-REQ-00436]
     #[test]
     fn a_stale_contract_figure_is_fallback_rather_than_divergent() {
         assert_eq!(

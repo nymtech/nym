@@ -285,6 +285,7 @@ mod tests {
     }
 
     // the stress profile is specified as a rate held for a duration, with the count falling out
+    // r[verify NYM-REQ-00407]
     #[test]
     fn stress_derives_its_packet_count_from_rate_and_duration() {
         let profile = stress(1000, Duration::from_secs(30), 50);
@@ -318,6 +319,7 @@ mod tests {
         assert_eq!(profile.sending_duration, Duration::from_secs(10));
     }
 
+    // r[verify NYM-REQ-00407]
     #[test]
     fn batch_interval_is_batch_size_over_rate() {
         // 100 packets / 1000 pps = 100ms

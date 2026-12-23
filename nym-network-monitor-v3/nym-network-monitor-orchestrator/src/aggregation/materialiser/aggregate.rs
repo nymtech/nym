@@ -39,6 +39,7 @@ impl AggregateMaterialiser {
         }
     }
 
+    // r[impl NYM-REQ-00241]
     /// Computes and stores every node's aggregates for `mixnet_epoch`, which began at
     /// `epoch_start`, one kind at a time.
     ///
@@ -104,6 +105,7 @@ impl AggregateMaterialiser {
         Ok(())
     }
 
+    // r[impl NYM-REQ-00242]
     /// The epochs yet to be materialised: from the one after the last stored through to the one in
     /// progress in `interval`.
     ///
@@ -237,6 +239,7 @@ pub(super) mod tests {
     // what is served stops moving: a run landing inside an already-anchored window after its epoch
     // was materialised must not change a figure a consumer may already have read, but it is not
     // lost either, and counts towards the epochs whose windows still contain it
+    // r[verify NYM-REQ-00241]
     #[tokio::test]
     async fn a_late_result_leaves_its_epoch_alone_and_counts_towards_the_next() {
         let storage = storage_with_node().await;
@@ -269,6 +272,7 @@ pub(super) mod tests {
 
     // a restart spanning transitions would otherwise leave a permanent hole, since a hole cannot be
     // filled once its runs age out while recomputing is cheap and the data is usually still there
+    // r[verify NYM-REQ-00242]
     #[tokio::test]
     async fn epochs_missed_while_down_are_backfilled() {
         let storage = storage_with_node().await;
@@ -298,6 +302,7 @@ pub(super) mod tests {
 
     // computing over whatever survived eviction would publish a plausible figure derived from part
     // of the evidence, which is worse than publishing none
+    // r[verify NYM-REQ-00242]
     #[tokio::test]
     async fn an_epoch_whose_window_predates_retention_is_left_empty() {
         let storage = storage_with_node().await;

@@ -186,6 +186,8 @@ impl GatewayMixnetProbe {
         self.profile.expected_packets
     }
 
+    // r[impl NYM-REQ-00417]
+    // r[impl NYM-REQ-00439]
     /// Runs both phases against the target and returns what they measured.
     ///
     /// Returns `Err` only for a critical failure on OUR side. A gateway that refuses the session or
@@ -353,6 +355,7 @@ impl GatewayRun {
             .set_error(format!("the probe did not complete within {deadline}"));
     }
 
+    // r[impl NYM-REQ-00440]
     /// Measures client ingest: forward through the session, receive on the mixnet listener.
     ///
     /// Nothing here exercises the gateway's sphinx layer at all, since the envelope names the next hop
@@ -449,6 +452,7 @@ impl GatewayRun {
         }
     }
 
+    // r[impl NYM-REQ-00440]
     /// Measures client delivery: send over Noise to the mixnet listener, receive on the session.
     ///
     /// Opening the egress connection is part of THIS phase rather than of the run, so a gateway whose
@@ -832,6 +836,7 @@ mod tests {
     // failing to establish the session is the ONE failure that zeroes both measurements, and it must
     // still produce a submittable result: an `Err` here would leave the target unreported, so the
     // orchestrator would hold its lease and the gateway would keep its turn instead of being scored
+    // r[verify NYM-REQ-00417]
     #[tokio::test]
     async fn a_session_that_cannot_be_established_yields_two_zeroed_measurements() {
         // both gateway kinds, since the orchestrator rejects a result reported under the other one

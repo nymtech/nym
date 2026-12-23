@@ -1,0 +1,19 @@
+## Requirements link to code and tests [#requirements]
+
+The Nym repository keeps [specifications](https://github.com/nymtech/nym/tree/develop/openspec/specs) next to the code. Each specification is a list of numbered requirements, for example `NYM-REQ-00640`: with the default configuration, cover packets and real packets use the same format.
+
+For seven of these specifications, developers mark the code and the tests with the number of the requirement:
+
+| Place | Text | Meaning |
+|---|---|---|
+| The specification | `r[NYM-REQ-00640]` | This is the requirement |
+| Above a function | `// r[impl NYM-REQ-00640]` | This code keeps the requirement |
+| Above a test | `// r[verify NYM-REQ-00640]` | This test checks the requirement |
+
+The seven specifications cover the Sphinx packet format, client cover traffic, the delay that a mix node adds, the streams of the Rust SDK, and the Network Monitor. [Tracey](https://github.com/bearcove/tracey) reads the marks and matches them. CI fails a pull request that breaks a link, or that leaves one of these requirements with no code.
+
+A developer who changes the main text of a requirement must also raise its version. The marks in the code then name an old version, and CI fails until someone updates them. This step tells the developer which code and tests to read again.
+
+Some requirements also link to the [threat model](snippet:nym/network/threat-model/intro). You can follow such a link from a privacy property or an attack vector to the requirement, then to the code and the test. The threat-model owner reviews these links.
+
+The guide for developers is [`TRACEY.md`](https://github.com/nymtech/nym/blob/develop/documentation/TRACEY.md).

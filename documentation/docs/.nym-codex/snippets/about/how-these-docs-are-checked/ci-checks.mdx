@@ -7,6 +7,8 @@
 | Unit tests and type check | A test of the docs build tools fails, or the tools have a type error |
 | Guide lint | A how-to or tutorial page breaks the form of its type |
 | Link check | A link to another docs page or file is broken. External links are not checked |
+| Requirement ids | A requirement has no number, or two requirements have the same number |
+| Requirement links | In a linked specification, a mark names an unknown number or an old version, a requirement has no code, or the main text of a requirement changed and its version did not. The check lists the requirements with no test and does not fail on them |
 | TypeDoc check | The committed SDK reference differs from a fresh build |
 
-The workflows are in [`.github/workflows/`](https://github.com/nymtech/nym/tree/develop/.github/workflows) of the Nym repository. Their names start with `ci-docs` and `ci-codex`.
+The workflows are in [`.github/workflows/`](https://github.com/nymtech/nym/tree/develop/.github/workflows) of the Nym repository. The names of the docs workflows start with `ci-docs` and `ci-codex`. The requirement links have their own workflow, `ci-spec-trace`, which runs on each pull request.

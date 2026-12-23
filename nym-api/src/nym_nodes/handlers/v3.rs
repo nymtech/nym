@@ -29,6 +29,8 @@ use tracing::{error, warn};
 /// but this const is the single place that would become a config read if that changes.
 const SUBMISSION_STALENESS_WINDOW: Duration = Duration::from_secs(30);
 
+// r[impl NYM-REQ-00411]
+// r[impl NYM-REQ-00412]
 /// Accept a batch of stress-test results from an authorised network monitor orchestrator.
 ///
 /// The batch is rejected unless all of the following hold:
@@ -163,6 +165,7 @@ async fn batch_submit_stress_testing_results(
     }))
 }
 
+// r[impl NYM-REQ-00421]
 /// Accept a batch of liveness results from an authorised network monitor orchestrator.
 ///
 /// Applies the SAME ordered validation as the stress endpoint above - staleness window, contract

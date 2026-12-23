@@ -986,6 +986,7 @@ mod tests {
         );
     }
 
+    // r[verify NYM-REQ-00648]
     #[test]
     fn excessive_delay_is_clamped() {
         let (mut pipeline, state) = mock_pipeline();

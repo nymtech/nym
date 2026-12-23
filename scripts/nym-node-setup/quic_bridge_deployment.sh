@@ -172,40 +172,36 @@ verify_bridge_prerequisites() {
   ok "host is amd64 with glibc ${libc} (>= 2.34)"
 }
 
-# the id of the node on this host: NYM_NODE_ID (or nym-node's own NYMNODE_ID) if set, else
-# the id of the nym-node service (--id, or NYMNODE_ID in its environment; default-nym-node
-# when it has neither), else the only node folder under ~/.nym/nym-nodes, else default-nym-node
-resolve_nym_node_id() {
-  local home_dir="${1:-${HOME:-/root}}" exec_start id="" dirs=()
-  if [[ -n "${NYM_NODE_ID:-${NYMNODE_ID:-}}" ]]; then echo "${NYM_NODE_ID:-${NYMNODE_ID}}"; return; fi
-  exec_start="$(systemctl show -p ExecStart --value nym-node 2>/dev/null || true)"
-  if [[ "${exec_start}" == *nym-node* ]]; then
-    id="$(sed -nE 's/.*--id[ =]([^ ;]+).*/\1/p' <<<"${exec_start}" | head -n1)"
-    [[ -n "${id}" ]] || id="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' | sed -n 's/^NYMNODE_ID=//p' | head -n1)"
-    echo "${id:-default-nym-node}"
-    return
+# the config file of the node on this host: NYMNODE_CONFIG if set; else the config of
+# NYM_NODE_ID (or nym-node's own NYMNODE_ID); else what the nym-node service runs: its
+# --config-file or NYMNODE_CONFIG, else the config of its --id or NYMNODE_ID, else
+# default-nym-node's; with no service, the only node under ~/.nym/nym-nodes, else
+# default-nym-node's. Kept identical in setup-nginx-proxy-wss.sh and
+# quic_bridge_deployment.sh (scripts/nym-node-setup/tests/node_config_lookup.sh checks)
+resolve_nym_node_config() {
+  local nodes="${HOME:-/root}/.nym/nym-nodes" exec_start env id="" cfg="" dirs=()
+  if [[ -n "${NYMNODE_CONFIG:-}" ]]; then echo "${NYMNODE_CONFIG}"; return; fi
+  id="${NYM_NODE_ID:-${NYMNODE_ID:-}}"
+  if [[ -z "${id}" ]]; then
+    exec_start="$(systemctl show -p ExecStart --value nym-node 2>/dev/null || true)"
+    if [[ "${exec_start}" == *nym-node* ]]; then
+      env="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' || true)"
+      cfg="$(sed -nE 's/.*--config-file[ =]([^ ;]+).*/\1/p' <<<"${exec_start}" | head -n1)"
+      [[ -n "${cfg}" ]] || cfg="$(sed -n 's/^NYMNODE_CONFIG=//p' <<<"${env}" | head -n1)"
+      if [[ -n "${cfg}" ]]; then echo "${cfg}"; return; fi
+      id="$(sed -nE 's/.*--id[ =]([^ ;]+).*/\1/p' <<<"${exec_start}" | head -n1)"
+      [[ -n "${id}" ]] || id="$(sed -n 's/^NYMNODE_ID=//p' <<<"${env}" | head -n1)"
+    else
+      mapfile -t dirs < <(find "${nodes}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null)
+      [[ ${#dirs[@]} -eq 1 ]] && id="${dirs[0]}"
+    fi
   fi
-  mapfile -t dirs < <(find "${home_dir}/.nym/nym-nodes" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null)
-  if [[ ${#dirs[@]} -eq 1 ]]; then echo "${dirs[0]}"; else echo default-nym-node; fi
-}
-
-# the config file the nym-node service runs with: --config-file in its ExecStart, or
-# NYMNODE_CONFIG in its environment; nothing when it runs with an id
-nym_service_config_file() {
-  local cfg
-  cfg="$(systemctl show -p ExecStart --value nym-node 2>/dev/null | sed -nE 's/.*--config-file[ =]([^ ;]+).*/\1/p' | head -n1 || true)"
-  [[ -n "${cfg}" ]] || cfg="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p' | head -n1 || true)"
-  echo "${cfg}"
+  echo "${nodes}/${id:-default-nym-node}/config/config.toml"
 }
 
 resolve_node_cfg() {
   if [[ -z "$NODE_CFG" ]]; then
-    local home_dir="${HOME:-/root}"
-    # the service's own config file first, unless an id was asked for
-    [[ -n "${NYM_NODE_ID:-${NYMNODE_ID:-}}" ]] || NODE_CFG="$(nym_service_config_file)"
-    [[ -n "$NODE_CFG" ]] || NODE_CFG="$home_dir/.nym/nym-nodes/$(resolve_nym_node_id "$home_dir")/config/config.toml"
-    [[ -f "$NODE_CFG" ]] || NODE_CFG="$(find "$home_dir/.nym/nym-nodes" -type f -name config.toml 2>/dev/null | head -n1 || true)"
-    [[ -z "$NODE_CFG" ]] && NODE_CFG="$home_dir/.nym/nym-nodes/default-nym-node/config/config.toml"
+    NODE_CFG="$(resolve_nym_node_config)"
     if [[ "${NONINTERACTIVE:-0}" != "1" ]]; then
       echo -n "Path to your nym-node config.toml [default: $NODE_CFG]: "
       read -r input || true

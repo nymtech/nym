@@ -154,45 +154,39 @@ HOST_KEY="/etc/letsencrypt/live/${NODE_HOSTNAME}/privkey.pem"
 
 NYM_NODE="${NYM_NODE:-$HOME/nym-binaries/nym-node}"
 
-# the id of the node on this host: NYM_NODE_ID (or nym-node's own NYMNODE_ID) if set, else
-# the id of the nym-node service (--id, or NYMNODE_ID in its environment; default-nym-node
-# when it has neither), else the only node folder under ~/.nym/nym-nodes, else default-nym-node
-resolve_nym_node_id() {
-  local home_dir="${1:-${HOME:-/root}}" exec_start id="" dirs=()
-  if [[ -n "${NYM_NODE_ID:-${NYMNODE_ID:-}}" ]]; then echo "${NYM_NODE_ID:-${NYMNODE_ID}}"; return; fi
-  exec_start="$(systemctl show -p ExecStart --value nym-node 2>/dev/null || true)"
-  if [[ "${exec_start}" == *nym-node* ]]; then
-    id="$(sed -nE 's/.*--id[ =]([^ ;]+).*/\1/p' <<<"${exec_start}" | head -n1)"
-    [[ -n "${id}" ]] || id="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' | sed -n 's/^NYMNODE_ID=//p' | head -n1)"
-    echo "${id:-default-nym-node}"
-    return
+# the config file of the node on this host: NYMNODE_CONFIG if set; else the config of
+# NYM_NODE_ID (or nym-node's own NYMNODE_ID); else what the nym-node service runs: its
+# --config-file or NYMNODE_CONFIG, else the config of its --id or NYMNODE_ID, else
+# default-nym-node's; with no service, the only node under ~/.nym/nym-nodes, else
+# default-nym-node's. Kept identical in setup-nginx-proxy-wss.sh and
+# quic_bridge_deployment.sh (scripts/nym-node-setup/tests/node_config_lookup.sh checks)
+resolve_nym_node_config() {
+  local nodes="${HOME:-/root}/.nym/nym-nodes" exec_start env id="" cfg="" dirs=()
+  if [[ -n "${NYMNODE_CONFIG:-}" ]]; then echo "${NYMNODE_CONFIG}"; return; fi
+  id="${NYM_NODE_ID:-${NYMNODE_ID:-}}"
+  if [[ -z "${id}" ]]; then
+    exec_start="$(systemctl show -p ExecStart --value nym-node 2>/dev/null || true)"
+    if [[ "${exec_start}" == *nym-node* ]]; then
+      env="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' || true)"
+      cfg="$(sed -nE 's/.*--config-file[ =]([^ ;]+).*/\1/p' <<<"${exec_start}" | head -n1)"
+      [[ -n "${cfg}" ]] || cfg="$(sed -n 's/^NYMNODE_CONFIG=//p' <<<"${env}" | head -n1)"
+      if [[ -n "${cfg}" ]]; then echo "${cfg}"; return; fi
+      id="$(sed -nE 's/.*--id[ =]([^ ;]+).*/\1/p' <<<"${exec_start}" | head -n1)"
+      [[ -n "${id}" ]] || id="$(sed -n 's/^NYMNODE_ID=//p' <<<"${env}" | head -n1)"
+    else
+      mapfile -t dirs < <(find "${nodes}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null)
+      [[ ${#dirs[@]} -eq 1 ]] && id="${dirs[0]}"
+    fi
   fi
-  mapfile -t dirs < <(find "${home_dir}/.nym/nym-nodes" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null)
-  if [[ ${#dirs[@]} -eq 1 ]]; then echo "${dirs[0]}"; else echo default-nym-node; fi
-}
-# the config file the nym-node service runs with: --config-file in its ExecStart, or
-# NYMNODE_CONFIG in its environment; nothing when it runs with an id
-nym_service_config_file() {
-  local cfg
-  cfg="$(systemctl show -p ExecStart --value nym-node 2>/dev/null | sed -nE 's/.*--config-file[ =]([^ ;]+).*/\1/p' | head -n1 || true)"
-  [[ -n "${cfg}" ]] || cfg="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p' | head -n1 || true)"
-  echo "${cfg}"
+  echo "${nodes}/${id:-default-nym-node}/config/config.toml"
 }
 
-# a node whose service runs with a config file keeps it, unless an id was asked for
-if [[ -z "${NYMNODE_CONFIG:-}" && -z "${NYM_NODE_ID:-${NYMNODE_ID:-}}" ]]; then
-  NYMNODE_CONFIG="$(nym_service_config_file)"
-fi
-NYM_NODE_ID="$(resolve_nym_node_id)"
-# nym-node takes either --id or a config file (NYMNODE_CONFIG); passing both is an error
-NYM_NODE_ID_ARGS=()
-if [[ -n "${NYMNODE_CONFIG:-}" ]]; then
-  NYM_NODE_ID_ARGS=(--config-file "${NYMNODE_CONFIG}")
-  echo "nym-node config: ${NYMNODE_CONFIG}"
-else
-  NYM_NODE_ID_ARGS=(--id "${NYM_NODE_ID}")
-  echo "nym-node id: ${NYM_NODE_ID}"
-fi
+NYM_CONFIG="$(resolve_nym_node_config)"
+# every nym-node call below passes --config-file "${NYM_CONFIG}" and no id: nym-node cannot
+# create a node from a config file alone, so a wrong path fails instead of making a second
+# node, and it refuses an id next to a config file
+unset NYMNODE_ID
+echo "nym-node config: ${NYM_CONFIG}"
 
 echo
 echo "* * * Starting nginx configuration (landing page, reverse proxy, WSS) * * *"
@@ -664,7 +658,6 @@ fi
 # address. As in the role, this holds whenever the certificate exists (also when it covers
 # none of the current addresses), and not on a mixnode, which announces no WSS. The node
 # config counts too: it can hold an address from an earlier run that this run does not have
-NYM_CONFIG="${NYMNODE_CONFIG:-${HOME}/.nym/nym-nodes/${NYM_NODE_ID}/config/config.toml}"
 CONFIG_IPS=()
 CONFIG_WSS_PORT=0
 if [[ -s "${NYM_CONFIG}" ]]; then
@@ -721,7 +714,7 @@ if [[ -s "${IP_CERT}" && "${MODE:-}" != "mixnode" && ${#UNCOVERED_IPS[@]} -gt 0 
   # addresses, and the running node must stop announcing the others
   if [[ ${#COVERED_IPS[@]} -gt 0 && "${CONFIG_WSS_PORT}" -gt 0 && -x "${NYM_NODE}" ]]; then
     echo "Writing the covered addresses ${COVERED_IPS[*]} back to the node config" >&2
-    "${NYM_NODE}" run "${NYM_NODE_ID_ARGS[@]}" ${MODE:+--mode "${MODE}"} -w --init-only --public-ips "$(IFS=,; echo "${COVERED_IPS[*]}")"
+    "${NYM_NODE}" run --config-file "${NYM_CONFIG}" ${MODE:+--mode "${MODE}"} -w --init-only --public-ips "$(IFS=,; echo "${COVERED_IPS[*]}")"
     if systemctl is-active --quiet nym-node 2>/dev/null \
       && ! running_announcement_matches "${CONFIG_WSS_PORT}" "${COVERED_IPS[@]}"; then
       echo "Restarting nym-node so that it announces only ${COVERED_IPS[*]}" >&2
@@ -733,9 +726,13 @@ fi
 ###############################################################################
 # step 8: announce WSS
 ###############################################################################
-if [[ ${#COVERED_IPS[@]} -gt 0 && "${COVERAGE_RC}" -eq 0 && "${MODE:-}" != "mixnode" && -x "${NYM_NODE}" ]]; then
+NODE_RC=0
+if [[ ${#COVERED_IPS[@]} -gt 0 && "${COVERAGE_RC}" -eq 0 && "${MODE:-}" != "mixnode" && -x "${NYM_NODE}" && ! -s "${NYM_CONFIG}" ]]; then
+  NODE_RC=1
+  echo "No nym-node config at ${NYM_CONFIG}, so WSS is not announced. Set NYM_NODE_ID or NYMNODE_CONFIG to your node and run again." >&2
+elif [[ ${#COVERED_IPS[@]} -gt 0 && "${COVERAGE_RC}" -eq 0 && "${MODE:-}" != "mixnode" && -x "${NYM_NODE}" ]]; then
   echo "Announcing ${IP_ADDRESSES[*]} and --announce-wss-port 9001"
-  "${NYM_NODE}" run "${NYM_NODE_ID_ARGS[@]}" ${MODE:+--mode "${MODE}"} -w --init-only \
+  "${NYM_NODE}" run --config-file "${NYM_CONFIG}" ${MODE:+--mode "${MODE}"} -w --init-only \
     --public-ips "$(IFS=,; echo "${IP_ADDRESSES[*]}")" --announce-wss-port 9001
   if systemctl is-active --quiet nym-node 2>/dev/null && ! running_announcement_matches 9001 "${IP_ADDRESSES[@]}"; then
     systemctl restart nym-node
@@ -771,6 +768,9 @@ if [[ "${KEY_RC}" -ne 0 ]]; then
 fi
 if [[ "${LEGO_RC}" -ne 0 ]]; then
   exit "${LEGO_RC}"
+fi
+if [[ "${NODE_RC}" -ne 0 ]]; then
+  exit "${NODE_RC}"
 fi
 if [[ "${COVERAGE_RC}" -ne 0 ]]; then
   echo "The IP address certificate does not cover ${UNCOVERED_IPS[*]}; this run did not announce WSS." >&2

@@ -419,7 +419,10 @@ is_bogus_uplink_name() {
   ip link show dev "$name" >/dev/null 2>&1 && return 1
   [[ "$name" =~ ^[0-9]+$ || "$name" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && return 0
   case "$name" in
-    static|kernel|boot|dhcp|ra|redirect|proto|metric|via|nhid|pref|medium|high|low|onlink|expires|src|scope|link|table) return 0 ;;
+    # route keywords
+    proto|metric|via|dev|nhid|nexthop|weight|pref|medium|high|low|onlink|linkdown|dead|expires|src|scope|link|table) return 0 ;;
+    # routing protocols (/etc/iproute2/rt_protos)
+    unspec|redirect|kernel|boot|static|gated|ra|mrt|zebra|bird|dnrouted|xorp|ntk|dhcp|keepalived|babel|openr|bgp|isis|ospf|rip|eigrp) return 0 ;;
   esac
   return 1
 }

@@ -70,7 +70,7 @@ The work was done in [\#7546](https://github.com/nymtech/nym/pull/7546).
   - Finds the uplink with `ip route get` and takes the word after `dev`, so nexthop objects (also with `nexthop_compat_mode=0`), multipath routes and `default dev` routes work. It only accepts an interface that exists. `NETWORK_DEVICE`, `NETWORK_DEVICE_V4` and `NETWORK_DEVICE_V6` still override it
   - Removes the NAT and `FORWARD` rules that older versions wrote for a wrong name. Your other rules stay
   - Warns clearly when the host has a global IPv6 address but no IPv6 uplink was found
-- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [`quic_bridge_deployment.sh`](/operators/nodes/nym-node/configuration#run-the-script) use the id of your node: `NYM_NODE_ID` if set, else the `--id` of the `nym-node` service, else the only node in `~/.nym/nym-nodes`, else `default-nym-node`
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [`quic_bridge_deployment.sh`](/operators/nodes/nym-node/configuration#run-the-script) use your node's config: `NYMNODE_CONFIG` or `NYM_NODE_ID` if set, else the config file or `--id` of the `nym-node` service, else the only node in `~/.nym/nym-nodes`, else `default-nym-node`. They stop when that config doesn't exist, instead of using or creating another node
 - [Ansible](/operators/orchestration/ansible#create-the-node-inventory): new variable `nym_node_id`, default `default-nym-node`. The playbook stops on a host that holds another node's data, or whose `nym-node` service runs with another id, instead of creating a second node
 
 ### Steps to Fix Uplink and Node ID [#steps-to-fix-uplink-and-node-id]
@@ -125,7 +125,7 @@ ansible-playbook deploy.yml --tags tunnel -l <INVENTORY_HOST>
 systemctl show -p ExecStart -p Environment nym-node
 ls /root/.nym/nym-nodes/
 ```
-- Scripts: nothing to do, they now find the id themselves. To pick one, set `NYM_NODE_ID=<ID>` when you run them.
+- Scripts: nothing to do, they now find your node themselves. To pick one, set `NYM_NODE_ID=<ID>` or `NYMNODE_CONFIG=<PATH>` when you run them.
 - Ansible: for a node with its own id, add `nym_node_id=<ID>` to its line in `inventory/all`. Without it, the playbook stops on that host and says which id it found.
 - A `default-nym-node` folder next to your node's own folder may have been created by an older `setup-nginx-proxy-wss.sh`. It never ran.
 

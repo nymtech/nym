@@ -6,7 +6,7 @@ StartLimitBurst=10
 [Service]
 User=root
 LimitNOFILE=65536
-ExecStart=/root/nym-binaries/nym-node run{{ (' --id ' ~ nym_node_id) if (nym_node_id | default('default-nym-node')) != 'default-nym-node' else '' }} --mode {{ mode }} --accept-operator-terms-and-conditions --wireguard-enabled {{ (mode != 'mixnode' and (wireguard_enabled | default(false) | bool)) | ternary('true','false') }}
+ExecStart=/root/nym-binaries/nym-node run{{ (' --id ' ~ nym_node_id) if (nym_node_id | string) != 'default-nym-node' else '' }} --mode {{ mode }} --accept-operator-terms-and-conditions --wireguard-enabled {{ (mode != 'mixnode' and (wireguard_enabled | default(false) | bool)) | ternary('true','false') }}
 KillSignal=SIGINT
 Restart=on-failure
 RestartSec=30

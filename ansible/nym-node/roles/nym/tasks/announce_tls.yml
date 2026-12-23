@@ -14,7 +14,7 @@
   command:
     cmd: >-
       {{ nym_install_dir }}/nym-node run
-      --id {{ nym_node_id | default('default-nym-node') }}
+      --id {{ nym_node_id }}
       --mode {{ mode }}
       -w --init-only
       --public-ips {{ nym_announce_ips | join(',') }}

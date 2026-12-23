@@ -1,8 +1,9 @@
 ---
 # The node's id. nym_node_id defaults to default-nym-node, the id nym-node uses when it is
 # started without --id. A node set up by hand with --id <ID> keeps its keys in
-# /root/.nym/nym-nodes/<ID>. These checks stop the play before it would initialise a
-# second node with a new identity, or point the service at one, and name the variable to set.
+# <nym_nodes_dir>/<ID>. These checks stop the play before it would initialise a second node
+# with a new identity, or point the service at one, and name the variable to set.
+# main.yml imports this file with tags: [always].
 
 - name: Check the nym_node_id format
   assert:
@@ -11,131 +12,100 @@
       - nym_node_id | string | regex_replace('[A-Za-z0-9._-]', '') | length == 0
     fail_msg: "nym_node_id '{{ nym_node_id }}' may only hold letters, digits, '.', '_' and '-'."
     quiet: true
-  tags: [always]
 
 - name: List the nym-node ids on this host
   find:
-    paths: /root/.nym/nym-nodes
+    paths: "{{ nym_nodes_dir }}"
     file_type: directory
     recurse: false
   register: nym_node_dirs
   check_mode: false
-  tags: [always]
 
-- name: Read the id the nym-node service runs with
-  shell: >-
-    { systemctl show -p ExecStart --value nym-node 2>/dev/null
-    | grep -oE -- '--id[ =][^ ;]+' | sed -E 's/^--id[ =]//';
-    systemctl show -p Environment --value nym-node 2>/dev/null
-    | tr ' ' '\n' | sed -n 's/^NYMNODE_ID=//p'; } | head -n1
-  args:
-    executable: /bin/bash
-  register: nym_service_id
+- name: Read the nym-node service
+  command: systemctl show -p LoadState -p User -p ExecStart -p Environment nym-node
+  register: nym_service_show
   changed_when: false
   failed_when: false
   check_mode: false
-  tags: [always]
 
-- name: Read the config file the nym-node service runs with
-  shell: >-
-    { systemctl show -p ExecStart --value nym-node 2>/dev/null
-    | grep -oE -- '--config-file[ =][^ ;]+' | sed -E 's/^--config-file[ =]//';
-    systemctl show -p Environment --value nym-node 2>/dev/null
-    | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p'; } | head -n1
-  args:
-    executable: /bin/bash
-  register: nym_service_config
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  tags: [always]
-
-# A service that runs with a config file in /root/.nym/nym-nodes/<ID>/config/ runs the
-# node <ID>. A config file anywhere else is not one Ansible can keep.
-- name: Work out the node a config file belongs to
+# The id the service runs with is its --id, else NYMNODE_ID in its environment. A service
+# can also run with a config file: --config-file, else NYMNODE_CONFIG.
+- name: Work out what the nym-node service runs
   set_fact:
-    nym_service_config_path: "{{ nym_service_config.stdout | default('') | trim }}"
-    nym_service_config_id: >-
-      {{ (nym_service_config.stdout | trim).split('/')[4]
-         if ((nym_service_config.stdout | trim).split('/') | length == 7
-             and (nym_service_config.stdout | trim).split('/')[:4] == ['', 'root', '.nym', 'nym-nodes']
-             and (nym_service_config.stdout | trim).split('/')[5:] == ['config', 'config.toml'])
-         else '' }}
-  tags: [always]
+    nym_service_loaded: "{{ svc_show is search('^LoadState=loaded$', multiline=True) }}"
+    nym_service_user: >-
+      {{ svc_show | regex_search('^User=.*$', multiline=True) | default('', true) | regex_replace('^User=', '') }}
+    nym_service_id: >-
+      {{ (svc_exec | regex_search('--id[ =][^ ;]+') | default('', true) | regex_replace('^--id[ =]', ''))
+         or (svc_env | regex_search(' NYMNODE_ID=[^ ]+') | default('', true) | regex_replace('^ NYMNODE_ID=', '')) }}
+    nym_service_env_config: >-
+      {{ svc_env | regex_search(' NYMNODE_CONFIG=[^ ]+') | default('', true) | regex_replace('^ NYMNODE_CONFIG=', '') }}
+    nym_service_config_path: >-
+      {{ (svc_exec | regex_search('--config-file[ =][^ ;]+') | default('', true) | regex_replace('^--config-file[ =]', ''))
+         or (svc_env | regex_search(' NYMNODE_CONFIG=[^ ]+') | default('', true) | regex_replace('^ NYMNODE_CONFIG=', '')) }}
+  vars:
+    svc_show: "{{ nym_service_show.stdout | default('') }}"
+    svc_exec: >-
+      {{ svc_show | regex_search('^ExecStart=.*$', multiline=True) | default('', true) | regex_replace('^ExecStart=', '') }}
+    svc_env: >-
+      {{ ' ' ~ (svc_show | regex_search('^Environment=.*$', multiline=True) | default('', true) | regex_replace('^Environment=', '')) ~ ' ' }}
 
-- name: Stop when the nym-node service runs with a config file outside /root/.nym/nym-nodes
+# A config file in <nym_nodes_dir>/<ID>/config/ belongs to the node <ID>
+- name: Work out the node of the service's config file
+  set_fact:
+    nym_service_config_id: >-
+      {{ nym_service_config_path
+         | regex_search('^' ~ (nym_nodes_dir | regex_escape) ~ '/[^/]+/config/config[.]toml$')
+         | default('', true)
+         | regex_replace('^' ~ (nym_nodes_dir | regex_escape) ~ '/', '')
+         | regex_replace('/config/config[.]toml$', '') }}
+
+- name: Stop when the nym-node service runs with a config file outside the node folders
   fail:
     msg: >-
       The nym-node service on {{ inventory_hostname }} runs with the config file
       {{ nym_service_config_path }}. Ansible runs nym-node with --id and the config in
-      /root/.nym/nym-nodes/<ID>/config/config.toml, so it would start the node with another
+      {{ nym_nodes_dir }}/<ID>/config/config.toml, so it would start the node with another
       config. Keep managing this node by hand, or move its config there and set nym_node_id.
   when: nym_service_config_path | length > 0 and nym_service_config_id | length == 0
-  tags: [always]
 
 # nym-node takes --id or a config file, never both. The playbook rewrites the main unit
 # only: NYMNODE_CONFIG set in a drop-in stays and, next to --id, keeps nym-node from starting.
-- name: Read NYMNODE_CONFIG from the nym-node service environment
-  shell: >-
-    systemctl show -p Environment --value nym-node 2>/dev/null
-    | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p' | head -n1
-  args:
-    executable: /bin/bash
-  register: nym_service_env_config
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  tags: [always]
-
 - name: Stop when the nym-node service sets NYMNODE_CONFIG and the playbook would pass --id
   fail:
     msg: >-
-      The nym-node service on {{ inventory_hostname }} sets NYMNODE_CONFIG={{ nym_service_env_config.stdout | trim }}
+      The nym-node service on {{ inventory_hostname }} sets NYMNODE_CONFIG={{ nym_service_env_config }}
       in its environment. The playbook starts nym-node with --id {{ nym_node_id }}, and nym-node
       refuses both together. Where it is set (systemctl cat nym-node shows it), replace it with
       NYMNODE_ID={{ nym_node_id }}, run systemctl daemon-reload, then run the playbook again.
-  when: >-
-    (nym_service_env_config.stdout | default('') | trim | length > 0)
-    and nym_node_id != 'default-nym-node'
-  tags: [always]
-
-- name: Check whether the nym-node service exists
-  command: systemctl show -p LoadState --value nym-node
-  register: nym_service_load
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  tags: [always]
+  when: nym_service_env_config | length > 0 and (nym_node_id | string) != 'default-nym-node'
 
 # A node set up by hand to run as a non-root user keeps its data in that user's home.
-# Ansible runs nym-node as root from /root/.nym/nym-nodes, so it would start another node.
-- name: Find node data of a non-root nym-node service user
+# Ansible runs nym-node as root from nym_nodes_dir, so it would start another node.
+- name: Look for node data in the home of a non-root nym-node service user
   shell: |
-    u="$(systemctl show -p User --value nym-node 2>/dev/null)"
-    [ -n "$u" ] && [ "$u" != root ] || exit 0
-    h="$(getent passwd "$u" | cut -d: -f6)"
-    if [ -n "$h" ] && [ -d "$h/.nym/nym-nodes" ]; then echo "$u $h/.nym/nym-nodes"; fi
+    h="$(getent passwd {{ nym_service_user | quote }} | cut -d: -f6)"
+    if [ -n "$h" ] && [ -d "$h/.nym/nym-nodes" ]; then echo "$h/.nym/nym-nodes"; fi
   register: nym_service_user_data
   changed_when: false
   failed_when: false
   check_mode: false
-  tags: [always]
+  when: nym_service_user not in ['', 'root']
 
 - name: Stop when nym-node runs as a non-root user with its own node data
   fail:
     msg: >-
-      nym-node on {{ inventory_hostname }} runs as {{ (nym_service_user_data.stdout | trim).split(' ', 1)[0] }}
-      with its data in {{ (nym_service_user_data.stdout | trim).split(' ', 1)[1] }}. Ansible runs nym-node
-      as root from /root/.nym/nym-nodes and would start another node here. Keep managing this node
-      by hand, or move its data to /root/.nym/nym-nodes before you run the playbook.
+      nym-node on {{ inventory_hostname }} runs as {{ nym_service_user }} with its data in
+      {{ nym_service_user_data.stdout | trim }}. Ansible runs nym-node as root from
+      {{ nym_nodes_dir }} and would start another node here. Keep managing this node by hand,
+      or move its data to {{ nym_nodes_dir }} before you run the playbook.
   when: nym_service_user_data.stdout | default('') | trim | length > 0
-  tags: [always]
 
 - name: Stop when this host runs another node than nym_node_id
   assert:
     that:
-      - nym_node_existing_ids | length == 0 or nym_node_id in nym_node_existing_ids
-      - nym_service_running_id in ['', nym_node_id]
+      - nym_node_existing_ids | length == 0 or (nym_node_id | string) in nym_node_existing_ids
+      - nym_service_running_id in ['', nym_node_id | string]
     fail_msg: >-
       {{ inventory_hostname }} holds nym-node data for {{ nym_node_existing_ids | join(', ') | default('none', true) }}{{
       (' and its nym-node service runs as ' ~ nym_service_running_id) if (nym_service_running_id | length > 0) else '' }},
@@ -147,7 +117,5 @@
     # the id the existing service runs with: its --id or NYMNODE_ID, else the node of its
     # config file, default-nym-node when it has none of these, empty when there is no service yet
     nym_service_running_id: >-
-      {{ (nym_service_id.stdout | default('') | trim)
-         or nym_service_config_id
-         or ('default-nym-node' if (nym_service_load.stdout | default('') | trim) == 'loaded' else '') }}
-  tags: [always]
+      {{ nym_service_id or nym_service_config_id
+         or ('default-nym-node' if (nym_service_loaded | bool) else '') }}

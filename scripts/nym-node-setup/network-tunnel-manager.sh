@@ -96,17 +96,27 @@ dev_after_dev_word() {
   awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i+1); exit }}'
 }
 
+# every word after "dev", one per line: all the interfaces of a multipath route
+dev_words() {
+  awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i+1)}'
+}
+
 # detect_uplink_interface 4|6: the interface that carries traffic to the internet.
-# Asks the kernel with `ip route get` first: the default route line has no fixed field
-# for the interface (nexthop objects, multipath, "default dev X metric N"), and with
-# nexthop_compat_mode=0 it has no "dev" at all. Falls back to the default routes, and
-# prints nothing unless the interface exists.
+# The default route line has no fixed field for the interface (nexthop objects,
+# multipath, "default dev X metric N"), so this takes the words after "dev". With several
+# default routes, the kernel's answer for a public address (`ip route get`) picks one;
+# a route for that address alone never wins over the default routes. With
+# nexthop_compat_mode=0 the default route has no "dev" at all, and the kernel's answer
+# is used. Prints nothing unless the interface exists.
 detect_uplink_interface() {
-  local family="$1" probe dev=""
+  local family="$1" probe dev="" defaults=""
   if [[ "$family" == 6 ]]; then probe="2001:4860:4860::8888"; else probe="8.8.8.8"; fi
+  defaults="$(ip -"$family" route show default 2>/dev/null | dev_words || true)"
+  [[ -n "$defaults" ]] || defaults="$(ip -"$family" route show default table all 2>/dev/null | dev_words || true)"
   dev="$(ip -"$family" route get "$probe" 2>/dev/null | dev_after_dev_word || true)"
-  [[ -n "$dev" ]] || dev="$(ip -"$family" -o route show default 2>/dev/null | dev_after_dev_word || true)"
-  [[ -n "$dev" ]] || dev="$(ip -"$family" -o route show default table all 2>/dev/null | dev_after_dev_word || true)"
+  if [[ -n "$defaults" ]] && ! grep -qxF -- "$dev" <<<"$defaults"; then
+    dev="$(head -n1 <<<"$defaults")"
+  fi
   if [[ "$dev" =~ ^[a-zA-Z0-9._-]+$ ]] && ip link show dev "$dev" >/dev/null 2>&1; then
     echo "$dev"
   fi

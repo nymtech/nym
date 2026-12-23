@@ -170,10 +170,24 @@ resolve_nym_node_id() {
   mapfile -t dirs < <(find "${home_dir}/.nym/nym-nodes" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null)
   if [[ ${#dirs[@]} -eq 1 ]]; then echo "${dirs[0]}"; else echo default-nym-node; fi
 }
+# the config file the nym-node service runs with: --config-file in its ExecStart, or
+# NYMNODE_CONFIG in its environment; nothing when it runs with an id
+nym_service_config_file() {
+  local cfg
+  cfg="$(systemctl show -p ExecStart --value nym-node 2>/dev/null | sed -nE 's/.*--config-file[ =]([^ ;]+).*/\1/p' | head -n1 || true)"
+  [[ -n "${cfg}" ]] || cfg="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p' | head -n1 || true)"
+  echo "${cfg}"
+}
+
+# a node whose service runs with a config file keeps it, unless an id was asked for
+if [[ -z "${NYMNODE_CONFIG:-}" && -z "${NYM_NODE_ID:-${NYMNODE_ID:-}}" ]]; then
+  NYMNODE_CONFIG="$(nym_service_config_file)"
+fi
 NYM_NODE_ID="$(resolve_nym_node_id)"
 # nym-node takes either --id or a config file (NYMNODE_CONFIG); passing both is an error
 NYM_NODE_ID_ARGS=()
 if [[ -n "${NYMNODE_CONFIG:-}" ]]; then
+  NYM_NODE_ID_ARGS=(--config-file "${NYMNODE_CONFIG}")
   echo "nym-node config: ${NYMNODE_CONFIG}"
 else
   NYM_NODE_ID_ARGS=(--id "${NYM_NODE_ID}")
@@ -402,9 +416,9 @@ else
 </html>
 EOF
 fi
-# the template carries <YOUR_EMAIL_ADDRESS> for its maintainer link
+# the template carries <EMAIL> (<YOUR_EMAIL_ADDRESS> in older copies) for its maintainer link
 EMAIL_SED="$(printf '%s' "${EMAIL}" | sed 's/[&|\\]/\\&/g')"
-sed -i "s|<YOUR_EMAIL_ADDRESS>|${EMAIL_SED}|g" "${LANDING_PAGE}"
+sed -i -e "s|<EMAIL>|${EMAIL_SED}|g" -e "s|<YOUR_EMAIL_ADDRESS>|${EMAIL_SED}|g" "${LANDING_PAGE}"
 for webroot in "${WEBROOTS[@]}"; do
   install -m 0644 "${LANDING_PAGE}" "${webroot}/index.html"
   echo "Landing page at ${webroot}/index.html"

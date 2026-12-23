@@ -6,7 +6,9 @@
 
 - name: Check the nym_node_id format
   assert:
-    that: nym_node_id is match('^[A-Za-z0-9._-]+$')
+    that:
+      - nym_node_id | string | length > 0
+      - nym_node_id | string | regex_replace('[A-Za-z0-9._-]', '') | length == 0
     fail_msg: "nym_node_id '{{ nym_node_id }}' may only hold letters, digits, '.', '_' and '-'."
     quiet: true
   tags: [always]
@@ -32,6 +34,43 @@
   changed_when: false
   failed_when: false
   check_mode: false
+  tags: [always]
+
+- name: Read the config file the nym-node service runs with
+  shell: >-
+    { systemctl show -p ExecStart --value nym-node 2>/dev/null
+    | grep -oE -- '--config-file[ =][^ ;]+' | sed -E 's/^--config-file[ =]//';
+    systemctl show -p Environment --value nym-node 2>/dev/null
+    | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p'; } | head -n1
+  args:
+    executable: /bin/bash
+  register: nym_service_config
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [always]
+
+# A service that runs with a config file in /root/.nym/nym-nodes/<ID>/config/ runs the
+# node <ID>. A config file anywhere else is not one Ansible can keep.
+- name: Work out the node a config file belongs to
+  set_fact:
+    nym_service_config_path: "{{ nym_service_config.stdout | default('') | trim }}"
+    nym_service_config_id: >-
+      {{ (nym_service_config.stdout | trim).split('/')[4]
+         if ((nym_service_config.stdout | trim).split('/') | length == 7
+             and (nym_service_config.stdout | trim).split('/')[:4] == ['', 'root', '.nym', 'nym-nodes']
+             and (nym_service_config.stdout | trim).split('/')[5:] == ['config', 'config.toml'])
+         else '' }}
+  tags: [always]
+
+- name: Stop when the nym-node service runs with a config file outside /root/.nym/nym-nodes
+  fail:
+    msg: >-
+      The nym-node service on {{ inventory_hostname }} runs with the config file
+      {{ nym_service_config_path }}. Ansible runs nym-node with --id and the config in
+      /root/.nym/nym-nodes/<ID>/config/config.toml, so it would start the node with another
+      config. Keep managing this node by hand, or move its config there and set nym_node_id.
+  when: nym_service_config_path | length > 0 and nym_service_config_id | length == 0
   tags: [always]
 
 - name: Check whether the nym-node service exists
@@ -79,9 +118,10 @@
     quiet: true
   vars:
     nym_node_existing_ids: "{{ nym_node_dirs.files | default([]) | map(attribute='path') | map('basename') | list }}"
-    # the id the existing service runs with: its --id or NYMNODE_ID, default-nym-node when it
-    # has neither, empty when there is no service yet
+    # the id the existing service runs with: its --id or NYMNODE_ID, else the node of its
+    # config file, default-nym-node when it has none of these, empty when there is no service yet
     nym_service_running_id: >-
       {{ (nym_service_id.stdout | default('') | trim)
+         or nym_service_config_id
          or ('default-nym-node' if (nym_service_load.stdout | default('') | trim) == 'loaded' else '') }}
   tags: [always]

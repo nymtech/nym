@@ -189,10 +189,21 @@ resolve_nym_node_id() {
   if [[ ${#dirs[@]} -eq 1 ]]; then echo "${dirs[0]}"; else echo default-nym-node; fi
 }
 
+# the config file the nym-node service runs with: --config-file in its ExecStart, or
+# NYMNODE_CONFIG in its environment; nothing when it runs with an id
+nym_service_config_file() {
+  local cfg
+  cfg="$(systemctl show -p ExecStart --value nym-node 2>/dev/null | sed -nE 's/.*--config-file[ =]([^ ;]+).*/\1/p' | head -n1 || true)"
+  [[ -n "${cfg}" ]] || cfg="$(systemctl show -p Environment --value nym-node 2>/dev/null | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p' | head -n1 || true)"
+  echo "${cfg}"
+}
+
 resolve_node_cfg() {
   if [[ -z "$NODE_CFG" ]]; then
     local home_dir="${HOME:-/root}"
-    NODE_CFG="$home_dir/.nym/nym-nodes/$(resolve_nym_node_id "$home_dir")/config/config.toml"
+    # the service's own config file first, unless an id was asked for
+    [[ -n "${NYM_NODE_ID:-${NYMNODE_ID:-}}" ]] || NODE_CFG="$(nym_service_config_file)"
+    [[ -n "$NODE_CFG" ]] || NODE_CFG="$home_dir/.nym/nym-nodes/$(resolve_nym_node_id "$home_dir")/config/config.toml"
     [[ -f "$NODE_CFG" ]] || NODE_CFG="$(find "$home_dir/.nym/nym-nodes" -type f -name config.toml 2>/dev/null | head -n1 || true)"
     [[ -z "$NODE_CFG" ]] && NODE_CFG="$home_dir/.nym/nym-nodes/default-nym-node/config/config.toml"
     if [[ "${NONINTERACTIVE:-0}" != "1" ]]; then

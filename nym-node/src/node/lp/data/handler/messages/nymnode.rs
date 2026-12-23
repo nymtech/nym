@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use nym_lp_data::packet::frame::{
-    ForwardSphinxFrameAttributes, LpFrameHeader, LpFrameKind, PingFrameAttributes,
-    SphinxFrameAttributes,
+    ControlFrameAttributes, ControlMessageType, ForwardSphinxFrameAttributes, LpFrameHeader,
+    LpFrameKind, SphinxFrameAttributes,
 };
 use nym_node_metrics::mixnet::PacketKind;
 use nym_sphinx_forwarding::packet::MixPacketFormattingError;
@@ -16,11 +16,13 @@ pub enum NymNodeMessage {
     Mix(MixMessage),
     ForwardSphinx(ForwardSphinxFrameAttributes),
 
-    /// A registered client asking whether this node still holds its session.
-    Ping(PingFrameAttributes),
+    /// A registered client asking whether this node still holds its session. Holds the layout
+    /// version of its content.
+    Ping(u8),
 
-    /// The answer, on the way back. Never accepted inbound: a node pings nobody.
-    Pong(PingFrameAttributes),
+    /// The answer, on the way back, in the layout of the ping it answers. Never accepted inbound: a
+    /// node pings nobody.
+    Pong(u8),
 }
 
 impl NymNodeMessage {
@@ -40,7 +42,13 @@ impl TryFrom<LpFrameHeader> for NymNodeMessage {
                     .map_err(MixPacketFormattingError::InvalidKeyRotation)?;
                 Ok(NymNodeMessage::ForwardSphinx(attributes))
             }
-            LpFrameKind::Ping => Ok(NymNodeMessage::Ping(value.frame_attributes.into())),
+            LpFrameKind::Control => {
+                let attributes = ControlFrameAttributes::from(value.frame_attributes);
+                match attributes.msg_type {
+                    ControlMessageType::Ping => Ok(NymNodeMessage::Ping(attributes.version)),
+                    typ => Err(LpDataHandlerError::UnsupportedControlMessage { typ }),
+                }
+            }
             _ => Err(LpDataHandlerError::UnsupportedLpFrameKind { typ: value.kind }),
         }
     }
@@ -69,8 +77,14 @@ impl From<NymNodeMessage> for LpFrameHeader {
             NymNodeMessage::ForwardSphinx(msg) => {
                 LpFrameHeader::new(LpFrameKind::ForwardSphinxPacket, msg)
             }
-            NymNodeMessage::Ping(attributes) => LpFrameHeader::new(LpFrameKind::Ping, attributes),
-            NymNodeMessage::Pong(attributes) => LpFrameHeader::new(LpFrameKind::Pong, attributes),
+            NymNodeMessage::Ping(version) => LpFrameHeader::new(
+                LpFrameKind::Control,
+                ControlFrameAttributes::new(ControlMessageType::Ping, version),
+            ),
+            NymNodeMessage::Pong(version) => LpFrameHeader::new(
+                LpFrameKind::Control,
+                ControlFrameAttributes::new(ControlMessageType::Pong, version),
+            ),
         }
     }
 }

@@ -9,7 +9,7 @@
 
 use std::net::SocketAddr;
 
-use nym_lp_data::packet::frame::PingFrameAttributes;
+use nym_lp_data::packet::frame::PingContent;
 use nym_lp_data::{PipelinePayload, TimedPayload};
 use nym_sphinx_addressing::nodes::NymNodeRoutingAddress;
 
@@ -25,10 +25,10 @@ use crate::node::lp::data::shared::SharedLpDataState;
 pub(crate) fn process(
     shared_state: &SharedLpDataState,
     ping: TimedPayload,
-    attributes: PingFrameAttributes,
+    version: u8,
     source: SocketAddr,
 ) -> Result<PipelinePayload<NymNodeMessage, NymNodeRoutingAddress>, LpDataHandlerError> {
-    let claimed = attributes.sender(&ping.data)?;
+    let claimed = PingContent::decode(version, &ping.data)?.sender;
 
     if shared_state.clients.last_seen(claimed) != Some(source) {
         return Err(LpDataHandlerError::UnboundPing {
@@ -37,11 +37,12 @@ pub(crate) fn process(
         });
     }
 
-    // content and attributes as they came: the client padded it, and has nothing to learn from it
+    // content as it came, in the layout the client chose: it padded it, and has nothing to learn
+    // from it
     Ok(PipelinePayload::new(
         ping.timestamp,
         ping.data,
-        NymNodeMessage::Pong(attributes),
+        NymNodeMessage::Pong(version),
         NymNodeRoutingAddress::Client(claimed),
     ))
 }

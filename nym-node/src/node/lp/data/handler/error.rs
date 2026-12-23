@@ -1,7 +1,7 @@
 // Copyright 2026 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use nym_lp_data::packet::frame::{LpFrameKind, PingContentError};
+use nym_lp_data::packet::frame::{ControlMessageType, LpFrameKind, PingContentError};
 use nym_sphinx_addressing::clients::ClientAddress;
 use nym_sphinx_addressing::nodes::NymNodeRoutingAddressError;
 use nym_sphinx_forwarding::packet::MixPacketFormattingError;
@@ -30,6 +30,9 @@ pub enum LpDataHandlerError {
 
     #[error("received an Lp Frame kind that we don't support: {typ:?}")]
     UnsupportedLpFrameKind { typ: LpFrameKind },
+
+    #[error("received a control message that we don't support: {typ:?}")]
+    UnsupportedControlMessage { typ: ControlMessageType },
 
     #[error("unwrapped a packet into a final hop packet. This is no longer supported")]
     FinalHop,

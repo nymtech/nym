@@ -88,12 +88,12 @@ impl<R: Rng> NymNodeProcessingPipeline<LpFrame, NymNodeRoutingAddress> for NymNo
             NymNodeMessage::ForwardSphinx(metadata) => {
                 processing::sphinx::process_forward(&self.gateway_state, payload, metadata)
             }
-            NymNodeMessage::Ping(attributes) => {
-                processing::ping::process(&self.state, payload, attributes, source)
+            NymNodeMessage::Ping(version) => {
+                processing::ping::process(&self.state, payload, version, source)
             }
             // a pong is only ever sent; see `NymNodeMessage`'s header conversion
             NymNodeMessage::Pong(_) => Err(LpDataHandlerError::UnexpectedLpPayload {
-                typ: LpFrameKind::Pong,
+                typ: LpFrameKind::Control,
             }),
         };
 
@@ -296,7 +296,9 @@ mod tests {
     use crate::node::routing_filter::network_filter::NetworkRoutingFilter;
     use crate::node::shared_network::CachedFullTopology;
     use nym_lp_data::nymnodes::traits::NymNodeProcessingPipeline;
-    use nym_lp_data::packet::frame::{LpFrameKind, PingFrameAttributes, SphinxFrameAttributes};
+    use nym_lp_data::packet::frame::{
+        ControlFrameAttributes, ControlMessageType, LpFrameKind, PingContent, SphinxFrameAttributes,
+    };
     use nym_sphinx_addressing::clients::ClientAddress;
 
     // ==================== Test Helpers ====================
@@ -1113,16 +1115,27 @@ mod tests {
 
     // ==================== Ping ====================
 
-    /// A ping as a client's pipeline frames it: the sender's address, padded to fill the frame.
+    /// A control frame as a client's pipeline frames it: ping content, padded to fill the frame.
+    fn control_frame(
+        pipeline: &NymNodeDataPipeline<DeterministicRng>,
+        attributes: ControlFrameAttributes,
+        content: PingContent,
+    ) -> LpFrame {
+        let content = content.encode(pipeline.frame_size() - LpFrameHeader::SIZE);
+
+        LpFrame::new_with_attributes(LpFrameKind::Control, attributes, content)
+    }
+
     fn ping_frame(
         pipeline: &NymNodeDataPipeline<DeterministicRng>,
         sender: ClientAddress,
-        attributes: PingFrameAttributes,
+        seq: u64,
     ) -> LpFrame {
-        let content =
-            PingFrameAttributes::content(sender, pipeline.frame_size() - LpFrameHeader::SIZE);
-
-        LpFrame::new_with_attributes(LpFrameKind::Ping, attributes, content)
+        control_frame(
+            pipeline,
+            ControlFrameAttributes::ping(),
+            PingContent::new(seq, sender),
+        )
     }
 
     fn client(n: u8) -> ClientAddress {
@@ -1134,7 +1147,7 @@ mod tests {
         let (mut pipeline, state) = mock_pipeline();
         state.clients.refresh(client(3), TEST_SOURCE);
 
-        let ping = ping_frame(&pipeline, client(3), PingFrameAttributes::new(42));
+        let ping = ping_frame(&pipeline, client(3), 42);
         let arrival = Instant::now();
         let outputs = pipeline.process(TimedData::new(arrival, ping.clone()), arrival, TEST_SOURCE);
 
@@ -1147,10 +1160,10 @@ mod tests {
 
         assert_eq!(NymNodeRoutingAddress::Client(client(3)), pong.dst);
         assert_eq!(arrival, pong.data.timestamp, "a pong is not delayed");
-        assert_eq!(LpFrameKind::Pong, pong.data.data.kind());
+        assert_eq!(LpFrameKind::Control, pong.data.data.kind());
         assert_eq!(
-            ping.header.frame_attributes,
-            pong.data.data.header.frame_attributes
+            ControlFrameAttributes::new(ControlMessageType::Pong, PingContent::CURRENT_VERSION),
+            ControlFrameAttributes::from(pong.data.data.header.frame_attributes)
         );
         assert_eq!(ping.content, pong.data.data.content);
         assert_eq!(
@@ -1173,7 +1186,7 @@ mod tests {
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 41265),
         );
 
-        let ping = ping_frame(&pipeline, client(4), PingFrameAttributes::new(1));
+        let ping = ping_frame(&pipeline, client(4), 1);
         let arrival = Instant::now();
 
         assert!(
@@ -1188,11 +1201,11 @@ mod tests {
         let (mut pipeline, state) = mock_pipeline();
         state.clients.refresh(client(3), TEST_SOURCE);
 
-        let attributes = PingFrameAttributes {
-            version: PingFrameAttributes::CURRENT_VERSION + 1,
-            seq: 1,
-        };
-        let ping = ping_frame(&pipeline, client(3), attributes);
+        let ping = control_frame(
+            &pipeline,
+            ControlFrameAttributes::new(ControlMessageType::Ping, PingContent::CURRENT_VERSION + 1),
+            PingContent::new(1, client(3)),
+        );
         let arrival = Instant::now();
 
         assert!(
@@ -1202,12 +1215,32 @@ mod tests {
         );
     }
 
+    /// A node pings nobody, so whatever a pong claims to answer, it answers nothing here.
+    #[test]
+    fn a_pong_sent_to_a_node_is_dropped() {
+        let (mut pipeline, state) = mock_pipeline();
+        state.clients.refresh(client(3), TEST_SOURCE);
+
+        let pong = control_frame(
+            &pipeline,
+            ControlFrameAttributes::new(ControlMessageType::Pong, PingContent::CURRENT_VERSION),
+            PingContent::new(1, client(3)),
+        );
+        let arrival = Instant::now();
+
+        assert!(
+            pipeline
+                .process(TimedData::new(arrival, pong), arrival, TEST_SOURCE)
+                .is_empty()
+        );
+    }
+
     #[test]
     fn a_ping_handed_over_in_process_is_dropped() {
         let (mut pipeline, state) = mock_pipeline();
         state.clients.refresh(client(3), TEST_SOURCE);
 
-        let ping = ping_frame(&pipeline, client(3), PingFrameAttributes::new(1));
+        let ping = ping_frame(&pipeline, client(3), 1);
         let arrival = Instant::now();
 
         assert!(

@@ -73,6 +73,32 @@
   when: nym_service_config_path | length > 0 and nym_service_config_id | length == 0
   tags: [always]
 
+# nym-node takes --id or a config file, never both. The playbook rewrites the main unit
+# only: NYMNODE_CONFIG set in a drop-in stays and, next to --id, keeps nym-node from starting.
+- name: Read NYMNODE_CONFIG from the nym-node service environment
+  shell: >-
+    systemctl show -p Environment --value nym-node 2>/dev/null
+    | tr ' ' '\n' | sed -n 's/^NYMNODE_CONFIG=//p' | head -n1
+  args:
+    executable: /bin/bash
+  register: nym_service_env_config
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [always]
+
+- name: Stop when the nym-node service sets NYMNODE_CONFIG and the playbook would pass --id
+  fail:
+    msg: >-
+      The nym-node service on {{ inventory_hostname }} sets NYMNODE_CONFIG={{ nym_service_env_config.stdout | trim }}
+      in its environment. The playbook starts nym-node with --id {{ nym_node_id }}, and nym-node
+      refuses both together. Where it is set (systemctl cat nym-node shows it), replace it with
+      NYMNODE_ID={{ nym_node_id }}, run systemctl daemon-reload, then run the playbook again.
+  when: >-
+    (nym_service_env_config.stdout | default('') | trim | length > 0)
+    and nym_node_id != 'default-nym-node'
+  tags: [always]
+
 - name: Check whether the nym-node service exists
   command: systemctl show -p LoadState --value nym-node
   register: nym_service_load

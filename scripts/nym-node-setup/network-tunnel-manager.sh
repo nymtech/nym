@@ -101,18 +101,32 @@ dev_words() {
   awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i+1)}'
 }
 
+# default_route_devs 4|6: the interfaces of the default routes, one per line. Includes the
+# interfaces of nexthop objects (and of the members of nexthop groups) that a default route
+# uses: with nexthop_compat_mode=0 the route itself shows only "nhid <ID>".
+default_route_devs() {
+  local family="$1" routes nhid member
+  routes="$(ip -"$family" route show default 2>/dev/null || true)"
+  [[ -n "$routes" ]] || routes="$(ip -"$family" route show default table all 2>/dev/null || true)"
+  dev_words <<<"$routes"
+  for nhid in $(grep -oE 'nhid [0-9]+' <<<"$routes" | awk '{print $2}'); do
+    ip nexthop show id "$nhid" 2>/dev/null | dev_words
+    for member in $(ip nexthop show id "$nhid" 2>/dev/null | grep -oE 'group [0-9,/]+' | awk '{print $2}' | tr '/' '\n' | cut -d, -f1); do
+      ip nexthop show id "$member" 2>/dev/null | dev_words
+    done
+  done
+}
+
 # detect_uplink_interface 4|6: the interface that carries traffic to the internet.
 # The default route line has no fixed field for the interface (nexthop objects,
-# multipath, "default dev X metric N"), so this takes the words after "dev". With several
-# default routes, the kernel's answer for a public address (`ip route get`) picks one;
-# a route for that address alone never wins over the default routes. With
-# nexthop_compat_mode=0 the default route has no "dev" at all, and the kernel's answer
-# is used. Prints nothing unless the interface exists.
+# multipath, "default dev X metric N"), so this collects the interfaces of the default
+# routes. With several, the kernel's answer for a public address (`ip route get`) picks
+# one; a route for that address alone never wins over the default routes. Prints nothing
+# unless the interface exists.
 detect_uplink_interface() {
   local family="$1" probe dev="" defaults=""
   if [[ "$family" == 6 ]]; then probe="2001:4860:4860::8888"; else probe="8.8.8.8"; fi
-  defaults="$(ip -"$family" route show default 2>/dev/null | dev_words || true)"
-  [[ -n "$defaults" ]] || defaults="$(ip -"$family" route show default table all 2>/dev/null | dev_words || true)"
+  defaults="$(default_route_devs "$family")"
   dev="$(ip -"$family" route get "$probe" 2>/dev/null | dev_after_dev_word || true)"
   if [[ -n "$defaults" ]] && ! grep -qxF -- "$dev" <<<"$defaults"; then
     dev="$(head -n1 <<<"$defaults")"

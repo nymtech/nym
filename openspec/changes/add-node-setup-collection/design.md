@@ -2,7 +2,7 @@
 
 ## Context
 
-Checked at the head of #7546 (`e7b61c17e`) with ansible-core 2.22:
+Checked at the head of #7546 (`e7b61c17e`, merged as `053a6e54c`) with ansible-core 2.22:
 
 - `ansible-galaxy collection build` on `ansible/nym-node` with a six-line `galaxy.yml` gives a 72 KB tarball. `ansible-playbook nymtech.nym_node.deploy --list-tasks` from the installed collection lists 158 tasks, with every role found.
 - `nymtech.nym_node.auto-bond` is not found. Collection playbook and role names must be valid Python identifiers, so names with a hyphen have to change.

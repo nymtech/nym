@@ -4,7 +4,7 @@ The plan for all six changes, with diagrams, is in the wiki document "Nym node s
 
 ## Context
 
-Figures from the head of #7546 (`e7b61c17e`):
+Figures from the head of #7546 (`e7b61c17e`, merged as `053a6e54c`):
 
 | File | Lines | Role today |
 |---|---|---|

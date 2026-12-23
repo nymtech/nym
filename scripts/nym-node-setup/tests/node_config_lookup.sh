@@ -3,6 +3,7 @@
 # - both scripts carry the same resolve_nym_node_config (operators download each script on
 #   its own, so the function is copied, not sourced)
 # - it finds the config of the node on this host, against a stand-in for systemctl
+# - every nym-node call of setup-nginx-proxy-wss.sh passes --config-file "${NYM_CONFIG}" and no id
 # - the test stand-in for nym-node (ansible/nym-node/tests/vm/nym-node-stub.py) writes only
 #   the config it is given, and, like nym-node, makes no node from a config path alone
 # Runs without root: HOME and the stand-ins live in a temporary directory.
@@ -27,6 +28,20 @@ elif diff <(lookup_of "${nginx}") <(lookup_of "${bridge}") >/dev/null; then
 else
   fail "resolve_nym_node_config differs between the two scripts:"
   diff <(lookup_of "${nginx}") <(lookup_of "${bridge}") || true
+fi
+
+# the nginx script's own nym-node calls: each one names the node by its config file. A call
+# with --id could create a second node; ansible/nym-node/tests/vm/run-phase2.sh (case
+# 5g-script-custom-id) runs the calls on a VM
+calls="$(grep -nE '^[[:space:]]*"\$\{NYM_NODE\}" ' "${nginx}" || true)"
+if [[ -z "${calls}" ]]; then
+  fail "no nym-node call found in setup-nginx-proxy-wss.sh"
+elif bad="$(grep -vF 'run --config-file "${NYM_CONFIG}" ' <<<"${calls}")"; then
+  fail "a nym-node call in setup-nginx-proxy-wss.sh does not pass --config-file \"\${NYM_CONFIG}\":"$'\n'"${bad}"
+elif grep -qE -- '--id[ =]' <<<"${calls}"; then
+  fail "a nym-node call in setup-nginx-proxy-wss.sh passes --id"
+else
+  pass "the $(grep -c . <<<"${calls}") nym-node calls of setup-nginx-proxy-wss.sh pass --config-file and no id"
 fi
 
 tmp="$(mktemp -d)"

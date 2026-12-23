@@ -67,7 +67,7 @@ The work was done in [\#7546](https://github.com/nymtech/nym/pull/7546).
 **Changes**
 
 - [Network Tunnel Manager](/operators/nodes/nym-node/configuration#routing-configuration):
-  - Finds the uplink with `ip route get` and takes the word after `dev`, so nexthop objects (also with `nexthop_compat_mode=0`), multipath routes and `default dev` routes work. It only accepts an interface that exists. `NETWORK_DEVICE`, `NETWORK_DEVICE_V4` and `NETWORK_DEVICE_V6` still override it
+  - Finds the uplink from the default routes, and uses `ip route get` to pick one when there are several, so nexthop objects (also with `nexthop_compat_mode=0`), multipath routes and `default dev` routes work. It only accepts an interface that exists. `NETWORK_DEVICE`, `NETWORK_DEVICE_V4` and `NETWORK_DEVICE_V6` still override it
   - Removes the NAT and `FORWARD` rules that older versions wrote for a wrong name. Your other rules stay
   - Warns clearly when the host has a global IPv6 address but no IPv6 uplink was found
 - [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [`quic_bridge_deployment.sh`](/operators/nodes/nym-node/configuration#run-the-script) use your node's config: `NYMNODE_CONFIG` or `NYM_NODE_ID` if set, else the config file or `--id` of the `nym-node` service, else the only node in `~/.nym/nym-nodes`, else `default-nym-node`. They stop when that config doesn't exist, instead of using or creating another node

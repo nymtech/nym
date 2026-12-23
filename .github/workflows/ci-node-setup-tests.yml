@@ -1,0 +1,35 @@
+name: ci-node-setup-tests
+
+# Runs the node setup tests that need no VM and no root:
+# - ansible/nym-node/tests/node_id_guard.sh: the node id checks of the nym role
+# - scripts/nym-node-setup/tests/node_config_lookup.sh: the node lookup of the setup scripts
+# - scripts/nym-node-setup/tests/ntm_uplink.sh: NTM's uplink detection and rule cleanup
+# The VM runs in ansible/nym-node/tests/vm are started by hand.
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [master]
+    paths:
+      - "ansible/nym-node/**"
+      - "scripts/nym-node-setup/**"
+      - ".github/workflows/ci-node-setup-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install ansible-core
+        run: command -v ansible-playbook || pipx install ansible-core
+      - name: Versions
+        run: ansible-playbook --version | head -n 1 && bash --version | head -n 1
+      - name: NTM uplink detection and rule cleanup
+        run: scripts/nym-node-setup/tests/ntm_uplink.sh
+      - name: Node config lookup of the setup scripts
+        run: scripts/nym-node-setup/tests/node_config_lookup.sh
+      - name: Node id checks of the nym role
+        run: ansible/nym-node/tests/node_id_guard.sh

@@ -44,16 +44,16 @@ This page displays a full list of all the changes during our release cycle from 
 ## NTM Uplink Detection & Node ID Fixes [#ntm-uplink-and-node-id-fixes]
 
 <Callout>
-**We would like to sincerely thank all the people running the nodes and validators, being the true backbone of Nym Network and carrying on the mission of free (as freedom), decentralized and censorship resistant internet.**
+**We would like to sincerely thank everyone running nodes and validators: you are the true backbone of the Nym Network, carrying on the mission of a free (as in freedom), decentralized and censorship-resistant internet.**
 
-**There is no better way to show how much important the node operators are, than by giving space to their amazing, creative and profesional work, please enjoy these 2026 reviews by leading contributors:**
+**There is no better way to show how important node operators are than by giving space to their amazing, creative and professional work. Please enjoy these 2026 reviews by leading contributors:**
 
 - [**SpectreDAO**](https://explorer.nym.spectredao.net/year/)
 - [**UncleLem**](https://nymcheckby.unclelem.uk/year)
 </Callout>
 
 <Callout type="info" emoji="ℹ️">
-**No p2p exit policy option:** There is a new [forum conversation](https://forum.nym.com/t/operators-survey-ntm-no-p2p-option/2918) about allowing alternative exit policy without some ports used for torrenting. Please check it out.
+**No p2p exit policy option:** There is a new [forum conversation](https://forum.nym.com/t/operators-survey-ntm-no-p2p-option/2918) about allowing an alternative exit policy without some of the ports used for torrenting. Please check it out.
 </Callout>
 
 <Callout type="warning" emoji="⚠️">
@@ -67,10 +67,10 @@ The work was done in [\#7546](https://github.com/nymtech/nym/pull/7546).
 **Changes**
 
 - [Network Tunnel Manager](/operators/nodes/nym-node/configuration#routing-configuration):
-  - Takes the uplink from the word after `dev` in the default route, so nexthop objects, multipath routes and `default dev` routes work. With several default routes, or none that shows `dev` (`nexthop_compat_mode=0`), it asks the kernel with `ip route get`. It only accepts an interface that exists. `NETWORK_DEVICE`, `NETWORK_DEVICE_V4` and `NETWORK_DEVICE_V6` still override it
+  - Finds the uplink with `ip route get` and takes the word after `dev`, so nexthop objects (also with `nexthop_compat_mode=0`), multipath routes and `default dev` routes work. It only accepts an interface that exists. `NETWORK_DEVICE`, `NETWORK_DEVICE_V4` and `NETWORK_DEVICE_V6` still override it
   - Removes the NAT and `FORWARD` rules that older versions wrote for a wrong name. Your other rules stay
   - Warns clearly when the host has a global IPv6 address but no IPv6 uplink was found
-- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [`quic_bridge_deployment.sh`](/operators/nodes/nym-node/configuration#run-the-script) use the id of your node: `NYM_NODE_ID` if set, else the `--id` or config file (`--config-file`, `NYMNODE_CONFIG`) of the `nym-node` service, else the only node in `~/.nym/nym-nodes`, else `default-nym-node`
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [`quic_bridge_deployment.sh`](/operators/nodes/nym-node/configuration#run-the-script) use the id of your node: `NYM_NODE_ID` if set, else the `--id` of the `nym-node` service, else the only node in `~/.nym/nym-nodes`, else `default-nym-node`
 - [Ansible](/operators/orchestration/ansible#create-the-node-inventory): new variable `nym_node_id`, default `default-nym-node`. The playbook stops on a host that holds another node's data, or whose `nym-node` service runs with another id, instead of creating a second node
 
 ### Steps to Fix Uplink and Node ID [#steps-to-fix-uplink-and-node-id]

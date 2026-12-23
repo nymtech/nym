@@ -3,7 +3,10 @@
 
 use arc_swap::ArcSwap;
 use nym_sphinx::addressing::clients::Recipient;
-use nym_topology::{NymRouteProvider, NymTopology, NymTopologyError, NymTopologyMetadata};
+use nym_sphinx::addressing::nodes::NodeIdentity;
+use nym_topology::{
+    NymRouteProvider, NymTopology, NymTopologyError, NymTopologyMetadata, RoutingNode,
+};
 use nym_validator_client::models::KeyRotationId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -127,6 +130,13 @@ impl TopologyAccessor {
 
     pub fn current_metadata(&self) -> Option<NymTopologyMetadata> {
         Some(self.current_topology_guard()?.metadata())
+    }
+
+    /// The current topology entry of the node with this identity.
+    pub fn node_by_identity(&self, node_identity: NodeIdentity) -> Option<RoutingNode> {
+        self.current_topology_guard()?
+            .find_node_by_identity(node_identity)
+            .cloned()
     }
 
     pub fn manually_change_topology(&self, new_topology: NymTopology) {

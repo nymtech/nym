@@ -17,6 +17,7 @@ use nym_gateway_requests::SimpleGatewayRequestsError;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::net::TcpListener;
+use url::Url;
 
 /// Hands out the mock credential and counts revert attempts.
 struct RecordingTicketProvider {
@@ -93,6 +94,10 @@ struct Harness {
 
 /// A client in the post-authentication state `claim_bandwidth` requires, without running the handshake.
 fn authenticated_client(gateway_url: Url) -> Harness {
+    client_with_listeners(GatewayListeners::single(gateway_url))
+}
+
+fn client_with_listeners(gateway_listeners: GatewayListeners) -> Harness {
     let mut rng = rand::rng();
     let gateway_identity = *ed25519::KeyPair::new(&mut rng).public_key();
     let local_identity = Arc::new(ed25519::KeyPair::new(&mut rng));
@@ -111,13 +116,7 @@ fn authenticated_client(gateway_url: Url) -> Harness {
 
     let mut client = GatewayClient::new(
         cfg,
-        GatewayConfig::new(
-            gateway_identity,
-            GatewayListeners {
-                primary: gateway_url,
-                fallback: None,
-            },
-        ),
+        GatewayConfig::new(gateway_identity, gateway_listeners),
         local_identity,
         Some(Arc::new(shared_key)),
         PacketRouter::new(ack_tx, mix_tx, shutdown.clone()),
@@ -166,4 +165,126 @@ async fn replay_rejection_is_typed_and_keeps_the_ticket_spent() {
     let err = h.client.claim_bandwidth().await.unwrap_err();
     assert!(err.is_ticket_replay());
     assert_eq!(h.reverts.load(Ordering::SeqCst), 0);
+}
+
+/// A url on which nothing listens: the port was bound once and released.
+async fn closed_port_url() -> Url {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    Url::parse(&format!("ws://127.0.0.1:{port}")).unwrap()
+}
+
+/// The primary refuses the connection, so the fallback is used.
+#[tokio::test]
+async fn connection_falls_back_when_the_primary_refuses() {
+    let mut h = client_with_listeners(
+        GatewayListeners::new(vec![
+            closed_port_url().await,
+            spawn_fake_gateway(GatewayBehaviour::Vanish).await,
+        ])
+        .unwrap(),
+    );
+    h.client.establish_connection().await.unwrap();
+}
+
+/// A TLS listener on loopback whose self-signed certificate names `gateway.example`, so the
+/// client rejects it for `wss://127.0.0.1`, as it rejects a hostname certificate on an IP entry.
+async fn wrong_certificate_url() -> Url {
+    let certified =
+        rcgen::generate_simple_self_signed(vec!["gateway.example".to_string()]).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into());
+    let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![certified.cert.der().clone()], key)
+    .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        // the client aborts the handshake, so the result is an error
+        let _ = acceptor.accept(stream).await;
+    });
+    Url::parse(&format!("wss://127.0.0.1:{port}")).unwrap()
+}
+
+/// A listener that accepts the TCP connection and never answers the WebSocket upgrade.
+async fn silent_url() -> Url {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        drop(stream);
+    });
+    Url::parse(&format!("ws://127.0.0.1:{port}")).unwrap()
+}
+
+fn short_timeout() -> config::Connection {
+    config::Connection {
+        listener_connect_timeout: Duration::from_millis(300),
+        ..Default::default()
+    }
+}
+
+async fn connect(listeners: Vec<Url>) -> Result<(), GatewayClientError> {
+    websockets::connect_to_listeners(
+        &GatewayListeners::new(listeners).unwrap(),
+        &short_timeout(),
+        #[cfg(unix)]
+        None,
+    )
+    .await
+    .map(|_| ())
+}
+
+#[tokio::test]
+async fn a_certificate_rejection_moves_to_the_next_entry() {
+    let wrong_certificate = wrong_certificate_url().await;
+    let listeners = vec![
+        wrong_certificate.clone(),
+        spawn_fake_gateway(GatewayBehaviour::Vanish).await,
+    ];
+    connect(listeners).await.unwrap();
+
+    // on its own, the same entry fails in TLS, not in TCP
+    let Err(GatewayClientError::NoListenerConnected { failures }) =
+        connect(vec![wrong_certificate_url().await]).await
+    else {
+        panic!("expected the TLS handshake to fail")
+    };
+    assert!(failures.contains("certificate"), "{failures}");
+}
+
+#[tokio::test]
+async fn an_entry_that_times_out_moves_to_the_next_entry() {
+    let listeners = vec![
+        silent_url().await,
+        spawn_fake_gateway(GatewayBehaviour::Vanish).await,
+    ];
+    let start = tokio::time::Instant::now();
+    connect(listeners).await.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn every_failed_entry_is_reported_when_none_connects() {
+    let refused = closed_port_url().await;
+    let silent = silent_url().await;
+    let Err(GatewayClientError::NoListenerConnected { failures }) =
+        connect(vec![refused.clone(), silent.clone()]).await
+    else {
+        panic!("expected every entry to fail")
+    };
+    assert!(failures.contains(refused.as_str()), "{failures}");
+    assert!(
+        failures.contains(&format!("{silent}: timed out")),
+        "{failures}"
+    );
 }

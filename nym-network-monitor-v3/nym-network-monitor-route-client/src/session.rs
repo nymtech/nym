@@ -4,7 +4,7 @@
 use crate::config::{RouteNodeSelection, RouteSessionConfig};
 use crate::packets_in_flight::PacketsInFlight;
 use crate::poisson_ticker::PoissonTicker;
-use anyhow::{Context, anyhow, bail, ensure};
+use anyhow::{Context, anyhow, ensure};
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -14,7 +14,7 @@ use nym_bandwidth_controller::{
     BandwidthTicketProvider, PreparedCredential, PreparedCredentialMetadata, TicketType,
 };
 use nym_client_core::client::key_manager::ClientKeys;
-use nym_client_core::init::types::SelectedGateway;
+use nym_client_core::init::types::{ListenerOptions, gateway_listeners};
 use nym_client_core_config_types::GatewayConnection;
 use nym_crypto::asymmetric::ed25519;
 use nym_gateway_client::client::config::GatewayClientConfig;
@@ -63,14 +63,11 @@ impl SessionGateway {
     fn listeners(&self, topology: &NymRouteProvider) -> anyhow::Result<GatewayListeners> {
         let node = self.routing_node(topology)?;
 
-        // the client's default gateway selection: no forced TLS, hostnames allowed
-        let SelectedGateway::Remote {
-            gateway_listeners, ..
-        } = SelectedGateway::from_topology_node(node.clone(), false, false)?
-        else {
-            bail!("the client's gateway selection did not return a remote gateway");
-        };
-        Ok(gateway_listeners)
+        // the client's default gateway selection: no forced TLS, hostnames allowed, IPv4 only.
+        // a route session measures mixnet routes, so it dials as a default client does; IPv6
+        // would mix a gateway's IPv6 faults into the route figures. The agent's gateway tests
+        // dial each gateway over IPv4 and IPv6 for reachability
+        Ok(gateway_listeners(node, ListenerOptions::default())?)
     }
 }
 

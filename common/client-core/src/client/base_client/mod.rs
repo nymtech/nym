@@ -33,7 +33,7 @@ use crate::config::{Config, DebugConfig};
 use crate::error::ClientCoreError;
 use crate::init::{
     setup_gateway,
-    types::{GatewaySetup, InitialisationResult},
+    types::{GatewaySetup, InitialisationResult, ListenerOptions, connect_listeners},
 };
 use futures::channel::mpsc;
 use nym_bandwidth_controller::{BandwidthController, BandwidthTicketProvider};
@@ -53,8 +53,8 @@ use nym_statistics_common::clients::ClientStatsSender;
 use nym_statistics_common::generate_client_stats_id;
 use nym_task::ShutdownTracker;
 use nym_task::connections::{ConnectionCommandReceiver, ConnectionCommandSender, LaneQueueLengths};
-use nym_topology::HardcodedTopologyProvider;
 use nym_topology::provider_trait::TopologyProvider;
+use nym_topology::{HardcodedTopologyProvider, NymTopologyError};
 use nym_validator_client::nym_api::NymApiClientExt;
 use nym_validator_client::{UserAgent, nyxd::contract_traits::DkgQueryClient};
 use rand::seq::SliceRandom;
@@ -234,6 +234,9 @@ pub struct BaseClientBuilder<C, S: MixnetClientStorage> {
 
     setup_method: GatewaySetup,
 
+    // the listener rules for a stored gateway
+    listener_options: ListenerOptions,
+
     #[cfg(unix)]
     connection_fd_callback: Option<Arc<dyn Fn(RawFd) + Send + Sync>>,
 }
@@ -248,6 +251,10 @@ where
         client_store: S,
         dkg_query_client: Option<C>,
     ) -> BaseClientBuilder<C, S> {
+        let listener_options = ListenerOptions {
+            address_family: base_config.debug.gateway_connection.address_family,
+            ..ListenerOptions::default()
+        };
         BaseClientBuilder {
             config: base_config,
             client_store,
@@ -263,6 +270,7 @@ where
             event_tx: None,
             user_agent: None,
             setup_method: GatewaySetup::MustLoad { gateway_id: None },
+            listener_options,
             #[cfg(unix)]
             connection_fd_callback: None,
         }
@@ -302,6 +310,14 @@ where
     #[must_use]
     pub fn with_gateway_setup(mut self, setup: GatewaySetup) -> Self {
         self.setup_method = setup;
+        self
+    }
+
+    /// The listener rules for the stored gateway. By default the address family comes from the
+    /// config, with hostname and `ws://` entries permitted.
+    #[must_use]
+    pub fn with_listener_options(mut self, options: ListenerOptions) -> Self {
+        self.listener_options = options;
         self
     }
 
@@ -548,6 +564,8 @@ where
     #[allow(clippy::too_many_arguments)]
     async fn start_gateway_client(
         config: &Config,
+        topology_accessor: &TopologyAccessor,
+        listener_options: ListenerOptions,
         initialisation_result: InitialisationResult,
         bandwidth_provider: Box<dyn BandwidthTicketProvider>,
         packet_router: PacketRouter,
@@ -570,13 +588,27 @@ where
                     shutdown_tracker.clone_shutdown_token(),
                 )
             } else {
-                let cfg = GatewayConfig::new(details.gateway_id, details.published_data.listeners);
+                let gateway_connection = &config.debug.gateway_connection;
+                // start step 4 already made sure that the gateway is in the topology
+                let topology_node = topology_accessor
+                    .node_by_identity(details.gateway_id)
+                    .ok_or_else(|| NymTopologyError::NonExistentNode {
+                        node_identity: Box::new(details.gateway_id),
+                    })?;
+                let listeners = connect_listeners(
+                    &details.published_data.listeners,
+                    &topology_node,
+                    listener_options,
+                )
+                .ok_or_else(|| ClientCoreError::NoUsableListener {
+                    gateway_id: details.gateway_id.to_base58_string(),
+                })?;
+                let cfg = GatewayConfig::new(details.gateway_id, listeners);
                 GatewayClient::new(
                     GatewayClientConfig::new_default()
                         .with_disabled_credentials_mode(config.client.disabled_credentials_mode)
-                        .with_response_timeout(
-                            config.debug.gateway_connection.gateway_response_timeout,
-                        ),
+                        .with_response_timeout(gateway_connection.gateway_response_timeout)
+                        .with_listener_connect_timeout(gateway_connection.listener_connect_timeout),
                     cfg,
                     managed_keys.identity_keypair(),
                     Some(details.shared_key),
@@ -623,6 +655,8 @@ where
     async fn setup_gateway_transceiver(
         custom_gateway_transceiver: Option<Box<dyn GatewayTransceiver + Send>>,
         config: &Config,
+        topology_accessor: &TopologyAccessor,
+        listener_options: ListenerOptions,
         initialisation_result: InitialisationResult,
         bandwidth_provider: Box<dyn BandwidthTicketProvider>,
         packet_router: PacketRouter,
@@ -648,6 +682,8 @@ where
         // otherwise, setup normal gateway client, etc
         let gateway_client = Self::start_gateway_client(
             config,
+            topology_accessor,
+            listener_options,
             initialisation_result,
             bandwidth_provider,
             packet_router,
@@ -1084,6 +1120,8 @@ where
         let gateway_transceiver = Self::setup_gateway_transceiver(
             self.custom_gateway_transceiver,
             &self.config,
+            &shared_topology_accessor,
+            self.listener_options,
             init_res,
             bandwidth_provider,
             gateway_packet_router,

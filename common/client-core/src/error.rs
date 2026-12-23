@@ -178,9 +178,6 @@ pub enum ClientCoreError {
     #[error("custom selection of gateway was expected")]
     CustomGatewaySelectionExpected,
 
-    #[error("custom selection of gateway was unexpected")]
-    UnexpectedCustomGatewaySelection,
-
     #[error("the persisted gateway details were set for a custom setup")]
     UnexpectedPersistedCustomGatewayDetails,
 
@@ -192,6 +189,9 @@ pub enum ClientCoreError {
 
     #[error("the specified gateway '{gateway}' does not support the wss protocol")]
     UnsupportedWssProtocol { gateway: String },
+
+    #[error("no listener of gateway {gateway_id} fits the current listener settings")]
+    NoUsableListener { gateway_id: String },
 
     #[error("node {id} ({identity}) does not support mixnet entry mode")]
     UnsupportedEntry { id: NodeId, identity: String },

@@ -168,7 +168,7 @@ node1 ansible_host=<PUBLIC_IP> ansible_user=<USER> hostname=<HOSTNAME> location=
     - `hostname`: node domain, otherwise fallbacks to `""` for nodes without domain
     - `location`: node server location - **must be an ISO 3166 country**: alpha-2 (`CH`), alpha-3 (`CHE`), numeric (`756`) or the country name (`Switzerland`). A city or region name will make `nym-node` fail to start at the end of the deploy.
 - Mandatory values which can be setup per node or in `group_vars/all` globally:
-    - `ansible_user`: `root`, or a user with `sudo`. Add `-K` to `ansible-playbook` and `ansible` commands when `sudo` asks for a password. The playbooks run as root, and so does the `nym-node` service, because its binary and data are in `/root`
+    - `ansible_user`: `root`, or a user with `sudo`. Add `-K` to `ansible-playbook` and `ansible` commands when `sudo` asks for a password. The playbooks run as root, and so does the `nym-node` service, because its binary and data are in `/root`. A node set up by hand to [run as a non-root user](/operators/nodes/nym-node/configuration#running-nym-node-as-a-non-root) isn't supported: the playbook stops on it
     - `email`
     - `website`
     - `moniker`

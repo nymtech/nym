@@ -42,6 +42,30 @@
   check_mode: false
   tags: [always]
 
+# A node set up by hand to run as a non-root user keeps its data in that user's home.
+# Ansible runs nym-node as root from /root/.nym/nym-nodes, so it would start another node.
+- name: Find node data of a non-root nym-node service user
+  shell: |
+    u="$(systemctl show -p User --value nym-node 2>/dev/null)"
+    [ -n "$u" ] && [ "$u" != root ] || exit 0
+    h="$(getent passwd "$u" | cut -d: -f6)"
+    if [ -n "$h" ] && [ -d "$h/.nym/nym-nodes" ]; then echo "$u $h/.nym/nym-nodes"; fi
+  register: nym_service_user_data
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [always]
+
+- name: Stop when nym-node runs as a non-root user with its own node data
+  fail:
+    msg: >-
+      nym-node on {{ inventory_hostname }} runs as {{ (nym_service_user_data.stdout | trim).split(' ', 1)[0] }}
+      with its data in {{ (nym_service_user_data.stdout | trim).split(' ', 1)[1] }}. Ansible runs nym-node
+      as root from /root/.nym/nym-nodes and would start another node here. Keep managing this node
+      by hand, or move its data to /root/.nym/nym-nodes before you run the playbook.
+  when: nym_service_user_data.stdout | default('') | trim | length > 0
+  tags: [always]
+
 - name: Stop when this host runs another node than nym_node_id
   assert:
     that:

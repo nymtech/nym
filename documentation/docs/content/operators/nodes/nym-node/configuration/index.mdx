@@ -388,6 +388,8 @@ Some operators prefer to run `nym-node` without root privileges. It's possible b
 
 <Callout type="warning" emoji="⚠️">
 Copying nodes database and the `.nym/` directories from `/root/.nym` to `/home/<USER>/.nym/` should be treated as experimental, therefore we would advise this section for operators starting new nodes, rather than tweaking an existing one. We will publish a detailed guide for changing permissions of an existing node soon.
+
+[Ansible](/operators/orchestration/ansible) does not support this setup. It runs `nym-node` as root, and the playbook stops on a node that runs as another user with its own node data.
 </Callout>
 
 <Steps>

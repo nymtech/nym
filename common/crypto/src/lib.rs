@@ -22,8 +22,8 @@ pub mod symmetric;
 
 #[cfg(feature = "hashing")]
 pub use digest::{Digest, Output, OutputSizeUser};
-// cipher/aead keys, nonces and IVs are hybrid-array `Array`s. digest 0.10 outputs are still
-// generic-array `GenericArray`s, reachable as `Output<D>` above without depending on that crate.
+// cipher/aead keys, nonces and IVs are hybrid-array `Array`s; digest 0.11 outputs use the same
+// `Output<D>` type without pulling generic-array into consumers.
 #[cfg(any(feature = "hashing", feature = "stream_cipher", feature = "aead"))]
 pub use hybrid_array;
 

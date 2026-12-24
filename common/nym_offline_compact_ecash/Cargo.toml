@@ -21,10 +21,11 @@ nym-bls12_381-fork = { workspace = true, features = ["alloc", "pairings", "exper
 bincode.workspace = true
 cfg-if.workspace = true
 itertools = { workspace = true }
-digest = { workspace = true }
+# Pinned to digest 0.10: `nym-bls12_381-fork` hash-to-curve still targets digest 0.10.
+digest = { version = "0.10.7", default-features = false }
 rand = { workspace = true }
 thiserror = { workspace = true }
-sha2 = { workspace = true }
+sha2 = { version = "0.10.9", default-features = false }
 bs58 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 rayon = { workspace = true, optional = true }

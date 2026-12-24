@@ -1,10 +1,8 @@
 // Copyright 2021 - Nym Technologies SA <contact@nymtech.net>
 // SPDX-License-Identifier: Apache-2.0
 
-use hmac::{
-    Mac, SimpleHmac,
-    digest::{CtOutput, Digest, Output, crypto_common::BlockSizeUser},
-};
+use digest::{block_api::BlockSizeUser, CtOutput, Digest, KeyInit, Output};
+use hmac::{Mac, SimpleHmac};
 
 pub use hmac;
 

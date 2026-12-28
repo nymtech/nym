@@ -5,6 +5,8 @@ import type { Theme } from '@mui/material/styles';
 import { alpha } from '@mui/material/styles';
 import { Close as CloseIcon } from '@mui/icons-material';
 import { AppContext } from 'src/context';
+import { usePendingInviteCountForNodes } from 'src/context/families';
+import { useControlledNodeIds } from 'src/hooks/useControlledNodeIds';
 import { AppBar, AppSessionLoadingOverlay, Nav } from '../components';
 import {
   APP_LAYOUT_DRAWER_DISPLAY,
@@ -16,10 +18,12 @@ import {
 
 const SidebarContent = ({
   appVersion,
+  familyInviteCount,
   onNavigate,
   onClose,
 }: {
   appVersion?: string;
+  familyInviteCount: number;
   onNavigate?: () => void;
   onClose?: () => void;
 }) => (
@@ -59,7 +63,7 @@ const SidebarContent = ({
         )}
       </Stack>
       <Divider />
-      <Nav onNavigate={onNavigate} />
+      <Nav onNavigate={onNavigate} familyInviteCount={familyInviteCount} />
     </Stack>
     <Stack spacing={1} sx={{ px: 1, pt: 3 }}>
       <Typography variant="caption" sx={{ color: 'nym.text.muted', textTransform: 'uppercase', letterSpacing: 1 }}>
@@ -75,6 +79,8 @@ export const ApplicationLayout: FCWithChildren = ({ children }) => {
     useContext(AppContext);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const isMdUp = useMediaQuery((t: Theme) => t.breakpoints.up(APP_LAYOUT_SIDEBAR_BREAKPOINT));
+  const controlledNodeIds = useControlledNodeIds();
+  const familyInviteCount = usePendingInviteCountForNodes(controlledNodeIds);
 
   useEffect(() => {
     if (shouldCloseMobileNav(isMdUp, mobileNavOpen)) {
@@ -112,7 +118,12 @@ export const ApplicationLayout: FCWithChildren = ({ children }) => {
           'data-testid': 'mobile-nav-drawer',
         }}
       >
-        <SidebarContent appVersion={appVersion} onNavigate={handleCloseMobileNav} onClose={handleCloseMobileNav} />
+        <SidebarContent
+          appVersion={appVersion}
+          familyInviteCount={familyInviteCount}
+          onNavigate={handleCloseMobileNav}
+          onClose={handleCloseMobileNav}
+        />
       </Drawer>
       <Box
         sx={{
@@ -141,7 +152,7 @@ export const ApplicationLayout: FCWithChildren = ({ children }) => {
             overflow: 'hidden',
           }}
         >
-          <SidebarContent appVersion={appVersion} />
+          <SidebarContent appVersion={appVersion} familyInviteCount={familyInviteCount} />
         </Box>
         <Box
           sx={{

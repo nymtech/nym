@@ -59,5 +59,41 @@ test.describe('Responsive navigation layout', () => {
     await page.setViewportSize({ width: 1024, height: 720 });
     await expect(drawer).toBeHidden();
     await expect(sidebar).toBeVisible();
+
+    // Narrow back below md: drawer must stay closed, proving state cleared rather than only being CSS-hidden.
+    await page.setViewportSize({ width: 760, height: 720 });
+    await expect(drawer).toBeHidden();
+    await expect(menuButton).toBeVisible();
+  });
+
+  test('truncates long account names inside the AppBar pill at md (960px) without clipping', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 720 });
+    await page.goto(familyMockUrl('owner'));
+
+    const sidebar = page.getByTestId('desktop-nav-sidebar');
+    await expect(sidebar).toBeVisible({ timeout: 30_000 });
+
+    const accountButton = page.getByRole('button', { name: /Account 1/i });
+    await expect(accountButton).toBeVisible();
+
+    const metrics = await accountButton.evaluate((btn) => {
+      const label = btn.querySelector('span:not(.MuiButton-startIcon):not(.MuiTouchRipple-root)');
+      if (!label) return null;
+      label.textContent = 'VeryLongRenamedWalletAccountNameThatExceedsMediumBreakpointWidth'.repeat(3);
+      const btnRect = btn.getBoundingClientRect();
+      const labelStyle = window.getComputedStyle(label);
+      return {
+        btnRight: btnRect.right,
+        viewportWidth: window.innerWidth,
+        labelScrollWidth: label.scrollWidth,
+        labelClientWidth: label.clientWidth,
+        textOverflow: labelStyle.textOverflow,
+      };
+    });
+
+    expect(metrics).not.toBeNull();
+    expect(metrics!.btnRight).toBeLessThanOrEqual(metrics!.viewportWidth);
+    expect(metrics!.labelScrollWidth).toBeGreaterThan(metrics!.labelClientWidth);
+    expect(metrics!.textOverflow).toBe('ellipsis');
   });
 });

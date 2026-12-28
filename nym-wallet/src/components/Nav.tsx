@@ -22,9 +22,10 @@ const activeNavPrimaryColor = (theme: Theme) =>
 
 export interface NavProps {
   onNavigate?: () => void;
+  familyInviteCount?: number;
 }
 
-export const Nav = ({ onNavigate }: NavProps) => {
+export const Nav = ({ onNavigate, familyInviteCount: familyInviteCountProp }: NavProps) => {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -32,8 +33,11 @@ export const Nav = ({ onNavigate }: NavProps) => {
 
   // Pending family invites that still need a decision, surfaced as a badge on the
   // Family nav entry so operators notice them from anywhere in the wallet.
-  const controlledNodeIds = useControlledNodeIds();
-  const familyInviteCount = usePendingInviteCountForNodes(controlledNodeIds);
+  // When ApplicationLayout supplies familyInviteCount, skip duplicate lookups in the
+  // mobile drawer so opening navigation does not re-query node details or invites.
+  const controlledNodeIds = useControlledNodeIds(familyInviteCountProp === undefined);
+  const fetchedFamilyInviteCount = usePendingInviteCountForNodes(controlledNodeIds);
+  const familyInviteCount = familyInviteCountProp ?? fetchedFamilyInviteCount;
 
   const routesSchema = useMemo(
     () => [

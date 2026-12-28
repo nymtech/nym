@@ -56,14 +56,21 @@ export const AppBar = ({ onOpenNav }: AppBarProps) => {
               data-testid="appbar-nav-menu-button"
               sx={{
                 display: { xs: 'inline-flex', md: 'none' },
+                flexShrink: 0,
                 color: 'text.primary',
               }}
             >
               <MenuIcon fontSize="small" />
             </IconButton>
           )}
-          <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap" sx={{ py: 0.5, rowGap: 1 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center' }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            flexWrap="wrap"
+            sx={{ py: 0.5, rowGap: 1, minWidth: 0, maxWidth: '100%' }}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, maxWidth: '100%' }}>
               <MultiAccounts />
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center' }}>

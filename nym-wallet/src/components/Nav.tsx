@@ -20,7 +20,12 @@ import { Delegate, Bonding } from '../svg-icons';
 const activeNavPrimaryColor = (theme: Theme) =>
   theme.palette.mode === 'dark' ? theme.palette.common.white : theme.palette.grey[900];
 
-export const Nav = () => {
+export interface NavProps {
+  onNavigate?: () => void;
+  familyInviteCount?: number;
+}
+
+export const Nav = ({ onNavigate, familyInviteCount: familyInviteCountProp }: NavProps) => {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -28,8 +33,11 @@ export const Nav = () => {
 
   // Pending family invites that still need a decision, surfaced as a badge on the
   // Family nav entry so operators notice them from anywhere in the wallet.
-  const controlledNodeIds = useControlledNodeIds();
-  const familyInviteCount = usePendingInviteCountForNodes(controlledNodeIds);
+  // When ApplicationLayout supplies familyInviteCount, skip duplicate lookups in the
+  // mobile drawer so opening navigation does not re-query node details or invites.
+  const controlledNodeIds = useControlledNodeIds(familyInviteCountProp === undefined);
+  const fetchedFamilyInviteCount = usePendingInviteCountForNodes(controlledNodeIds);
+  const familyInviteCount = familyInviteCountProp ?? fetchedFamilyInviteCount;
 
   const routesSchema = useMemo(
     () => [
@@ -38,28 +46,40 @@ export const Nav = () => {
         description: 'Portfolio',
         route: '/balance',
         Icon: AccountBalanceWalletOutlined,
-        onClick: () => navigate('/balance'),
+        onClick: () => {
+          navigate('/balance');
+          onNavigate?.();
+        },
       },
       {
         label: 'Delegation',
         description: 'Stake and manage rewards',
         route: '/delegation',
         Icon: Delegate,
-        onClick: () => navigate('/delegation'),
+        onClick: () => {
+          navigate('/delegation');
+          onNavigate?.();
+        },
       },
       {
         label: 'Bonding',
         description: 'Run operator workflows',
         route: '/bonding',
         Icon: Bonding,
-        onClick: () => navigate('/bonding'),
+        onClick: () => {
+          navigate('/bonding');
+          onNavigate?.();
+        },
       },
       {
         label: 'Family',
         description: 'Manage node families',
         route: '/family',
         Icon: GroupsOutlined,
-        onClick: () => navigate('/family'),
+        onClick: () => {
+          navigate('/family');
+          onNavigate?.();
+        },
       },
       {
         label: 'Docs',
@@ -67,7 +87,10 @@ export const Nav = () => {
         route: '/docs',
         Icon: Description,
         mode: 'dev',
-        onClick: () => navigate('/docs'),
+        onClick: () => {
+          navigate('/docs');
+          onNavigate?.();
+        },
       },
       {
         label: 'Admin',
@@ -75,10 +98,13 @@ export const Nav = () => {
         route: '/admin',
         Icon: Settings,
         mode: 'admin',
-        onClick: () => navigate('/admin'),
+        onClick: () => {
+          navigate('/admin');
+          onNavigate?.();
+        },
       },
     ],
-    [navigate],
+    [navigate, onNavigate],
   );
 
   const ecosystemLinks = useMemo(
@@ -129,9 +155,9 @@ export const Nav = () => {
                 key={label}
                 onClick={onClick}
                 sx={{
-                  px: 2,
-                  py: 2,
-                  borderRadius: 3,
+                  px: { xs: 2, md: 1.5, lg: 2 },
+                  py: { xs: 2, md: 1.5, lg: 2 },
+                  borderRadius: '10px',
                   alignItems: 'flex-start',
                   border: (theme) => {
                     if (isActive) {
@@ -159,7 +185,7 @@ export const Nav = () => {
               >
                 <ListItemIcon
                   sx={{
-                    minWidth: 40,
+                    minWidth: { xs: 40, md: 32, lg: 40 },
                     mt: 0.5,
                     color: isActive ? 'primary.main' : 'text.primary',
                   }}
@@ -206,14 +232,15 @@ export const Nav = () => {
           <ListItemButton
             key={label}
             onClick={() => {
+              onNavigate?.();
               safeOpenUrl(href).catch(() => {
                 /* opener unavailable or user cancelled */
               });
             }}
             sx={{
-              px: 2,
-              py: 2,
-              borderRadius: 3,
+              px: { xs: 2, md: 1.5, lg: 2 },
+              py: { xs: 2, md: 1.5, lg: 2 },
+              borderRadius: '10px',
               alignItems: 'flex-start',
               border: (theme) =>
                 theme.palette.mode === 'dark'
@@ -228,7 +255,7 @@ export const Nav = () => {
           >
             <ListItemIcon
               sx={{
-                minWidth: 40,
+                minWidth: { xs: 40, md: 32, lg: 40 },
                 mt: 0.5,
                 color: 'primary.main',
               }}

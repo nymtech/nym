@@ -11,14 +11,14 @@ import useGetNodeDetails from './useGetNodeDetails';
  * callers degrade to "no nodes" cleanly, and the no-Tauri mock harness simply
  * shows nothing rather than blowing up.
  */
-export const useControlledNodeIds = (): NodeId[] => {
+export const useControlledNodeIds = (enabled = true): NodeId[] => {
   const { clientDetails, network } = useContext(AppContext);
-  const { bondedNode } = useGetNodeDetails(clientDetails?.client_address, network);
+  const { bondedNode } = useGetNodeDetails(enabled ? clientDetails?.client_address : undefined, network);
 
   return useMemo<NodeId[]>(() => {
-    if (!bondedNode) return [];
+    if (!enabled || !bondedNode) return [];
     if (isNymNode(bondedNode)) return [bondedNode.nodeId];
     if (isMixnode(bondedNode)) return [bondedNode.mixId];
     return [];
-  }, [bondedNode]);
+  }, [enabled, bondedNode]);
 };

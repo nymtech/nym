@@ -3,6 +3,7 @@ name: ci-node-setup-tests
 # Runs the node setup tests that need no VM and no root:
 # - ansible/nym-node/tests/node_id_guard.sh: the node id checks of the nym role
 # - scripts/nym-node-setup/tests/node_config_lookup.sh: the node lookup of the setup scripts
+# - scripts/nym-node-setup/tests/reserve_ports.sh: the reservation of the node's ports
 # - scripts/nym-node-setup/tests/ntm_uplink.sh: NTM's uplink detection and rule cleanup
 # The VM runs in ansible/nym-node/tests/vm are started by hand.
 
@@ -31,5 +32,7 @@ jobs:
         run: scripts/nym-node-setup/tests/ntm_uplink.sh
       - name: Node config lookup of the setup scripts
         run: scripts/nym-node-setup/tests/node_config_lookup.sh
+      - name: Port reservation
+        run: scripts/nym-node-setup/tests/reserve_ports.sh
       - name: Node id checks of the nym role
         run: ansible/nym-node/tests/node_id_guard.sh

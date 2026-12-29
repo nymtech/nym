@@ -176,8 +176,8 @@ verify_bridge_prerequisites() {
 # NYM_NODE_ID (or nym-node's own NYMNODE_ID); else what the nym-node service runs: its
 # --config-file or NYMNODE_CONFIG, else the config of its --id or NYMNODE_ID, else
 # default-nym-node's; with no service, the only node under ~/.nym/nym-nodes, else
-# default-nym-node's. Kept identical in setup-nginx-proxy-wss.sh and
-# quic_bridge_deployment.sh (scripts/nym-node-setup/tests/node_config_lookup.sh checks)
+# default-nym-node's. Kept identical in setup-nginx-proxy-wss.sh, quic_bridge_deployment.sh
+# and setup-systemd-service-file.sh (scripts/nym-node-setup/tests/node_config_lookup.sh checks)
 resolve_nym_node_config() {
   local nodes="${HOME:-/root}/.nym/nym-nodes" exec_start env id="" cfg="" dirs=()
   if [[ -n "${NYMNODE_CONFIG:-}" ]]; then echo "${NYMNODE_CONFIG}"; return; fi

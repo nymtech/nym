@@ -9,6 +9,9 @@
 - name: Configure Nym node
   import_tasks: config.yml
 
+- name: Reserve the node's ports
+  import_tasks: reserve_ports.yml
+
 # ufw is for nodes NOT managed by the Network Tunnel Manager (NTM): mixnodes and
 # non-WireGuard entry gateways. Exit gateways and WireGuard gateways run NTM's
 # complete_networking_configuration, which owns iptables - layering ufw there clashes

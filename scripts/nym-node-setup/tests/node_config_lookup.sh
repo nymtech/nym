@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Checks the node lookup of setup-nginx-proxy-wss.sh and quic_bridge_deployment.sh:
-# - both scripts carry the same resolve_nym_node_config (operators download each script on
+# Checks the node lookup of setup-nginx-proxy-wss.sh, quic_bridge_deployment.sh and
+# setup-systemd-service-file.sh:
+# - all scripts carry the same resolve_nym_node_config (operators download each script on
 #   its own, so the function is copied, not sourced)
 # - it finds the config of the node on this host, against a stand-in for systemctl
 # - every nym-node call of setup-nginx-proxy-wss.sh passes --config-file "${NYM_CONFIG}" and no id
@@ -13,6 +14,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 nginx="${here}/../setup-nginx-proxy-wss.sh"
 bridge="${here}/../quic_bridge_deployment.sh"
+service="${here}/../setup-systemd-service-file.sh"
 stub="${here}/../../../ansible/nym-node/tests/vm/nym-node-stub.py"
 
 lookup_of() { awk '/^resolve_nym_node_config\(\) \{/,/^\}/' "$1"; }
@@ -23,12 +25,14 @@ pass() { printf 'ok    %s\n' "$*"; }
 
 if [[ -z "$(lookup_of "${nginx}")" ]]; then
   fail "resolve_nym_node_config not found in setup-nginx-proxy-wss.sh"
-elif diff <(lookup_of "${nginx}") <(lookup_of "${bridge}") >/dev/null; then
-  pass "both scripts carry the same resolve_nym_node_config"
-else
-  fail "resolve_nym_node_config differs between the two scripts:"
-  diff <(lookup_of "${nginx}") <(lookup_of "${bridge}") || true
 fi
+for other in "${bridge}" "${service}"; do
+  if diff <(lookup_of "${nginx}") <(lookup_of "${other}"); then
+    pass "setup-nginx-proxy-wss.sh and ${other##*/} carry the same resolve_nym_node_config"
+  else
+    fail "resolve_nym_node_config differs between setup-nginx-proxy-wss.sh and ${other##*/}"
+  fi
+done
 
 # the nginx script's own nym-node calls: each one names the node by its config file. A call
 # with --id could create a second node; ansible/nym-node/tests/vm/run-phase2.sh (case

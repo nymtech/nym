@@ -1,0 +1,16 @@
+---
+# The node's ports are inside the range Linux takes outgoing ports from, so an outgoing
+# connection can hold one of them when nym-node starts. Opening a port in the firewall does
+# not prevent that. Runs after config.yml, which writes the node's config, and before
+# service.yml starts the node. It does not restart a running node.
+- name: Reserve the nym-node ports
+  script:
+    cmd: "reserve-ports.sh {{ nym_node_config_file | quote }}"
+    executable: /bin/bash
+  register: nym_reserve_ports
+  changed_when: nym_reserve_ports.stdout | default('') is search('^(Wrote|Applied) ', multiline=True)
+
+- name: Warn if the nym-node ports could not be reserved
+  debug:
+    msg: "{{ nym_reserve_ports.stdout_lines }}"
+  when: "'WARNING' in nym_reserve_ports.stdout | default('')"

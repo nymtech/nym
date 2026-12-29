@@ -10,6 +10,7 @@ use crate::node::lp::control::egress::dialer::LpDialer;
 use crate::node::lp::data::handler::LpDataHandler;
 use crate::node::lp::data::listener::LpDataListener;
 use crate::node::lp::data::shared::{SharedGatewayLpDataState, SharedLpDataState};
+use crate::node::shutdown::FatalErrorSender;
 
 use nym_service_providers_common::embedded::ProviderOutputReceiver;
 use nym_task::ShutdownTracker;
@@ -73,7 +74,7 @@ impl LpDataSetup {
         })
     }
 
-    pub fn start_tasks(mut self) {
+    pub(crate) fn start_tasks(mut self, fatal_errors: FatalErrorSender) {
         // Spawn the UDP data handler for LP data plane
         // The data handler listens on UDP port 51264 and processes LP-wrapped Sphinx packets
         // from registered clients. It decrypts the LP layer and forwards the Sphinx packets
@@ -82,8 +83,8 @@ impl LpDataSetup {
         self.shutdown.try_spawn_named(
             async move {
                 if let Err(err) = listener.run().await {
-                    shutdown_token.cancel();
                     error!("LP data listener error: {err}");
+                    fatal_errors.shutdown_with_error(err, &shutdown_token);
                 }
             },
             "LP::LpDataListener",

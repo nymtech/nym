@@ -6,6 +6,7 @@ use crate::node::lp::cleanup::CleanupTask;
 use crate::node::lp::control::egress::dialer::LpDialer;
 use crate::node::lp::control::ingress::listener::LpControlListener;
 use crate::node::lp::{SharedGatewayLpControlState, SharedLpControlState};
+use crate::node::shutdown::FatalErrorSender;
 
 use nym_gateway::node::ClientRegistry;
 use nym_task::ShutdownTracker;
@@ -75,14 +76,14 @@ impl LpControlSetup {
         self.dialer.clone()
     }
 
-    pub fn start_tasks(mut self) {
+    pub(crate) fn start_tasks(mut self, fatal_errors: FatalErrorSender) {
         // control listener
         let shutdown_token = self.shutdown.clone_shutdown_token();
         self.shutdown.try_spawn_named(
             async move {
                 if let Err(err) = self.control_listener.run().await {
-                    shutdown_token.cancel();
                     error!("LP control listener error: {err}");
+                    fatal_errors.shutdown_with_error(err, &shutdown_token);
                 }
             },
             "LP::LpControlListener",

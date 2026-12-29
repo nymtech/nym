@@ -33,7 +33,7 @@ A stream SHALL deliver frames strictly in sequence order unless a gap timeout is
 
 #### Scenario: A late frame already queued is delivered
 
-- **WHEN** the missing frame is among the first 64 batches in the router's queue when the gap timer fires, with no other data frame of the same stream ahead of it
+- **WHEN** a single frame is missing and it is among the first 64 batches in the router's queue when the gap timer fires, with no other data frame of the same stream ahead of it
 - **THEN** all frames are delivered in order with no `DataLoss`
 
 #### Scenario: Traffic on other streams does not delay a skip

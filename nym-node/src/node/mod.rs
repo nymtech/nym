@@ -47,6 +47,7 @@ use crate::node::routing_filter::{OpenFilter, RoutingFilter};
 use crate::node::shared_network::refresher::{NetworkRefresher, NetworkRefresherConfig};
 use crate::node::shared_network::topology_provider::{CachedTopologyProvider, LocalGatewayNode};
 use crate::node::shared_network::{CachedFullTopology, CachedNetwork};
+use crate::node::shutdown::{FatalErrorSender, fatal_error_channel, run_until_shutdown};
 use getrandom::SysRng;
 use nym_authorised_network_monitors::AuthorisedMonitorIdentities;
 use nym_bin_common::bin_info;
@@ -112,6 +113,7 @@ mod nyxd_watcher;
 pub(crate) mod replay_protection;
 mod routing_filter;
 mod shared_network;
+mod shutdown;
 
 pub struct GatewayTasksData {
     client_storage: GatewayStorage,
@@ -1205,7 +1207,10 @@ impl NymNode {
         Ok(Some(events_sender))
     }
 
-    async fn start_nym_node_tasks(mut self) -> Result<ShutdownManager, NymNodeError> {
+    async fn start_nym_node_tasks(
+        mut self,
+        fatal_errors: FatalErrorSender,
+    ) -> Result<ShutdownManager, NymNodeError> {
         info!(
             "starting Nym Node {} with the following modes: mixnode: {}, entry: {}, exit: {}, wireguard: {}",
             self.ed25519_identity_key(),
@@ -1344,7 +1349,7 @@ impl NymNode {
 
         // taken before the setup is consumed: the data plane asks for sessions through this
         let dialer = lp_control_tasks.dialer();
-        lp_control_tasks.start_tasks();
+        lp_control_tasks.start_tasks(fatal_errors.clone());
 
         let lp_data_tasks = self.build_lp_data_tasks(
             network_refresher.full_topology(),
@@ -1357,7 +1362,7 @@ impl NymNode {
             from_providers,
             dialer,
         )?;
-        lp_data_tasks.start_tasks();
+        lp_data_tasks.start_tasks(fatal_errors);
 
         network_refresher.start();
         // start watching for key rotation and update the keys accordingly
@@ -1374,22 +1379,14 @@ impl NymNode {
     }
 
     pub async fn run(mut self) -> Result<(), NymNodeError> {
-        let mut shutdown_signals = self.shutdown_manager.detach_shutdown_signals();
+        let shutdown_signals = self.shutdown_manager.detach_shutdown_signals();
+        let (fatal_errors_tx, fatal_errors_rx) = fatal_error_channel();
 
-        // listen for shutdown signal in case we received it when attempting to spawn all the tasks
-        tokio::select! {
-            _ = shutdown_signals.wait_for_signal() => {
-                info!("received shutdown signal during setup - exiting");
-                // ideally we'd also do some cleanup here, but currently there's no easy way to access the handles
-                return Ok(())
-            }
-            startup_result = self.start_nym_node_tasks() => {
-                let mut shutdown_manager = startup_result?;
-                shutdown_manager.replace_shutdown_signals(shutdown_signals);
-                shutdown_manager.run_until_shutdown().await;
-            }
-        }
-
-        Ok(())
+        run_until_shutdown(
+            self.start_nym_node_tasks(fatal_errors_tx),
+            shutdown_signals,
+            fatal_errors_rx,
+        )
+        .await
     }
 }

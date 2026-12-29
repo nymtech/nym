@@ -4,7 +4,7 @@
 
 ### Requirement: Opt-in gap timeout for loss-tolerant message streams
 
-A stream SHALL deliver frames strictly in sequence order unless a gap timeout is set for it. While a gap timeout is set, when the oldest frame buffered behind a missing next sequence number has waited at least the timeout since it arrived, the router SHALL skip to the lowest buffered sequence number and SHALL deliver `StreamFailure::DataLoss` through the stream's ordered failure channel before the frames that follow, with the same delivery semantics as existing stream failures. After a skip the router SHALL apply the same rule to the next missing sequence number, so a burst of losses whose waiting frames are all older than the timeout is skipped in one pass. The check SHALL run when frames arrive and when the timeout runs out, so a skip does not depend on a later arrival. When the timeout runs out while a message is already queued for the router, the router SHALL handle that message first. A gap that fills before the timeout SHALL cause no loss. A frame that arrives after its sequence number was skipped SHALL be dropped. The gap timeout SHALL be off by default; the overflow skip at `MAX_REORDER_BUFFER_BYTES` SHALL apply either way. The IP packet router stream (`IpMixStream`) SHALL set a gap timeout of 1.5 seconds.
+A stream SHALL deliver frames strictly in sequence order unless a gap timeout is set for it. While a gap timeout is set, when the oldest frame buffered behind a missing next sequence number has waited at least the timeout since it arrived, the router SHALL skip to the lowest buffered sequence number and SHALL deliver `StreamFailure::DataLoss` through the stream's ordered failure channel before the frames that follow, with the same delivery semantics as existing stream failures. After a skip the router SHALL apply the same rule to the next missing sequence number, so a burst of losses whose waiting frames are all older than the timeout is skipped in one pass. The check SHALL run when frames arrive and when the timeout runs out, so a skip does not depend on a later arrival. When the router's gap timer fires while messages are already queued for the router, the router SHALL handle up to 64 queued batches first and SHALL then skip the gaps that are still expired, even if more messages are queued. A gap that fills before the timeout SHALL cause no loss. A frame that arrives after its sequence number was skipped SHALL be dropped. The gap timeout SHALL be off by default; the overflow skip at `MAX_REORDER_BUFFER_BYTES` SHALL apply either way. The IP packet router stream (`IpMixStream`) SHALL set a gap timeout of 1.5 seconds.
 
 #### Scenario: A lost frame no longer stalls the IPR tunnel
 
@@ -33,5 +33,10 @@ A stream SHALL deliver frames strictly in sequence order unless a gap timeout is
 
 #### Scenario: A late frame already queued is delivered
 
-- **WHEN** the missing frame is the next message in the router's queue when the timeout runs out
+- **WHEN** the missing frame is among the first 64 batches in the router's queue when the gap timer fires, with no newer frame of the same stream ahead of it
 - **THEN** all frames are delivered in order with no `DataLoss`
+
+#### Scenario: Traffic on other streams does not delay a skip
+
+- **WHEN** the gap timer fires while a long queue of messages for other streams waits for the router
+- **THEN** the router skips the gap after at most 64 more batches, not when the queue is empty

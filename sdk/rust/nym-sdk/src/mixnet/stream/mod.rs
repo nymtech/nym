@@ -271,6 +271,10 @@ const MAX_ORPHAN_MESSAGES: usize = 32;
 /// second-scale retransmits. A skip means real loss, and a skip fails
 /// the stream (see [`StreamFailure`]).
 const MAX_REORDER_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// Queued message batches the router handles when the gap timer fires, before
+/// it skips the gaps still overdue: a late frame among them can fill its gap,
+/// and steady traffic can't hold the skip off.
+const MAX_BATCHES_BEFORE_GAP_SKIP: usize = 64;
 
 /// The stream and orphan-frame tables, always locked together.
 struct StreamMapInner {
@@ -793,6 +797,7 @@ async fn run_router(
 
     loop {
         let gap_deadline = streams.next_gap_deadline().await;
+        let mut gap_due = false;
         let messages = tokio::select! {
             _ = shutdown.cancelled() => break,
             _ = cleanup_interval.tick() => {
@@ -816,14 +821,15 @@ async fn run_router(
                 if gap_deadline.is_some() =>
             {
                 // Messages already queued go first: one may fill the gap.
-                match reconstructed_rx.next().now_or_never() {
-                    Some(Some(messages)) => messages,
-                    Some(None) => break,
-                    None => {
-                        streams.skip_expired_gaps().await;
-                        continue;
-                    }
+                gap_due = true;
+                let mut queued = Vec::new();
+                for _ in 0..MAX_BATCHES_BEFORE_GAP_SKIP {
+                    let Some(Some(messages)) = reconstructed_rx.next().now_or_never() else {
+                        break;
+                    };
+                    queued.extend(messages);
                 }
+                queued
             }
         };
 
@@ -890,6 +896,10 @@ async fn run_router(
                     streams.on_pong(&stream_id, frame.sequence_num).await;
                 }
             }
+        }
+
+        if gap_due {
+            streams.skip_expired_gaps().await;
         }
     }
 }
@@ -1549,8 +1559,9 @@ mod tests {
         assert!(start.elapsed() >= GAP_TIMEOUT * 3);
     }
 
-    // The timer is due, but the late frame is already queued: it is delivered,
-    // not skipped. `select!` picks a ready branch at random, hence the rounds.
+    // The timer is due, but the late frame is already queued, behind a frame
+    // for another stream: it is delivered, not skipped. `select!` picks a
+    // ready branch at random, hence the rounds.
     #[tokio::test(start_paused = true)]
     async fn queued_late_frame_is_delivered_before_the_gap_timer() {
         for _ in 0..64 {
@@ -1564,12 +1575,36 @@ mod tests {
 
             // The router starts with the timer overdue and seq 1 queued.
             let (mixnet_tx, _guard) = spawn_router(&map);
+            let other = data_frame(&StreamId::random(), 0);
+            mixnet_tx.unbounded_send(other).unwrap();
             mixnet_tx.unbounded_send(data_frame(&id, 1)).unwrap();
 
             for seq in 0..=2 {
                 assert_eq!(rx.recv().await.unwrap().unwrap(), vec![seq]);
             }
         }
+    }
+
+    // A backlog for another stream does not hold off an overdue gap until the
+    // queue is empty.
+    #[tokio::test(start_paused = true)]
+    async fn gap_timer_is_not_starved_by_a_backlog() {
+        const BACKLOG: u32 = 2000;
+        let map = StreamMap::new();
+        let (gapped, busy) = (StreamId::random(), StreamId::random());
+        let mut gapped_rx = register(&map, gapped).await;
+        let busy_rx = register(&map, busy).await;
+        map.set_gap_timeout(&gapped, Some(GAP_TIMEOUT)).await;
+        map.send_to_stream(&gapped, 1, vec![1]).await;
+        tokio::time::sleep(GAP_TIMEOUT * 2).await;
+
+        let (mixnet_tx, _guard) = spawn_router(&map);
+        for seq in 0..BACKLOG {
+            mixnet_tx.unbounded_send(data_frame(&busy, seq)).unwrap();
+        }
+
+        assert!(gapped_rx.recv().await.unwrap().is_err());
+        assert!(busy_rx.len() < BACKLOG as usize / 2);
     }
 
     // The timer runs for one stream; a strictly ordered stream on the same

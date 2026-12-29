@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{trace, warn};
@@ -167,6 +167,53 @@ impl StreamEntry {
         false
     }
 
+    /// Gap timeout: a lost frame never arrives. Every buffered frame waits
+    /// behind the missing `next_seq`, so it has been missing at least since
+    /// the oldest of them arrived. Once that is the timeout, skip to the
+    /// lowest buffered seq and report the loss in-band, then check the next
+    /// gap, so a burst of losses is skipped in one pass. Checked as frames
+    /// arrive and at [`Self::gap_deadline`].
+    /// Returns true if the receiver has been dropped.
+    fn skip_expired_gaps(&mut self, stream_id: &StreamId) -> bool {
+        let Some(timeout) = self.gap_timeout else {
+            return false;
+        };
+        while let Some(lowest) = self
+            .pending
+            .keys()
+            .next()
+            .copied()
+            .filter(|&lowest| lowest > self.next_seq)
+        {
+            let waited = self
+                .arrived
+                .values()
+                .min()
+                .map_or(Duration::ZERO, |arrived| arrived.elapsed());
+            if waited < timeout {
+                break;
+            }
+            warn!(
+                "Stream {stream_id}: seq {} missing while later frames waited {waited:?}, \
+                 skipping to {lowest} ({} messages pending)",
+                self.next_seq,
+                self.pending.len()
+            );
+            let _ = self.sender.send(Err(StreamFailure::DataLoss));
+            self.next_seq = lowest;
+            if self.drain_ready() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// When the current gap reaches the gap timeout. `None` without a gap
+    /// or without a gap timeout.
+    fn gap_deadline(&self) -> Option<Instant> {
+        Some(*self.arrived.values().min()? + self.gap_timeout?)
+    }
+
     /// Record proof of life from the peer: resolve `wait_established`,
     /// refresh the idle clock, and clear keepalive miss tracking so an armed
     /// stream that had given up resumes pinging. `arm` marks the stream as
@@ -224,6 +271,10 @@ const MAX_ORPHAN_MESSAGES: usize = 32;
 /// second-scale retransmits. A skip means real loss, and a skip fails
 /// the stream (see [`StreamFailure`]).
 const MAX_REORDER_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// Queued message batches the router handles when the gap timer fires, before
+/// it skips the gaps still overdue: a late frame among them can fill its gap,
+/// and steady traffic can't hold the skip off.
+const MAX_BATCHES_BEFORE_GAP_SKIP: usize = 64;
 
 /// The stream and orphan-frame tables, always locked together.
 struct StreamMapInner {
@@ -406,43 +457,7 @@ impl StreamMap {
             }
         }
 
-        // Gap timeout: a lost frame never arrives. Every buffered frame waits
-        // behind the missing `next_seq`, so it has been missing at least
-        // since the oldest of them arrived. Once that is the timeout, skip to
-        // the lowest buffered seq and report the loss in-band, then check the
-        // next gap, so a burst of losses is skipped in one pass. Checked as
-        // frames arrive.
-        let mut receiver_dropped = false;
-        if let Some(timeout) = entry.gap_timeout {
-            while let Some(lowest) = entry
-                .pending
-                .keys()
-                .next()
-                .copied()
-                .filter(|&lowest| lowest > entry.next_seq)
-            {
-                let waited = entry
-                    .arrived
-                    .values()
-                    .min()
-                    .map_or(Duration::ZERO, |arrived| arrived.elapsed());
-                if waited < timeout {
-                    break;
-                }
-                warn!(
-                    "Stream {stream_id}: seq {} missing while later frames waited {waited:?}, \
-                     skipping to {lowest} ({} messages pending)",
-                    entry.next_seq,
-                    entry.pending.len()
-                );
-                let _ = entry.sender.send(Err(StreamFailure::DataLoss));
-                entry.next_seq = lowest;
-                if entry.drain_ready() {
-                    receiver_dropped = true;
-                    break;
-                }
-            }
-        }
+        let receiver_dropped = entry.skip_expired_gaps(stream_id);
 
         // Over the cap: skip ahead to the lowest buffered seq and report
         // the discarded range in-band. `lowest == next_seq` means the
@@ -478,6 +493,25 @@ impl StreamMap {
             // nothing about the liveness extension.
             entry.record_life(false);
         }
+    }
+
+    /// Earliest gap deadline over all streams; `None` if no gap is timed.
+    async fn next_gap_deadline(&self) -> Option<Instant> {
+        let inner = self.inner.lock().await;
+        inner
+            .streams
+            .values()
+            .filter_map(StreamEntry::gap_deadline)
+            .min()
+    }
+
+    /// Skip the gaps that have reached their stream's gap timeout. Not a
+    /// sign of life from the peer, so `last_activity` stays as it is.
+    async fn skip_expired_gaps(&self) {
+        let mut inner = self.inner.lock().await;
+        inner
+            .streams
+            .retain(|id, entry| !entry.skip_expired_gaps(id));
     }
 
     /// Keepalive sweep for outbound streams, run from the router's tick.
@@ -762,6 +796,8 @@ async fn run_router(
     cleanup_interval.tick().await; // consume the immediate first tick
 
     loop {
+        let gap_deadline = streams.next_gap_deadline().await;
+        let mut gap_due = false;
         let messages = tokio::select! {
             _ = shutdown.cancelled() => break,
             _ = cleanup_interval.tick() => {
@@ -780,6 +816,21 @@ async fn run_router(
                 Some(messages) => messages,
                 None => break,
             },
+            // The expression is evaluated even while the branch is off.
+            _ = tokio::time::sleep_until(gap_deadline.unwrap_or_else(Instant::now)),
+                if gap_deadline.is_some() =>
+            {
+                // Messages already queued go first: one may fill the gap.
+                gap_due = true;
+                let mut queued = Vec::new();
+                for _ in 0..MAX_BATCHES_BEFORE_GAP_SKIP {
+                    let Some(Some(messages)) = reconstructed_rx.next().now_or_never() else {
+                        break;
+                    };
+                    queued.extend(messages);
+                }
+                queued
+            }
         };
 
         for msg in messages {
@@ -845,6 +896,10 @@ async fn run_router(
                     streams.on_pong(&stream_id, frame.sequence_num).await;
                 }
             }
+        }
+
+        if gap_due {
+            streams.skip_expired_gaps().await;
         }
     }
 }
@@ -975,6 +1030,7 @@ pub(crate) fn listener(client: &mut MixnetClient) -> Result<MixnetListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nym_sphinx::receiver::ReconstructedMessage;
 
     /// Register a stream with no liveness peer and return just the data
     /// receiver: what most reorder-buffer tests care about.
@@ -1422,6 +1478,165 @@ mod tests {
             assert_eq!(rx.try_recv().unwrap().unwrap(), vec![seq]);
         }
         assert!(rx.try_recv().is_err());
+    }
+
+    /// Run the real router on `map`. Returns the sender that feeds it and a
+    /// guard that keeps its other channels open.
+    fn spawn_router(
+        map: &StreamMap,
+    ) -> (
+        futures::channel::mpsc::UnboundedSender<Vec<ReconstructedMessage>>,
+        impl Sized,
+    ) {
+        let (mixnet_tx, mixnet_rx) = futures::channel::mpsc::unbounded();
+        let (listener_tx, listener_rx) = mpsc::unbounded_channel();
+        let (client_input, input_rx) = test_client_input(8);
+        let shutdown = CancellationToken::new();
+        tokio::spawn(run_router(
+            mixnet_rx,
+            map.clone(),
+            listener_tx,
+            shutdown.clone(),
+            Duration::from_secs(1800),
+            client_input,
+            None,
+        ));
+        (mixnet_tx, (listener_rx, input_rx, shutdown))
+    }
+
+    fn data_frame(id: &StreamId, seq: u32) -> Vec<ReconstructedMessage> {
+        vec![ReconstructedMessage {
+            message: encode_stream_message(id, SphinxStreamMsgType::Data, seq, &[seq as u8]),
+            sender_tag: None,
+        }]
+    }
+
+    // The frame after a gap is the last of its burst: no later arrival runs
+    // the gap check, so the timeout itself has to wake the reader.
+    #[tokio::test(start_paused = true)]
+    async fn gap_timeout_releases_the_last_frame_of_a_burst() {
+        let map = StreamMap::new();
+        let id = StreamId::random();
+        let mut rx = register(&map, id).await;
+        map.set_gap_timeout(&id, Some(GAP_TIMEOUT)).await;
+        let (mixnet_tx, _guard) = spawn_router(&map);
+
+        // seq 1 is lost; seq 2 is the last frame to arrive.
+        mixnet_tx.unbounded_send(data_frame(&id, 0)).unwrap();
+        mixnet_tx.unbounded_send(data_frame(&id, 2)).unwrap();
+        assert_eq!(rx.recv().await.unwrap().unwrap(), vec![0]);
+
+        let loss = tokio::time::timeout(GAP_TIMEOUT * 2, rx.recv())
+            .await
+            .expect("gap timeout passed, but the reader was not woken");
+        assert!(matches!(loss.unwrap(), Err(StreamFailure::DataLoss)));
+        assert_eq!(rx.recv().await.unwrap().unwrap(), vec![2]);
+    }
+
+    // Two timed streams: each gap is skipped at its own timeout, counted from
+    // the oldest waiting frame.
+    #[tokio::test(start_paused = true)]
+    async fn gap_timer_follows_the_earliest_deadline() {
+        let map = StreamMap::new();
+        let (short, long) = (StreamId::random(), StreamId::random());
+        let mut short_rx = register(&map, short).await;
+        let mut long_rx = register(&map, long).await;
+        map.set_gap_timeout(&short, Some(GAP_TIMEOUT)).await;
+        map.set_gap_timeout(&long, Some(GAP_TIMEOUT * 3)).await;
+        let (mixnet_tx, _guard) = spawn_router(&map);
+
+        let start = Instant::now();
+        mixnet_tx.unbounded_send(data_frame(&long, 1)).unwrap();
+        mixnet_tx.unbounded_send(data_frame(&short, 1)).unwrap();
+        // A newer frame behind the same gap does not restart its timeout.
+        tokio::time::sleep(GAP_TIMEOUT / 2).await;
+        mixnet_tx.unbounded_send(data_frame(&short, 2)).unwrap();
+
+        assert!(short_rx.recv().await.unwrap().is_err());
+        assert!(start.elapsed() < GAP_TIMEOUT * 5 / 4);
+        assert!(long_rx.try_recv().is_err());
+        assert!(long_rx.recv().await.unwrap().is_err());
+        assert!(start.elapsed() >= GAP_TIMEOUT * 3);
+    }
+
+    // The timer is due, but the late frame is already queued, behind a frame
+    // for another stream: it is delivered, not skipped. `select!` picks a
+    // ready branch at random, hence the rounds.
+    #[tokio::test(start_paused = true)]
+    async fn queued_late_frame_is_delivered_before_the_gap_timer() {
+        for _ in 0..64 {
+            let map = StreamMap::new();
+            let id = StreamId::random();
+            let mut rx = register(&map, id).await;
+            map.set_gap_timeout(&id, Some(GAP_TIMEOUT)).await;
+            map.send_to_stream(&id, 0, vec![0]).await;
+            map.send_to_stream(&id, 2, vec![2]).await;
+            tokio::time::sleep(GAP_TIMEOUT * 2).await;
+
+            // The router starts with the timer overdue and seq 1 queued.
+            let (mixnet_tx, _guard) = spawn_router(&map);
+            let other = data_frame(&StreamId::random(), 0);
+            mixnet_tx.unbounded_send(other).unwrap();
+            mixnet_tx.unbounded_send(data_frame(&id, 1)).unwrap();
+
+            for seq in 0..=2 {
+                assert_eq!(rx.recv().await.unwrap().unwrap(), vec![seq]);
+            }
+        }
+    }
+
+    // A backlog for another stream does not hold off an overdue gap until the
+    // queue is empty.
+    #[tokio::test(start_paused = true)]
+    async fn gap_timer_is_not_starved_by_a_backlog() {
+        const BACKLOG: u32 = 2000;
+        let map = StreamMap::new();
+        let (gapped, busy) = (StreamId::random(), StreamId::random());
+        let mut gapped_rx = register(&map, gapped).await;
+        let busy_rx = register(&map, busy).await;
+        map.set_gap_timeout(&gapped, Some(GAP_TIMEOUT)).await;
+        map.send_to_stream(&gapped, 1, vec![1]).await;
+        tokio::time::sleep(GAP_TIMEOUT * 2).await;
+
+        let (mixnet_tx, _guard) = spawn_router(&map);
+        for seq in 0..BACKLOG {
+            mixnet_tx.unbounded_send(data_frame(&busy, seq)).unwrap();
+        }
+
+        assert!(gapped_rx.recv().await.unwrap().is_err());
+        assert!(busy_rx.len() < BACKLOG as usize / 2);
+    }
+
+    // The timer runs for one stream; a strictly ordered stream on the same
+    // router keeps waiting for its missing frame.
+    #[tokio::test(start_paused = true)]
+    async fn gap_timer_leaves_strictly_ordered_streams_alone() {
+        let map = StreamMap::new();
+        let (tolerant, strict) = (StreamId::random(), StreamId::random());
+        let mut tolerant_rx = register(&map, tolerant).await;
+        let mut strict_rx = register(&map, strict).await;
+        map.set_gap_timeout(&tolerant, Some(GAP_TIMEOUT)).await;
+        let (mixnet_tx, _guard) = spawn_router(&map);
+
+        for id in [&tolerant, &strict] {
+            mixnet_tx.unbounded_send(data_frame(id, 0)).unwrap();
+            mixnet_tx.unbounded_send(data_frame(id, 2)).unwrap();
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
+
+        assert_eq!(tolerant_rx.try_recv().unwrap().unwrap(), vec![0]);
+        assert!(matches!(
+            tolerant_rx.try_recv().unwrap(),
+            Err(StreamFailure::DataLoss)
+        ));
+        assert_eq!(tolerant_rx.try_recv().unwrap().unwrap(), vec![2]);
+
+        assert_eq!(strict_rx.try_recv().unwrap().unwrap(), vec![0]);
+        assert!(strict_rx.try_recv().is_err());
+        mixnet_tx.unbounded_send(data_frame(&strict, 1)).unwrap();
+        for seq in 1..=2 {
+            assert_eq!(strict_rx.recv().await.unwrap().unwrap(), vec![seq]);
+        }
     }
 
     #[tokio::test(start_paused = true)]

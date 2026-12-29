@@ -7,7 +7,7 @@ The gap timeout (`add-stream-gap-timeout`, #7416) is checked only when a frame a
 ## What Changes
 
 - The router also wakes when the earliest gap timeout runs out and does the same skip then: `StreamFailure::DataLoss` in-band, then the buffered frames.
-- If messages are already queued for the router at that moment, up to 64 batches of them are handled first, so a late frame waiting in the queue can still fill the gap, and traffic on other streams can't hold the skip off. As before, an arriving frame runs the check too, so a late frame queued behind a newer frame of the same stream is still skipped.
+- If messages are already queued for the router at that moment, up to 64 batches of them are handled first, so a late frame waiting in the queue can still fill the gap, and traffic on other streams can't hold the skip off. As before, an arriving frame runs the check too, so a late frame queued behind another data frame of the same stream is still skipped.
 - Streams without a gap timeout keep strict ordering, and the router sets no timer for them.
 - Cost: a frame that is only late, not lost, now has the gap timeout to arrive. Before, it had until the next arrival after the timeout. So more late frames are dropped.
 

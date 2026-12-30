@@ -1,0 +1,293 @@
+---
+title: "Nym Node Server Upgrade: OS, TLS, Certificates & Bridges"
+description: "Upgrade the server of a Nym node: firewall check, Ubuntu 26.04 or Debian 13, post-quantum TLS, IP address certificates, bridges and uplink. Manual and Ansible steps."
+schemaType: "TechArticle"
+section: "Operators"
+lastUpdated: "2026-12-30"
+---
+
+import { Callout } from 'nextra/components';
+import { Tabs } from 'nextra/components';
+import { MyTab } from 'components/generic-tabs.tsx';
+import { VarInfo } from 'components/variable-info.tsx';
+import { AccordionTemplate } from 'components/accordion-template.tsx';
+import BridgeUpgradeManual from 'components/operators/snippets/bridge-upgrade-manual.mdx';
+import BridgeUpgradeAnsible from 'components/operators/snippets/bridge-upgrade-ansible.mdx';
+import PqTlsUpgradeManual from 'components/operators/snippets/pq-tls-upgrade-manual.mdx';
+import PqTlsUpgradeAnsible from 'components/operators/snippets/pq-tls-upgrade-ansible.mdx';
+import IpCertificateUpgradeManual from 'components/operators/snippets/ip-certificate-upgrade-manual.mdx';
+import IpCertificateUpgradeAnsible from 'components/operators/snippets/ip-certificate-upgrade-ansible.mdx';
+
+# Server Upgrade
+
+These guides bring the server of an existing node up to date. Each one has manual and Ansible steps. Find your node type in the table and follow the guides in this order:
+
+| Guide | Exit and WireGuard entry gateways | Entry gateways without WireGuard | Mixnodes |
+| :-- | :-- | :-- | :-- |
+| [Firewall and operating system](#steps-to-upgrade-your-server) | Check the firewall loader. OS upgrade optional | OS upgrade optional | Open the Lewes Protocol ports |
+| [Post-quantum TLS](#steps-to-upgrade-gateway-tls) | With a hostname | With a hostname | No |
+| [IP address certificate](#steps-to-get-an-ip-certificate) | Yes | Yes | No |
+| [Bridges](#steps-to-upgrade-bridges) | With WireGuard | No | No |
+| [Uplink and node ID](#steps-to-fix-uplink-and-node-id) | Exit gateways: check NAT. Nodes with their own `--id`: check it | Nodes with their own `--id`: check it | Nodes with their own `--id`: check it |
+
+<VarInfo />
+
+## Firewall & Operating System
+
+<Callout type="warning" emoji="⚠️">
+**Exit gateways and WireGuard entry gateways on Ubuntu 24.04 or newer, or Debian 12 or 13: check your firewall before the next reboot.** On these gateways NTM is the firewall, and `iptables-persistent` loads its saved rules at boot. On these releases, installing `ufw` removes `iptables-persistent`, and the gateway can come back from a reboot without its firewall and NAT. Step 1 checks and fixes it.
+</Callout>
+
+### Steps to Upgrade Your Server [#steps-to-upgrade-your-server]
+
+<AccordionTemplate name="Before you start, with Ansible: update your playbook">
+
+Do this before the Ansible steps below. Older playbooks install `ufw` again on exit gateways and WireGuard entry gateways and remove their firewall loader.
+
+- Pull the repository:
+```sh
+cd <PATH_TO>/nym
+git checkout develop
+git pull origin develop
+```
+- If you work in a copy of the playbook, copy the new files into it. This keeps your `group_vars`, `inventory` and `ansible.cfg`:
+```sh
+rsync -av --exclude 'group_vars/' --exclude 'inventory/' --exclude 'ansible.cfg' <PATH_TO>/nym/ansible/nym-node/ <PATH_TO>/ansible/nym-node/
+```
+- Fix your copy of `ansible.cfg`, because ansible-core 2.20 removes `transport = smart`. Run this in the `playbooks` directory of your copy. It works on Linux and macOS, and a second run changes nothing:
+```sh
+perl -ni -e 'print unless /^ansible_managed\s*=/' ansible.cfg
+perl -pi -e 's/^transport(\s*)=\s*smart\s*$/transport$1= ssh\n/' ansible.cfg
+grep -q '^interpreter_python' ansible.cfg || perl -pi -e 's/^\[defaults\]\s*$/[defaults]\ninterpreter_python = auto_silent\n/' ansible.cfg
+```
+- The full description is in [Update the playbook](/operators/orchestration/ansible#update-the-playbook).
+
+</AccordionTemplate>
+<br />
+<AccordionTemplate name="1. Exit and WireGuard gateways: check the firewall loader">
+
+Do this on every exit gateway and WireGuard entry gateway on Ubuntu 24.04 or newer, or Debian 12 or 13. Mixnodes and entry gateways without WireGuard use `ufw` instead: skip this step and keep `ufw`.
+
+<div>
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+<MyTab>
+
+- Check that the loader is installed and enabled:
+```sh
+dpkg -l iptables-persistent | grep ^ii
+systemctl is-enabled netfilter-persistent
+```
+- A line and `enabled`: nothing to do.
+- Anything else: download [NTM](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh) again and run it. It installs `iptables-persistent`, enables it and saves your rules:
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh
+chmod +x network-tunnel-manager.sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+- Do not install `ufw` on these gateways. NTM is their firewall.
+
+</MyTab>
+<MyTab>
+
+- Update the playbook first, as in the accordion above. Older playbooks install `ufw` again and remove the loader.
+- In `playbooks`, check every node. On exit gateways and WireGuard entry gateways, `1` and `enabled` mean nothing to do. Mixnodes and entry gateways without WireGuard print `0`, which is right for them. Ansible shows every node as `CHANGED`, which is normal for a shell command:
+```sh
+ansible all -b -m shell -a "dpkg -l iptables-persistent | grep -c ^ii; systemctl is-enabled netfilter-persistent"
+```
+- Fix the exit gateways and WireGuard entry gateways that print `0` or `disabled`:
+```sh
+ansible-playbook deploy.yml --tags tunnel -l <INVENTORY_HOST>
+```
+
+</MyTab>
+</Tabs>
+</div>
+
+</AccordionTemplate>
+<br />
+<AccordionTemplate name="2. Gateways: upgrade the operating system (for post-quantum key exchange)">
+
+Optional. Your gateway works without it, with classical key exchange. Upgrade one node first. Each release step takes 20 to 40 minutes and reboots the server.
+
+<div>
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+<MyTab>
+
+- Back up the node: `/root/.nym`, `/etc/nym`, `/etc/nginx`, `/etc/letsencrypt`, `/etc/iptables` and `/etc/wireguard`
+- If both `ufw` and `iptables-persistent` are installed and `ufw status` says `inactive`, remove `ufw` first. The new release doesn't allow both, and the upgrade could remove `iptables-persistent` instead:
+```sh
+apt-get remove -y ufw
+```
+- Upgrade with the tool of your distribution:
+    - Ubuntu: `do-release-upgrade`, one LTS release per run: 22.04 to 24.04, then 24.04 to 26.04
+    - Debian 12: follow the [Debian 13 release notes](https://www.debian.org/releases/trixie/release-notes), chapter *Upgrades from Debian 12*
+- After the reboot, check the firewall, the services and the OpenSSL version nginx runs with (`3.5` or later):
+```sh
+iptables -S INPUT | head -1; ip6tables -S INPUT | head -1
+systemctl is-active nym-node nginx nym-bridge
+nginx -V 2>&1 | grep -o 'OpenSSL [0-9.]*'
+```
+- Then do step 3.
+
+</MyTab>
+<MyTab>
+
+- Report what the playbook would do. Nothing changes on the nodes:
+```sh
+ansible-playbook dist_upgrade.yml
+```
+- Upgrade one node. A node on Ubuntu 22.04 needs two runs, to 24.04 and then to 26.04:
+```sh
+ansible-playbook dist_upgrade.yml -l <INVENTORY_HOST> -e dist_upgrade_confirm=true
+```
+- The run ends with the new release, the OpenSSL version nginx runs with and the firewall policy. The full description is in [Upgrade the operating system](/operators/orchestration/ansible#upgrade-the-operating-system).
+- Then do step 3.
+
+</MyTab>
+</Tabs>
+</div>
+
+</AccordionTemplate>
+<br />
+
+**3. Gateways: post-quantum TLS and the IP address certificate.** Follow [Steps to Upgrade Gateway TLS](#steps-to-upgrade-gateway-tls), then [Steps to Get an IP Certificate](#steps-to-get-an-ip-certificate). With Ansible, one run of `deploy.yml` does both.
+
+<AccordionTemplate name="4. Mixnodes: open the Lewes Protocol ports">
+
+Without these ports, your mixnode can't do the LP handshake with other nodes or carry LP data.
+
+<div>
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+<MyTab>
+
+```sh
+ufw allow 41264/tcp
+ufw allow 51264/udp
+```
+
+</MyTab>
+<MyTab>
+
+After you update the playbook, in `playbooks`:
+```sh
+ansible-playbook deploy.yml --tags firewall -l <INVENTORY_HOST>
+```
+
+</MyTab>
+</Tabs>
+</div>
+
+</AccordionTemplate>
+
+## Post-Quantum TLS
+
+nginx prefers post-quantum key exchange (ML-KEM) where the OpenSSL of the server supports it, and serves an ECDSA P-384 certificate. HTTPS moves to port `8443`. [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls) explains what changes on your server.
+
+### Steps to Upgrade Gateway TLS [#steps-to-upgrade-gateway-tls]
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+<PqTlsUpgradeManual />
+    </MyTab>
+    <MyTab>
+<PqTlsUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
+
+## IP Address Certificate
+
+Every gateway can have a trusted certificate for its IP addresses, with or without a domain name. [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates) explains what changes on your server.
+
+### Steps to Get an IP Certificate [#steps-to-get-an-ip-certificate]
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+<IpCertificateUpgradeManual />
+    </MyTab>
+    <MyTab>
+<IpCertificateUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
+
+## Bridges
+
+On WireGuard gateways the bridge runs TLS on port `443` and SSH on `2222`, where it looks like ordinary web and SSH traffic. Read [Bridge on port 443](/operators/nodes/nym-node/configuration#bridge-on-port-443) before you upgrade. To deploy a bridge for the first time, follow [QUIC Transport Bridge Deployment](/operators/nodes/nym-node/configuration#quic-transport-bridge-deployment).
+
+### Steps to Upgrade Bridges [#steps-to-upgrade-bridges]
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+<BridgeUpgradeManual />
+    </MyTab>
+    <MyTab>
+<BridgeUpgradeAnsible />
+    </MyTab>
+  </Tabs>
+</div>
+
+## Uplink & Node ID
+
+Older versions of NTM could write the NAT rules of an exit gateway for a wrong interface name. Clients then got no IPv6 egress, or no egress at all, while the node itself kept working. Older scripts and playbooks also assumed the node id `default-nym-node`.
+
+### Steps to Fix Uplink and Node ID [#steps-to-fix-uplink-and-node-id]
+
+<AccordionTemplate name="1. Exit gateways: check NAT on the uplink">
+
+<div>
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+<MyTab>
+
+- See which interface your traffic leaves through: it's the word after `dev`
+```sh
+ip route get 8.8.8.8
+ip -6 route get 2001:4860:4860::8888
+```
+- `MASQUERADE` must be on that interface:
+```sh
+iptables -t nat -S POSTROUTING
+ip6tables -t nat -S POSTROUTING
+```
+- If it's missing, or sits on a number, an IP address or `static`, download NTM again and run it. It writes the right rules and removes the wrong ones:
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh
+chmod +x network-tunnel-manager.sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+- If NTM still picks the wrong interface, set it: `NETWORK_DEVICE=<INTERFACE> ./network-tunnel-manager.sh complete_networking_configuration`, and `NETWORK_DEVICE_V6=<INTERFACE>` when IPv6 leaves through another interface.
+
+</MyTab>
+<MyTab>
+
+- [Update the playbook](/operators/orchestration/ansible#update-the-playbook) first.
+- In `playbooks`, check where `MASQUERADE` sits on every node:
+```sh
+ansible all -b -m shell -a "ip route get 8.8.8.8 | grep -o 'dev [^ ]*'; ip6tables -t nat -S POSTROUTING | grep MASQUERADE; iptables -t nat -S POSTROUTING | grep MASQUERADE"
+```
+- Run NTM again on the exit gateways where it's missing or on a wrong name:
+```sh
+ansible-playbook deploy.yml --tags tunnel -l <INVENTORY_HOST>
+```
+
+</MyTab>
+</Tabs>
+</div>
+
+</AccordionTemplate>
+<br />
+<AccordionTemplate name="2. Nodes with their own id: check it">
+
+- See which id your node runs with: `--id` in `ExecStart`, or `NYMNODE_ID` in `Environment`. With neither, it's `default-nym-node`:
+```sh
+systemctl show -p ExecStart -p Environment nym-node
+ls /root/.nym/nym-nodes/
+```
+- Scripts: nothing to do, they now find your node themselves. To pick one, set `NYM_NODE_ID=<ID>` or `NYMNODE_CONFIG=<PATH>` when you run them.
+- Ansible: for a node with its own id, add `nym_node_id=<ID>` to its line in `inventory/all`. Without it, the playbook stops on that host and says which id it found.
+- A `default-nym-node` folder next to your node's own folder may have been created by an older `setup-nginx-proxy-wss.sh`. It never ran.
+
+</AccordionTemplate>

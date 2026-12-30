@@ -12,9 +12,9 @@ import { Matrix } from "components/matrix-link";
 
 // guides for the changes operators have to deploy, shown in the banner
 const bannerGuides = [
-  { href: "/operators/changelog#steps-to-upgrade-gateway-tls", label: "Post-quantum TLS" },
-  { href: "/operators/changelog#steps-to-upgrade-your-server", label: "OS upgrade" },
-  { href: "/operators/changelog#steps-to-get-an-ip-certificate", label: "IP certificates" },
+  { href: "/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-gateway-tls", label: "Post-quantum TLS" },
+  { href: "/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-your-server", label: "OS upgrade" },
+  { href: "/operators/nodes/maintenance/server-upgrade#steps-to-get-an-ip-certificate", label: "IP certificates" },
   { href: "/operators/nodes/nym-node/configuration#quic-transport-bridge-deployment", label: "Bridges" },
 ];
 

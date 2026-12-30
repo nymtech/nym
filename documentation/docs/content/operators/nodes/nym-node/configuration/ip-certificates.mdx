@@ -12,7 +12,7 @@ import { Callout } from 'nextra/components';
 
 # IP Address Certificates
 
-Every gateway now gets a TLS certificate for its public IP addresses. A gateway without a domain name can then serve `wss://` and HTTPS. A hostname certificate is an optional extra. The upgrade steps are in the [changelog](/operators/changelog#steps-to-get-an-ip-certificate).
+Every gateway now gets a TLS certificate for its public IP addresses. A gateway without a domain name can then serve `wss://` and HTTPS. A hostname certificate is an optional extra. The upgrade steps are in [Server Upgrade](/operators/nodes/maintenance/server-upgrade#steps-to-get-an-ip-certificate).
 
 ## Why a gateway without a domain can have a certificate [#why]
 
@@ -69,7 +69,7 @@ A systemd timer, `lego-renew.timer`, runs four times a day. Each run renews only
 
 For the 160-hour certificate, `lego` renews when about half of its lifetime is left, about three days after issue. It renews earlier when Let's Encrypt asks for it through ACME Renewal Information. The setup run itself requests a certificate only when none exists, when it has expired, or when it does not hold exactly the node's addresses.
 
-The [Validate step](/operators/changelog#ip-certificate-manual-validate) of the upgrade guide shows the commands that print the timer and the expiry date.
+The [Validate step](/operators/nodes/maintenance/server-upgrade#ip-certificate-manual-validate) of the upgrade guide shows the commands that print the timer and the expiry date.
 
 ## What the gateway announces [#announced-fields]
 
@@ -110,5 +110,5 @@ Second, `ws://` is retired when 80% or more of entry gateways serve a valid IP a
 ## Next steps
 
 - [Get a certificate without a domain name](/operators/nodes/nym-node/configuration/proxy-configuration#get-a-certificate-without-a-domain-name)
-- [Upgrade guide](/operators/changelog#ip-address-certificates)
+- [Upgrade guide](/operators/nodes/maintenance/server-upgrade#steps-to-get-an-ip-certificate)
 - [Ansible](/operators/orchestration/ansible)

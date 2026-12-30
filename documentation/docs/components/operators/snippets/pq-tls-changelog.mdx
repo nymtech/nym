@@ -5,7 +5,7 @@ import { Callout } from 'nextra/components';
 
 **The landing page and node API move to port `8443` on every node.** A node that served them on `443` moves to `8443`, and port `80` redirects to `https://<HOSTNAME>:8443/`. On WireGuard gateways `nym-bridge` keeps `443`. Open `tcp/8443` in the firewall or security group of your provider.
 
-**Read [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls), then follow the [steps below](#steps-to-upgrade-gateway-tls).**
+**Read [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls), then follow the [steps](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-gateway-tls).**
 </Callout>
 
 **Changes**

@@ -1,0 +1,2050 @@
+---
+title: "Nym Node Changelog 2026"
+description: "Archived changelog of Nym node releases and operator updates of 2026, from v2026.1-niolo to v2026.24-kyoto, newest first."
+schemaType: "TechArticle"
+section: "Operators"
+lastUpdated: "2026-12-30"
+diataxis: reference
+---
+
+import { Callout } from 'nextra/components';
+import { Tabs } from 'nextra/components';
+import { MyTab } from 'components/generic-tabs.tsx';
+import { VarInfo } from 'components/variable-info.tsx';
+import { AccordionTemplate } from 'components/accordion-template.tsx';
+import { Steps } from 'nextra/components';
+import NTMExplanation from 'components/operators/snippets/ntm-explanation.mdx';
+import AnsibleRolesByMode from 'components/operators/snippets/ansible-roles-by-node-mode.mdx';
+import CVENginx2ManualFix from 'components/operators/snippets/cve-nginx2root-fix-manual.mdx';
+import CVENginx2AnsibleFix from 'components/operators/snippets/ansible-cve-nginx2root-fix.mdx';
+import PqTlsChangelog from 'components/operators/snippets/pq-tls-changelog.mdx';
+import IpCertificateChangelog from 'components/operators/snippets/ip-certificate-changelog.mdx';
+
+# Changelog 2026
+
+<Callout type="warning" emoji="⚠️">
+**This is the archived changelog of 2026.** We don't update it: commands, versions and links were right at the time of writing and may be outdated. For the current state, read the [changelog](/operators/changelog) and the [node guides](/operators/nodes).
+</Callout>
+
+<VarInfo />
+
+## NTM Uplink Detection & Node ID Fixes [#ntm-uplink-and-node-id-fixes]
+
+<Callout>
+**We would like to sincerely thank everyone running nodes and validators: you are the true backbone of the Nym Network, carrying on the mission of a free (as in freedom), decentralized and censorship-resistant internet.**
+
+**There is no better way to show how important node operators are than by giving space to their amazing, creative and professional work. Please enjoy these 2026 reviews by leading contributors:**
+
+- [**SpectreDAO**](https://explorer.nym.spectredao.net/year/)
+- [**UncleLem**](https://nymcheckby.unclelem.uk/year)
+</Callout>
+
+<Callout type="info" emoji="ℹ️">
+**No p2p exit policy option:** There is a new [forum conversation](https://forum.nym.com/t/operators-survey-ntm-no-p2p-option/2918) about allowing an alternative exit policy without some of the ports used for torrenting. Please check it out.
+</Callout>
+
+<Callout type="warning" emoji="⚠️">
+**Exit gateways: check that NAT sits on your uplink interface.** NTM read the uplink from a fixed field of `ip route show default`. When the default route uses a nexthop object, a multipath route or `default dev <INTERFACE> metric <N>`, NTM skipped the IPv6 NAT or wrote NAT for a name that isn't an interface: a number, an IP address or `static`. Clients then got no IPv6 egress (`can_route_ip_external_v6: false`), or no egress at all, while the node itself kept working. Run NTM again from `develop`: it now finds the right interface and removes the wrong rules. [Step 1](/operators/nodes/maintenance/server-upgrade#steps-to-fix-uplink-and-node-id) shows how to check.
+
+**Nodes set up with their own `--id`:** our scripts and Ansible wrongly assumed the id `default-nym-node`. On such a node, `setup-nginx-proxy-wss.sh` could create a second node instead of announcing WSS on yours, and an Ansible deploy could start the service as a new node. Both now use the id your node runs with. With Ansible, set `nym_node_id`, see step 2.
+</Callout>
+
+The work was done in [\#7546](https://github.com/nymtech/nym/pull/7546).
+
+**Changes**
+
+- [Network Tunnel Manager](/operators/nodes/nym-node/configuration#routing-configuration):
+  - Finds the uplink from the default routes, and uses `ip route get` to pick one when there are several, so nexthop objects (also with `nexthop_compat_mode=0`), multipath routes and `default dev` routes work. It only accepts an interface that exists. `NETWORK_DEVICE`, `NETWORK_DEVICE_V4` and `NETWORK_DEVICE_V6` still override it
+  - Removes the NAT and `FORWARD` rules that older versions wrote for a wrong name. Your other rules stay
+  - Warns clearly when the host has a global IPv6 address but no IPv6 uplink was found
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [`quic_bridge_deployment.sh`](/operators/nodes/nym-node/configuration#run-the-script) use your node's config: `NYMNODE_CONFIG` or `NYM_NODE_ID` if set, else the config file or `--id` of the `nym-node` service, else the only node in `~/.nym/nym-nodes`, else `default-nym-node`. They stop when that config doesn't exist, instead of using or creating another node
+- [Ansible](/operators/orchestration/ansible#create-the-node-inventory): new variable `nym_node_id`, default `default-nym-node`. The playbook stops on a host that holds another node's data, or whose `nym-node` service runs with another id, instead of creating a second node
+
+**Steps:** [Fix Uplink and Node ID](/operators/nodes/maintenance/server-upgrade#steps-to-fix-uplink-and-node-id)
+
+## Gateway TLS Upgrade: Trusted Certificates Without a Domain [#gateway-tls-upgrade]
+
+<Callout>
+**Every gateway can now have a web PKI certificate for its IP address.** Let's Encrypt issues it, and it is verified like any certificate for a domain. You don't need to buy a domain. From the January client release, Nym clients connect to `wss://<PUBLIC_IP>:9001` first: a fully verified TLS connection without a DNS lookup. A gateway with a domain keeps its hostname certificate and gets the IP certificate as well.
+
+**The upgrade also brings:**
+- Post-quantum key exchange (ML-KEM) and bigger keys (ECDSA P-384 certificates). ML-KEM needs Ubuntu 26.04 or Debian 13, which ship OpenSSL 3.5. On older releases your gateway keeps its classical key exchange.
+- A playbook that upgrades your servers to Ubuntu 26.04 or Debian 13.
+
+**You can upgrade your servers now.** The setup scripts, Ansible and these docs run from `develop`. The client side comes with the January release. Open `tcp/80` and `tcp/8443` in the firewall or security group of your provider, for IPv4 and IPv6.
+
+**Read [IP address certificates](/operators/nodes/nym-node/configuration/ip-certificates) and [Post-quantum TLS on gateways](/operators/nodes/nym-node/configuration/post-quantum-tls) first, then follow the [steps](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-your-server) in their order.** The details are in [IP Address Certificates](#ip-address-certificates), [Post-Quantum TLS](#post-quantum-tls-upgrade-guide) and the changes listed in this entry.
+</Callout>
+
+<Callout type="warning" emoji="⚠️">
+**Exit gateways and WireGuard entry gateways on Ubuntu 24.04 or newer, or Debian 12 or 13: check your firewall before the next reboot.** On these gateways NTM is the firewall, and `iptables-persistent` loads its saved rules at boot. On these releases, installing `ufw` removes `iptables-persistent`. Earlier versions of our Ansible installed `ufw` on every node, so such a gateway deployed or upgraded with Ansible could lose it and come back from a reboot without its firewall and NAT. [Step 1](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-your-server) checks and fixes it.
+</Callout>
+
+<Callout type="warning" emoji="⚠️">
+**Mixnodes: open the Lewes Protocol ports `41264/tcp` and `51264/udp`.** Without them your mixnode can't do the LP handshake with other nodes or carry LP data. Ansible opens them in `ufw` on its next run; without Ansible, run two `ufw allow` commands. [Step 4](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-your-server) has both.
+</Callout>
+
+The work was done in [\#7500](https://github.com/nymtech/nym/pull/7500) (design), [\#7501](https://github.com/nymtech/nym/pull/7501) (post-quantum TLS), [\#7502](https://github.com/nymtech/nym/pull/7502) (IP address certificates), [\#7517](https://github.com/nymtech/nym/pull/7517) (operating system and Ansible, merged with \#7502) and [\#7534](https://github.com/nymtech/nym/pull/7534) (this guide, the Ansible docs and bridge releases from the monorepo).
+
+**Changes**
+
+- [Upgrade the operating system](/operators/orchestration/ansible#upgrade-the-operating-system): new `dist_upgrade.yml` moves nodes to Ubuntu 26.04 or Debian 13, one release per run. Without `-e dist_upgrade_confirm=true` it only reports what it would do. It backs up keys and configuration to `/root`, stops on a node with less than 4 GB free on `/`, and after the reboot checks that `nym-node`, nginx, the bridge and the firewall are back
+- [Ansible](/operators/orchestration/ansible#deploy):
+  - Waits for cloud-init and unattended upgrades to release the package locks (`apt_lock_timeout`, default `1800` s) and finishes an interrupted `dpkg` run. No more `Could not get lock /var/lib/dpkg/lock-frontend`
+  - `nym-node` listens on `[::]`, which takes IPv4 and IPv6, for the mixnet (`1789`), the HTTP API (`8080`) and WireGuard (`51822`). Before, it listened on IPv4 only. The next full run restarts `nym-node` once to move it
+  - No `ufw` on exit gateways and WireGuard entry gateways, where NTM owns the firewall. The `tunnel` role installs and enables `iptables-persistent` before NTM runs
+  - Mixnodes get the [Lewes Protocol ports](/operators/nodes/maintenance#open-the-ports-for-nym-node) `41264/tcp` and `51264/udp` in `ufw`, like entry gateways without WireGuard
+  - The machine hostname (`/etc/hostname`) is no longer changed. Set `set_system_hostname=true` to keep the old behaviour
+  - [`upgrade.yml`](/operators/orchestration/ansible#upgrade) upgrades nodes in batches with `-e 'upgrade_serial=50%'`
+  - `ansible.cfg` sets `transport = ssh`, because ansible-core 2.20 removes `smart`, and no longer prints the `ansible_managed` and Python interpreter warnings. [Update the playbook](/operators/orchestration/ansible#update-the-playbook) shows how to bring your copy up to date
+- [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh): installs `iptables-persistent` again when it was removed, and enables `netfilter-persistent`. `configure_network_firewall` installs it too, so the firewall survives a reboot when you run that command alone
+- [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): finds bridge releases in the [nym repository](https://github.com/nymtech/nym/tree/develop/nym-bridges), where the bridges moved in [\#7506](https://github.com/nymtech/nym/pull/7506) and are tagged `nym-bridges-vX.Y.Z`. Releases up to `v0.4.0` still install from nym-bridges. The `.deb` is installed with `apt-get`, which waits for the package lock
+- [Node specs](/operators/nodes): Ubuntu 26.04 LTS or Debian 13, and one node per server
+- [Virtualising a dedicated server](/operators/nodes/preliminary-steps/vps-setup/advanced): [`initialise-vm.sh`](https://github.com/nymtech/nym/blob/develop/scripts/kvm-setup/initialise-vm.sh) creates Ubuntu 26.04 (default), Debian 13 or Ubuntu 24.04 VMs (`--os`) and checks the image checksum. [`configure-vm.sh`](https://github.com/nymtech/nym/blob/develop/scripts/kvm-setup/configure-vm.sh) no longer generates a DSA host key, which OpenSSH 10 dropped
+
+**Steps:** [Upgrade Your Server](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-your-server)
+
+## IP Address Certificates: WSS Without a Domain Name [#ip-address-certificates]
+
+<IpCertificateChangelog />
+
+**Steps:** [Get an IP Certificate](/operators/nodes/maintenance/server-upgrade#steps-to-get-an-ip-certificate)
+
+## Post-Quantum TLS Upgrade Guide [#post-quantum-tls-upgrade-guide]
+
+<PqTlsChangelog />
+
+**Steps:** [Upgrade Gateway TLS](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-gateway-tls)
+
+## `v2026.24-kyoto`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.24-kyoto)
+- [`nym-node`](/operators/nodes/nym-node) version `1.46.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-12-09T14:02:27.716911206Z
+Build Version:      1.46.0
+Commit SHA:         31eb72ac48e8547ade0bc691d31ca78129251dc1
+Commit Date:        2026-12-09T11:46:17.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.98.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="info" emoji="ℹ️">
+Due to [new findings in cryptography](https://www.johndcook.com/blog/2026/12/05/dlp-attack/), Nym is working on changes for nginx and how certificates are handled. The upgrade of is coming out soon. 
+</Callout>
+
+<Callout>
+[**New bridges & setup:**](#nym-bridges-upgrade--implementation-guide) Follow the steps if you haven't yet.
+
+[**NIP-16 NTM upgrade:**](https://github.com/nymtech/nym/pull/7509) NIP-16 passed, please [rerun NTM](#ntm-and-bridges-server-upgrade) to update your WireGuard exit policy.
+</Callout>
+
+<Callout type="warning" emoji="⚠️">
+**Upgrading to this release, your `config.toml` is rewritten on the first restart!** 
+
+A `v15` migration adds `nyxd_fallback_urls` under `[nyx]`, used only by the chain watcher. If your `nyxd_urls` was `rpc.nymtech.net`, it moves back to blockstream and `rpc.nymtech.net` becomes the fallback. `--nyxd-urls` and `NYMNODE_NYXD` overrides are not migrated and still win. 
+
+Upside: the watcher now reads transaction results straight from the block event instead of racing the RPC node's indexer, so the recurring `could not obtain tx results for tx` noise in your logs should largely disappear ([\#7425](https://github.com/nymtech/nym/pull/7425)).
+</Callout>
+
+**A new `performance contract` goes live with this release.** It will start populating over the coming weeks. It is **not** used for anything yet — no rewarding, no rewarded-set selection. It is there to gather data, and we will say so clearly before that changes.
+
+If you want to start watching your own node in performance-contract land, a mini cheat sheet:
+
+| What you want to check | Endpoint |
+| :-- | :-- |
+| T&Cs, self-described, versions behind | `/v2/nym-nodes/annotation/<NODE_ID>` |
+| Your current config score | `/v2/nym-nodes/annotation/<NODE_ID>` |
+| The figures behind your **future** config score | `/v3/nym-nodes/performance/<NODE_ID>` |
+| The weights those figures are scored under | `/v3/nym-nodes/performance-weights` |
+
+The first two are unchanged. The `/v3` routes are new in this release and answer `404` until the `nym-api` you query has been upgraded.
+
+When this actually starts to matter I will put out a fuller cheat sheet on what to look at and where, since some fields on the older endpoints become redundant.
+
+### Features
+
+- [NMv3: additional liveness tests](https://github.com/nymtech/nym/pull/7471)
+
+- [Add the Vercel frontdoor to the mainnet nym-api](https://github.com/nymtech/nym/pull/7460)
+
+- [Support raw 256-bit keys for pemstore private key encryption](https://github.com/nymtech/nym/pull/7431)
+
+- [Per gateway keys](https://github.com/nymtech/nym/pull/7430)
+
+- [Use tx result from watcher events](https://github.com/nymtech/nym/pull/7425)
+
+- [Accept key passphrase in registration client builder config](https://github.com/nymtech/nym/pull/7422)
+
+- [Query signers concurrently in pseudorandom order to distribute the load more evenly](https://github.com/nymtech/nym/pull/7413)
+
+- [Nym API shared attestation driver](https://github.com/nymtech/nym/pull/7388)
+
+- [Nym API geolocation snapshot attestation](https://github.com/nymtech/nym/pull/7383)
+
+- [Nym API performance snapshot attestation](https://github.com/nymtech/nym/pull/7365)
+
+- [Nym API performance contract usage](https://github.com/nymtech/nym/pull/7351)
+
+- [NMv3: improved metrics](https://github.com/nymtech/nym/pull/7313)
+
+- [NMv3: performance contract submission](https://github.com/nymtech/nym/pull/7298)
+
+- [Attested performance contract client](https://github.com/nymtech/nym/pull/7224)
+
+- [Performance contract attested view](https://github.com/nymtech/nym/pull/7223)
+
+### Bugfix
+
+- [Clamp nym-node-status-api pagination size to prevent panic](https://github.com/nymtech/nym/pull/7467)
+
+- [Update bridges refresh logic](https://github.com/nymtech/nym/pull/7461)
+
+### Refactors & Maintenance
+
+- [Keep the DNS resolver state in one place](https://github.com/nymtech/nym/pull/7470)
+
+- [Shared crate pin bump, wasm-utils default features, unused workspace deps](https://github.com/nymtech/nym/pull/7443)
+
+
+## Nym Bridges Upgrade & Implementation Guide
+
+<Callout>
+**[`nym-bridge v0.4.0`](https://github.com/nymtech/nym-bridges/releases/tag/v0.4.0) is out.** On WireGuard gateways the bridge now runs TLS on port `443` and SSH on `2222`, where it looks like ordinary web and SSH traffic and is much harder to block. The landing page and API move to HTTPS on `8443` to make room.
+
+**Please follow the [steps](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-bridges) to upgrade your bridges and server configuration.**
+</Callout>
+
+**Changes**
+
+- [`quic_bridge_deployment.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/quic_bridge_deployment.sh): installs the newest bridge, adds TLS on `443` and SSH on `2222` next to `4443`/`4422`, migrates the `0.4.0` config change and keeps your QUIC key
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh): HTTPS on `8443` on WireGuard gateways, landing page over HTTP on `80`; `HTTPS_PORT=443` keeps it on `443`
+- [Network Tunnel Manager](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh): opens `tcp/2222` and `tcp/8443`
+- [Ansible](/operators/orchestration/ansible): bridge only on WireGuard gateways, new `nginx_https_port` and `nginx` tag
+- [`nym-node-cli.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/nym-node-cli.py): bridge only on WireGuard gateways, new `--https-port`
+- [Bridge on port 443](/operators/nodes/nym-node/configuration#bridge-on-port-443): what changes on your server and how to keep `443` for nginx. Read before upgrading
+
+**Steps:** [Upgrade Bridges](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-bridges)
+
+## `v2026.23-jakarta`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.23-jakarta)
+- [`nym-node`](/operators/nodes/nym-node) version `1.45.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-11-24T12:15:47.165204007Z
+Build Version:      1.45.0
+Commit SHA:         5656a4ada84526d18c7e2a129ecba4226ac2de07
+Commit Date:        2026-11-24T13:12:59.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.98.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="error" emoji="⚠️">
+**Five critical nginx vulnerabilities were published on 18 November 2026!** Two of them affect Nym nodes setup from our guides, because that setup enables HTTP/2. Until your distribution ships a patched nginx, disabling HTTP/2 is the best protection — and you lose nothing, since WSS runs over HTTP/1.1 anyway.
+
+Follow the fixing steps manually or with Ansible: [CVE `nginx2root` Mitigation](#cve-nginx2root-mitigation).
+</Callout>
+
+- [**NIP-16: Opening port `4242` for Nebula Networks**](https://forum.nym.com/t/nip-16-nym-exit-policy-update-opening-port-4242-for-nebula-networks/2833) is up on the forum opened for discussion
+
+### Features
+
+- [Add SQLCipher encryption for client storage](https://github.com/nymtech/nym/pull/7417)
+
+- [Nym Node: publish noise key, operator T&C and legacy LP signature to the directory](https://github.com/nymtech/nym/pull/7399)
+
+- [Adding bridges to probe tests](https://github.com/nymtech/nym/pull/7415)
+
+- [[LP-DATA] Experimental LP client](https://github.com/nymtech/nym/pull/7411)
+
+### Bugfix
+
+- [Bound SOCKS5 mixnet connect with a timeout in gateway-probe](https://github.com/nymtech/nym/pull/7433)
+
+- [Accept key passphrase in nym-cli ecash issue-ticket-book](https://github.com/nymtech/nym/pull/7421)
+
+### Refactors & Maintenance
+
+- [[LP-DATA] Gateway Control Client](https://github.com/nymtech/nym/pull/7396)
+
+- [[LP-DATA] NymNodes improvements](https://github.com/nymtech/nym/pull/7394)
+
+- [No longer check for homepage in cargo.toml](https://github.com/nymtech/nym/pull/7404)
+
+## CVE `nginx2root` Mitigation
+
+Five critical nginx vulnerabilities were published on 18 November 2026, plus a Linux kernel bug that can be chained with them to get root. Two of the vulnerabilities affect gateways set up from our docs or `setup-nginx-proxy-wss.sh`, because that setup enables HTTP/2. nginx fixed them in 1.30.7 and 1.31.9 on 18 November. Distributions ship their own fixed packages on their own schedule, and until yours has, disabling HTTP/2 is the protection.
+
+Disabling HTTP/2 closes both. You lose nothing: WSS runs over HTTP/1.1 anyway.
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+<CVENginx2ManualFix />
+    </MyTab>
+    <MyTab>
+<CVENginx2AnsibleFix />
+    </MyTab>
+  </Tabs>
+</div>
+
+## `v2026.22-istanbul`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.22-istanbul)
+- [`nym-node`](/operators/nodes/nym-node) version `1.44.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-11-11T09:57:47.006367313Z
+Build Version:      1.44.0
+Commit SHA:         1abb0cf1b92f135e71c84b738bcd19b97916a3eb
+Commit Date:        2026-11-11T10:54:26.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="info" emoji="ℹ️">
+**[NIP-15](https://governator.nym.com/proposal/prop-589d3e49-1a9c-4a67-85af-499a521cc1a1) passed & [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM): More services for NymVPN users are opened!**
+
+**Additionally [we upgraded Nym bridges](https://github.com/nymtech/nym/pull/7389).**
+
+**PLEASE RE-RUN NTM & BRIDGE CONFIGURATION ON YOUR SERVERS FOLLOWING [STEPS BELOW](#ntm-and-bridges-server-upgrade)!**
+</Callout>
+
+- [Ansible, `nym-node-cli.py` & NTM upgrades](https://github.com/nymtech/nym/pull/7406): Operators tools synchronized and hardened. 
+
+#### NTM and Bridges Server Upgrade
+
+<Callout>
+Full documentation for [NTM](/operators/nodes/nym-node/configuration#wireguard-exit-policy-configuration) and [QUIC bridge setup](/operators/nodes/nym-node/configuration#quic-transport-bridge-deployment) provides more detailed explanation.
+</Callout>
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+      <Steps>
+- Get the latest version of NTM & QUIC setup helper
+
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh && chmod +x ./network-tunnel-manager.sh
+
+curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/quic_bridge_deployment.sh -o quic_bridge_deployment.sh && \
+chmod +x quic_bridge_deployment.sh
+```
+
+- Run NTM (Standard SSH on port 22 (default)):
+```sh
+./network-tunnel-manager.sh complete_networking_configuration 
+```
+<br />
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+<br />
+
+- Run NTM on non-standard SSH port:
+```sh
+HOST_SSH_PORT=<PORT> ./network-tunnel-manager.sh complete_networking_configuration
+
+# example - replace 2222 with your actual port:
+# HOST_SSH_PORT=2222 ./network-tunnel-manager.sh complete_networking_configuration
+```
+
+- Run QUIC bridge helper:
+```sh
+./quic_bridge_deployment.sh
+```
+      </Steps>
+    </MyTab>
+    <MyTab>
+      <Steps>
+- Navigate to your Nym node Ansible directory with all playbooks (`/playbooks`)
+
+- Update the Ansible version to the release revision before you run any playbook:
+```sh
+git pull origin develop
+```
+
+- For safety start only with one node:
+```sh
+ansible-playbook deploy.yml -t ntm,quic,firewall -l node1
+```
+
+- Check if everything worked smooth and the node works on VPN
+
+- Run on all machines in your inventory
+```sh
+ansible-playbook deploy.yml -t ntm,quic,firewall
+```
+
+This sheet explains how ansible roles manages the server routing configuration in relation to the chosen `--mode` of your `nym-node`.
+
+<AnsibleRolesByMode/ >
+<br />
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+  </Tabs>
+</div>
+
+### Features
+
+- [[LP-DATA] Nym nodes: Alpha control and data experimental](https://github.com/nymtech/nym/pull/7386)
+
+- [Wire up console_error_panic_hook feature in nym-wasm-client-core](https://github.com/nymtech/nym/pull/7374)
+
+- [Accept key pair in NyxdCredentialFetcher](https://github.com/nymtech/nym/pull/7368)
+
+- [Add conformance to Eq for KeyPairUser and SecretKeyUser](https://github.com/nymtech/nym/pull/7380)
+
+### Bugfix
+
+- [Initiator-derived KKT mode](https://github.com/nymtech/nym/pull/7403)
+
+- [Improve nym-node shutdown speed](https://github.com/nymtech/nym/pull/7391)
+
+### Refactors & Maintenance
+
+- [Remove unused dependencies](https://github.com/nymtech/nym/pull/7373)
+
+- [Declare a [lints] table in every workspace crate](https://github.com/nymtech/nym/pull/7372)
+
+- [Remove redundant package.homepage](https://github.com/nymtech/nym/pull/7371)
+
+- [Fix clippy lints reported by newer toolchain](https://github.com/nymtech/nym/pull/7370)
+
+
+## `v2026.21-hanoi`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.21-hanoi)
+- [`nym-node`](/operators/nodes/nym-node) version `1.43.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-10-28T16:15:33.395437008Z
+Build Version:      1.43.0
+Commit SHA:         f92749c5f45bf1fdaacb824f9796bca2d641c6f9
+Commit Date:        2026-10-28T17:13:38.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="info">
+[**NIP-15 is out, please vote!**](https://governator.nym.com/proposal/prop-589d3e49-1a9c-4a67-85af-499a521cc1a1) Another upgrade of Nym exit policy opened for operators decision, this time expanding service port `8000` to support Railgun desktop application users. connecting through [NymVPN](https://nym.com).
+
+Read full proposal [forum post](https://forum.nym.com/t/nip-15-nym-exit-policy-update-opening-port-8000-for-railgun-app/2682) before you vote.
+</Callout>
+
+- [New Mixnode `stress_testing_score` troubleshooting guide](/operators/troubleshooting/nodes#fixing-a-low-mixnode-stress-test-score): Please check out if you run a `nym-node` in `--mode mixnode`. Select the *Mode `mixnode`* tab on the page.
+
+- [Updated Mixnode machine specs](/operators/nodes/preliminary-steps/vps-setup#mixnode): Please check out if you run a `nym-node` in `--mode mixnode`.
+
+<Callout type="warning" emoji="⚠️">
+If you [moved your `nym-node`](/operators/nodes/maintenance#moving-a-node) from one server to another, please re-do [routing configuration](/operators/nodes/nym-node/configuration#routing-configuration) by running [NTM](/operators/nodes/nym-node/configuration#new-node-download-network-tunnel-managersh) and [QUIC](/operators/nodes/nym-node/configuration#quic-transport-bridge-deployment) helpers. 
+</Callout>
+
+#### Updated Delegations Program & Service Grant Program Rules
+
+We’ve updated the binary version requirements for both the Delegations Program and the Service Grant Program to ensure that participating nodes are kept up to date and that delegation and service grants go to well-maintained nodes.
+
+Under the updated rules, operators must run either the `Latest` binary version or the immediately preceding version. Nodes running older versions will no longer be eligible for either program.
+
+The consequences differ slightly between the two programs:
+
+- **Delegations Program:** Nodes that do not meet the version requirements will be disqualified, and their delegated stake will be withdrawn. Operators will not be notified individually. Operators can [re-apply](https://nym.com/network/DP) once their nodes are fixed and stable. 
+
+- **Service Grant Program:** Nodes that do not meet the version requirements will be removed from the program, and operators will be notified. Nodes removed for this reason will not be eligible to rejoin the program.
+
+These changes reflect the need to keep the network well-maintained while ensuring that available delegations and service grants are allocated to operators who keep their nodes up to date.
+
+<Callout>
+*Delegations Program:** [Applications to DP](https://nym.com/network/DP) are open continuously and Nym team re-delegates every two weeks at latest.
+
+**Service Grant Program:** Slots will be opened soon only for [residential IP nodes](/operators/residential-ip) or [CN2 nodes optimized for China](https://edgeone.ai/blog/details/what-is-cn2). In case of interest, send a direct message request on Matrix to [serinko](https://matrix.to/#/@serinko:nymtech.chat) - Nym Head of Network.
+</Callout>
+
+
+#### Network Upgrade
+
+Thank you to all our validators for successfully completing the network upgrade.
+
+This was primarily a maintenance release that also addresses several security vulnerabilities and reduces mixnet transaction costs by 20–40%.
+
+### Features
+
+- [Performance contract: multiple kinds](https://github.com/nymtech/nym/pull/7213)
+
+- [NMv3: config score calculation](https://github.com/nymtech/nym/pull/7188)
+
+- [NMv3: node score aggregation](https://github.com/nymtech/nym/pull/7181)
+
+- [NMv3: review nits: additional tests and updated docs](https://github.com/nymtech/nym/pull/7176)
+
+- [Use Geolocation contract within NS API](https://github.com/nymtech/nym/pull/7168)
+
+- [Attested geolocation retrieval](https://github.com/nymtech/nym/pull/7156)
+
+- [NMv3: Nym API integration](https://github.com/nymtech/nym/pull/7136)
+
+- [NMv3: gateway liveness probes](https://github.com/nymtech/nym/pull/7128)
+
+- [NMv3: mixnode liveness sending](https://github.com/nymtech/nym/pull/7115)
+
+- [NMv3: per kind submission](https://github.com/nymtech/nym/pull/7100)
+
+- [NMv3: per kind scheduling](https://github.com/nymtech/nym/pull/7095)
+
+- [NMv3: allow storing different test results](https://github.com/nymtech/nym/pull/7086)
+
+- [NMv3: announce agents' ed25519 identities to the contract](https://github.com/nymtech/nym/pull/7080)
+
+- [NMv3: unmetered ephemeral client sessions](https://github.com/nymtech/nym/pull/7078)
+
+- [NMv3: forwarding of final hop network monitor packets](https://github.com/nymtech/nym/pull/7063)
+
+- [Add network monitor agent ed25519 key to announced data](https://github.com/nymtech/nym/pull/7059)
+
+- [NMv3: liveness checks](https://github.com/nymtech/nym/pull/7058)
+
+### Bugfix
+
+- [Update trait function signature for domain fronting](https://github.com/nymtech/nym/pull/7221)
+
+- [Mixfetch connect retry DoH](https://github.com/nymtech/nym/pull/7151)
+
+### Refactors & Maintenance
+
+- [Remove already run mixnet contract migrations](https://github.com/nymtech/nym/pull/7220)
+
+- [Upgrade libcrux libraries and re-enable nonce control](https://github.com/nymtech/nym/pull/7214)
+
+- [Update validator rewarder](https://github.com/nymtech/nym/pull/7186)
+
+- [Fixing clippy lints and stuff](https://github.com/nymtech/nym/pull/7228)
+
+
+## `v2026.20-glasgow`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.20-glasgow)
+- [`nym-node`](/operators/nodes/nym-node) version `1.42.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-10-13T09:42:15.733444315Z
+Build Version:      1.42.0
+Commit SHA:         28904698fd68337cc722d51ab21f29f4fd6c56ce
+Commit Date:        2026-10-13T11:02:39.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="warning" emoji="⚠️">
+If you [moved your `nym-node`](/operators/nodes/maintenance#moving-a-node) from one server to another, please re-do [routing configuration](/operators/nodes/nym-node/configuration#routing-configuration) by running [NTM](/operators/nodes/nym-node/configuration#new-node-download-network-tunnel-managersh) and [QUIC](/operators/nodes/nym-node/configuration#quic-transport-bridge-deployment) helpers. 
+</Callout>
+
+- **[Nym Documentation](https://nym.com/docs) has been upgrade to Nextra v4**, coming along with several UX and speed improvements. All changes can be previewed in detail in [\#7198](https://github.com/nymtech/nym/pull/7198) and [\#7227](https://github.com/nymtech/nym/pull/7227)
+
+### Features
+
+- [Passphrase encrypted client keys](https://github.com/nymtech/nym/pull/7203)
+
+- [Optional pemstore encryption](https://github.com/nymtech/nym/pull/7202)
+
+- [Add admin update tx to dkg and node family contracts](https://github.com/nymtech/nym/pull/7201)
+
+- [Network Details Defaults](https://github.com/nymtech/nym/pull/7187)
+
+- [HTTP front / retry policy](https://github.com/nymtech/nym/pull/7105)
+
+### Bugfix
+
+- [One sphinx-key write per rotation (with jitter)](https://github.com/nymtech/nym/pull/7212)
+
+- [Explicit ring crypto provider](https://github.com/nymtech/nym/pull/7211)
+
+- [x86 compilation with avx2](https://github.com/nymtech/nym/pull/7208)
+
+- [Credentials requests db missing from config](https://github.com/nymtech/nym/pull/7177)
+
+### Refactors & Maintenance
+
+- [Bump sphinx to 0.8.0](https://github.com/nymtech/nym/pull/7197)
+
+- [Remove unneeded mutabilty in internal Resolver API fns](https://github.com/nymtech/nym/pull/7184)
+
+- [Update deps](https://github.com/nymtech/nym/pull/7172)
+
+- [Update sqlx to v0.9.0](https://github.com/nymtech/nym/pull/7164)
+
+## `v2026.19-fuqing`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.19-fuqing)
+- [`nym-node`](/operators/nodes/nym-node) version `1.41.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-10-01T12:02:30.344985634Z
+Build Version:      1.41.0
+Commit SHA:         c539b295e537011630795b4dc6fba3216325f5d1
+Commit Date:        2026-09-29T11:41:29.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="warning" emoji="⚠️">
+**Since Friday, September 4th, 12:00 UTC there is a new variable having an impact on a [node's config score](/operators/tokenomics/mixnet-rewards#has-sufficient-tokens), make sure to read the [chapter below](#node-client-account-balance) in order to be up to date.**
+</Callout>
+
+- [**Ansible playbook `system-maintenance.yml` updated & extended:**] Read more in [a step-by-step guide](/operators/orchestration/ansible#system-maintenance)
+- [**New hypervisor hygiene script & guide:**](/operators/troubleshooting/vps-isp#system-hygiene) for operators who [self-virtualise a dedicated server](/operators/nodes/preliminary-steps/vps-setup/advanced) with KVM and libvirt
+
+
+### Features
+
+- [Nym SDK feature gating](https://github.com/nymtech/nym/pull/7123): configurable SDK feature flags (filesystem storage, SOCKS5, IPR, bandwidth, streams, TCP proxy, client pooling, CLI) for lighter builds; subsystems stay enabled by default.
+
+- [SDK stream keepalive](https://github.com/nymtech/nym/pull/7120): automatic Ping/Pong keepalive for supported mixnet streams, with unresponsive-peer detection and backwards compatibility with older peers.
+
+- [LWD stream patch](https://github.com/nymtech/nym/pull/7098): stream establishment acknowledgements, optional establishment waiting, recent peer-activity tracking, and clearer topology-unreachable errors.
+
+- [Add prune command to `BandwidthController`](https://github.com/nymtech/nym/pull/7085): expired ticketbooks are removed during periodic bandwidth top-up checks.
+
+### Bugfix
+
+- [HTTP rate-limit rotation](https://github.com/nymtech/nym/pull/7165): rate-limit responses now trigger host rotation without forcing domain fronting; rotation and fronting are decoupled.
+
+- [Apply VPN API clock skew to LP registration timestamps](https://github.com/nymtech/nym/pull/7152): fixes dVPN registration for devices whose clock is more than 30 seconds off the VPN API.
+
+- [Bump hickory crates to `0.26.2`](https://github.com/nymtech/nym/pull/7137): patches disclosed vulnerabilities in the DNS stack.
+
+### Refactors & Maintenance
+
+- [Lock-free topology](https://github.com/nymtech/nym/pull/7134): topology reads move from `RwLock` to `ArcSwap`; topology inspection and replacement are now synchronous in the Rust, SOCKS5, and WASM clients.
+
+- [Clean up usage of `nym-bridges`](https://github.com/nymtech/nym/pull/7036): consolidates bridge transport config onto `nym-bridges-types::ClientConfig`, so new transports (TLS and others) need only a library bump.
+
+- [Openspec: archive stream liveness specifications](https://github.com/nymtech/nym/pull/7141): specs for stream establishment acknowledgements and automatic keepalive behaviour.
+
+
+
+## `v2026.18-essaouria`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.18-essaouria)
+- [`nym-node`](/operators/nodes/nym-node) version `1.40.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-09-16T16:26:01.619074540Z
+Build Version:      1.40.0
+Commit SHA:         2631de5b04b1e5b300729c4af8d48f5783db865f
+Commit Date:        2026-09-16T14:50:42.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="warning" emoji="⚠️">
+**Since Friday, September 4th, 12:00 UTC there is a new variable having an impact on a [node's config score](/operators/tokenomics/mixnet-rewards#has-sufficient-tokens), make sure to read the [chapter below](#node-client-account-balance) in order to be up to date.**
+</Callout>
+
+- [Residential IP research documentation](/operators/residential-ip) released: **Nodes running on such servers will have priority in Nym [Delegation program](https://nym.com/delegations-program)**
+
+
+### Features
+
+- [LP: claim UM token when out of tickets](https://github.com/nymtech/nym/pull/7110)
+
+- [Increase default replay window to 8k (following wireguard) + make it configurable for easier changes in the future](https://github.com/nymtech/nym/pull/7103)
+
+- [Manually control sending counters](https://github.com/nymtech/nym/pull/7102)
+
+- [Allow future lp compat](https://github.com/nymtech/nym/pull/7099)
+
+- [`LP-DATA` Separation of Lp Registration and dVPN Registration](https://github.com/nymtech/nym/pull/7112)
+
+- [Internal DNS work](https://github.com/nymtech/nym/pull/7104)
+
+### Bugfix
+
+- [Bug fixes](https://github.com/nymtech/nym/pull/7145)
+
+- [Change snapshot retrieval to be best-effort](https://github.com/nymtech/nym/pull/7132)
+
+- [Don't panic on Socks5 Controller Sender failure](https://github.com/nymtech/nym/pull/7114)
+
+- [Fix various bugs within `nym-api` making future `re-DKG` smoother [vol5]](https://github.com/nymtech/nym/pull/7107)
+
+- [Fix various bugs within `nym-api` making future `re-DKG` smoother [vol4]](https://github.com/nymtech/nym/pull/7096)
+
+- [Fix various bugs within `nym-api` making future `re-DKG` smoother [vol3]](https://github.com/nymtech/nym/pull/7088)
+
+- [Fix various bugs within `nym-api` making future `re-DKG` smoother [vol2]](https://github.com/nymtech/nym/pull/7082)
+
+- [Fix various bugs within `nym-api` making future `re-DKG` smoother [vol1]](https://github.com/nymtech/nym/pull/7069)
+
+### Refactors & Maintenance
+
+- [Additional logs when performing node lookup](https://github.com/nymtech/nym/pull/7154)
+
+- [Revert manually setting LP AEAD nonce](https://github.com/nymtech/nym/pull/7130)
+
+
+## `v2026.17-djibouti`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.17-djibouti)
+- [`nym-node`](/operators/nodes/nym-node) version `1.39.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-09-02T12:05:33.148701650Z
+Build Version:      1.39.0
+Commit SHA:         7151978829fe52f3730fb09ad2e2177aa4e201c1
+Commit Date:        2026-09-02T14:01:40.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="warning" emoji="⚠️">
+**This release is introducing new variable having an impact on a [node's config score](/operators/tokenomics/mixnet-rewards#has-sufficient-tokens), make sure to read the [chapter below](#node-client-account-balance)!**
+
+This rule will come to action on Friday, September 4th, 12:00 UTC.
+</Callout>
+
+#### Node Client Account balance
+
+Every node has its own Nyx account generated with the initial `run` command. This account has its mnemonic stored in `$HOME/.nym/nym-nodes/<NODE-ID>/data/cosmos_mnemonic`. The balance of every node's client account is accessible on a public endpoint `<NODE_IPv4>:8080/api/v2/auxiliary-details` or `<HOSTNAME>/api/v2/auxiliary-details`. 
+
+**From this release onward every node having less than 1 NYM balance on this account will have its [config score](/operators/performance-and-testing#mixnet-node-performance-calculation) multiplied by 0.8 (80%).** This rule is to ensure that operators top up their nodes accounts to enable their Nym nodes pushing config changes up to the blockchain as well as collect bandwidth tickets (for upcoming ticket based rewarding).
+
+**Please follow [these steps](/operators/nodes/nym-node/bonding#fund-nym-node-client-nyx-account) to top up your node account.**
+
+> Note: The `nym-api` endpoint updates every 24h, so don't expect to see your updated balance immediately.
+
+### Features
+
+- [Add config score penalty for nodes incapable of sending nyx transactions](https://github.com/nymtech/nym/pull/7073)
+
+- [Add additional check for signer status in the validator-status-check tool](https://github.com/nymtech/nym/pull/7068)
+
+- [Introduce Geolocator service alongside associated contract](https://github.com/nymtech/nym/pull/7055)
+
+- [Directory node publishing](https://github.com/nymtech/nym/pull/7013)
+
+- [Directory checkpoint bootstrapping](https://github.com/nymtech/nym/pull/7004)
+
+- [Directory Attestation Provider](https://github.com/nymtech/nym/pull/6954)
+
+- [Expose nym-api public keys + proof of possession](https://github.com/nymtech/nym/pull/6949)
+
+- [Directory Client: Attested Anchor](https://github.com/nymtech/nym/pull/6948)
+
+- [Directory Client: TM Light Client Anchor](https://github.com/nymtech/nym/pull/6941)
+
+- [Verifiable Directory Contract retrieval](https://github.com/nymtech/nym/pull/6936)
+
+- [Directory Contract](https://github.com/nymtech/nym/pull/6933)
+
+### Bugfix
+
+- [Djubouti nym api](https://github.com/nymtech/nym/pull/7097)
+
+- [Don't use hickory within the credential proxy](https://github.com/nymtech/nym/pull/7091)
+
+- [Dont inline mixnet initialise function](https://github.com/nymtech/nym/pull/7090)
+
+- [Don't crash node startup over one corrupted peer record](https://github.com/nymtech/nym/pull/7065)
+
+- [Reject packets to unknown clients](https://github.com/nymtech/nym/pull/7061)
+
+- [Network Details v2 Endpoint Type](https://github.com/nymtech/nym/pull/7051)
+
+- [Bridge_client_params must survive --write-changes](https://github.com/nymtech/nym/pull/7049)
+
+- [CanHandshake must reflect a real WireGuard handshake, not local interface state](https://github.com/nymtech/nym/pull/7047)
+
+- [Bracket IPv6 addresses in the WireGuard endpoint string](https://github.com/nymtech/nym/pull/7046)
+
+### Refactors & Maintenance
+
+- [Removed support for outfox packets](https://github.com/nymtech/nym/pull/7048)
+
+
+## `v2026.16-como`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.17-djibouti)
+- [`nym-node`](/operators/nodes/nym-node) version `1.38.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-08-19T10:45:32.504170490Z
+Build Version:      1.38.0
+Commit SHA:         d28fed9addf4d612e65f19dfc63a5839bfb1df84
+Commit Date:        2026-08-18T10:27:35.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+- **New visual documentation** on [threat model](/network/threat-model), [`nym-smoldvpn`](/developers/smoldvpn) and [`nym-swizzle`](/developers/swizzle)
+
+- [Delegation Program](https://nym.com/delegations-program) account is fully utilised. From now on delegations will happen every two weeks and only to a limited amount of nodes proportional to the amount of available NYM tokens. 
+
+### Features
+
+- [Como Network Details v2 Endpoint Type](https://github.com/nymtech/nym/pull/7052)
+
+- [Add nym-lthash incremental multiset-hash crate](https://github.com/nymtech/nym/pull/7025)
+
+- [Add several more API options](https://github.com/nymtech/nym/pull/7007)
+
+- [[BandwidthController] Background global-data fetching + global-data-aware readiness](https://github.com/nymtech/nym/pull/6988)
+
+- [SDK: nym-swizzle](https://github.com/nymtech/nym/pull/6984)
+
+- [Networking and Bootstrapping configuration changes](https://github.com/nymtech/nym/pull/6901)
+
+### Bugfix
+
+- [Change constraints on stress testing results table to allow for orchestrator database reset](https://github.com/nymtech/nym/pull/7035)
+
+- [Don't report end-of-stream from ChannelDevice](https://github.com/nymtech/nym/pull/7009)
+
+- [HTTP Error handling](https://github.com/nymtech/nym/pull/7006)
+
+- [NTM: Hotfix](https://github.com/nymtech/nym/pull/6971)
+
+### Refactors & Maintenance
+
+- [Patch updates](https://github.com/nymtech/nym/pull/7016)
+
+- [Upgrade rand 0.9 uses to rand 0.10](https://github.com/nymtech/nym/pull/7014)
+
+- [Forbid direct slice indexing in core crypto crates](https://github.com/nymtech/nym/pull/6983)
+
+
+## `v2026.15-bydgoszcz`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.15-bydgoszcz)
+- [`nym-node`](/operators/nodes/nym-node) version `1.37.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-08-05T08:23:29.320237429Z
+Build Version:      1.37.0
+Commit SHA:         451c2aa3692fc4dc00041b74a352d4158176d9c0
+Commit Date:        2026-08-05T10:21:45.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.97.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="info" emoji="ℹ️">
+**[NIP-14](https://governator.nym.com/proposal/prop-db4bbd01-8a32-46f9-82ae-5fe0ca68cddc) passed & [NTM updated](https://github.com/nymtech/nym/pull/7031): More services for NymVPN users are opened!** Please re-run [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM) on your hosting servers.
+</Callout>
+
+- [NTM (`network-tunnel-manager`) tests are fixed to prompt the correct bands](https://github.com/nymtech/nym/pull/6971/changes)
+
+#### NIP-14 Update
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+      <Steps>
+- Get the latest version of NTM
+
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh && chmod +x ./network-tunnel-manager.sh
+```
+
+- Run NTM (Standard SSH on port 22 (default)):
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+
+- Run NTM on non-standard SSH port:
+```sh
+HOST_SSH_PORT=<PORT> ./network-tunnel-manager.sh complete_networking_configuration
+
+# example - replace 2222 with your actual port:
+# HOST_SSH_PORT=2222 ./network-tunnel-manager.sh complete_networking_configuration
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+    <MyTab>
+      <Steps>
+- Navigate to your Nym node Ansible directory with all playbooks (`/playbooks`)
+
+- For safety start only with one node:
+```sh
+ansible-playbook deploy.yml -t ntm -l node1
+```
+
+- Check if everything worked smooth and the node works on VPN
+
+- Run on all machines in your inventory
+```sh
+ansible-playbook deploy.yml -t ntm
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+  </Tabs>
+</div>
+
+### Features
+
+- [Cherry pick new domain](https://github.com/nymtech/nym/pull/7018)
+
+- [Update new domain](https://github.com/nymtech/nym/pull/7017)
+
+- [Add openspec for network monitors V1 and V3](https://github.com/nymtech/nym/pull/6977)
+
+- [Bandwidth controller: allow scoping ticketbook acquisition to specific types](https://github.com/nymtech/nym/pull/6976)
+
+- [Use `SkewManager` with registration clients.](https://github.com/nymtech/nym/pull/6973)
+
+- [Service provider ephemeral credential storage](https://github.com/nymtech/nym/pull/6961)
+
+- [SDK: add `smol-dvpn` to provide per app user space tunnels](https://github.com/nymtech/nym/pull/6953)
+
+- [Leverage `cfg_attr` to avoid code duplication](https://github.com/nymtech/nym/pull/6950)
+
+### Bugfix
+
+- [IPR selection and mtu](https://github.com/nymtech/nym/pull/6962)
+
+### Refactors & Maintenance
+
+- [2 `clippy` 2 furious](https://github.com/nymtech/nym/pull/6970)
+
+- [`clippy` mc clipface](https://github.com/nymtech/nym/pull/6967)
+
+
+## `v2026.14-amsterdam`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.14-amsterdam)
+- [`nym-node`](/operators/nodes/nym-node) version `1.36.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-07-21T11:45:30.166650623Z
+Build Version:      1.36.0
+Commit SHA:         1bff1b388b3a2d5fb2dc299c5e9462d44893a5bd
+Commit Date:        2026-07-21T13:38:39.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.92.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+<Callout type="info" emoji="ℹ️">
+[NIP-13](https://governator.nym.com/proposal/prop-909ddfc2-355f-430b-a9e4-16c693cbffdb) passed and  [`network-tunnel-manager` (NTM) is updated](https://github.com/nymtech/nym/pull/6959). Please update your exit policy following [these steps](#nip-13-update).
+</Callout>
+
+In this release, we bring several news and updates. First of all, **we would like to express our gratitude to the Nym operators, which constantly brings feedback and ideas for improvement and consistently improves the Nym network. Thank you all!**
+
+- **Performance measurements update:** Improvement of DNS resolution of hostnames within the Network Monitor should lead to performance measurement (`routing_score`) precision
+
+- [**CMD Reward Tracker**](/operators/tools#node-rewards-tracker): Now faster and updated ([PR \#6959](https://github.com/nymtech/nym/pull/6959))
+
+- [**Nym Node CLI**](/operators/tools#nym-node-cli): Single node auto-install tool is updated and fully functional ([PR \#6964](https://github.com/nymtech/nym/pull/6964))
+
+#### NIP-13 Update
+
+- **[NIP-13](https://governator.nym.com/proposal/prop-909ddfc2-355f-430b-a9e4-16c693cbffdb) passed & [NTM updated](https://github.com/nymtech/nym/pull/6959): More services for NymVPN users are opened!** Please re-run [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM) on your hosting servers:
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+      <Steps>
+- Get the latest version of NTM
+
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh && chmod +x ./network-tunnel-manager.sh
+```
+
+- Run NTM (Standard SSH on port 22 (default)):
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+
+- Run NTM on non-standard SSH port:
+```sh
+HOST_SSH_PORT=<PORT> ./network-tunnel-manager.sh complete_networking_configuration
+
+# example - replace 2222 with your actual port:
+# HOST_SSH_PORT=2222 ./network-tunnel-manager.sh complete_networking_configuration
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+    <MyTab>
+      <Steps>
+- Navigate to your Nym node Ansible directory with all playbooks (`/playbooks`)
+
+- For safety start only with one node:
+```sh
+ansible-playbook deploy.yml -t ntm -l node1
+```
+
+- Check if everything worked smooth and the node works on VPN
+
+- Run on all machines in your inventory
+```sh
+ansible-playbook deploy.yml -t ntm
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+  </Tabs>
+</div>
+
+### Features
+
+- [BandwidthController improvements](https://github.com/nymtech/nym/pull/6937): Redesigned credential acquisition and ticketbook management with proactive restocking, improved readiness handling, and more reliable recovery flows, improving gateway bandwidth availability and operational reliability.
+- [Manual BandwidthController restock command](https://github.com/nymtech/nym/pull/6952): Added a manual ticketbook restock mechanism, allowing operators and internal components to explicitly trigger restocking when needed while keeping automatic threshold-based restocking behaviour.
+- [SOCKS5 autodiscovery and country-based requester selection](https://github.com/nymtech/nym/pull/6920): Added SOCKS5 requester autodiscovery with optional country-based selection, simplifying client configuration and improving connectivity workflows.
+
+### Bugfix
+
+- [Improved topology retrieval reliability](https://github.com/nymtech/nym/pull/6951): Added safer retry handling for topology retrieval when inconsistent data is returned across epochs, improving resilience and preventing invalid network state usage.
+- [Avoid Hickory DNS resolution for gateway hostname](https://github.com/nymtech/nym/pull/6955): Fixed gateway hostname resolution issues by changing gateway hostname resolution handling in Network Manager, improving reliability in environments with different DNS configurations.
+- [HTTP client network reconfiguration handling](https://github.com/nymtech/nym/pull/6923): Improved retry behaviour after network changes by preventing unnecessary host rotation and fronting activation when failures are caused by recent network reconfiguration.
+
+### Refactors & Maintenance
+
+- [SDK documentation version updates](https://github.com/nymtech/nym/pull/6922): Updated SDK and crate version references across documentation and CI workflows to keep developer resources aligned with current releases.
+
+## `v2026.13-ziller`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.13-ziller)
+- [`nym-node`](/operators/nodes/nym-node) version `1.35.0`
+
+```sh
+nym-node 
+Binary Name:        nym-node
+Build Timestamp:    2026-07-07T09:04:20.485248702Z
+Build Version:      1.35.0
+Commit SHA:         34f587edcba4263d40a26ad988335480639499da
+Commit Date:        2026-07-07T10:15:09.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.92.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+- [Node config score now accounts for on-chain account status (balance and feegrant)](https://github.com/nymtech/nym/pull/6877)
+  Node config scoring now includes chain interaction capabilities, taking into account on-chain balance and feegrant status.
+- [Improved handling of pruned blocks for node families](https://github.com/nymtech/nym/pull/6911)
+  Improved block timestamp estimation for pruned historical data with configurable lookback settings.
+
+### Features
+
+- [Added aggregated signature endpoints for credential proxy](https://github.com/nymtech/nym/pull/6908)
+  Added new endpoints for aggregated expiration-date and coin-index signatures, with optional `epoch_id` support.
+
+### Bugfix
+
+- [Improved attestation verification](https://github.com/nymtech/nym/pull/6910)
+  Added stronger credential verification checks during upgrade mode processing.
+
+### Refactors & Maintenance
+
+- [BandwidthController refactored to actor-based architecture](https://github.com/nymtech/nym/pull/6898)
+  Refactored bandwidth handling into a standalone controller, improving separation between gateway clients and credential data fetching.
+
+## `v2026.12-yaroslavsky`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.12-yaroslavsky)
+- [`nym-node`](/operators/nodes/nym-node) version `1.34.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-06-23T07:29:08.069552735Z
+Build Version:      1.34.0
+Commit SHA:         821381fb1baac73fe85fecca550246db6ec30296
+Commit Date:        2026-06-23T09:10:37.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.92.0
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Tools
+
+- **[Node Families](/operators/nodes/nym-node/families) are live!**
+  - **New version of [Nym wallet](https://github.com/nymtech/nym/releases/tag/nym-wallet-v1.2.23) with family management menu**
+  - **[SpectreDAO Explorer](https://explorer.nym.spectredao.net/families) family overview is out**
+
+- [Operators Cost](/operators/tokenomics/mixnet-rewards#rewards-distribution) cap is raised to 10000 NYM, DP and SGP max cap is 5000 NYM.
+
+- [**NIP-12 - NTM updated: More services for NymVPN users are opened!**](https://github.com/nymtech/nym-websites/pull/344) Please re-run [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM) on your hosting servers:
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+      <Steps>
+- Get the latest version of NTM
+
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh && chmod +x ./network-tunnel-manager.sh
+```
+
+- Run NTM (Standard SSH on port 22 (default)):
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+
+- Run NTM on non-standard SSH port:
+```sh
+HOST_SSH_PORT=<PORT> ./network-tunnel-manager.sh complete_networking_configuration
+
+# example - replace 2222 with your actual port:
+# HOST_SSH_PORT=2222 ./network-tunnel-manager.sh complete_networking_configuration
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+    <MyTab>
+      <Steps>
+- Navigate to your Nym node Ansible directory with all playbooks (`/playbooks`)
+
+- For safety start only with one node:
+```sh
+ansible-playbook deploy.yml -t ntm -l node1
+```
+
+- Check if everything worked smooth and the node works on VPN
+
+- Run on all machines in your inventory
+```sh
+ansible-playbook deploy.yml -t ntm
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+  </Tabs>
+</div>
+
+
+### Features
+
+- [Mixnet performance & observability improvements](https://github.com/nymtech/nym/pull/6874): Expanded mixnet observability with additional runtime, queue, packet forwarding, latency, and buffer metrics, improving visibility into node performance and packet processing behaviour.
+- [Mixnet packet latency instrumentation](https://github.com/nymtech/nym/pull/6852): Added end-to-end packet latency tracing with per-stage Prometheus metrics and configurable packet sampling, allowing operators to better analyse mixnet performance.
+- [Node Families improvements](https://github.com/nymtech/nym/pull/6891) [contract configuration queries](https://github.com/nymtech/nym/pull/6870): Added automatic association of the creating wallet's node with newly created families and introduced contract configuration queries for retrieving current family settings.
+- [API v2 enhancements](https://github.com/nymtech/nym/pull/6815): Introduced API v2 auxiliary details endpoint exposing node on-chain addresses and improved Swagger/OpenAPI versioning, routing, and documentation.
+- [Wallet improvements](https://github.com/nymtech/nym/pull/6865) [delegation management improvements](https://github.com/nymtech/nym/pull/6864): Improved bonding and unbonding workflows, added clearer unbonded delegation visibility, enhanced sign-in and recovery flows, and improved wallet UX across node management and delegation features.
+
+### Bugfix
+
+- [Restore node throughput tester](https://github.com/nymtech/nym/pull/6849): Restored and fixed node throughput testing functionality, improving reliability of performance measurements.
+- [More reliable chain data retrieval](https://github.com/nymtech/nym/pull/6847): Added automatic RPC retry handling and improved transaction data retrieval reliability.
+
+### Refactors & Maintenance
+- [Wallet update](https://github.com/nymtech/nym/pull/6867): Updated the wallet to version 1.2.21 with interface improvements, maintenance updates, and compatibility enhancements.
+
+## `v2026.11-xynomizithra`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.11-xynomizithra)
+- [`nym-node`](/operators/nodes/nym-node) version `1.33.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-06-08T15:46:08.599178376Z
+Build Version:      1.33.0
+Commit SHA:         34709e76a1c23ed9f2f01bbb4f851fc44bfd7c8d
+Commit Date:        2026-06-08T16:30:10.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Tools
+
+<Callout type="error" emoji="🚨">
+The provider [WorkTitans B.V., AS209847](https://ipinfo.io/AS209847), also known as _the.hosting, PQ-Hosting and Stark Industries_, has been [under investigation](https://securityaffairs.com/192602/intelligence/dutch-authorities-dismantle-hosting-network-allegedly-used-for-cyberattacks-and-disinformation.html) and majority of their servers were seized.
+
+**If your nodes are still hosted by this provider or its subsidiaries (i.e., *one.hosting*, *geo.hosting*, *ufo.hosting*) and still running, please move to a new provider and discontinue using these services.**
+</Callout>
+
+- [**New menu layout**](https://github.com/nymtech/nym/commit/495f020730c7d421ba33a77ec15c2bad8f1f2603): Operators Guide has a new menu, easier to navigate through
+
+- **Ansible improvements**: [\#6848](https://github.com/nymtech/nym/pull/6848) and [\#6860](https://github.com/nymtech/nym/pull/6860):
+  - [Simpler configuration](/operators/orchestration/ansible#configuration): all operator unique values are set only in [`group_vars/all.yml`](https://github.com/nymtech/nym/blob/develop/ansible/nym-node/playbooks/group_vars/all.yml) and [`inventory/all`](https://github.com/nymtech/nym/blob/develop/ansible/nym-node/playbooks/inventory/all)
+  - [Automatic bonding flow](/operators/orchestration/ansible#bond): Using new components:
+    - [`auto_bond_all.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/auto-bond/auto_bond_all.py): a program using `nodes.csv` and [Ansible playbook](/operators/orchestration/ansible) to bond all desired nodes in an automated flow
+    - [`nodes.csv`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/auto-bond/nodes.csv.example): a node registry combining Ansible inventory and Nyx mnemonics to serve `auto_bond_all.py`, `unbond_all.py` and `show_balances.py`
+  - Additionally there are two more components to help automate the flow:
+    - [`unbond_all.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/auto-bond/unbond_all.py): a program using `nodes.csv` to unbond all desired nodes in an automated flow
+    - [`show_balances.py`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/auto-bond/show_balances.py): a program using `nodes.csv` to show all Nyx account balances, helping operators to decide on bonding amount
+
+### Features
+
+- [Disable Nagle's algorithm for LP between nym-nodes](https://github.com/nymtech/nym/pull/6857)
+- [Node Families (full implementation) - storage, queries, transactions, API exposure](https://github.com/nymtech/nym/pull/6715)
+- [Max/smolmix wasm - Browser-friendly WASM version](https://github.com/nymtech/nym/pull/6784)
+- [New Typescript SDKs & Docs](https://github.com/nymtech/nym/pull/6840/)
+
+### Bugfix
+
+- [Fix gateways being penalised for no stress testing](https://github.com/nymtech/nym/pull/6843)
+- [Fix score inflation for throttled nodes](https://github.com/nymtech/nym/pull/6842)
+- [NYM-583: Avoid corrupted database on Windows](https://github.com/nymtech/nym/pull/6785)
+
+
+## `v2026.10-waterloo`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.10-waterloo)
+- [`nym-node`](/operators/nodes/nym-node) version `1.32.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-05-27T12:46:38.359447083Z
+Build Version:      1.32.0
+Commit SHA:         25eba09b92cff648cd37bdd7f0921e710eed25f5
+Commit Date:        2026-05-27T11:00:31.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Tools
+
+<Callout type="error" emoji="🚨">
+**Two breaking issues requiring attention:**
+
+1. We ask all operators to **migrate away from WorkTitans B.V. ([AS209847](https://ipinfo.io/AS209847))**, also known as _the.hosting_, _PQ-Hosting_ and _Stark Industries_! Please read the [info below](#migrate-away-from-the-hosting).
+
+1. [**Security steps required**](/operators/troubleshooting/vps-isp#security-patch-copyfail--dirtyfrag): Several critical [Linux kernel vulnerabilities](https://ubuntu.com/blog/copy-fail-vulnerability-fixes-available) had been disclosed. Check out your servers and if needed apply required mitigations!
+</Callout>
+
+- [**New Nym Wallet `v1.2.20`**](https://github.com/nymtech/nym/releases/tag/nym-wallet-v1.2.20)
+
+
+- [**NIP-11 - NTM updated: Telegram voice and video call works now!**](https://github.com/nymtech/nym/pull/6807) Please re-run [Nym network tunnel manager](https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh) (NTM) on your hosting servers:
+
+<div>
+  <Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+    <MyTab>
+      <Steps>
+- Get the latest version of NTM
+
+```sh
+curl -L "https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh" -o network-tunnel-manager.sh && chmod +x ./network-tunnel-manager.sh
+```
+
+- Run NTM (Standard SSH on port 22 (default)):
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+
+- Run NTM on non-standard SSH port:
+```sh
+HOST_SSH_PORT=<PORT> ./network-tunnel-manager.sh complete_networking_configuration
+
+# example - replace 2222 with your actual port:
+# HOST_SSH_PORT=2222 ./network-tunnel-manager.sh complete_networking_configuration
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+    <MyTab>
+      <Steps>
+- Navigate to your Nym node Ansible directory with all playbooks (`/playbooks`)
+
+- For safety start only with one node:
+```sh
+ansible-playbook deploy.yml -t ntm -l node1
+```
+
+- Check if everything worked smooth and the node works on VPN
+
+- Run on all machines in your inventory
+```sh
+ansible-playbook deploy.yml -t ntm
+```
+
+<AccordionTemplate name="What does NTM do?">
+<NTMExplanation />
+</AccordionTemplate>
+      </Steps>
+    </MyTab>
+  </Tabs>
+</div>
+
+- [**New docs**](https://github.com/nymtech/nym/pull/6716): Max's leg work on [exit services documentation](/network/infrastructure/exit-services), [`Mixfetch`](/developers/mix-fetch) and [`smolmix`](/developers/smolmix)
+
+#### Migrate away from The Hosting
+
+**WorkTitans B.V. ([AS209847](https://ipinfo.io/AS209847))**, also known as _the.hosting_, _PQ-Hosting_ and _Stark Industries_, has been [seized by Dutch authorities](https://securityaffairs.com/192602/intelligence/dutch-authorities-dismantle-hosting-network-allegedly-used-for-cyberattacks-and-disinformation.html). Infrastructure in the United States, Germany, the Netherlands and Austria was permanently lost — **nodes hosted there are gone and cannot be restored.**
+
+This provider had been the most popular choice among Nym node operators for years, combining solid services, broad location coverage, good port speeds, unlimited bandwidth and crypto payments. Despite this, it repeatedly proved unreliable and put operations at risk in terms of reliability, security and privacy.
+
+##### Action Steps
+
+- **All operators must move away from [the.hosting](https://the.hosting/en/) (WorkTitans B.V., [AS209847](https://ipinfo.io/AS209847)) as soon as possible**
+- **If your nodes are under SGP, this is a requirement — please act within one month**
+- **If this affects your locations or grant size, contact us before purchasing new servers**
+- When researching alternatives, check [_The ISP List_](/operators/community-counsel/isp-list) and please submit a PR if you find anything outdated
+- We are in talks with several providers to establish mission-aligned partnerships and negotiate discounts on dedicated servers, will keep you updated
+
+This situation is a reminder of why we have [Operator Terms and Conditions with zero logging tolerance](/operators/nodes/nym-node/setup#terms--conditions) and do active steps to reinforce the security model described in our [latest Operators Town Hall](https://www.youtube.com/watch?v=j8WWBY8ewXE).
+
+#### Operators UX Improvements
+
+- [**NTM: Split IPv4 / IPv6 uplinks**](https://github.com/nymtech/nym/pull/6640): Now NTM can work with different uplink interfaces for IPv4 and IPv6
+
+- [**Nym Node CLI: Split IPv4 / IPv6 uplinks**](https://github.com/nymtech/nym/pull/6743): `nym-node-cli.py` uplinks sync up with NTM
+
+- [**NTM & Nym Node CLI: Alternative SSH port**](https://github.com/nymtech/nym/pull/6633): Operators can use these tools with `HOST_SSH_PORT` allowing them to define any alternative port instead of only using hard-coded 22
+
+- [**Token Rewards SpectreDAO Explorer page**](https://explorer.nym.spectredao.net/rewards): The most favorite Nym explorer of the year is shipping another feature, showing rewards and much more in a nice GUI
+
+### Features
+
+- [Re-order default API urls for network details - Waterloo release](https://github.com/nymtech/nym/pull/6799):
+
+- [Add workflows for NM3](https://github.com/nymtech/nym/pull/6729): Added automated GitHub Actions workflows to streamline deployment of network monitor components to the container registry with optional release versioning
+
+- [Credential proxy pool](https://github.com/nymtech/nym/pull/6726)
+
+- [NMv3 updated performance calculation](https://github.com/nymtech/nym/pull/6714): Wire stress-testing scores submitted by the network-monitor orchestrator into nym-api's node performance calculation, behind a config gate and an availability guard so an orchestrator outage cannot silently slash every node's score.
+
+- [NMv3: submission of stress testing result into nym-api](https://github.com/nymtech/nym/pull/6709): Allow the network monitor orchestrator to submit stress-testing results to the nym-api over a signed, authenticated channel.
+
+- [NMv3: Prometheus metrics for network monitor](https://github.com/nymtech/nym/pull/6693): Wires up a `/v1/metrics/prometheus` scrape endpoint for the v3 orchestrator, along with the metric variants it exposes and the call-site instrumentation that feeds them. The handle follows the existing nym-node wrapper pattern: a singleton `PROMETHEUS_METRICS` backed by `nym_metrics`, with every variant pre-registered at startup so scrapes never see a missing series.
+
+- [NMv3: add read-only results API to orchestrator](https://github.com/nymtech/nym/pull/6689): Read in detail summary [here](https://github.com/nymtech/nym/pull/6689)
+
+- [NMv3: Eviction of stale testrun data](https://github.com/nymtech/nym/pull/6685): Read in detail summary [here](https://github.com/nymtech/nym/pull/6685)
+
+- [Nym Wallet: deps updates, clipboard/updater/, icon, polishing...](https://github.com/nymtech/nym/pull/6681): Rolls together desktop wallet UX polish, and operational fixes we have been carrying in the branch. The goal is safer defaults, less noisy background behaviour.
+
+- [NMv3: Wire up testrun assignment and result submission flow](https://github.com/nymtech/nym/pull/6680): Read in detail summary [here](https://github.com/nymtech/nym/pull/6680)
+
+- [NMv3: Support multiple network monitor agents per host](https://github.com/nymtech/nym/pull/6679): Read in detail summary [here](https://github.com/nymtech/nym/pull/6679)
+
+- [NMv3 agent announcement](https://github.com/nymtech/nym/pull/6673): Read in detail summary [here](https://github.com/nymtech/nym/pull/6673)
+
+- [Add node refresher for periodic scraping of bonded nym-node details](https://github.com/nymtech/nym/pull/6626)
+
+- [NMv3 orchestrator queue](https://github.com/nymtech/nym/pull/6597): This PR bootstraps the orchestrator side of the v3 network monitor. It introduces the persistent storage layer, configuration, CLI wiring, and the initial NetworkMonitorOrchestrator struct - everything needed before the actual scheduling and HTTP server logic lands in follow-up PRs.
+
+- [Network monitor agent - standalone node stress-testing](https://github.com/nymtech/nym/pull/6582): Introduces the nym-network-monitor-agent binary. The agent can connect to a single mixnode and run a controlled stress test against it without requiring an orchestrator, making it useful for manual diagnostics as well as the foundation for the future automated pipeline.
+
+- [Propagate NM agent noise keys to `nym-node` routing](https://github.com/nymtech/nym/pull/6577): Network Monitor agents need to perform Noise protocol handshakes with `nym-node`s, just like any other `nym-node` on the network. Previously the contract stored only the agent's IP address, and the noise key map in `nym-node` only tracked keys for `nym-api`-sourced nodes. This PR closes the gap end-to-end: from on-chain registration through to live packet routing.
+
+- [Start mix stress testing topic branch](https://github.com/nymtech/nym/pull/6575)
+
+- [NMv3 agents subscription](https://github.com/nymtech/nym/pull/6567): This PR introduces real-time blockchain monitoring for network monitor agent authorizations and implements replay protection bypass for authorized network monitor (NM) agents. This allows NM agents to perform node stress testing, while maintaining security for regular traffic.
+
+- [NMv3 agents contract](https://github.com/nymtech/nym/pull/6555): This PR introduces the smart contract storing information about ip addresses of the authorised NM agents.
+
+### Bugfix
+
+- [IPR v8\<\-\>v9 mismatch on Waterloo](https://github.com/nymtech/nym/pull/6772)
+
+### Refactors & Maintenance
+
+- [Migrate to hickory `0.26.1`](https://github.com/nymtech/nym/pull/6751): Migrate to hickory `0.26.1`. Fixes recent CVEs reported over GitHub
+
+- [Made sphinx version threshold assertion a compile time check](https://github.com/nymtech/nym/pull/6718)
+
+
+## `v2026.9-venaco`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.9-venaco)
+- [`nym-node`](/operators/nodes/nym-node) version `1.31.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-05-06T05:19:51.973494120Z
+Build Version:      1.31.0
+Commit SHA:         f84de25302e886d4bd97a898885c569724c002a7
+Commit Date:        2026-05-06T07:16:42.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+### Operators Updates & Tools
+
+- [**NIP-11 is out, please vote!**](https://governator.nym.com/proposal/prop-fe98cb2a-fa34-4e7d-82ac-4aa0e6e64aa2) Another upgrade of Nym exit policy opened for operators decision, this time expanding ports to support Gemini and enabling partial Telegram support for NymVPN users.
+
+### Features
+
+- [Only init `SHARED_CLIENT` if requested](https://github.com/nymtech/nym/pull/6708): This PR prevents shared reqwest client from being initialized even when `self.reqwest_client` is used instead
+
+- [Return IPv6 addresses](https://github.com/nymtech/nym/pull/6684)
+
+- [Block non-public IPR/NR checks](https://github.com/nymtech/nym/pull/6670)
+
+### Bugfix
+
+- [Fix for v9 IPR ](https://github.com/nymtech/nym/pull/6710)
+
+- [Fixes to crates and CI](https://github.com/nymtech/nym/pull/6686)
+
+- [Fix invalid ticket spend](https://github.com/nymtech/nym/pull/6683)
+
+
+## `v2026.8-urda`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.8-urda)
+- [`nym-node`](/operators/nodes/nym-node) version `1.30.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-04-21T10:11:28.164080002Z
+Build Version:      1.30.0
+Commit SHA:         0c83ae2408ea9efcc1abae613711c6e4e16148ad
+Commit Date:        2026-04-21T12:06:23.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Features
+
+- [Include all gateways in the returned list](https://github.com/nymtech/nym/pull/6649): Ensures gateway APIs return the full gateway set instead of filtered results, improving consistency across services.
+- [Max/sdk stream wrapper](https://github.com/nymtech/nym/pull/6320): Introduces a Rust SDK stream abstraction enabling IPR-based mixnet communication and client-side streaming support.
+- [Max/sdk docrs](https://github.com/nymtech/nym/pull/6566): Updates SDK documentation to reflect the new stream-based architecture and IPR communication model.
+
+### Refactors & Maintenance
+
+- [Optimize GW probe in NS agent](https://github.com/nymtech/nym/pull/6636): Refactors gateway probe integration from subprocess execution to library usage, removing CLI dependency and improving typed communication between agent and probe.
+
+## `v2026.7-tola`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.7-tola)
+- [`nym-node`](/operators/nodes/nym-node) version `1.29.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-04-08T10:31:49.141185557Z
+Build Version:      1.29.0
+Commit SHA:         97068b2aace6626e3dff6864a26e7b1ff35f5725
+Commit Date:        2026-04-07T15:51:44.000000000+02:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Updates & Tools
+
+<Callout type="warning" emoji="⚠️">
+The outcome of [NIP-10: Nym Exit Policy Update – Opening Ports for Dash, SIP, Voice, TeamSpeak, & Litecoin Services](https://governator.nym.com/proposal/prop-d67c07c1-8d81-4d04-bc66-a0b28c24ffbd) has been incorporated into the [Network Tunnel Manager (NTM)](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh). Operators are required to rerun the tool on their servers to apply the changes. Follow [these simple steps](#update-nym-exit-policy) to apply the exit policy.
+</Callout>
+
+- [New documentation logic to `network/`, `developers/` and `apis/`](https://github.com/nymtech/nym/pull/6494) according to the [diataxis.fr](https://diataxis.fr/) framework, making basis for adding Lewes Protocol documentation. Additionally developer docs now include tutorials for the [Rust SDK modules](/developers/rust), and documentation on the `stream` [Mixnet module](/developers/rust/mixnet). See the pages at:
+
+  - [Network docs](/network)
+  - [Developer docs](/developers)
+  - [APIs docs](/apis/introduction)
+
+#### Update Nym exit policy
+
+**Follow these steps to update the exit policy using NTM.**
+
+<Steps>
+###### Download the new NTM
+- Download the latest NTM and make it executable:
+```sh
+curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o ./network-tunnel-manager.sh && \
+chmod +x network-tunnel-manager.sh
+```
+
+###### Update the exit policy
+- To ensure your routing is clean, run:
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+</Steps>
+
+### Features
+
+- [Multiple deposit prices](https://github.com/nymtech/nym/pull/6608): Introduces tiered deposit pricing for the ecash contract. Whitelisted addresses can deposit at reduced rates, and gateway redemption flow is simplified by removing the multisig proposal path. Important for operators to manage deposit and token flow efficiently.
+
+- [Nym Node spam logging](https://github.com/nymtech/nym/pull/6621): Prevents spam logs when downstream nodes are slow, improving node stability and log clarity.
+
+- [Update Fallback IP for Nym API](https://github.com/nymtech/nym/pull/6622): Updates fallback IPs for Nym API, ensuring nodes maintain stable connectivity.
+
+### Bugfix
+
+- [Ensure client keys are generated before requesting credentials](https://github.com/nymtech/nym/pull/6579): Fixes authentication order, crucial for nodes to securely request credentials.
+
+- [Fix SOCKS5 gateway probe](https://github.com/nymtech/nym/pull/6576): Resolves regressions in Socks5 gateway probes, maintaining gateway functionality and reliability.
+
+- [Nym node Ansible - download clean NTM on each run](https://github.com/nymtech/nym/pull/6654)
+
+### Refactors & Maintenance
+
+- [Move format_debug_bytes in common crate](https://github.com/nymtech/nym/pull/6580): Refactors debug logging code, improving node log readability and maintainability.
+
+- [Migration for tiered deposit pricing](https://github.com/nymtech/nym/pull/6608): Seeds whitelist and backfills statistics for multiple deposit tiers, ensuring nodes handle deposits correctly after migration.
+
+- [Max/docs-diataxis-ify](https://github.com/nymtech/nym/pull/6494): Rewrites network/, developers/, and apis/ according to the Diataxis framework. Adds Rust SDK tutorials and stream Mixnet module documentation, as well as LLM-friendly doc files (llms.txt and llms-full.txt).
+
+
+## `v2026.6-stilton`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.6-stilton)
+- [`nym-node`](/operators/nodes/nym-node) version `1.28.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-03-25T13:41:43.299729408Z
+Build Version:      1.28.0
+Commit SHA:         034346917901bd373dee0ca170b26a9359dbd26d
+Commit Date:        2026-03-25T07:47:04.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Updates & Tools
+
+New release is here and with it a completely new theme of the docs!
+
+<Callout type="warning" emoji="⚠️">
+**This release introduces implementation of Lewes Protocol (LP). Only nodes upgraded to this version will be able to complete handshake using LP.**
+
+**Please upgrade soon and follow the section below to ensure smooth functionality of your `nym-node`.**
+</Callout>
+
+1. **[Network Tunnel Manager (NTM)](#network-tunnel-manager-ntm-updates) is now the single port manager for WireGuard routing and Gateway Nym nodes.**
+
+2. Lewes protocol ports (`41264/tcp` and `51264/udp`) as well as all the essential ports for mixnet operation (before `ufw`) are now included in NTM
+- Follow [these steps](#network-tunnel-manager-ntm-updates) to implement changes if you run any Gateway type of Nym node
+- For operators running mixnode mode, make sure to open all ports via `ufw` as [documented here](/operators/nodes/preliminary-steps/vps-setup#configure-your-firewall), do *not* use NTM as you nodes do *not* need all exress ports (exit policy) opened
+
+
+#### Network Tunnel Manager (NTM) Updates
+
+<Callout type="info" emoji="ℹ️">
+Nym team is testing an unreleased version of [Gateway Probe](/operators/performance-and-testing/gateway-probe). This new version checks whether the ports opened align with the governance decision about exit policy. If they don't, the nodes will be taken out of Service grant program and [Delegation program](https://nym.com/network/DP).
+</Callout>
+
+NTM is now changed to be a standalone port manager for servers hosting Nym nodes running in a Gateway mode (with or without WireGuard). Operators of these nodes no longer need to manage mixnet fundamental ports by `ufw` separately, as the NTM will take care of it as well as adjusting the ports according to Nym exit policy.
+
+**Follow these steps to update the ports setting of your server using NTM.**
+
+<Steps>
+###### Download the new NTM
+- Download the latest NTM and make it executable:
+```sh
+curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o ./network-tunnel-manager.sh && \
+chmod +x network-tunnel-manager.sh
+```
+
+###### Update the exit policy
+
+- Run NTM to become main port manager (including Nym services), run:
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+
+###### Disable `ufw`
+
+Right now your NTM is handling the port management. You can disable `ufw`.
+
+- We suggest to not uninstall it, just make it innactive for the time being:
+
+```sh
+ufw disable
+```
+
+###### Re-run NTM
+
+- NTM is fully omnipotent, re-rerun it again now with `ufw` disabled to ensure clean state:
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+</Steps>
+
+Congratulation, your port configuration is up to date, including LP ports.
+
+### Features
+
+- [Add LP to NS UI](https://github.com/nymtech/nym/pull/6562): Operators can now monitor LP registration status directly from the UI. The gateway list shows post-quantum registration status via emojis (success/failure), and the dashboard view adds LP count columns for success, failure, and untested, making monitoring faster and easier.
+
+- [Introduce /v3/unstable/nym-nodes/semi-skimmed](https://github.com/nymtech/nym/pull/6499): New API endpoint aggregates LP information for nodes, allowing them to discover each other's LP capabilities and establish shared post-quantum connections efficiently.
+
+- [Additional ticket for agent](https://github.com/nymtech/nym/pull/6551): Adds an extra ticket so the agent/probe can perform LP tests automatically without additional configuration.
+
+### Bugfix
+
+- [LP fixes](https://github.com/nymtech/nym/pull/6601): Improvements for LP registration results and preshared key handling to ensure accurate LP status reporting.
+
+- [Allow deserialisation of LP data from either snake_case or lowercase](https://github.com/nymtech/nym/pull/6586): Fixes LP data deserialization issues, making LP information robust across different formats.
+
+
+### Refactors & Maintenance
+
+- [LP improvements](https://github.com/nymtech/nym/pull/6526): Refactors LP handling code and scaffolds internode handshake processing to simplify future maintenance and reduce potential bugs.
+
+
+## `v2026.5-raclette`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.5-raclette)
+- [`nym-node`](/operators/nodes/nym-node) version `1.27.0`
+
+```sh
+Binary Name:        nym-node
+Build Timestamp:    2026-03-10T10:14:03.446553605Z
+Build Version:      1.27.0
+Commit SHA:         7cccf3cfff448f1b38324f7655930a2b621588c6
+Commit Date:        2026-03-10T10:46:12.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Updates & Tools
+
+<Callout type="warning" emoji="⚠️">
+**This release has breaking changes, please read and follow up this section to ensure smooth functionality of your `nym-node`.**
+</ Callout>
+
+<br />
+<Steps>
+
+###### [NIP-8](https://governator.nym.com/proposal/prop-706369bb-9964-40cf-96a1-224c6e862fe2) & [NIP-9](https://governator.nym.com/proposal/prop-29027e02-50e0-46d9-a096-7334b67efc94) are finished
+
+-  These decisions are implemented in the [exit policy](https://nymtech.net/.wellknown/network-requester/exit-policy.txt) as well as in [`network-tunnel-manager.sh` (NTM)](/operators/nodes/nym-node/configuration#routing-configuration)
+
+- **Follow the [steps to update your node exit policy](#update-nym-exit-policy)**, required for operators running wireguard or Exit gateway
+
+###### [Lewes Protocol (LP)](#lewes-protocol-lp) is out
+
+- **Follow [these steps](#lewes-protocol-lp) to open your ports for the protocol to work**
+
+###### New and updated guides for [system maintenance](/operators/troubleshooting/vps-isp#system-hygiene)
+
+- Including new guides for [self virtualising design](/operators/troubleshooting/vps-isp#self-managed-vms-hypervisor-host-cleanup--ansible-automated-maintenance), with a new [Ansible playbook](/operators/orchestration/ansible#system-maintenance)
+
+- **In case of running out of disk space, follow the [*System Hygiene* chapter](/operators/troubleshooting/vps-isp#system-hygiene)**
+
+</Steps>
+
+#### Update Nym exit policy
+
+<Callout type="info" emoji="ℹ️">
+Nym team is testing an unreleased version of [Gateway Probe](/operators/performance-and-testing/gateway-probe). This new version checks whether the ports opened align with the governance decision about exit policy. If they don't, the nodes will be taken out of Service grant program and [Delegation program](https://nym.com/network/DP).
+</ Callout>
+
+**Follow these steps to update the exit policy using NTM.**
+
+<Steps>
+###### Download the new NTM
+- Download the latest NTM and make it executable:
+```sh
+curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o ./network-tunnel-manager.sh && \
+chmod +x network-tunnel-manager.sh
+```
+
+###### Update the exit policy
+- To ensure your routing is clean, run:
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+</Steps>
+
+#### Lewes Protocol (LP)
+
+<Callout type="info" emoji="ℹ️">
+**Operators must open the following ports to enable LP on their nodes:**
+
+```sh
+ufw allow 41264/tcp && ufw allow 51264/udp
+```
+**Failing to open these ports will prevent LP registration from functioning correctly.**
+</ Callout>
+
+Nym nodes send more than encrypted messages. They also transmit control information between clients and other nodes. Users want to send both messages and streams of data (e.g., IP streams).
+
+The current Layer 7 (websocket-based) implementation handles registration, control, and user data at the application level. Lewes Protocol moves these concerns to Layer 3, enabling a packet-based network rather than purely an application-based one.
+
+### Features
+
+- [Lewes Protocol with PSQv2](https://github.com/nymtech/nym/pull/6491)
+
+
+### Bugfix
+
+- [Correctly populate gateway probe LP data](https://github.com/nymtech/nym/pull/6533)
+
+- [Restore latest_measurement field for nym-node /verloc endpoint](https://github.com/nymtech/nym/pull/6452)
+
+
+### Refactors & Maintenance
+
+- [Removed redundant LP states](https://github.com/nymtech/nym/pull/6509)
+- [Operator & system maintenance guides](https://nym.com/docs/operators/troubleshooting/vps-isp#system-hygiene) - Practical tips for keeping Nym nodes healthy. Covers VPS hygiene, log management, IPv6 setup, and general system upkeep. Helps prevent disk full crashes, runaway logs, and other operational issues for both VPS and self-hosted nodes.
+
+
+## `v2026.4-quark`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.4-quark)
+- [`nym-node`](/operators/nodes/nym-node) version `1.26.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-02-24T13:43:24.098285047Z
+Build Version:      1.26.0
+Commit SHA:         a2081af6038ef3ef40b3d9368299d2676a2fbb6a
+Commit Date:        2026-02-24T12:02:35.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+### Features
+
+- [Stateless handshake improvements for LP Gateway](https://github.com/nymtech/nym/pull/6437)
+- [HTTP & DNS improvements](https://github.com/nymtech/nym/pull/6423)
+- [Endpoint support for exit gateway IPs](https://github.com/nymtech/nym/pull/6418)
+
+### Tools
+
+- **Diagnostic Tool** - a standalone binary for network diagnostics. It performs DNS, HTTP, and gateway connectivity tests, helping developers identify connectivity issues and monitor network performance. It can also be run via the daemon CLI. Read the full guide [here](https://nym.com/docs/developers/tools/diagnostic-tool).
+- **Socks5 Score Calculation** - performed by the Gateway probe, which tests `nym-node --mode exit-gateway` instances over Socks5. The probe assigns a latency-based rating: high, medium, low, or offline. Full guide [here](https://nym.com/docs/operators/performance-and-testing#socks5-score-calculation-process).
+
+## `v2026.3-parmigiano`
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.3-parmigiano)
+- [`nym-node`](/operators/nodes/nym-node) version `1.25.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-02-10T10:41:14.958988176Z
+Build Version:      1.25.0
+Commit SHA:         1ecb457c66ccabc4877e3822566f266c7331d29e
+Commit Date:        2026-02-10T10:30:45.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operator & Developer Updates
+
+### Features
+
+- [Registration client now properly supports fallback](https://github.com/nymtech/nym/pull/6419)
+- [Exposed WireGuard PSK for vpn-client](https://github.com/nymtech/nym/pull/6411)
+- [Configurable LP timeouts](https://github.com/nymtech/nym/pull/6409)
+- [Improved CLI and behavior for LP Gateway Probe](https://github.com/nymtech/nym/pull/6400)
+
+Note: This code is currently deactivated and doesn’t involve any changes for operators right now, but it will in the future.
+
+### Bugfix
+
+- [Share IP allocation fixes](https://github.com/nymtech/nym/pull/6395)
+- [Mixnet registration fixes](https://github.com/nymtech/nym/pull/6356)
+
+### Refactors & Maintenance
+
+- [Cleanup x25519/ed22519 usage](https://github.com/nymtech/nym/pull/6335)
+
+## `v2026.2-oscypek`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.2-oscypek)
+- [`nym-node`](/operators/nodes/nym-node) version `1.24.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2026-01-27T14:54:15.579821601Z
+Build Version:      1.24.0
+Commit SHA:         83bf9dc7cc2b01f65cab671733f2bf6c3abd471d
+Commit Date:        2026-01-27T15:46:52.000000000+01:00
+Commit Branch:      HEAD
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Updates & Tools
+
+<Callout type="warning" emoji="⚠️">
+**This release comes with breaking changes - please follow the [steps below](#oscypek-special-update) before upgrading!**
+
+Secondly, the outcome of [NIP-7: Nym Exit Policy Update - Opening Ports for Steam, Discord & SSH](https://governator.nym.com/proposal/prop-281e9ec1-8e10-4e97-848c-311823e83f61), is added to the [Network tunnel manager (NTM)](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh) and operators are required to rerun the tool on their servers.
+</ Callout>
+
+#### `oscypek` special update
+
+This release brings changes which would lead into a *foreign constraint bug* if operators just switched binaries and restarted the node. To prevent it we need to do a little `sqlite` tweak on the node database.
+
+To simplify this, we made **a build in command, which operators must run after getting the new binary, but before restarting the node.**
+
+These are the steps to follow:
+
+<Steps>
+###### Get `oscypek` binary
+- SSH to your machine as root
+- Navigate to the destination where you have `nym-node` binary
+- Get the latest binary and provide it with permissions to run
+```sh
+curl -L "https://github.com/nymtech/nym/releases/download/nym-binaries-v2026.2-oscypek/nym-node" -o nym-node && \
+chmod +x nym-node
+```
+
+###### Run `debug` command
+```sh
+./nym-node debug reset-providers-gateway-dbs --id <ID>
+```
+
+###### Restart your node
+- Restart the `nym-node.service`
+```sh
+systemctl restart nym-node
+```
+- Additionally look for status or service journal
+```sh
+service nym-node status
+# or
+journalctl -u nym-node -f --all
+```
+</Steps>
+
+#### Update Nym exit policy
+
+As a result of [NIP-7: Nym Exit Policy Update - Opening Ports for Steam, Discord & SSH](https://governator.nym.com/proposal/prop-281e9ec1-8e10-4e97-848c-311823e83f61), we updated [`network-tunnel-manager.sh` (NTM)](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/network-tunnel-manager.sh). Every operator is required to download and re-run the current version of NTM on the servers hosting Nym nodes.
+
+These are the steps for the exit policy update, using NTM.
+
+<Steps>
+###### Get the new NTM
+- Download the updated NTM and make executable
+```sh
+curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o ./network-tunnel-manager.sh && \
+chmod +x network-tunnel-manager.sh
+```
+
+###### Update exit policy
+- To be sure that your routing is clean, run this command:
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+</Steps>
+
+### Features
+
+- [Deriving `Serialize` for `GatewayData`](https://github.com/nymtech/nym/pull/6314): Deriving `Serialize` for gateway data, that will be used by the diagnostic tool in the `vpn-client` repo
+
+- [DNS static table pre-resolve](https://github.com/nymtech/nym/pull/6297): This PR adds pre-resolve stage that returns address if we have used static table previously. This ensures that we don't continually suffer the penalty of a lookup timeout, while also allowing for the possibility of going back to the default internal secure resolver if one or more nameservers becomes usable again at a future time.
+
+- [Add `Copy+Clone` to `nym_api_provider::Config`](https://github.com/nymtech/nym/pull/6296): Add `Copy+Clone` to `nym_client_core::client::topology_control::nym_api_provider::Config`
+
+- [LP Registration + Telescoping + Gateway Probe Localnet Mode](https://github.com/nymtech/nym/pull/6286):  Combines LP registration protocol implementation, adds telescoping/nested sessions support, adds localnet mode for `gateway-probe` testing, integrates KKT & PSQ cryptographic primitives
+
+- [Minor DNS improvements](https://github.com/nymtech/nym/pull/6283): Increase timeouts back to 10 seconds for overall lookup and 5 seconds per query, ignore unreliable test, remove JIT resolution in http client as it is at best not useful, and at worst increasing timeout
+
+- [HTTP client without default features](https://github.com/nymtech/nym/pull/6281): Fix compile issue caused when using the http client using `default-features=false`
+
+- [DNS: reduce number of attempts](https://github.com/nymtech/nym/pull/6278): Reduce number of retry attempts performed by hickory to `0`, define `new_resolver` as infallible, use `ResolverOpts` to build builder
+
+- [Fallback gateway listener and remove legacy key support](https://github.com/nymtech/nym/pull/6249)
+
+- [Fix assertion](https://github.com/nymtech/nym/pull/6238)
+
+- [Initial changes to support extra configurable parameters and to print…](https://github.com/nymtech/nym/pull/6237): This branch adds support for the additional configurable parameters introduced in  `nicolas/sdk-param-support-debug` in the nym vpn client branch and also debugging messages to verify that it works
+
+- [Data Observatory](https://github.com/nymtech/nym/pull/6172): This PR adds the Data Observatory that is:
+    - chain scraper
+    - parses Cosmos SDK messages
+    - parses Cosmwasm messages
+    - stores data in pgsql
+
+### Bugfix
+
+- [Downgrade gateway protocol to clients proposed version](https://github.com/nymtech/nym/pull/6377)
+
+- [Ack fix](https://github.com/nymtech/nym/pull/6364)
+
+- [Sqlite transaction escalation was causing errors ](https://github.com/nymtech/nym/pull/6299): Getting tickets from credential storage requires a transaction doing a read and then a write. Running registration in parallel was causing sqlite to return errors, because it can't escalate two transactions, only one.
+
+- [Use proper mixing delay instead of poisson delay in cover traffic](https://github.com/nymtech/nym/pull/6269): Currently the secondary cover traffic loop uses its Poisson process delays instead of a proper mixing delay, this PR fixes that
+
+### Refactors & Maintenance
+
+- [Update nix to `v0.30.1`](https://github.com/nymtech/nym/pull/6316)
+
+- [Remove repetitive words in comment](https://github.com/nymtech/nym/pull/6313)
+
+- [Clippy fixes and use fixed rust version from `REQUIRED_RUSTC_VERSION`](https://github.com/nymtech/nym/pull/6295)
+
+
+## `v2026.1-niolo`
+
+- [Release Binaries](https://github.com/nymtech/nym/releases/tag/nym-binaries-v2026.1-niolo)
+- [`nym-node`](/operators/nodes/nym-node) version `1.23.0`
+
+```sh
+nym-node
+Binary Name:        nym-node
+Build Timestamp:    2025-12-02T16:21:03.251191389Z
+Build Version:      1.23.0
+Commit SHA:         46fe1bc8191f42aa27f34743c96e9e9f26453d87
+Commit Date:        2025-12-02T15:29:30.000000000Z
+Commit Branch:      release/2025.22-niolo
+rustc Version:      1.91.1
+rustc Channel:      stable
+cargo Profile:      release
+```
+
+### Operators Updates & Tools
+
+We’re excited to announce the first **nym-node release of 2026**.
+
+**Exit Policy Ports Management**
+
+In December 2025, two NIP proposals were approved, introducing new ports to Nym network: [NIP-6](https://governator.nym.com/proposal/prop-ba886b9d-6f6e-4365-b4ed-fe7e604bc375), opening ports for WhatsApp and Session + Port `465` and [NIP-4](https://governator.nym.com/proposal/prop-ca6726ea-38b1-4568-97fe-8bdc5fdc83a0), opening port `587`.
+
+**Due to the concerns raised by the operators we built a rate limiting function to Network tunnel manager (NTM) to prevent spam abuse of the network. You can see the changes [here](https://github.com/nymtech/nym/pull/6317).**
+
+To implement the changes and ensure that the nodes have expected performance, please re-run NTM following these steps:
+
+<Steps>
+###### Get the new NTM
+- Download the updated NTM and make executable
+```sh
+curl -L https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/network-tunnel-manager.sh -o ./network-tunnel-manager.sh && \
+chmod +x network-tunnel-manager.sh
+```
+
+###### Update exit policy
+- To be sure that your routing is clean, run this command:
+```sh
+./network-tunnel-manager.sh complete_networking_configuration
+```
+</Steps>
+
+**Node Orchestration**
+
+Nym network scaling is done mostly by squads, organizations, DAOs and other entities of collaborating operators administrating multiple nodes. To improve efficiency, user experience and cost we added a new menu item [*Orchestration*](/operators/orchestration) where you can find step by step guides to:
+
+- [Virtualise server using KVM](/operators/nodes/preliminary-steps/vps-setup/advanced): Creating VMs with desired size, bandwidth and capacity for lower cost in comparison to renting VPS
+- [Ansible guide](/operators/orchestration/ansible): Orchestrating many nodes effectively using the [Ansible template](https://github.com/nymtech/nym/tree/develop/ansible/nym-node)
+
+Please, let us know how that worked for you.
+
+### Features
+
+- [Merge intermediate upgrade mode changes](https://github.com/nymtech/nym/pull/6174): This PR contains a long changelog on itself, please read the full [in the PR description](https://github.com/nymtech/nym/pull/6174)
+
+- [Config migration](https://github.com/nymtech/nym/pull/6259)
+
+- [Statistics API v2](https://github.com/nymtech/nym/pull/6227): This PRs adds a v2 of the `VpnClientSessionReport` and update the stats API to be able to store it
+
+- [Update chain registry link](https://github.com/nymtech/nym/pull/6219)
+
+
+### Bugfix
+
+- [Re-exposed 'derive_extended_private_key'](https://github.com/nymtech/nym/pull/6247)
+
+- [`gateway-probe` fixes for run-local](https://github.com/nymtech/nym/pull/6212)
+
+- [Upgrade mode: VPN adjustments](https://github.com/nymtech/nym/pull/6189): This PR further builds up on [\#6174](https://github.com/nymtech/nym/pull/6174) to include changes required by the VPN-client to fully support the upgrade mode, what is relevant here is that this PR modifies the credential storage to allow it to storage an opaque `emergency credential` that lets it be shared between sessions (if it is still valid)
+
+- [Add weighted scoring to NS API](https://github.com/nymtech/nym/pull/6144)
+
+### Refactors & Maintenance
+
+- [Remove run DKG migration](https://github.com/nymtech/nym/pull/6253)
+
+- [Do not re-derive wallet keys on every tx](https://github.com/nymtech/nym/pull/6213): The `cosmrs' trait bounds on `EcdsaSigner` got updated to include `Send` and `Sync`, meaning we no longer need to derive private keys on every transaction and instead we can just do it once, on construction
+
+- [Remove support for legacy mixnode within the performance contract](https://github.com/nymtech/nym/pull/6205): The network no longer supports those nodes, there's no point in having the "brand new" (kinda) contract support them either

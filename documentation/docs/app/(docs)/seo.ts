@@ -93,6 +93,7 @@ export function buildDocsJsonLd(
   const pageUrl = route === "/" ? url : `${url}${route}`;
   const schemaType = frontMatter.schemaType || "TechArticle";
   const lastUpdated = frontMatter.lastUpdated || "";
+  const pathParts = route.split("/").filter(Boolean);
 
   const org = {
     "@id": "https://nym.com/#org",
@@ -123,14 +124,16 @@ export function buildDocsJsonLd(
     description,
     inLanguage: "en",
     isPartOf: { "@id": "https://nym.com/docs#website" },
-    breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
+    ...(pathParts.length > 0 && {
+      breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
+    }),
     potentialAction: { "@type": "ReadAction", target: pageUrl },
   };
 
   const article: Record<string, unknown> = {
     "@id": `${pageUrl}#article`,
     "@type": schemaType,
-    ...(schemaType === "HowTo" ? { name: baseTitle } : { headline: baseTitle }),
+    headline: baseTitle,
     description,
     url: pageUrl,
     author: { "@id": "https://nym.com/#org" },
@@ -139,7 +142,6 @@ export function buildDocsJsonLd(
     ...(lastUpdated && { datePublished: lastUpdated, dateModified: lastUpdated }),
   };
 
-  const pathParts = route.split("/").filter(Boolean);
   const breadcrumb = {
     "@id": `${pageUrl}#breadcrumb`,
     "@type": "BreadcrumbList",
@@ -156,6 +158,13 @@ export function buildDocsJsonLd(
 
   return {
     "@context": "https://schema.org",
-    "@graph": [org, website, webpage, article, breadcrumb],
+    // The docs home has no path to list, and an empty BreadcrumbList is invalid.
+    "@graph": [
+      org,
+      website,
+      webpage,
+      article,
+      ...(pathParts.length > 0 ? [breadcrumb] : []),
+    ],
   };
 }

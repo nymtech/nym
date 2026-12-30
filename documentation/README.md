@@ -235,7 +235,7 @@ Each `.mdx` page supports frontmatter fields that control the meta tags, Open Gr
 ---
 title: "Page Title for Search Engines"
 description: "Unique meta description for this page."
-schemaType: "TechArticle"    # TechArticle (default), HowTo, or FAQPage
+schemaType: "TechArticle"    # Keep TechArticle: HowTo and FAQPage also need steps or questions, which seo.ts does not write
 section: "Operators"          # Operators, Developers, Network, APIs
 lastUpdated: "2026-02-11"    # Feeds dateModified schema
 breadcrumbLabel: "Custom Label" # Optional, overrides URL slug in breadcrumbs

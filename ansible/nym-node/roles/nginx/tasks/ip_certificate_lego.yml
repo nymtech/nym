@@ -119,7 +119,7 @@
 - name: Keep the reason of the failed request for all addresses
   set_fact:
     lego_request_error: >-
-      {{ 'no certificate after ' ~ lego_order_timeout ~ " seconds. Let's Encrypt may be limiting requests for these addresses: wait a day before you run this again."
+      {{ lego_timeout_error
          if lego_request.rc == 124 else
          (lego_request.stdout_lines | default([]) | select('search', ' ERROR ') | list + lego_request.stderr_lines | default([])) | join(' ') }}
   when:
@@ -143,7 +143,7 @@
     lego_error: >-
       {{ 'The certificate still holds an address that the node no longer announces, so its renewal can fail. '
          if (lego_holds_other | bool and lego_request_ipv4 is skipped) else '' }}{{
-         lego_request_error if lego_result.rc == 124 else
+         lego_timeout_error if lego_result.rc == 124 else
          ((lego_result.stdout_lines | select('search', ' ERROR ') | list) + (lego_result.stderr_lines | default([]))) | join(' ') }}
   when:
     - lego_result is defined

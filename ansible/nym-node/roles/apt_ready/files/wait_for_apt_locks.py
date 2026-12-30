@@ -53,6 +53,17 @@ def holder(path):
         return None
 
 
+def stop_command(pid):
+    """Return the command that stops the process: its service when apt-daily started it."""
+    try:
+        with open("/proc/%d/cgroup" % pid) as cgroup:
+            if "/apt-daily.service" in cgroup.read():
+                return "systemctl stop apt-daily.service"
+    except OSError:
+        pass
+    return "kill %d" % pid
+
+
 def main():
     timeout = int(sys.argv[1]) if len(sys.argv) > 1 else 1800
     start = time.monotonic()
@@ -70,8 +81,8 @@ def main():
             print("still held after %d seconds: %s" % (waited, ", ".join(busy)))
             for pid, age, command in sorted(holders):
                 print("held by PID %d, running for %d h %d min: %s" % (pid, age // 3600, age % 3600 // 60, command))
-            if hanging:
-                print("this apt-get update hangs. Stop it on the node and run the playbook again: systemctl stop apt-daily.service")
+            for command in sorted(set(map(stop_command, hanging))):
+                print("this apt-get update hangs. Stop it on the node and run the playbook again: %s" % command)
             return 1
         time.sleep(5)
 

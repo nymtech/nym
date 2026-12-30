@@ -79,7 +79,8 @@
   when: lego_lock_check is not skipped and lego_lock_check.rc != 0
 
 - name: Request the IP address certificate for all addresses
-  command: "flock {{ lego_lock }} {{ lego_bin }} run {{ lego_order_args }} {% for address in ip_cert_addresses %}-d {{ address }} {% endfor %}"
+  command: "flock {{ lego_lock }} timeout {{ lego_order_timeout }} {{ lego_bin }} run {{ lego_order_args }} {% for address in ip_cert_addresses %}-d {{ address }} {% endfor %}"
+  environment: "{{ lego_environment }}"
   register: lego_request
   failed_when: false
   changed_when: lego_request.rc == 0
@@ -90,7 +91,8 @@
 # that already covers the IPv4 address stays: a new IPv4-only order would only spend the
 # duplicate certificate limit.
 - name: Request the IP address certificate for the IPv4 address only
-  command: "flock {{ lego_lock }} {{ lego_bin }} run {{ lego_order_args }} -d {{ public_ip }}"
+  command: "flock {{ lego_lock }} timeout {{ lego_order_timeout }} {{ lego_bin }} run {{ lego_order_args }} -d {{ public_ip }}"
+  environment: "{{ lego_environment }}"
   register: lego_request_ipv4
   failed_when: false
   changed_when: lego_request_ipv4.rc == 0
@@ -112,11 +114,23 @@
     - lego_request is not skipped
     - lego_request.rc == 0 or not lego_covers_ipv4 | bool or lego_holds_other | bool
 
+# the coverage error at the end of the play names this reason. lego logs its errors to
+# stdout. timeout exits with 124
+- name: Keep the reason of the failed request for all addresses
+  set_fact:
+    lego_request_error: >-
+      {{ 'no certificate after ' ~ lego_order_timeout ~ " seconds. Let's Encrypt may be limiting requests for these addresses: wait a day before you run this again."
+         if lego_request.rc == 124 else
+         (lego_request.stdout_lines | default([]) | select('search', ' ERROR ') | list + lego_request.stderr_lines | default([])) | join(' ') }}
+  when:
+    - lego_request is not skipped
+    - lego_request.rc != 0
+
 - name: Report a failed request for all addresses
   debug:
     msg: >-
       lego could not add {{ ip_cert_addresses[1:] | join(', ') }}; the certificate for {{ public_ip }} stays:
-      {{ (lego_request.stdout_lines | select('search', ' ERROR ') | list + lego_request.stderr_lines | default([])) | join(' ') }}
+      {{ lego_request_error }}
   when:
     - lego_request is not skipped
     - lego_request.rc != 0
@@ -129,6 +143,7 @@
     lego_error: >-
       {{ 'The certificate still holds an address that the node no longer announces, so its renewal can fail. '
          if (lego_holds_other | bool and lego_request_ipv4 is skipped) else '' }}{{
+         lego_request_error if lego_result.rc == 124 else
          ((lego_result.stdout_lines | select('search', ' ERROR ') | list) + (lego_result.stderr_lines | default([]))) | join(' ') }}
   when:
     - lego_result is defined

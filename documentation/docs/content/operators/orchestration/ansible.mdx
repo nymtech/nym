@@ -531,7 +531,7 @@ The run no longer prints `This host has no post-quantum key exchange` for the no
 
 The `nginx` role and `scripts/nym-node-setup/setup-nginx-proxy-wss.sh` install one pinned [lego](https://github.com/go-acme/lego/releases) release for the IP address certificate. They install it only when the SHA-256 of the downloaded tarball equals the pinned value. To move the pin to another release:
 
-1. Choose the release `<VERSION>` (without the `v`) on https://github.com/go-acme/lego/releases. The role uses the lego 5 command line, so the release must be 5.9.0 or later.
+1. Choose the release `<VERSION>` (without the `v`) on https://github.com/go-acme/lego/releases. The role uses the lego 5 command line, so the release must be 5.10.0 or later.
 
 2. Get the published checksums of the two Linux tarballs:
 

@@ -75,10 +75,13 @@ HTTPS_PORT=8443
 # lego_sha256 in ansible/nym-node/roles/nginx/defaults/main.yml
 # (ansible/nym-node/tests/lego_pin_matches.sh checks it). Each SHA-256 comes from the
 # release's published checksums file.
-LEGO_VERSION="${LEGO_VERSION:-5.9.0}"
-LEGO_SHA256_AMD64="${LEGO_SHA256_AMD64:-996d191bd3684e812df703d8dd72cf4f8afe8965f41c5bf49da1f2df9904a793}"
-LEGO_SHA256_ARM64="${LEGO_SHA256_ARM64:-3bce4a80ae89416ce3f31dc661e2a6e3c1e98e2c96217091f20bee46a9647dcc}"
+LEGO_VERSION="${LEGO_VERSION:-5.10.3}"
+LEGO_SHA256_AMD64="${LEGO_SHA256_AMD64:-7cc659e72831edb002a772269b8c23eddb258f620ab2b3406bda52ea3223aa24}"
+LEGO_SHA256_ARM64="${LEGO_SHA256_ARM64:-0332bfe7917da3799c1d0e0cba9e4720bdcb757cd7bd2d25495580079be42999}"
 LEGO_BIN="/usr/local/bin/lego"
+# Let's Encrypt can answer 404 "Certificate not found" for a certificate it has just issued.
+# With this switch (lego 5.10 or later) lego asks again instead of losing the certificate
+export LEGO_EXPERIMENTAL_NOT_FOUND_RETRY=true
 
 # Installs the pinned lego release into LEGO_BIN. The tarball is checked against the
 # pinned SHA-256 and the release's checksums file before anything is installed.
@@ -576,13 +579,18 @@ holds_other_addresses() {
 lego_order() {
   # lego run renews an existing certificate for the addresses in that certificate and
   # ignores -d; --force-cert-domains makes it order a certificate for the -d addresses
-  local args=("${LEGO_ARGS[@]}" --no-random-sleep --force-cert-domains) address
+  local args=("${LEGO_ARGS[@]}" --no-random-sleep --force-cert-domains) address rc=0
   for address in "$@"; do args+=(-d "${address}"); done
   # a timer run holds the lock during its random delay, which can last several minutes
   if ! flock -n "${LEGO_LOCK}" true; then
     echo "Waiting for the lego lock ${LEGO_LOCK}: another lego run (for example lego-renew.service) holds it. This can take several minutes."
   fi
-  flock "${LEGO_LOCK}" "${LEGO_BIN}" run "${args[@]}"
+  # after a rate limit lego waits as long as the CA asks for, which can be hours
+  flock "${LEGO_LOCK}" timeout 300 "${LEGO_BIN}" run "${args[@]}" || rc=$?
+  if [[ "${rc}" -eq 124 ]]; then
+    echo "lego gave up after 300 seconds. Let's Encrypt may be limiting requests for these addresses: wait a day before you run this again" >&2
+  fi
+  return "${rc}"
 }
 
 if ! covers_all; then
@@ -635,6 +643,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+Environment=LEGO_EXPERIMENTAL_NOT_FOUND_RETRY=true
+# after a rate limit lego can wait for hours, and it holds the lock
+TimeoutStartSec=30min
 ExecStart=flock -n -E 0 ${LEGO_LOCK} ${LEGO_BIN} run ${LEGO_ARGS[*]}$(printf ' -d %s' "${COVERED_IPS[@]}")
 ExecStartPost=systemctl reload nginx
 EOF

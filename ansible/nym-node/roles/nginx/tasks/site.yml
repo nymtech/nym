@@ -205,7 +205,8 @@
   set_fact:
     ip_cert_uncovered_error: >-
       The IP address certificate does not cover {{ nginx_ip_uncovered | join(', ') }}.
-      Open tcp/80 on that address and run again, or stop announcing it.
+      {{ 'lego reported: ' ~ lego_request_error ~ ' For a connection error, open tcp/80 on that address and run again, or stop announcing it.'
+         if lego_request_error is defined else 'Open tcp/80 on that address and run again, or stop announcing it.' }}
       {{ 'The role wrote the covered addresses back to the node config and restarted nym-node if it announced other addresses. The WSS port from an earlier run stays.'
          if (ip_cert_covered | length > 0 and nginx_nym_config_wss_port | int > 0) else 'The role did not announce the WSS port.' }}
   when:

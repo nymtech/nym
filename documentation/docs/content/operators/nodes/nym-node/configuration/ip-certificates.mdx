@@ -34,7 +34,7 @@ The ACME client for IP certificates is `lego`. The setup script and Ansible down
 
 They check the SHA-256 of the download against the pinned value. The pinned value comes from the checksums file that the release publishes. Only then do they install the binary as `/usr/local/bin/lego`. A checksum mismatch or another CPU architecture stops the run before anything is installed and before the nginx configuration changes. nginx keeps serving its current configuration.
 
-The pinned version is `5.9.0`. nginx, OpenSSL and certbot stay distribution packages. The host needs outgoing HTTPS to `github.com` for the download.
+The pinned version is `5.10.3`. nginx, OpenSSL and certbot stay distribution packages. The host needs outgoing HTTPS to `github.com` for the download.
 
 The Ansible variables are `lego_version` and `lego_sha256`. The [Ansible page](/operators/orchestration/ansible#move-the-lego-pin) shows how to move the pin.
 

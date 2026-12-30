@@ -5,10 +5,12 @@ apt and dpkg take these locks with fcntl (POSIX record locks). A lock this scrip
 and release at once is free; a lock it cannot take is held by another process.
 
 Usage: wait_for_apt_locks.py <timeout seconds>
-Prints "free" or "waited <seconds>" and exits 0, or names the held locks and exits 1.
+Prints "free" or "waited <seconds>" and exits 0, or names the held locks and the processes
+that hold them and exits 1. An "apt-get update" older than an hour hangs, so it is not waited for.
 """
 import fcntl
 import os
+import struct
 import sys
 import time
 
@@ -36,6 +38,21 @@ def held(path):
         os.close(fd)
 
 
+def holder(path):
+    """Return (pid, age in seconds, command line) of the process that holds the lock."""
+    try:
+        with open(path, "rb") as lock:
+            query = struct.pack("hhqqi4x", fcntl.F_WRLCK, os.SEEK_SET, 0, 0, 0)
+            pid = struct.unpack("hhqqi4x", fcntl.fcntl(lock, fcntl.F_GETLK, query))[4]
+        with open("/proc/%d/cmdline" % pid) as cmdline:
+            command = cmdline.read().replace("\0", " ").strip()
+        with open("/proc/%d/stat" % pid) as stat, open("/proc/uptime") as uptime:
+            started = int(stat.read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+            return pid, int(float(uptime.read().split()[0]) - started), command
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def main():
     timeout = int(sys.argv[1]) if len(sys.argv) > 1 else 1800
     start = time.monotonic()
@@ -45,8 +62,16 @@ def main():
             waited = int(time.monotonic() - start)
             print("waited %d" % waited if waited else "free")
             return 0
-        if time.monotonic() - start >= timeout:
-            print("still held after %d seconds: %s" % (timeout, ", ".join(busy)))
+        waited = int(time.monotonic() - start)
+        holders = {found for found in map(holder, busy) if found}
+        hanging = [pid for pid, age, command in holders
+                   if age > 3600 and "apt-get" in command and command.endswith(" update")]
+        if waited >= timeout or hanging:
+            print("still held after %d seconds: %s" % (waited, ", ".join(busy)))
+            for pid, age, command in sorted(holders):
+                print("held by PID %d, running for %d h %d min: %s" % (pid, age // 3600, age % 3600 // 60, command))
+            if hanging:
+                print("this apt-get update hangs. Stop it on the node and run the playbook again: systemctl stop apt-daily.service")
             return 1
         time.sleep(5)
 

@@ -603,8 +603,27 @@ verify_quic_key() {
 # --------------------------------------------------------------------------------------
 # systemd service (respect a .deb-provided unit; otherwise create one)
 # --------------------------------------------------------------------------------------
+# Applies to the packaged unit and to the one below: the same open file limit as nym-node, and
+# a restart after every exit.
+# StartLimitIntervalSec=0: keep restarting. An operator's own `systemctl edit` override wins.
+write_service_dropin() {
+  local dir="/etc/systemd/system/$SERVICE.d"
+  mkdir -p "$dir"
+  cat > "$dir/10-stay-up.conf" <<EOF
+# Written by quic_bridge_deployment.sh. Change it with: systemctl edit nym-bridge
+[Unit]
+StartLimitIntervalSec=0
+
+[Service]
+LimitNOFILE=65536
+Restart=always
+RestartSec=10
+EOF
+}
+
 create_bridge_service() {
   title "Configuring $SERVICE"
+  write_service_dropin
   if grep -q "^$SERVICE" <<< "$(systemctl list-unit-files 2>/dev/null || true)"; then
     warn "existing $SERVICE detected (package-provided); not overwriting"
     systemctl daemon-reload || true

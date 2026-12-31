@@ -96,6 +96,7 @@
 - [Community Counsel](https://nym.com/docs/operators/community-counsel): Legal considerations for exit gateway operators
 - [Troubleshooting (Operators)](https://nym.com/docs/operators/troubleshooting/nodes): Common node operator issues and fixes
 - [FAQ](https://nym.com/docs/operators/faq/general-faq): Frequently asked questions
+- [Server Upgrade](https://nym.com/docs/operators/nodes/maintenance/server-upgrade): Operating system, TLS, certificate and bridge upgrades of a node
 - [Changelog](https://nym.com/docs/operators/changelog): Release notes and version history
 - [Sandbox Testnet](https://nym.com/docs/operators/sandbox): Using the sandbox testnet for development and testing
 - [llms-full.txt](https://nym.com/docs/llms-full.txt): Full documentation content in a single file

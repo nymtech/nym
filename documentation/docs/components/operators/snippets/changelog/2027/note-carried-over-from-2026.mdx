@@ -1,0 +1,9 @@
+## Carried Over from 2026 [#carried-over-from-2026]
+
+The last release of 2026 is [`v2026.24-kyoto`](/operators/archive/changelog/2026#v202624-kyoto) with `nym-node` version `1.46.0`. December also brought changes to the servers of the nodes. If you have not done these yet, please do them now. The table in [Server Upgrade](/operators/nodes/maintenance/server-upgrade) shows which ones your node needs:
+
+- [Upgrade your server](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-your-server): check the firewall loader on exit gateways and WireGuard entry gateways, upgrade the operating system, open the Lewes Protocol ports on mixnodes
+- [Post-quantum TLS](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-gateway-tls)
+- [IP address certificate](/operators/nodes/maintenance/server-upgrade#steps-to-get-an-ip-certificate)
+- [Bridges](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-bridges) on port `443`
+- [Uplink and node ID](/operators/nodes/maintenance/server-upgrade#steps-to-fix-uplink-and-node-id): run NTM again on exit gateways. This also brings the WireGuard exit policy of [NIP-16](https://github.com/nymtech/nym/pull/7509)

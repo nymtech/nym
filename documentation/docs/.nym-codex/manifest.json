@@ -21,6 +21,7 @@
         "operators/community-counsel/templates.mdx",
         "operators/nodes/index.mdx",
         "operators/nodes/maintenance/index.mdx",
+        "operators/nodes/maintenance/server-upgrade.mdx",
         "operators/nodes/nym-node/bonding.mdx",
         "operators/nodes/nym-node/configuration/index.mdx",
         "operators/nodes/nym-node/families.mdx",

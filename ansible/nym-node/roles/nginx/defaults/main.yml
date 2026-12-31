@@ -40,11 +40,20 @@ nginx_cert_reissue_marker: "/var/lib/nym-node/p384-reissue-{{ hostname }}"
 # checksums file (lego_<version>_checksums.txt), not from a download alone. To move the pin,
 # change all three values here and in scripts/nym-node-setup/setup-nginx-proxy-wss.sh, then
 # run tests/lego_pin.yml and tests/lego_pin_matches.sh.
-lego_version: "5.9.0"
+lego_version: "5.10.3"
 lego_sha256:
-  amd64: "996d191bd3684e812df703d8dd72cf4f8afe8965f41c5bf49da1f2df9904a793"
-  arm64: "3bce4a80ae89416ce3f31dc661e2a6e3c1e98e2c96217091f20bee46a9647dcc"
+  amd64: "7cc659e72831edb002a772269b8c23eddb258f620ab2b3406bda52ea3223aa24"
+  arm64: "0332bfe7917da3799c1d0e0cba9e4720bdcb757cd7bd2d25495580079be42999"
 lego_bin: /usr/local/bin/lego
+# Let's Encrypt can answer 404 "Certificate not found" for a certificate it has just issued.
+# With this switch (lego 5.10 or later) lego asks again instead of losing the certificate,
+# which still counts against the limit of 5 per address set in 7 days
+lego_environment:
+  LEGO_EXPERIMENTAL_NOT_FOUND_RETRY: "true"
+# seconds for one order. After a rate limit lego waits as long as the CA asks for, which can
+# be hours
+lego_order_timeout: 300
+lego_timeout_error: "no certificate after {{ lego_order_timeout }} seconds. Let's Encrypt may be limiting requests for these addresses: wait a day before you run this again."
 lego_arch_expr: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, '') }}"
 lego_url_expr: "https://github.com/go-acme/lego/releases/download/v{{ lego_version }}/lego_v{{ lego_version }}_linux_{{ lego_arch }}.tar.gz"
 

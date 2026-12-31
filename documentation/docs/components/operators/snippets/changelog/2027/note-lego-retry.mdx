@@ -1,0 +1,59 @@
+import { Callout } from 'nextra/components';
+import { Tabs } from 'nextra/components';
+import { MyTab } from 'components/generic-tabs.tsx';
+
+## IP Certificates: Retry on Let's Encrypt `404` [#ip-certificate-retry]
+
+<Callout type="info" emoji="ℹ️">
+**Gateways with an IP address certificate: run the nginx script or role again.** Let's Encrypt can answer `404 Certificate not found` for a certificate it has just issued. `lego` then lost the certificate, which still counts against the limit of 5 certificates per set of addresses in 7 days. `lego` `5.10.3` asks again instead. The run also updates the renewal service.
+</Callout>
+
+The work was done in [\#7572](https://github.com/nymtech/nym/pull/7572).
+
+**Changes**
+
+- [`setup-nginx-proxy-wss.sh`](https://github.com/nymtech/nym/blob/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh) and [Ansible](/operators/orchestration/ansible):
+  - `lego` moves from `5.9.0` to `5.10.3` and retries the download of a new certificate
+  - A certificate request stops after 5 minutes and a renewal after 30 minutes. After a rate limit, `lego` could wait for hours and hold its lock
+- [Ansible](/operators/orchestration/ansible) only:
+  - The coverage error at the end of the play names the reason that `lego` reported
+  - The package upgrade tries again when unattended upgrades take the `dpkg` lock
+  - When another process holds the package locks, the error names it. The play no longer waits for an `apt-get update` that has been running for more than an hour, and prints the command that stops it
+
+### Steps to Update lego [#steps-to-update-lego]
+
+A run orders no new certificate when yours is valid and covers all addresses of the node.
+
+<div>
+<Tabs items={['Manual steps', 'Ansible']} defaultIndex={0}>
+<MyTab>
+
+- Run the nginx script again as `root`:
+```sh
+curl -fsSL https://raw.githubusercontent.com/nymtech/nym/refs/heads/develop/scripts/nym-node-setup/setup-nginx-proxy-wss.sh -o setup-nginx-proxy-wss.sh
+EMAIL=<EMAIL> PUBLIC_IPV6=<PUBLIC_IPV6> bash setup-nginx-proxy-wss.sh
+```
+- Leave out `PUBLIC_IPV6=<PUBLIC_IPV6>` when the node has no public IPv6 address. Put `HOSTNAME=<HOSTNAME>` in front of `bash` when the node has a hostname.
+- Check the version. Expect `lego version 5.10.3`:
+```sh
+/usr/local/bin/lego --version
+```
+
+</MyTab>
+<MyTab>
+
+- [Update the playbook](/operators/orchestration/ansible#update-the-playbook) first.
+- In `playbooks`, run the `nginx` role:
+```sh
+ansible-playbook deploy.yml -t nginx
+```
+- Check the version on your gateways. Expect `lego version 5.10.3`. Mixnodes have no `lego`, so they report an error:
+```sh
+ansible all -b -m shell -a "/usr/local/bin/lego --version"
+```
+
+</MyTab>
+</Tabs>
+</div>
+
+No IP address certificate yet? Follow [Steps to Get an IP Certificate](/operators/nodes/maintenance/server-upgrade#steps-to-get-an-ip-certificate) instead.

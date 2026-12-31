@@ -12,7 +12,7 @@ import { Callout } from 'nextra/components';
 
 # Post-quantum TLS on gateways
 
-nginx on your gateway now prefers ML-KEM key exchange where the server's OpenSSL supports it. It also serves an ECDSA P-384 certificate on every gateway with a hostname. The upgrade steps are in the [changelog](/operators/changelog#steps-to-upgrade-gateway-tls).
+nginx on your gateway now prefers ML-KEM key exchange where the server's OpenSSL supports it. It also serves an ECDSA P-384 certificate on every gateway with a hostname. The upgrade steps are in [Server Upgrade](/operators/nodes/maintenance/server-upgrade#steps-to-upgrade-gateway-tls).
 
 ## What changes on your gateway [#what-changes]
 
@@ -88,7 +88,7 @@ A failed re-issue leaves the current certificate and both TLS vhosts in place. A
 
 Released Nym clients built with the default `tls-ring` feature connect as before and negotiate X25519. Current Chrome and Firefox negotiate `X25519MLKEM768` with a gateway on OpenSSL 3.5 or later.
 
-To check your gateway, follow the [Validate step](/operators/changelog#pq-tls-upgrade-manual-validate).
+To check your gateway, follow the [Validate step](/operators/nodes/maintenance/server-upgrade#pq-tls-upgrade-manual-validate).
 
 ## What comes next [#what-comes-next]
 

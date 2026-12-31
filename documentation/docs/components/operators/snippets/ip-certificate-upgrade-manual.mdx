@@ -87,7 +87,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://<PUBLIC_IP>/.well-known/acme-cha
 curl -g -s -o /dev/null -w '%{http_code}\n' 'http://[<PUBLIC_IPV6>]/.well-known/acme-challenge/missing'
 ```
 - Expect, for each command in order:
-  - `lego version 5.9.0` followed by the platform, for example `linux/amd64`.
+  - `lego version 5.10.3` followed by the platform, for example `linux/amd64`.
   - `active`.
   - One line for `lego-renew.timer`, with the next run at most seven hours ahead.
   - `nginx` on `tcp/80`, `8443` and `9001`.

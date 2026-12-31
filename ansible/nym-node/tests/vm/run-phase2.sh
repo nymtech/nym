@@ -21,7 +21,7 @@ test_hostname=gw.nymtls.test
 # an address in the VM's IPv6 prefix that no host holds, so that an http-01 challenge for
 # it fails
 unreachable_ipv6=fec0::dead:beef
-lego_version=5.9.0
+lego_version=5.10.3
 
 if [[ $# -gt 0 ]]; then distros=("$@"); else distros=(debian-13 ubuntu-24.04); fi
 if [[ "$keep_vm" == 1 && ${#distros[@]} -gt 1 ]]; then

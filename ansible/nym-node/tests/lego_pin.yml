@@ -36,11 +36,11 @@
         that:
           - lego_url_expr == 'https://github.com/go-acme/lego/releases/download/v' ~ lego_version ~ '/lego_v' ~ lego_version ~ '_linux_amd64.tar.gz'
 
-    # The role uses the lego 5 command line, checked with 5.9.0
-    - name: Version is 5.9.0 or later
+    # The role uses the lego 5 command line and the 404 retry of 5.10
+    - name: Version is 5.10.0 or later
       assert:
         that:
-          - lego_version is version('5.9.0', '>=')
+          - lego_version is version('5.10.0', '>=')
 
     - name: Both checksums are SHA-256 values
       assert:

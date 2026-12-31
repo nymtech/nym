@@ -12,12 +12,14 @@ export const ChangelogRedirect = () => {
 
   useEffect(() => {
     const forward = async () => {
+      const { hash } = window.location;
       // Nextra strips dots from anchors, but links with them are around (#v2026.17-djibouti)
-      const anchor = window.location.hash.slice(1).replaceAll(".", "");
+      const anchor = hash.slice(1).replaceAll(".", "");
       if (!anchor || document.getElementById(anchor)) return;
       const { default: pages } = await import("./changelog-anchors.json");
       const page = Object.entries(pages).find(([, anchors]) => anchors.includes(anchor));
-      if (page) router.replace(`${page[0]}#${anchor}`);
+      // The reader can click another link while the list loads
+      if (page && window.location.hash === hash) router.replace(`${page[0]}#${anchor}`);
     };
     forward();
     window.addEventListener("hashchange", forward);

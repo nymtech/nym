@@ -1,15 +1,17 @@
 "use client";
 
 // Shared mixnet glossary for the demo pages, with links to the relevant docs.
-// Raw <a> inside a React component does not pick up Nextra's MDX link styling,
-// so the links are styled explicitly via the L helper.
+// A link inside a React component does not pick up Nextra's MDX link styling,
+// so the links are styled explicitly via the L helper. It uses next/link because a raw <a>
+// leaves out the /docs base path and the link then returns 404.
 import React from 'react';
+import Link from 'next/link';
 
 function L({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <a href={href} style={{ color: '#3b82f6', textDecoration: 'underline' }}>
+    <Link href={href} style={{ color: '#3b82f6', textDecoration: 'underline' }}>
       {children}
-    </a>
+    </Link>
   );
 }
 

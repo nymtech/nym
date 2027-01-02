@@ -44,6 +44,38 @@ function resolveTitle(route: string, frontMatter: DocsFrontMatter) {
   return { title, baseTitle };
 }
 
+const API_KINDS: Record<string, string> = {
+  classes: "class",
+  enumerations: "enumeration",
+  functions: "function",
+  interfaces: "interface",
+  "type-aliases": "type alias",
+  variables: "variable",
+};
+
+// TypeDoc writes the api/ pages without frontmatter, and a regeneration would remove any
+// added by hand, so their description comes from the route.
+function apiDescription(mdxPath: string[]) {
+  const api = mdxPath.indexOf("api");
+  if (mdxPath[0] !== "developers" || api < 1) return undefined;
+  // developers/typescript/api/sdk/** holds @nymproject/sdk; the other packages use
+  // developers/<package>/api/**.
+  const isSdk = mdxPath[api - 1] === "typescript";
+  const pkg = `@nymproject/${isSdk ? "sdk" : mdxPath[api - 1]}`;
+  const [kind, name] = mdxPath.slice(api + (isSdk ? 2 : 1));
+  if (kind === "globals") {
+    return `TypeScript API reference for the ${pkg} package: everything it exports, with links to each entry.`;
+  }
+  if (!name || !API_KINDS[kind]) return undefined;
+  return `TypeScript API reference for the ${name} ${API_KINDS[kind]} in the ${pkg} package.`;
+}
+
+function resolveDescription(frontMatter: DocsFrontMatter, mdxPath: string[]) {
+  return (
+    frontMatter.description || apiDescription(mdxPath) || DEFAULT_DESCRIPTION
+  );
+}
+
 export function buildDocsMetadata(
   frontMatter: DocsFrontMatter,
   mdxPath: string[] = [],
@@ -51,7 +83,7 @@ export function buildDocsMetadata(
   const url = siteUrl();
   const route = routeFromMdxPath(mdxPath);
   const { title } = resolveTitle(route, frontMatter);
-  const description = frontMatter.description || DEFAULT_DESCRIPTION;
+  const description = resolveDescription(frontMatter, mdxPath);
   const pageUrl = route === "/" ? url : `${url}${route}`;
   const ogImage = `${url}/images/Nym_meta_Image.png`;
 
@@ -89,7 +121,7 @@ export function buildDocsJsonLd(
   const url = siteUrl();
   const route = routeFromMdxPath(mdxPath);
   const { title, baseTitle } = resolveTitle(route, frontMatter);
-  const description = frontMatter.description || DEFAULT_DESCRIPTION;
+  const description = resolveDescription(frontMatter, mdxPath);
   const pageUrl = route === "/" ? url : `${url}${route}`;
   const schemaType = frontMatter.schemaType || "TechArticle";
   const lastUpdated = frontMatter.lastUpdated || "";
